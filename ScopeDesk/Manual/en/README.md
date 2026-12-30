@@ -2,11 +2,13 @@
 
 Open ScopeDesk in Applications. The signed app includes its DriverKit extension. If prompted, choose Enable driver and approve the extension in System Settings.
 
-Disconnect all external cables for setup. When both cards are ready, select BNC or a 10× high-impedance probe for each Live input and choose **Start Live**. Defaults are card A, 200 MB/s and a 128 MiB rolling window.
+With automatic connection enabled, ScopeDesk selects all supported modules on the first scan, initializes them and starts Live. Signal cables can stay connected. Defaults are 200 MB/s and 128 MiB per card at 1 Vpp, 20 MHz, DC, 1 MΩ. Stopping, rescanning or waking the Mac does not restart capture.
+
+Automatic setup verifies calibration tables and ADC trims and skips the unloaded bias sweep. Voltages are estimates. To verify all four inputs or use PFI 1 output or full-speed analog triggering, stop Live and choose **Hardware → Full self-test**. Disconnect probes, signals, trigger and external clock cables on both cards before confirming. Keep the chassis connected.
 
 Without cards, the device view waits for a connection. Open a recording or use **Debug** for simulated signals. Connecting later or rescanning does not start capture automatically.
 
-If a device check fails, choose **Reset** to release both idle driver sessions. After a reset or reconnection, wait for both cards, disconnect all external cables and choose **Cables disconnected · Reinitialize**. A reset is unavailable while DMA resources are held.
+If a device check fails, choose **Reset** to release both idle driver sessions. After a reset or reconnection, wait for both cards and choose **Start Live**. A reset is unavailable while DMA resources are held.
 
 ## Analyze a running capture
 

@@ -20,6 +20,8 @@ struct DeskRecoveryBar: View {
                     .buttonStyle(.borderedProminent).disabled(!desk.recoveryAllowed || snapshot.resetPair == nil)
                     .accessibilityIdentifier("desk.resetPair")
             }.padding(12).background(DeskColor.amber.opacity(0.09))
+        } else if !desk.showingLive,desk.selfTestAvailable,!desk.devices.bufferMode {
+            DeskSelfTest(desk:desk).padding(10)
         } else if let plan=desk.recoverySetup {
             HStack(spacing:12) {
                 Image(systemName:"cpu").foregroundStyle(DeskColor.accent)
@@ -1377,6 +1379,22 @@ struct DeskBufferBar: View {
 #endif
 
 #if PXIE_NATIVE_DESK
+struct DeskSelfTest:View {
+    @ObservedObject var desk:DeskModel
+    @State private var pending:DeskObservation?
+    var body:some View {
+        Button(L("Full self-test…")) {pending=desk.devices.observation}
+            .disabled(!desk.selfTestAvailable)
+            .alert(L("Full self-test"),isPresented:Binding(get:{pending != nil},set:{if !$0 {pending=nil}}),
+                   presenting:pending) { snapshot in
+                Button(L("Cancel"),role:.cancel) {}
+                Button(L("Disconnect confirmed · Run test")) {desk.resetPair(snapshot,selfTest:true)}
+            } message:{ _ in
+                Text(L("Disconnect probes, signals, triggers and external clocks from both cards. Keep the chassis connected. This resets both sessions and tests all four inputs."))
+            }
+    }
+}
+
 struct DeskSquareOutput:View {
     @ObservedObject var desk:DeskModel
     @State private var pending:String?
@@ -1390,6 +1408,7 @@ struct DeskSquareOutput:View {
 
     var body:some View {
         Menu {
+            DeskSelfTest(desk:desk)
             Menu(L("PFI 1 square wave")) {
                 Text(verbatim:"1 kHz · 50%")
                 ForEach(["A","B"],id:\.self) { name in

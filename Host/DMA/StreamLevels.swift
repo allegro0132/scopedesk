@@ -176,16 +176,34 @@ struct StreamPreviewScale:Equatable,Sendable {
     init?(_ plan:StreamFrontPlan,_ position:TomicPosition,card:String,registryID:String,binding:UInt64) {
         guard card==plan.table.card,registryID==plan.table.registryID,binding==plan.binding,binding>0,
               plan.front.meta.count>9,plan.front.meta[9]==0x0000000c00000003,
-              let profile=try? plan.qualified(),let key=try? plan.checkedKey(position),
+              let profile=try? plan.qualified(),let key=try? plan.checkedKey(position) else {return nil}
+        self.init(profile,position,key:key,binding:binding,version:plan.table.version)
+    }
+
+    // Preview only. No measured front-end response is inferred from the trim.
+    init?(passive table:CalibrationReport,trim:TomicTrimReport,binding:UInt64,row:[String:Int]) {
+        guard binding>0,table.version==row["ProbeVersion"],row["PassiveLiveProtocol"]==1,
+              table.published.allSatisfy({row[$0.key]==$0.value}),
+              let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20,version:table.version),
+              preset.field==PXIeRollingFront,
+              let base=TomicProfile(table,card:table.card,registryID:table.registryID),
+              base.api==PXIeStampAPI,trim.verified(against:base),
+              trim.published.allSatisfy({row[$0.key]==$0.value}),
+              let profile=base.qualified(preset) else {return nil}
+        self.init(profile,.zero,key:preset.field,binding:binding,version:table.version)
+    }
+
+    private init?(_ profile:TomicProfile,_ position:TomicPosition,key:Int,binding:UInt64,version:Int) {
+        guard
               let centers=try? SenseReport.budget(profile,position:position).centers,centers.count==2,
               centers.allSatisfy({(0...65535).contains($0)}),
               let values=try? CenteredLevels.conversion(profile,position,UInt64(centers[0])|(UInt64(centers[1])<<16),layout:.decimated),
               values.count==2,values.allSatisfy({$0.mvPerCode.isFinite && $0.mvPerCode>0 && $0.zeroMV.isFinite})
         else {return nil}
-        self.card=card
-        self.registryID=registryID
+        self.card=profile.card
+        self.registryID=profile.registryID
         self.binding=binding
-        version=plan.table.version
+        self.version=version
         frontKey=key
         tableSHA256=profile.sha256
         scales=values

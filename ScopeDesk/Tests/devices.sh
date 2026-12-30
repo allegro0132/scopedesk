@@ -133,7 +133,7 @@ case "${1:-panels}" in
         [[ $# == 3 ]] || exit 2
         product=$(mktemp -d "$out/tables.XXXXXX")
         "${compiler[@]}" -O -whole-module-optimization -import-objc-header Shared/Headers/PXIeSupport.h \
-            Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift \
+            Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/ProbeHistory.swift Host/Analog/TomicTrimReport.swift \
             Host/Analog/AnalogReport.swift Host/Analog/SenseReport.swift ScopeDesk/App/DeskEdgeDraft.swift \
             ScopeDesk/Tests/{DeskTableFixture,DeskEdgeSweep}.swift -o "$product/levels"
         "$product/levels" "$2" "$3"

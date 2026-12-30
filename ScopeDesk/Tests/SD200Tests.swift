@@ -4686,6 +4686,57 @@ import CryptoKit
             precondition(TomicProfile.allowsTestRange(mv,version:102)==(mv==10000))
         }
         front["AnalogRangeMV"]=1000
+        do {
+            func fleet(_ row:[String:Int]) -> [String:Int] {
+                row.merging(["FleetProtocol":1,"LiveRefProtocol":Int(PXIeLiveRefVersion),
+                             "LiveRefInFlight":0]) { _,v in v }
+            }
+            let idle=try SD200Target(status(fleet(ready)))
+            _=try SD200AnalogSetup(target:idle,a:1000,b:1000)
+            let table=read.filter { $0.key.hasPrefix("Cal") }
+            var published=fleet(read).merging(ProbeCapabilities.calibration) { _,v in v }
+            published.merge(["CableSectionUniform":0,"CableVoltageMask":0,"CableMapRevision":2]) { _,v in v }
+            precondition(SD200Plan.calibrationMatches(before:fleet(ready),report:table,after:published))
+            for key in ["LiveBusDMA","CableSectionUniform","LiveIOProtocol","LiveUnknown","FleetReadbackExit"] {
+                var bad=published
+                bad[key,default:0]+=1
+                precondition(!SD200Plan.calibrationMatches(before:fleet(ready),report:table,after:bad))
+            }
+            let partial=try SD200Target(status(published,other:fleet(ready)))
+            precondition(partial.actions(seconds:0)==[b])
+            let resume=try SD200AnalogSetup(target:partial,a:1000,b:1000,resumeLive:true)
+            let nextStep=try resume.plan()
+            precondition(resume.completed==1 && nextStep.action==b)
+            rejected { _=try SD200AnalogSetup(target:partial,a:1000,b:1000) }
+            rejected { _=try SD200AnalogSetup(target:partial,a:1000,b:1000,bBand:300,resumeLive:true) }
+            let trimmed=try SD200Target(status(fleet(adjusted)))
+            precondition(trimmed.actions(seconds:0)==[fa] && !trimmed.livePairAvailable)
+            var passive=published.merging(fields) {_,v in v}
+            passive["PassiveLiveProtocol"]=1
+            let connected=try SD200Target(status(passive))
+            precondition(connected.passiveLive && connected.livePairAvailable && connected.frontTests==0)
+            precondition(!connected.canDrivePFI("A") && !connected.canResumeBuffer)
+            let mixed=try SD200Target(status(passive,other:fleet(adjusted)))
+            precondition(!mixed.livePairAvailable)
+            for key in ["AnalogFailure","LiveRefInFlight","TrimFailure","RollingRetained","InputReady"] {
+                var invalid=passive
+                invalid[key]=1
+                precondition(!SD200Target.passiveReady(invalid))
+            }
+            let prepared=published.merging(front.merging(fields) { _,v in v }) { _,v in v }
+            let live=try SD200Target(status(prepared))
+            precondition(live.livePairAvailable)
+            for (key,value) in [("LiveRefInFlight",1),("LiveRefProtocol",-1),
+                                ("LiveRefOrdinal",1),("LiveRefFailure",0),("LiveUnknown",0)] {
+                var busy=fleet(ready)
+                busy[key]=value
+                let blocked=try SD200Target(status(fleet(ready),other:busy))
+                precondition(!blocked.actions(seconds:0).contains(a))
+                var used=prepared
+                used[key]=value
+                precondition(!RingFront.prepared(used))
+            }
+        }
         for band in TomicFrontPreset.bands {
             for span in TomicProfile.testRanges {
                 let plan=SD200Plan(target:afterB,action:fa,rangeMV:span,bandMHz:band)

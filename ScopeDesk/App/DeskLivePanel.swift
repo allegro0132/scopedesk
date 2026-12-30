@@ -494,7 +494,7 @@ struct DeskLivePanel:View {
     var body:some View {
         VStack(spacing:0) {
             #if PXIE_NATIVE_DESK
-            if recording?.replay != true {DeskRecoveryBar(desk:desk)}
+            if recording?.replay != true && desk.liveSetup==nil {DeskRecoveryBar(desk:desk)}
             #endif
             if let clip=desk.streamClip,showClip {
                 DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip,navigation:AnyView(navigation))
@@ -960,7 +960,8 @@ struct DeskLivePanel:View {
             return buffer==nil ? nil:desk.devices.state.explanation
         }
         guard let target=desk.liveTarget else {
-            return desk.liveSetup==nil ? L("Prepare both cards at 1 Vpp, 20 MHz, DC, 1 MΩ on a fresh binding."):nil
+            if desk.liveSetup != nil || desk.waitingForDevice || desk.locked {return nil}
+            return L("Open Hardware to check the current session and input settings.")
         }
         if desk.liveCard=="AB" && target.version<RollingRate.pairVersion {
             return L("A + B requires driver v298 or later.")
@@ -1035,15 +1036,18 @@ struct DeskLivePanel:View {
                 }.disabled(desk.locked)
             } else {
                 #if PXIE_NATIVE_DESK
-                if desk.recoverySetup != nil {
-                    Text(L("Cards connected. Reinitialize to continue.")).foregroundStyle(DeskColor.muted)
-                } else if let plan=desk.liveSetup {
-                    Text(L("Disconnect all external cables for setup. Configure inputs after setup passes."))
-                        .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
+                if let plan=desk.liveSetup {
+                    if !plan.supportsPassive {
+                        Text(L("Disconnect all probes, signal, trigger and clock cables from both cards. Keep the chassis connected. Live starts after the self-test."))
+                            .font(.callout).fixedSize(horizontal:false,vertical:true)
+                    }
                     Button {desk.prepareLive(plan)} label: {
-                        Label(L("Confirm disconnected · Prepare cards"),systemImage:"cpu").frame(maxWidth:.infinity)
+                        Label(plan.supportsPassive ? L("Start Live"):L("Cables disconnected · Start Live"),systemImage:"play.fill").frame(maxWidth:.infinity)
                     }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
+                        .disabled(!desk.recoveryAllowed || desk.liveGroup.command==nil)
                         .accessibilityIdentifier("desk.prepareLive")
+                } else if desk.liveTarget==nil && desk.devices.state.linked {
+                    Button(L("Hardware")) {desk.openHardwareSettings()}
                 } else if desk.liveTarget == nil && !desk.devices.state.linked {
                     if desk.driverStep == nil {
                         Text(desk.devices.state.explanation).font(.caption).foregroundStyle(DeskColor.amber)

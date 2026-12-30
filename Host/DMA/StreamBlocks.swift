@@ -151,8 +151,8 @@ struct StreamBlocks: Encodable {
         guard boards.count==2,let pos=["A","B"].firstIndex(of:card) else { return false }
         guard let prior=priorRounds(boards[0]), priorRounds(boards[1])==prior else { return false }
         for (i,p) in boards.enumerated() {
-            let busy=["Live","Repeat","Preview","Response","Listen","Cross"]
-            if p.keys.contains(where:{ k in busy.contains(where:{ k.hasPrefix($0) }) }) { return false }
+            let busy=["Repeat","Preview","Response","Listen","Cross"]
+            if p.keys.contains(where:{ k in p.hasLiveActivity(k) || busy.contains(where:{ k.hasPrefix($0) }) }) { return false }
             if i<pos {
                 guard published(p) else { return false }
             } else if p.keys.contains(where:{$0.hasPrefix("Stream")}) { return false }

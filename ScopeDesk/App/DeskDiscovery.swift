@@ -257,6 +257,7 @@ struct DeskDiscovery: Sendable {
     /// a wide window or a clock check can have exactly one legal next step.
     static func verifiedState(_ target:SD200Target) -> DeskDeviceState {
         if target.cold { return .cold }
+        if target.passiveLive && target.livePairAvailable {return .ready}
         let menu=SD200SingleStreams(target,preferred:4)
         if menu.hostStep != nil { return .hostContinuation }
         return menu.actions.isEmpty ? .finished:.ready

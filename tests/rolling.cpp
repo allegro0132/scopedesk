@@ -201,7 +201,7 @@ using ObjectPool=WindowObjects<MapBackend>;
 
 
 template<unsigned divider>
-static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false,unsigned follower=1,uint64_t localID=0xcafe) {
+static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false,unsigned follower=1,uint64_t localID=0xcafe,bool passive=false) {
     const uint64_t rid=tag==PXIeLaunchListener ? 0xcafe + follower:localID;
     using Pair=RollingPair<divider>;
     using Wave=typename Pair::Wave;
@@ -225,7 +225,6 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     if (fault==LiveFault::stall) c.failure=1;
     if (fault==LiveFault::clock) c.issue=10;
     auto cal=withBands(tableFixture());
-    auto sweep=frontCheck(cal,1000,20);
     auto mem=std::make_unique<uint64_t[]>(size/8+1);
     mem[size/8]=UINT64_MAX;
     auto h=reinterpret_cast<PXIeRingHeader*>(mem.get());
@@ -244,7 +243,13 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     }
     auto pair=std::make_unique<Pair>();
     Front<RollingBus,RollingBus> front(&c,7,c,&c.available);
-    assert(front.resolve(&cal,&sweep,0));
+    if (passive) {
+        assert(!front.resolvePassive(nullptr) && front.resolvePassive(&cal));
+        assert(front.passive && !front.resolvePassive(&cal) && front.key()==1000);
+    } else {
+        auto sweep=frontCheck(cal,1000,20);
+        assert(front.resolve(&cal,&sweep,0));
+    }
     RollingState s(out,rid,method,book,tag);
     s.result.handoff=handoff;
     assert(book.canMap() && s.previous==book.rollingStop && !s.begin(book,0));
@@ -268,6 +273,11 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
         assert(s.begin(book,PXIeRollingRequest(s.round)) && !book.canMap());
     }
     RollingRun<RollingBus,RollingBus,divider> run(&c,7,c,&c.available,s,front);
+    if (passive) {
+        PXIeCalibrationRequest(&control,1);
+        assert(!run.squareUpdate() && !c.pinWrites);
+        PXIeCalibrationRequest(&control,0);
+    }
     unsigned copied=0;
     c.consume=[&]{
         if (fault==LiveFault::noAck) return;
@@ -444,6 +454,10 @@ int main(int argc,char **argv) {
     geometry();
     if (argc==1) {
         for (unsigned role:{0u,unsigned(PXIeLaunchSource),unsigned(PXIeLaunchListener)}) {
+            Journal passive;
+            for (int i=0;i<2;++i)
+                trial<50>(role?PXIeRollingPair200:PXIeRolling200,passive,3,LiveFault::none,nullptr,false,role,{},false,1,0xcafe,true);
+            assert(passive.closed==2);
             Journal probe;
             // Shortest fixed Buffer and both clock extremes, then a
             // running capture with an off/on request across DMA blocks.

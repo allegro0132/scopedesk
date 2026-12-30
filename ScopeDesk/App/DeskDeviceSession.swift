@@ -171,8 +171,9 @@ struct DeskTransfer {
     let began: Date
     let preparationStep: Int?
     let startsCold:Bool
+    let passive:Bool
     var preparationActions:[SD200Action] {
-        (startsCold ? [.prepare]:[]) + SD200AnalogSetup.actions
+        (startsCold ? [.prepare]:[]) + Array(SD200AnalogSetup.actions.prefix(passive ? 4:6))
     }
     var canStopAfterStep:Bool {
         guard let index=preparationStep else {return false}
@@ -181,12 +182,13 @@ struct DeskTransfer {
     enum Timing { case independent, sharedStart, sharedReference }
     let timing: Timing?
 
-    init(_ plan:SD200Plan, began:Date=Date(), step:Int?=nil,startsCold:Bool=false) {
+    init(_ plan:SD200Plan, began:Date=Date(), step:Int?=nil,startsCold:Bool=false,passive:Bool=false) {
         action=plan.action
         label=plan.title
         self.began=began
         preparationStep=step
         self.startsCold=startsCold
+        self.passive=passive
         switch plan.action {
         case .duo: timing = plan.duoStart ? .sharedStart:.independent
         case .independent: timing = .independent
@@ -770,10 +772,39 @@ extension DeskModel {
         guard launch, !Task.isCancelled, !locked, !waitingForDevice, canShowStartupLive,
               devices.observation == result else { return }
         #if PXIE_NATIVE_DESK && os(macOS)
-        if fleetPreferred {presentFleet();return}
+        let autoStart=override==nil && !force && !revalidate && previous.state == .idle
+        if fleetPreferred,let cards=result.status?.cards,cards.map(\.port) != [2,3] {
+            presentFleet()
+            guard showingFleet,autoStart,!fleet.busy,fleet.groups.count==1,
+                  fleet.selected.members.isEmpty,fleet.selected.buffer==nil else {return}
+            await fleet.refresh(force:true)
+            let members=fleet.selected.members
+            guard !Task.isCancelled,showingFleet,!fleet.busy,devices.observation==result,
+                  members.count==cards.count, fleet.rows.count==cards.count,
+                  cards.allSatisfy({ card in members.contains {
+                      $0.id.registryID==card.registryID && $0.id.serviceID==card.serviceID
+                  }}) else {return}
+            if cards.allSatisfy({SD200Target.supportsPassive($0.probe)}) {
+                await fleet.initializeLive()
+            }
+            guard !Task.isCancelled,showingFleet,!fleet.busy,devices.observation==result,
+                  fleet.selected.members==members,fleet.selected.buffer==nil,
+                  fleet.reason(fleet.selected)==nil else {return}
+            fleet.start()
+            return
+        }
         #endif
         presentLive()
-        // Leave the input declarations editable until the operator starts Live.
+        guard showingLive,result.status?.cards.map(\.port)==[2,3] else {return}
+        liveCard="AB"
+        #if PXIE_NATIVE_DESK && os(macOS)
+        // Consume followStartup once. A rescan, wake or stop must never rearm.
+        if autoStart,recoveryAllowed,!showingFleet,!fleet.usingHardware,
+           result.trusted==hardware {
+            if liveTarget?.liveAvailable(card:"AB",rate:liveRate)==true {startLive()}
+            else if let plan=liveSetup,plan.supportsPassive {prepareLive(plan)}
+        }
+        #endif
     }
 
     private var canShowStartupLive:Bool {
@@ -824,7 +855,7 @@ extension DeskModel {
            serial == 1, request == DeskRequest(), inspector == 0, plot == .time {
             selectSource(.device)
             #if PXIE_NATIVE_DESK && os(macOS)
-            if fleetPreferred {presentFleet();return}
+            if fleetPreferred,next.status?.cards.map(\.port) != [2,3] {presentFleet();return}
             #endif
             // Only on initial discovery. A later passive poll must respect
             // the input the user selected, even if the other card is next.

@@ -14,9 +14,12 @@ struct SD200AnalogSetup {
     private(set) var current:SD200Target
 
     init(target:SD200Target, a:Int, b:Int,aBand:Int=20,bBand:Int=20,
-         aSecond:TomicFrontPreset?=nil,bSecond:TomicFrontPreset?=nil) throws {
-        guard !target.cold, target.tables==0, target.adjusted==0,
-              target.actions(seconds:0).contains(Self.actions[0]),
+         aSecond:TomicFrontPreset?=nil,bSecond:TomicFrontPreset?=nil,resumeLive:Bool=false) throws {
+        let done=target.tables+target.adjusted+target.frontTests
+        guard !target.cold, Self.actions.indices.contains(done),
+              done==0 || (resumeLive && target.edgeTests==0 && a==1000 && b==1000 &&
+                  aBand==20 && bBand==20 && aSecond==nil && bSecond==nil),
+              target.actions(seconds:0).contains(Self.actions[done]),
               target.version>=154 || (aSecond==nil && bSecond==nil),
               let pa=TomicFrontPreset(rangeMV:a,bandMHz:aBand,version:target.version,second:aSecond),
               let pb=TomicFrontPreset(rangeMV:b,bandMHz:bBand,version:target.version,second:bSecond)
@@ -24,6 +27,10 @@ struct SD200AnalogSetup {
         initial=target
         current=target
         presets=[pa,pb]
+        if target.frontTests==1 {
+            guard TomicFrontPreset(snapshot:target.cards[0].probe)==pa else {throw SD200Plan.changed}
+        }
+        completed=done
     }
 
     func plan() throws -> SD200Plan {
@@ -63,7 +70,7 @@ struct SD200AnalogSetup {
     /// Gate the shortcut before either ADC is changed. The two tables
     /// must support both inputs, both slopes and the full threshold list.
     func checkTables(_ profiles:[TomicProfile]) throws {
-        guard completed==2, profiles.count==2 else { throw SD200Plan.changed }
+        guard completed>=2, profiles.count==2 else { throw SD200Plan.changed }
         for i in 0...1 {
             let name=i==0 ? "A":"B"
             let preset=presets[i]
@@ -139,10 +146,10 @@ struct SD200FrontSelection {
 }
 
 extension SD200AnalogSetup {
-    init(target:SD200Target,first:SD200FrontSelection,second:SD200FrontSelection) throws {
+    init(target:SD200Target,first:SD200FrontSelection,second:SD200FrontSelection,resumeLive:Bool=false) throws {
         try self.init(target:target,a:first.rangeMV,b:second.rangeMV,
                       aBand:first.bandMHz,bBand:second.bandMHz,
-                      aSecond:first.second(version:target.version),bSecond:second.second(version:target.version))
+                      aSecond:first.second(version:target.version),bSecond:second.second(version:target.version),resumeLive:resumeLive)
     }
 }
 
@@ -157,8 +164,20 @@ struct SD200Preparation {
     private(set) var folders=[URL]()
 
     init(_ start:SD200AnalogSetup) throws {
-        guard start.completed==0 else {throw SD200Plan.changed}
+        guard start.initial.cards==start.current.cards else {throw SD200Plan.changed}
         setup=start
+        guard start.completed>0 else {return}
+        // Resume only from verified driver caches on the same attachment.
+        let target=start.current
+        profiles=try SD200Plan.profiles(in:target)
+        if target.tables==2 {try start.checkTables(profiles)}
+        trims=try SD200Plan.trims(in:target,profiles:profiles)
+        reports=try SD200Plan.reports(in:target,profiles:profiles)
+        guard profiles.count==target.tables,trims.count==target.adjusted,
+              reports.count==target.frontTests,
+              reports.enumerated().allSatisfy({ index,report in
+                  report.preset==start.presets[index] && report.frontResponse(profiles[index])?.count==2
+              }) else {throw SD200Plan.changed}
     }
 
     mutating func step() throws -> SD200Result {

@@ -16,7 +16,7 @@ xcrun --sdk macosx swiftc -O -warnings-as-errors -module-cache-path "$out/module
 xcrun --sdk macosx clang++ "${flags[@]}" tests/tomic_packets.cpp -o "$out/joint-wire"
 "$out/joint-wire" "$fixture/joint.bin" 52
 xcrun --sdk macosx swiftc -O -warnings-as-errors -module-cache-path "$out/modules" \
-    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift \
+    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/ProbeHistory.swift Host/Analog/TomicTrimReport.swift \
     Host/Analog/AnalogReport.swift Host/Analog/AnalogTiming.swift Host/Analog/AnalogCapture.swift Host/DMA/DMALink.swift Host/DMA/DMAWave.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift \
     Host/DMA/FiniteRecord.swift Host/DMA/StreamBlocks.swift Host/Analog/FullAnalog.swift Host/Analog/FullEdgeReadout.swift Host/Recording/FullAnalogFile.swift Host/Analog/SenseReport.swift Host/Recording/PassiveFile.swift Host/Analog/InputReport.swift Host/Analog/ManualReport.swift Host/Analog/BurstReport.swift Host/Analog/CenteredLevels.swift \
     Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/Analog/PairedAnalog.swift tests/PairedTest.swift \
@@ -31,7 +31,7 @@ xcrun --sdk macosx clang++ "${flags[@]}" tests/joint_input.cpp -o "$out/check-sh
 xcrun --sdk macosx clang++ "${flags[@]}" tests/joint_input_wire.cpp -o "$out/shared-wire"
 "$out/shared-wire" "$fixture/shared.bin"
 xcrun --sdk macosx swiftc -O -warnings-as-errors -module-cache-path "$out/modules" \
-    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift \
+    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/ProbeHistory.swift Host/Analog/TomicTrimReport.swift \
     Host/Analog/AnalogReport.swift Host/Analog/AnalogTiming.swift Host/Analog/AnalogCapture.swift Host/DMA/DMALink.swift Host/DMA/DMAWave.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift \
     Host/DMA/FiniteRecord.swift Host/DMA/StreamBlocks.swift Host/Analog/FullAnalog.swift Host/Analog/FullEdgeReadout.swift Host/Recording/FullAnalogFile.swift Host/Analog/SenseReport.swift Host/Recording/PassiveFile.swift Host/Analog/InputReport.swift Host/Analog/ManualReport.swift Host/Analog/BurstReport.swift Host/Analog/CenteredLevels.swift \
     Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/Analog/PairedAnalog.swift tests/JointInputTest.swift \

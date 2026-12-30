@@ -348,7 +348,7 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
 
     /// Reserve both exact instances before asking either one to exit.
     /// Reset is same-version only and never grants acquisition privileges.
-    static func retirePair(_ previous: InstrumentStatus, reset:Bool=false) throws {
+    static func retirePair(_ previous: InstrumentStatus, reset:Bool=false,selfTest:Bool=false) throws {
         try SD200Plan.checkedHost()
         try SD200Native.serialized {
             let scan = try Chassis.scanForDesk()
@@ -362,7 +362,11 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
                       $0.serviceID != nil && $0.probe["PCICommand"] == 0 }) else { throw SD200Plan.changed }
             if reset {
                 let fresh=try DeskDiscovery.decode(scan.chassis)
-                guard fresh==previous, DeskDiscovery.eligible(fresh) == .fault else {throw SD200Plan.changed}
+                guard fresh==previous else {throw SD200Plan.changed}
+                if selfTest {
+                    guard DeskDiscovery.eligible(fresh)==nil,
+                          try SD200Target(fresh).canRestartForTest else {throw SD200Plan.changed}
+                } else if DeskDiscovery.eligible(fresh) != .fault {throw SD200Plan.changed}
             }
             try scan.chassis.verifyTunnelMembers()
             let a = try TopazClient.a.connection(cards[0])
@@ -758,7 +762,29 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
 
     /// Use one client per binding. A legacy operation must observe the whole
     /// original pair. A fleet operation pins its participating slots only.
-    static func rolling(_ snapshot:Chassis,roles:[Self],plans:[StreamFrontPlan],memories:[RollingMemory],
+    func rollingScale(_ card:Endpoint,binding:UInt64) throws -> StreamPreviewScale {
+        let invalid=StreamFrontPlan.invalid
+        guard card.port==port,card.serviceID==binding,binding>0,
+              try Chassis.driverBinding(card.registryID)==binding else {throw invalid}
+        let id=Self.id(card)
+        if !SD200Target.passiveReady(card.probe) {
+            let plan=try captureFront(card,binding:binding)
+            guard let scale=StreamPreviewScale(plan,.zero,card:name,registryID:id,binding:binding)
+                else {throw invalid}
+            return scale
+        }
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw invalid}
+        let table=try calibrationReport(conn,card,start:false)
+        guard let profile=TomicProfile(table,card:name,registryID:id) else {throw invalid}
+        let trim=try TomicTrimReport(profile:profile,meta:call(conn,card,PXIeTrimQuery,count:16))
+        guard let scale=StreamPreviewScale(passive:table,trim:trim,binding:binding,row:card.probe),
+              try Chassis.driverBinding(card.registryID)==binding else {throw invalid}
+        return scale
+    }
+
+    static func rolling(_ snapshot:Chassis,roles:[Self],plans:[StreamPreviewScale],memories:[RollingMemory],
                         durationUS:UInt64?,stop:StreamStop?,lease:FleetCoordinator.Lease?=nil) throws -> [RollingReceipt] {
         let paired=roles.count>1,scoped=lease != nil
         guard !roles.isEmpty,roles.allSatisfy({$0.moduleBound==scoped}),
@@ -813,11 +839,10 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
             guard !memory.stopRequested,stop?.requested != true,Self.api>=PXIeRollingAPI,
                   (1...65535).contains(round),round==(card.probe["RollingRound"] ?? 0)+1,
                   (round==1)==(previous==0),card.serviceID==preset.binding,
-                  id==preset.table.registryID,name==preset.table.card,
-                  try preset.checkedKey(.zero)==PXIeRollingFront,
-                  let expected=StreamPreviewScale(preset,.zero,card:name,registryID:id,binding:preset.binding),
-                  expected.scales.count==2,expected.scales.map(\.input)==[0,1],
+                  id==preset.registryID,name==preset.card,preset.frontKey==PXIeRollingFront,
+                  preset.scales.count==2,preset.scales.map(\.input)==[0,1],
                   try unchanged() else {throw StreamFrontPlan.invalid}
+            let expected=preset
             let centers=expected.scales.map(\.offsetDAC)
             guard centers.allSatisfy({(0...65535).contains($0)}) else {throw StreamFrontPlan.invalid}
             let offsets=UInt32(centers[0])|(UInt32(centers[1])<<16)
@@ -3133,7 +3158,7 @@ extension TopazClient {
 
     /// A one-time apply and readback of the board's own EEPROM coefficients
     /// and Live preset. Never reuse the table or DAC words of a peer.
-    func initializeModuleFront(_ lease:FleetCoordinator.Lease,preset:TomicFrontPreset,progress:(String)->Void) throws {
+    func initializeModuleFront(_ lease:FleetCoordinator.Lease,preset:TomicFrontPreset,passive:Bool,progress:(String)->Void) throws {
         guard let module,lease.operation == .initialize,lease.devices==[module],
               !lease.cancelled(module) else {throw SD200Plan.changed}
         let card=try target(Chassis.scan(),cold:false)
@@ -3161,6 +3186,10 @@ extension TopazClient {
               adjusted.probe==p.merging(trim.published,uniquingKeysWith:{_,new in new}),
               try TomicTrimReport(profile:profile,meta:call(conn,card,PXIeTrimQuery,count:16))==trim,
               !lease.cancelled(module) else {throw TomicTrimReport.invalid}
+        if passive {
+            guard SD200Target.passiveReady(adjusted.probe),preset.field==PXIeRollingFront else {throw SD200Plan.changed}
+            return
+        }
         progress("\(preset.rangeMV) mVpp · \(preset.bandMHz) MHz · DC · 1 MΩ")
         let test=AnalogTest.front
         let reply=try call(conn,card,test.selector(start:true),count:16,sequence:UInt64(preset.field))

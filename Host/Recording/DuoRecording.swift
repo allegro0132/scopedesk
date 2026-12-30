@@ -126,13 +126,13 @@ struct DuoRecording {
         guard RingReport.predecessor(boards)==source,RingReport.nextRound(boards,card:"A")==1 else {return false}
         let bypass=conditioned ? []:["Cal","Analog","Trim"]
         let exclude=bypass+["Edge","Fast","Joint","Response","Ring","Stream","Cross","Sense","Input","Manual","Tick","Launch",
-                     "Depth","Preview","Live","Record","Events","Wave","Listen","Repeat","Second"]
+                     "Depth","Preview","Record","Events","Wave","Listen","Repeat","Second"]
         return boards.allSatisfy { p in
             p["ProbeVersion"]==Int(PXIeStampAPI)-0x51600000+5 &&
             (!conditioned || p["ProbeVersion",default:0]>=121) && p["Recheck"]==2 && p["RecheckRestored"]==1 &&
             p["PatternMatched"]==1 && p["PatternRestored"]==1 && p["ADCIdentifier"]==0x41c &&
             p["AlignADC"]==0x8e0 && p["ConfigStatus"]==32 && p["StampReady"]==1 &&
-            !p.keys.contains { exclude.contains(where:$0.hasPrefix) }
+            !p.keys.contains { p.hasLiveActivity($0) || exclude.contains(where:$0.hasPrefix) }
         }
     }
 

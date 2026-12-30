@@ -1833,8 +1833,19 @@ final class DeskModel: ObservableObject {
         playback==nil && !liveSaving && request.source == .device
     }
 
-    func resetPair(_ snapshot:DeskObservation) {
-        guard recoveryAllowed,devices.observation==snapshot,let pair=snapshot.resetPair else {return}
+    var selfTestAvailable:Bool {
+        guard recoveryAllowed,let hardware,devices.observation.trusted==hardware,
+              let target=try? SD200Target(hardware) else {return false}
+        return target.canRestartForTest || recoverySetup != nil
+    }
+
+    func resetPair(_ snapshot:DeskObservation,selfTest:Bool=false) {
+        guard recoveryAllowed,devices.observation==snapshot else {return}
+        if selfTest {
+            guard selfTestAvailable else {return}
+            if let plan=recoverySetup {reinitialize(plan);return}
+        }
+        guard let pair=selfTest ? snapshot.trusted:snapshot.resetPair else {return}
         let old=Set(pair.cards.compactMap(\.serviceID))
         busy=true
         resettingPair=true
@@ -1849,7 +1860,7 @@ final class DeskModel: ObservableObject {
             var failure=false
             do {
                 try await Task.detached(priority:.userInitiated) {
-                    try TopazClient.retirePair(pair,reset:true)
+                    try TopazClient.retirePair(pair,reset:true,selfTest:selfTest)
                 }.value
                 // Termination is asynchronous. Never reuse a pre-reset proof.
                 retiredDeviceEntries.formUnion(old)
@@ -1875,6 +1886,11 @@ final class DeskModel: ObservableObject {
             } else {
                 liveError=nil
                 status=L("Cards connected. Reinitialize to continue.")
+                if selfTest,let plan=recoverySetup,plan.startsCold,plan.supportsPassive,
+                   plan.initial.cards.map(\.registryID)==pair.cards.map(\.registryID),
+                   Set(plan.initial.cards.compactMap(\.serviceID)).isDisjoint(with:old) {
+                    reinitialize(plan)
+                }
             }
         }
     }
@@ -2458,10 +2474,10 @@ final class DeskModel: ObservableObject {
         }
     }
     var liveSetup:DeskSetupPlan? {
-        guard let hardware, let target=try? SD200Target(hardware),
+        guard liveTarget==nil,let hardware, let target=try? SD200Target(hardware),
               [devices.a,devices.b].allSatisfy({ $0.rangeMV==1000 && $0.bandMHz==20 && !$0.independent })
         else {return nil}
-        return setupPlan(target)
+        return setupPlan(target,resumeLive:true)
     }
 
     func presentLive() {
@@ -3503,15 +3519,15 @@ final class DeskModel: ObservableObject {
 
     #if PXIE_NATIVE_DESK
     func prepareLive(_ plan:DeskSetupPlan) {
-        guard showingLive, liveRecording == nil, liveSetup != nil,
+        guard showingLive, liveRecording == nil, liveGroup.command != nil, liveSetup != nil,
               plan.accepts(devices.observation,a:devices.a,b:devices.b) else {return}
-        sdDisconnected=true
+        sdDisconnected = !plan.supportsPassive
         showingLive=false
-        prepareSD200Analog(plan,thenLive:true)
+        prepareSD200Analog(plan,thenLive:true,startCapture:true,passive:plan.supportsPassive)
     }
 
-    func prepareSD200Analog(_ start:DeskSetupPlan,thenLive:Bool=false) {
-        guard sdDisconnected,setupPlan(start.initial) != nil,
+    func prepareSD200Analog(_ start:DeskSetupPlan,thenLive:Bool=false,startCapture:Bool=false,passive:Bool=false) {
+        guard passive ? (startCapture && start.supportsPassive && liveSetup != nil) : sdDisconnected,setupPlan(start.initial,resumeLive:startCapture) != nil,
               start.accepts(devices.observation,a:devices.a,b:devices.b) else {return}
         request.monitorCache=false
         hardware=nil
@@ -3521,6 +3537,7 @@ final class DeskModel: ObservableObject {
         Task {
             var passed=false
             defer {
+                let shouldStart=startCapture && !sdStopping
                 sdDisconnected=false
                 sdStopping=false
                 sdTransfer=nil
@@ -3528,20 +3545,23 @@ final class DeskModel: ObservableObject {
                 if thenLive && passed && !Task.isCancelled && !waitingForDevice &&
                     devices.displaying && devices.observation.binding == start.origin.binding {
                     showingLive=true
+                    if shouldStart {startLive()}
                 }
                 scheduleInventory()
             }
             let began=Date()
+            let limit=passive ? 4:SD200AnalogSetup.actions.count
+            let total=limit + (start.startsCold ? 1:0)
             var completed=0
             @MainActor func progress(_ plan:SD200Plan) {
-                sdTransfer=DeskTransfer(plan,began:began,step:completed,startsCold:start.startsCold)
-                status=L("Step {0} of {1} · {2}",completed+1,start.count,plan.title)
+                sdTransfer=DeskTransfer(plan,began:began,step:completed,startsCold:start.startsCold,passive:passive)
+                status=L("Step {0} of {1} · {2}",completed+1,total,plan.title)
             }
             @MainActor func mayContinue() -> Bool {
-                guard !Task.isCancelled,!sdStopping,sdDisconnected,!waitingForDevice,
+                guard !Task.isCancelled,!sdStopping,passive || sdDisconnected,!waitingForDevice,
                       request.source == .device,
                       start.accepts(devices.observation,a:devices.a,b:devices.b) else {
-                    status=L("Preparation stopped after {0} of {1} steps. Review the card status.",completed,start.count)
+                    status=L("Preparation stopped after {0} of {1} steps. Review the card status.",completed,total)
                     return false
                 }
                 return true
@@ -3564,8 +3584,13 @@ final class DeskModel: ObservableObject {
                     sdFolder=result.folder
                     observation=current
                 }
-                var state=try SD200Preparation(start.analog(after:observation))
-                for _ in SD200AnalogSetup.actions.indices {
+                let setup=try start.analog(after:observation)
+                var state=try await Task.detached(priority:.userInitiated) {
+                    try SD200Preparation(setup)
+                }.value
+                completed+=setup.completed
+                guard setup.completed<limit else {throw SD200Plan.changed}
+                for _ in setup.completed..<limit {
                     guard mayContinue() else {return}
                     let snapshot=state
                     let plan=try snapshot.setup.plan()
@@ -3578,18 +3603,19 @@ final class DeskModel: ObservableObject {
                     state=verified
                     completed+=1
                     sdFolder=result.folder
-                    if completed==start.count {
+                    if completed==total {
                         guard mayContinue() else {return}
+                        if passive && !state.setup.current.passiveLive {throw SD200Plan.changed}
                         hardware=result.status
                         sdProfiles=state.profiles
                         sdTrims=state.trims
                         sdReports=state.reports
                         passed=true
-                        status=L("All four inputs passed. Choose a capture mode to continue.")
+                        status=passive ? L("Starting Live…"):L("All four inputs passed. Choose a capture mode to continue.")
                     }
                 }
             } catch {
-                status=L("Preparation stopped after {0} of {1} steps. Review the card status.",completed,start.count)
+                status=L("Preparation stopped after {0} of {1} steps. Review the card status.",completed,total)
                 self.error=error.scopeDescription
             }
         }

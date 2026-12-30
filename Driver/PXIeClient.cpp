@@ -451,14 +451,18 @@ static bool inputHandoff(const PXIeProbe_IVars *s) {
 
 // Derive the predecessor entirely from this device's journal. The scalar
 // sequence from the signed host can only veto a stale selection.
-static bool streamOrigin(PXIeProbe_IVars *s,bool ring,uint32_t &prior,uint32_t &source) {
+static bool streamOrigin(PXIeProbe_IVars *s,bool ring,uint32_t &prior,uint32_t &source,bool rolling=false) {
     source=0;
     if (!topaz::record::beforeStream(s->shots,prior) || s->depth.failed || s->depth.open)
         return false;
     if (s->trim) {
+        bool passive=false;
+#ifdef PXIE_FLEET
+        passive=rolling && !s->analog && s->inputLease.fresh() && s->attachment.entry;
+#endif
         if (!ring || prior || s->cross.attempted || s->depth.closed || (!s->inputLease.fresh() && !inputHandoff(s)) ||
             s->edge || s->edgeRecords || s->jointSession || s->sense || s->tick || s->comparator || s->jointGate ||
-            !s->trim->ok() || !s->analog || !s->analog->ok() ||
+            !s->trim->ok() || (!passive && (!s->analog || !s->analog->ok())) ||
             !s->calibration || !s->calibration->ok()) return false;
         source=PXIeRingAfterFront;
         return s->recordings.accepts(source);
@@ -527,7 +531,8 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
     auto pci=state->pci;
     stream::Front<IOPCIDevice,Port> front(pci,port.bar,port,&state->online);
     if (!client->ringMemory || !client->controlMemory || client->launchMemory ||
-        !front.resolve(state->calibration,state->analog) || front.key()!=PXIeRollingFront ||
+        !(state->analog ? front.resolve(state->calibration,state->analog) :
+                          front.resolvePassive(state->calibration)) || front.key()!=PXIeRollingFront ||
         method<PXIeRolling4 || PXIeRollingDivisor(method)!=divider) return kIOReturnNotReady;
     uint32_t role=0;
     if (PXIeRollingPaired(method)) {
@@ -2701,7 +2706,7 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
             !state->stamp.ok() || state->listen.attempted ||
             state->checked<2 || state->active[0].control.attempted) return kIOReturnNotReady;
         uint32_t prior=0,source=0;
-        if (!streamOrigin(state,rolling,prior,source) ||
+        if (!streamOrigin(state,rolling,prior,source,rolling) ||
             (!rolling && !preview && (prior || state->checked!=2))) return kIOReturnNotReady;
         }
         const uint64_t bytes=refData ? uint64_t(PXIeLiveRefDataBytes) :
@@ -3959,7 +3964,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         uint32_t prior=0,source=0;
         if (session || (windowLimit || rolling ? !state->recordings.canMap() : state->recordings.attempted!=0) ||
             state->listen.attempted || state->active[0].control.attempted ||
-            !streamOrigin(state,rolling || windowLimit!=0,prior,source))
+            !streamOrigin(state,rolling || windowLimit!=0,prior,source,rolling))
             return kIOReturnBusy;
         auto pci=state->pci;
         if (!pci || !state->verified || !state->loadedHere || !state->compatible || !state->started ||

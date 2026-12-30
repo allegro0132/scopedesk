@@ -1725,17 +1725,16 @@ enum SD200Live {
                   (card=="AB")==((memory.companion) != nil),!memory.stopRequested else {throw SD200Plan.changed}
             let roles:[TopazClient]=card=="AB" ? [.a,.b]:[card=="A" ? .a:.b]
             let buffers=[memory,memory.companion].compactMap {$0}
-            let plans=try TopazClient.captureFronts(chassis)
-            guard plans.count==2 else {throw StreamFrontPlan.invalid}
-            let selected=roles.map {$0 == .a ? 0:1}
-            let scales=try selected.map {i in
-                guard let value=StreamPreviewScale(plans[i],.zero,card:i==0 ? "A":"B",
-                                                   registryID:now.cards[i].identity,binding:plans[i].binding)
-                else {throw StreamFrontPlan.invalid}
-                return value
+            let bindings=try chassis.cards.map {try Chassis.driverBinding($0.registryID)}
+            guard Set(bindings).count==2,chassis.adcAlignmentOK else {throw SD200Plan.changed}
+            let both=try [TopazClient.a,.b].enumerated().map {i,role in
+                try role.rollingScale(role.target(chassis,cold:false),binding:bindings[i])
             }
+            guard try Chassis.scan()==chassis,
+                  try chassis.cards.map({try Chassis.driverBinding($0.registryID)})==bindings else {throw SD200Plan.changed}
+            let scales=roles.map {both[$0 == .a ? 0:1]}
             do {
-                let result=try TopazClient.rolling(chassis,roles:roles,plans:selected.map {plans[$0]},
+                let result=try TopazClient.rolling(chassis,roles:roles,plans:scales,
                                                    memories:buffers,durationUS:durationUS,stop:stop)
                 try SD200Plan.checkedHost()
                 for (buffer,r) in zip(buffers,result) {try buffer.seal(r)}

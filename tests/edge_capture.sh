@@ -18,7 +18,7 @@ done
 "$out/edge_dma" "$out/edge.bin"
 "$out/edge_fast"
 xcrun --sdk macosx swiftc -warnings-as-errors -module-cache-path "$out/modules" \
-    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift \
+    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/ProbeHistory.swift Host/Analog/TomicTrimReport.swift \
     Host/Analog/AnalogReport.swift Host/Analog/AnalogTiming.swift Host/Analog/AnalogCapture.swift Host/DMA/DMALink.swift Host/DMA/DMAWave.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift \
     Host/DMA/FiniteRecord.swift Host/DMA/StreamBlocks.swift tests/AnalogCaptureTest.swift -o "$out/check-packet"
 "$out/check-packet" "$out"

@@ -58,6 +58,12 @@ extension Chassis {
             if p["ConfigStatus"]==1,p["FPGAProbe"]==1,p["FPGASignature"]==0,p["TopazStage"]==nil,
                !["Recheck","StartStage","AlignStage","SurveyFailure","CalReady","AnalogReady","RollingRound"]
                 .contains(where:{p[$0] != nil}) {return row(.cold,"")}
+            if locked,FleetNative.prepared(card),SD200Target.passiveReady(p),
+               let n=SD200Target.nextRollingRound(p,version:TopazClient.version),n<=65535 {
+                var result=row(.ready,"PXI_Clk10 · 1 Vpp · 20 MHz · DC · 1 MΩ")
+                result.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
+                return result
+            }
             if locked,FleetNative.prepared(card),p["CalReady"]==1,p["CalMatched"]==63,p["CalRestored"]==1,
                TomicTrimReport.published(p),AnalogTest.front.qualified(p,index:0),
                let preset=TomicFrontPreset(snapshot:p),!preset.split,
@@ -177,7 +183,7 @@ enum FleetNative {
         coordinator.reconcile(try Chassis.scan().fleetDevices())
     }
 
-    static func initialize(_ id:FleetBinding,preset:TomicFrontPreset,generation:UUID,progress:(String)->Void) throws {
+    static func initialize(_ id:FleetBinding,preset:TomicFrontPreset,generation:UUID,passive:Bool=false,progress:(String)->Void) throws {
         try SD200Plan.checkedHost()
         guard !preset.split,TomicFrontPreset(rangeMV:preset.rangeMV,bandMHz:preset.bandMHz)==preset else {
             throw StreamFrontPlan.invalid
@@ -190,7 +196,8 @@ enum FleetNative {
         let program=try NativePrepare.checkProgram()
         let role=TopazClient(module:id)
         let initial=try role.target(Chassis.scan())
-        guard initial.probe["FleetProtocol"]==1 || preset.field==PXIeRollingFront else {throw SD200Plan.changed}
+        guard !passive || (SD200Target.supportsPassive(initial.probe) && preset.field==PXIeRollingFront),
+              initial.probe["FleetProtocol"]==1 || preset.field==PXIeRollingFront else {throw SD200Plan.changed}
         let identity=TopazClient.id(initial)
         var started=false
         do {
@@ -214,7 +221,7 @@ enum FleetNative {
                 throw StreamFrontPlan.invalid
             }
             progress("ADC gain, offset and phase")
-            try role.initializeModuleFront(lease,preset:preset,progress:progress)
+            try role.initializeModuleFront(lease,preset:preset,passive:passive,progress:progress)
             guard try Chassis.scan().fleetDevices().contains(where:{$0.id==id && $0.state == .ready && $0.front==preset})
                 else {throw StreamFrontPlan.invalid}
         } catch {
@@ -572,18 +579,10 @@ final class FleetRun: @unchecked Sendable {
         }
         let roles=ids.enumerated().map {i,id in TopazClient(module:id,listener:shared && i>0)}
         do {
-            let fronts=try roles.enumerated().map {i,role -> StreamFrontPlan in
-                let card=try role.target(snapshot,cold:false)
-                guard try Chassis.driverBinding(card.registryID)==ids[i].serviceID else {throw SD200Plan.changed}
-                return try role.captureFront(card,binding:ids[i].serviceID)
+            let scales=try roles.enumerated().map {i,role in
+                try role.rollingScale(role.target(snapshot,cold:false),binding:ids[i].serviceID)
             }
-            let scales=try fronts.enumerated().map {i,front -> StreamPreviewScale in
-                guard let value=StreamPreviewScale(front,.zero,card:roles[i].name,
-                                 registryID:front.table.registryID,binding:ids[i].serviceID)
-                else {throw StreamFrontPlan.invalid}
-                return value
-            }
-            let reports=try TopazClient.rolling(snapshot,roles:roles,plans:fronts,memories:rings,
+            let reports=try TopazClient.rolling(snapshot,roles:roles,plans:scales,memories:rings,
                                                durationUS:durationUS,stop:stop,lease:lease)
             try SD200Plan.checkedHost()
             _=try FleetRecording.validate(plan,reports)

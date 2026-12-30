@@ -34,7 +34,7 @@ enum AnalogTest: String, Codable, CaseIterable {
                   p["Recheck"] == 2, p["RecheckRestored"] == 1, p["PCICommand"] == 0,
                   !p.contains(where: { ($0.key.hasSuffix("Failure") || $0.key.hasSuffix("Retained")) && $0.value != 0 }),
                   !p.keys.contains(where: { k in
-                      ["Preview","Response","Record","Cross","Stream","Ring","Depth","Listen","Events","Live","Fast","Joint","Sense","Tick","Comparator"].contains(where:k.hasPrefix)
+                      p.hasLiveActivity(k) || ["Preview","Response","Record","Cross","Stream","Ring","Depth","Listen","Events","Fast","Joint","Sense","Tick","Comparator"].contains(where:k.hasPrefix)
                   }) else { return nil }
         }
         var next: (AnalogTest,String)?

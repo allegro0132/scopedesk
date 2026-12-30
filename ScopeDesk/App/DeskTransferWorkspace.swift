@@ -85,7 +85,7 @@ struct DeskTransferWorkspace: View {
                     if i==index { Text(L("In progress")).foregroundStyle(tint) }
                 }.font(.system(size:13))
             }
-            DeskHint(L("Preparation stops before arming the trigger."))
+            DeskHint(run.passive ? L("Live will start automatically. Leave the signal cables connected."):L("Preparation stops before arming the trigger."))
         }
     }
 

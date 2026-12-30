@@ -168,7 +168,7 @@ enum SharedCapture {
                   (p["CrossEventsReads"] ?? 0)>=222,
                   !p.contains(where:{ (($0.key.hasSuffix("Failure") || $0.key.hasSuffix("Retained")) && $0.value != 0)
                     || $0.key.hasPrefix("Record") || $0.key.hasPrefix("Wave") || $0.key.hasPrefix("Stream") ||
-                       $0.key.hasPrefix("Live") || $0.key.hasPrefix("Listen") }) else {return false}
+                       p.hasLiveActivity($0.key) || $0.key.hasPrefix("Listen") }) else {return false}
         }
         return true
     }

@@ -407,7 +407,7 @@ struct DeskSetupPlan {
     let first,second:DeskInputPreset
 
     init?(_ target:SD200Target,connection:DeskObservation,
-          a:SD200FrontSelection,b:SD200FrontSelection) {
+          a:SD200FrontSelection,b:SD200FrontSelection,resumeLive:Bool=false) {
         guard let live=connection.trusted, live.cards==target.cards,
               let binding=connection.binding, !binding.host.isEmpty,
               DeskBinding(live,host:binding.host)==binding,
@@ -416,7 +416,7 @@ struct DeskSetupPlan {
         if target.cold {
             guard connection.state == .cold,target.actions(seconds:0)==[.prepare] else {return nil}
         } else {
-            guard (try? SD200AnalogSetup(target:target,first:a,second:b)) != nil else {return nil}
+            guard (try? SD200AnalogSetup(target:target,first:a,second:b,resumeLive:resumeLive)) != nil else {return nil}
         }
         self.initial=target
         self.origin=connection
@@ -424,6 +424,10 @@ struct DeskSetupPlan {
         self.second=second
     }
 
+    var supportsPassive:Bool {
+        initial.frontTests==0 && initial.otherTunnelFunctions==0 &&
+        initial.cards.allSatisfy {SD200Target.supportsPassive($0.probe)}
+    }
     var startsCold:Bool {initial.cold}
     var count:Int {SD200AnalogSetup.actions.count + (startsCold ? 1:0)}
 
@@ -432,7 +436,7 @@ struct DeskSetupPlan {
               DeskBinding(status,host:binding.host)==binding,current.installed==origin.installed,
               current.state == .ready,startsCold || current==origin,
               let a=first.checked(2),let b=second.checked(3) else {throw SD200Plan.changed}
-        return try SD200AnalogSetup(target:SD200Target(status),first:a,second:b)
+        return try SD200AnalogSetup(target:SD200Target(status),first:a,second:b,resumeLive:initial.tables>0)
     }
 
     func accepts(_ now:DeskObservation,a:SD200FrontSelection,b:SD200FrontSelection) -> Bool {
@@ -442,10 +446,10 @@ struct DeskSetupPlan {
 
 @MainActor
 extension DeskModel {
-    func setupPlan(_ target:SD200Target) -> DeskSetupPlan? {
+    func setupPlan(_ target:SD200Target,resumeLive:Bool=false) -> DeskSetupPlan? {
         guard !locked, !waitingForDevice, request.source == .device,
               devices.observation.trusted==hardware, hardware?.cards==target.cards else {return nil}
-        return DeskSetupPlan(target,connection:devices.observation,a:devices.a,b:devices.b)
+        return DeskSetupPlan(target,connection:devices.observation,a:devices.a,b:devices.b,resumeLive:resumeLive)
     }
 }
 

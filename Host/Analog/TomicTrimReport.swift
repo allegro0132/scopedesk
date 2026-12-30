@@ -80,7 +80,7 @@ struct TomicTrimReport: Codable, Equatable {
                 guard p["CalReady"]==1, p["CalMatched"]==63, p["CalRestored"]==1,
                       p["ProbeVersion"]==pair[0]["ProbeVersion"], p["PCICommand"]==0,
                       !p.keys.contains(where:{ key in
-                        ["Record","Events","Listen","Cross","Depth","Live","Preview","Response","Ring","Stream","Tick"].contains(where:key.hasPrefix)
+                        p.hasLiveActivity(key) || ["Record","Events","Listen","Cross","Depth","Preview","Response","Ring","Stream","Tick"].contains(where:key.hasPrefix)
                       }) else { return nil }
                 if accepted<2 && p.keys.contains(where:{ $0.hasPrefix("Analog") || $0.hasPrefix("Edge") || $0.hasPrefix("Fast") }) {
                     return nil

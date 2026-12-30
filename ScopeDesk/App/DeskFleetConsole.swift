@@ -391,6 +391,28 @@ final class DeskFleetConsole: ObservableObject {
     }
 
     #if PXIE_NATIVE_DESK
+    func initializeLive() async {
+        let plan=selected
+        guard !busy,plan.buffer==nil,let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20),
+              rows.allSatisfy({$0.state == .cold || ($0.state == .ready && $0.liveAvailable)}) else {return}
+        let cold=rows.filter {$0.state == .cold}.map(\.id)
+        guard !cold.isEmpty else {return}
+        let generation=FleetNative.coordinator.generation
+        request+=1
+        for id in cold {operations[id]=L("Initializing…")}
+        for id in cold {
+            guard !Task.isCancelled,selected==plan,FleetNative.coordinator.generation==generation else {break}
+            do {
+                try await Task.detached(priority:.userInitiated) {
+                    try FleetNative.initialize(id,preset:preset,generation:generation,passive:true) {_ in}
+                }.value
+            } catch {message=id.label+" · "+error.scopeDescription;break}
+        }
+        for id in cold {operations[id]=nil}
+        request+=1
+        await refresh(force:true)
+    }
+
     func maintain(_ action:Maintenance,_ id:FleetBinding) {
         guard !reserved.contains(id),let row=rows.first(where:{$0.id==id}),
               action == .reset ? row.canReset : row.state == .cold else {return}

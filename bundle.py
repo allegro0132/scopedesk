@@ -36,7 +36,7 @@ def bundle(path, name, identifier, kind, **extra):
     shutil.copy2(BUILD / name, contents / 'MacOS' / name)
     info = dict(CFBundleIdentifier=identifier, CFBundleName=extra.get("CFBundleDisplayName", name),
                 CFBundleExecutable=name, CFBundlePackageType=kind,
-                CFBundleVersion=os.environ.get('BUILD_NUMBER', '380' if FLEET else VERSION[0]),
+                CFBundleVersion=os.environ.get('BUILD_NUMBER', '381' if FLEET else VERSION[0]),
                 CFBundleShortVersionString=VERSION[1], **extra)
     (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
 
@@ -140,6 +140,10 @@ if __name__ == '__main__':
         description += (' Prepare with all cables disconnected. Signed requests can acquire full-rate records, '
                         'stream to RAM with finite DMA grants and adjust the sampling clock. Only an explicit '
                         'probe or PFI 1 calibration request enables timed or continuous square-wave output.')
+    if FLEET:
+        description = ('Automatically initialize supported PXIe-5160 modules for high-impedance Live acquisition. '
+                       'Only run the optional full self-test with all external cables disconnected. '
+                       'PFI 1 output requires an explicit request.')
     desk = os.getenv('TOPAZ_DESK') == '1'
     if desk:
         if not CLIENT or not DMA_STAMP or TARGET != 'AB':

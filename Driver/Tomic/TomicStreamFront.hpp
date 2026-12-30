@@ -93,7 +93,7 @@ template<class PCI,class Timer> struct Front {
     uint32_t readyStatus=0,releasedStatus=0;
     uint32_t termination() const {return readyStatus|(releasedStatus<<16);}
     bool prepared=false,returned=false;
-    bool probeRequested=false;
+    bool probeRequested=false,passive=false;
     ProbePulse probe{};
     bool canProbe() const {
         return probeRequested && !paired && !gate.tag && !tag && !watching && !profile.loadMask &&
@@ -114,6 +114,17 @@ template<class PCI,class Timer> struct Front {
         c{device,bar,timer,r,online},serial{c} {}
     uint32_t armEvidence() const {return atArm|(serial.latchProof()<<16);}
     uint32_t key() const {return (tag<<16)|profile.key();}
+    // Private to rolling capture. Never manufacture a sweep receipt or
+    // program a test offset, termination, trigger or external stimulus.
+    bool resolvePassive(const calibration::Result *table) {
+        if (phase || !table || !table->ok() || tag || gate.tag || paired || probeRequested ||
+            !profile.resolveSweep(*table,PXIeRollingFront) || profile.key()!=1000 ||
+            profile.split() || profile.loadMask || profile.acMask || profile.filterMHz()!=20 ||
+            !(profile.word(0)&(1ull<<24)) || !(profile.word(1)&(1ull<<24))) return false;
+        passive=true;
+        phase=1;
+        return true;
+    }
     bool resolve(const calibration::Result *table,const analog::Sweep *prior,uint64_t requestedTag=0,uint64_t marker=0) {
         if (phase || !table || !prior || !prior->ok() || !table->ok() ||
             !profile.resolveSweep(*table,prior->profile.key()) || !profile.sameInputs(prior->profile) ||

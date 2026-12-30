@@ -1013,7 +1013,7 @@ struct SD200Target {
         if tables > 0 && p.contains(where: { $0["Recheck"] != 2 && $0["RingClosed"] == nil }) { return [] }
         let fresh = !p.contains { board in
             board.keys.contains { k in
-                ["Record","Events","Listen","Cross","Depth","Live","Preview","Response","Ring","Stream"].contains(where:k.hasPrefix)
+                board.hasLiveActivity(k) || ["Record","Events","Listen","Cross","Depth","Preview","Response","Ring","Stream"].contains(where:k.hasPrefix)
             }
         }
         if tables == 1 { return fresh ? [.calibration("B")] : [] }
@@ -1072,7 +1072,7 @@ struct SD200Target {
                     choices.append(.depth(DepthSource.labels[i]))
                 }
             } else if !p.contains(where: { b in b.keys.contains { k in
-                ["Listen","Cross","Depth","Live","Preview","Response"].contains(where:k.hasPrefix)
+                b.hasLiveActivity(k) || ["Listen","Cross","Depth","Preview","Response"].contains(where:k.hasPrefix)
             } }) {
                 if FinitePass.first.canArm(p, card: "A") {
                     if fresh && tables == 0 { choices.append(.calibration("A")) }
@@ -1581,6 +1581,23 @@ struct SD200Plan {
         }
         guard try InstrumentStatus.scan().cards == target.cards else { throw changed }
         return result
+    }
+
+    // Require the exact table delta, including the driver's capability block.
+    // Older drivers only published the calibration fields.
+    static func calibrationMatches(before:[String:Int],report:[String:Int],after:[String:Int]) -> Bool {
+        var expected=before.merging(report) { _,v in v }
+        if expected==after {return true}
+        guard before["ProbeVersion"]==309, CableSenseEvidence(after) != nil else {return false}
+        for (key,value) in ProbeCapabilities.calibration {
+            guard expected[key]==nil || expected[key]==value else {return false}
+            expected[key]=value
+        }
+        for key in ["CableMapRevision","CableVoltageMask","CableSectionUniform"] {
+            guard expected[key]==nil || expected[key]==after[key] else {return false}
+            expected[key]=after[key]
+        }
+        return expected==after
     }
 
     static func profiles(in target: SD200Target) throws -> [TomicProfile] {
@@ -2374,7 +2391,7 @@ struct SD200Plan {
             let report = try JSONDecoder().decode(CalibrationReport.self, from:raw)
             guard report.verified, report.card == name, report.registryID == checked.cards[index].identity,
                   checked.tables == target.tables + 1, checked.cards[1-index] == target.cards[1-index],
-                  target.cards[index].probe.merging(report.published, uniquingKeysWith: { _,v in v }) == checked.cards[index].probe
+                  Self.calibrationMatches(before:target.cards[index].probe,report:report.published,after:checked.cards[index].probe)
             else { throw Self.changed }
             try raw.write(to:folder.appendingPathComponent(name + "-calibration.json"), options:.withoutOverwriting)
             if index == 1 {
@@ -2657,8 +2674,28 @@ extension SD200Target {
     var hasLiveHistory:Bool {
         cards.contains {$0.probe.keys.contains(where:{$0.hasPrefix("Rolling")})}
     }
+    static func supportsPassive(_ p:[String:Int]) -> Bool {
+        p["ProbeVersion"]==309 && p["FleetProtocol"]==1 && p["PassiveLiveProtocol"]==1
+    }
+    static func passiveReady(_ p:[String:Int]) -> Bool {
+        supportsPassive(p) && p["CalReady"]==1 && p["CalMatched"]==63 && p["CalRestored"]==1 &&
+        p["PCICommand"]==0 && TomicTrimReport.published(p) &&
+        !p.contains {key,value in
+            p.hasLiveActivity(key) || ((key.hasSuffix("Failure") || key.hasSuffix("Retained")) && value != 0) ||
+            ["Analog","Input","Edge","Manual","Burst","Preview","Response","Events"].contains(where:key.hasPrefix)
+        }
+    }
+    var canRestartForTest:Bool {
+        otherTunnelFunctions==0 && livePairAvailable &&
+        cards.allSatisfy { Self.supportsPassive($0.probe) && $0.probe["UpgradeProtocol"]==1 &&
+            ($0.probe["PanelOutputInFlight"] ?? 0)==0 && ($0.probe["ADCMapInFlight"] ?? 0)==0 &&
+            ($0.probe["ToneInFlight"] ?? 0)==0 && ($0.probe["LiveRefInFlight"] ?? 0)==0 }
+    }
+    var passiveLive:Bool {
+        frontTests==0 && adjusted==2 && cards.allSatisfy {Self.passiveReady($0.probe)}
+    }
     var canResumeBuffer:Bool {
-        guard hasLiveHistory,version>=305 else {return false}
+        guard frontTests==2,hasLiveHistory,version>=305 else {return false}
         return ["A","B"].allSatisfy { (liveRound(card:$0) ?? Int.max)<=65535 }
     }
 
@@ -2690,8 +2727,8 @@ extension SD200Target {
     }
     func liveRound(card:String)->Int? {
         guard version>=293,!cold,otherTunnelFunctions==0,adjusted==2,tables==2,
-              frontTests==2,edgeTests==0,cards.count==2,["A","B"].contains(card),
-              livePredecessor else {return nil}
+              edgeTests==0,cards.count==2,["A","B"].contains(card),
+              (frontTests==2 && livePredecessor) || passiveLive else {return nil}
 
         let names=["A","B"]
         var next:Int?
@@ -2704,7 +2741,7 @@ extension SD200Target {
 
     static func nextRollingRound(_ p:[String:Int],version:Int) -> Int? {
         guard p["PCICommand"]==0,p["Recheck"]==2,
-              RingFront.settings(p)==PXIeRollingFront,
+              RingFront.settings(p)==PXIeRollingFront || (version==309 && passiveReady(p)),
               p["PatternMatched"]==1,p["PatternRestored"]==1,p["RecheckRestored"]==1,
               !p.keys.contains(where:{ key in
                   ["Record","Ring","Stream","PFI1","Cross","Depth","Joint","Manual","Fast",

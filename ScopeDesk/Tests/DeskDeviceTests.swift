@@ -3032,7 +3032,7 @@ enum DeskDeviceTests {
                                    connect:{ _ = seen.next(); return proof })
         let page = model.page.id
         for _ in 0..<4 { await model.refreshDevices(using:online) }
-        precondition(model.showingLive && model.liveCard=="A" && model.liveActive==nil)
+        precondition(model.showingLive && model.liveCard=="AB" && model.liveActive==nil)
         model.showingLive=false
         await model.refreshDevices(using:online)
         precondition(!model.showingLive)

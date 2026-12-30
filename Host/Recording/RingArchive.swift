@@ -276,7 +276,7 @@ struct RingFront:Codable,Equatable {
               let a=p["AnalogMask0"],let b=p["AnalogMask1"],(1...15).contains(a),(1...15).contains(b),
               a&b==0,a.nonzeroBitCount==b.nonzeroBitCount,settings(p) != nil,
               !p.keys.contains(where:{key in
-                ["Sense","Input","Manual","Tick","Fast","Comparator","Gate","Launch","Edge","Joint","Live","Record","Repeat",
+                p.hasLiveActivity(key) || ["Sense","Input","Manual","Tick","Fast","Comparator","Gate","Launch","Edge","Joint","Record","Repeat",
                  "Events","Listen","Cross","Depth","Response","Preview","Wave","SecondWave"].contains(where:key.hasPrefix)
               }) else {return false}
         return true
@@ -913,7 +913,7 @@ struct RingReport: Codable, Equatable {
               StreamBlocks.priorRounds(p)==(source>=PXIeRingAfterDepth ? 0:source),
               p["PCICommand"]==0,let recheck=p["Recheck"],recheck>=2,
               !p.contains(where:{ pair in
-                  ["Live","Repeat","Preview","Response","Listen"].contains(where:pair.key.hasPrefix) ||
+                  p.hasLiveActivity(pair.key) || ["Repeat","Preview","Response","Listen"].contains(where:pair.key.hasPrefix) ||
                   (source != PXIeRingAfterDepth && (pair.key.hasPrefix("Cross") || pair.key.hasPrefix("Depth"))) ||
                   ((pair.key.hasSuffix("Failure") || pair.key.hasSuffix("Retained")) && pair.value != 0)
               }) else {return nil}
