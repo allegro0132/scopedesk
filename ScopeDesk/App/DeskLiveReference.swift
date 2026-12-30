@@ -1846,8 +1846,18 @@ struct DeskLiveRefDetails:View {
                          L("From source completion detection until both drivers publish the verified records."))
                 duration(L("Rearm after hit"),shared.rearmUS,
                          L("From source completion detection to the next source arm, including both cards."))
-                duration(L("Rearm after idle"),shared.idleUS,
-                         L("From an empty wait ending until the source arms again. Excludes incomplete groups and stops."))
+                if !shared.listenerIdleUS.samples.isEmpty {
+                    duration(L("Rearm after idle"),shared.listenerIdleUS,
+                             L("From listener expiry detection to the next source arm. Excludes incomplete groups and stops."))
+                    DisclosureGroup(L("Idle handoff")) {
+                        duration(L("Source response"),shared.closeUS,
+                                 L("From the verified listener receipt to source stop detection."))
+                        duration(L("Source rearm"),shared.idleUS,
+                                 L("From source stop detection to the next source arm."))
+                    }
+                    .font(.caption)
+                    .accessibilityIdentifier("desk.liveRef.idleHandoff")
+                }
                 if shared.passiveGate {
                     Text(shared.releaseSkewUS.map {L("Paired DMA · last release gap {0} µs",$0)} ??
                          L("Paired DMA · waiting for a complete pair"))

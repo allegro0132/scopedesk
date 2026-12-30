@@ -667,7 +667,7 @@ for name,key,val in [
 print("Wide pre-ARM bias: full alignment, late crossing, mixed version, poll and setup checks passed")
 
 
-from verify_clock_alignment import follow
+from verify_clock_alignment import follow, idle_restart_times
 
 
 def continuation():
@@ -705,3 +705,109 @@ for field,index in (("sourceHeader",14),("listenerHeader",14),("listenerHeader",
         continue
     raise AssertionError((field,index))
 print("Shared arm continuity, post-check time origin, out-of-range fine time and replay checks passed")
+
+
+def shift_host_clocks(row, us):
+    for obj in (row["a"], row["b"], row["sourceCycle"], row["listenerCycle"]):
+        for key in ("peerReadyUS", "readyUS", "enabledUS", "releasedUS", "leaseBeganUS",
+                    "beganUS", "armedUS", "observedUS", "capturedUS", "readUS", "publishedUS"):
+            if obj.get(key):
+                obj[key] += us
+
+def renewed_series():
+    # Insert fourteen quiet waits between two runs of three internal
+    # events. The second run starts 75 seconds after the last event.
+    proof = add_events(deepcopy(report), extra=(3, 14, 3))
+    batch = proof["detector"]["triggers"]
+    before, _, after = batch[-3:]
+    del batch[-3:]
+    normal = session(16384, 1, False)
+    normal.update(source=proof["source"], listener=proof["listener"],
+                  arms=[arm(i, 16384, hit=False) for i in range(1, 15)])
+    last = before["arms"][-1]
+    index = last["a"]["ordinal"]
+    shift = index*500000
+
+    for i, row in enumerate(normal["arms"], 1):
+        shift_host_clocks(row, shift)
+        n = index+i
+        row["a"].update(ordinal=n, peerOrdinal=n)
+        row["b"]["ordinal"] = n
+        for j, side in enumerate(("source", "listener")):
+            c = row[side+"Cycle"]
+            c.update(ordinal=n, firstOrdinal=index+1, leaseFirst=index+1, renewalOffered=i == 13)
+            if i == 14:
+                c.update(leaseFirst=n, leaseBeganUS=c["beganUS"])
+            h = row[side+"Header"]
+            h[1] = hex(proof[side]["registryID"])
+            h[2] = hex((int(h[2], 0) & ~0xffffffff0000) | n << 16)
+            h[6] = hex(pack(73+171*65536, 0x7d7f))
+            h[14] = hex(last[side+"REF"])
+    for r in traced(normal)["arms"]:
+        for name in ("sourceDMA", "listenerDMA"):
+            r[name]["passiveGate"] = True
+
+    for i, row in enumerate(after["arms"]):
+        shift_host_clocks(row, 67500000)
+        for j, side in enumerate(("source", "listener")):
+            ref = last[side+"REF"] + 75000000*625//4 + i*10000000
+            row[side+"REF"] = ref
+            h = row[side+"Header"]
+            h[14] = hex(last[side+"REF"] if i == 0 else ref-10000000)
+            h[15:19] = [hex(x) for x in (ref, (2 << 61) | (ref-300000), (3 << 61) | ref, (7 << 61) | ref)]
+            if not j:
+                h[19] = hex((5 << 61) | ref << 12 | 95)
+    return rechecked(proof), [before, normal, traced(after)]
+
+
+proof, runs = renewed_series()
+summary = follow(proof, runs, require_renewal=True)["following"]["renewedWait"]
+assert summary["normalArms"] == 14 and summary["sourceRenewals"] == summary["listenerRenewals"] == 1
+assert summary["witnessIntervalTicks"] == 75000000*625//4
+assert summary["sourceArmToListenerExpiryUS"] == 14*3698000
+assert summary["listenerExpiryToNextArmUS"] == 13*1302000
+parts = summary["restartTiming"]
+assert parts["renewalArmIndex"] == [13]
+assert parts["fullRestartUS"] == dict(count=13, min=1302000, median=1302000, p95=1302000, max=1302000)
+assert sum(parts[k]["median"] for k in ("listenerStopUS", "sourceResponseUS", "sourceStopUS",
+                                        "nextSetupDelayUS", "nextArmUS")) == 1302000
+# The first two longest intervals are outside the rolling 32. Delays in
+# different parts of the handoff can cancel each other in the total.
+handoffs = []
+for i in range(35):
+    t = 1000*i
+    handoffs.append(dict(listenerCycle=dict(observedUS=t, publishedUS=t+4, renewalOffered=i == 16),
+                         sourceCycle=dict(observedUS=t+4+i, publishedUS=t+50,
+                                          beganUS=t-945, armedUS=t-900+max(0, 35-i),
+                                          renewalOffered=i in (16, 33, 34))))
+delays = list(range(134, 100, -1))
+all_parts = idle_restart_times(handoffs, delays)
+assert all_parts["sourceResponseUS"]["p95"] == 32 and all_parts["sourceStopUS"]["p95"] == 45
+assert all_parts["renewalArmIndex"] == [17, 34]
+assert all_parts["fullRestartUS"] == dict(count=34, min=101, median=117.5, p95=133, max=134)
+for defect in ("gap", "peer", "stale", "short", "different", "missing"):
+    broken = deepcopy(runs)
+    waits = broken[1]["arms"]
+    if defect == "gap":
+        # Delay the following software clocks only, leaving each raw
+        # hardware interval valid and the two REF counters in lockstep.
+        for row in broken[2]["arms"]:
+            shift_host_clocks(row, 2000000)
+        traced(broken[2])
+        follow(proof, broken)
+    elif defect == "peer":
+        waits[-1]["listenerCycle"]["leaseFirst"] -= 1
+    elif defect == "stale":
+        waits[-1]["sourceHeader"][14] = "0x0"
+    elif defect == "short":
+        broken.pop()
+    elif defect == "different":
+        broken[1]["input"] = "CH 0"
+    else:
+        waits[-2]["sourceCycle"]["renewalOffered"] = False
+    try:
+        follow(proof, broken, require_renewal=True)
+    except ValueError:
+        continue
+    raise AssertionError(defect)
+print("Shared hardware time across a renewed Normal run and six incorrect proofs passed")

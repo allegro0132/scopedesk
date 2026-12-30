@@ -1138,7 +1138,7 @@ extension FleetDesktopTests {
         precondition(memory.deliveredUS.samples==[1900] && memory.rearmUS.samples==[997500] && memory.idleUS.stats==nil)
         try memory.append(final,seconds:3)
         precondition(memory.deliveredUS.samples==[1900,1900] && memory.rearmUS.samples==[997500] &&
-                     memory.idleUS.samples==[997500])
+                     memory.idleUS.samples==[997500] && memory.listenerIdleUS.samples==[999800] && memory.closeUS.samples==[400])
         precondition(memory.source.waits==1 && memory.listener.waits==1 && memory.comparisons==1)
         let fit=try LiveRefPresentation(frame.source,enabled:false,calibration:nil,prior:[],
                                        pair:memory,peerCal:nil,train:false)
@@ -1154,7 +1154,8 @@ extension FleetDesktopTests {
             try memory.append(latest,seconds:Double(j))
         }
         precondition(memory.source.frames.count==32 && memory.listener.frames.count==32 && memory.listener.hits==41)
-        precondition(memory.deliveredUS.stats?.count==32 && memory.rearmUS.stats?.count==32 && memory.idleUS.stats?.count==1)
+        precondition(memory.deliveredUS.stats?.count==32 && memory.rearmUS.stats?.count==32 && memory.idleUS.stats?.count==1 &&
+                     memory.listenerIdleUS.samples==[999800] && memory.closeUS.samples==[400])
         var timings=LiveBusHistory.Durations()
         for n in 0..<40 {timings.add(UInt64(n))}
         precondition(timings.stats?.median==23.5 && timings.stats?.p95==38 && timings.stats?.last==39)

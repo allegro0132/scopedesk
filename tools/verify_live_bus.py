@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Audit the JSON from a paired Live session (protocol 2).
 
-Read only files named on the command line. Reconstruct both timestamp
-streams, DMA window counts and cross-card handoffs. A matched pair of REF
-events does not measure the time difference between ADC sample apertures.
+Reconstruct both timestamp streams, DMA window counts and cross-card
+handoffs. Optionally compare a preceding calibration file or stdin stream.
+A matched pair of REF events does not measure the time difference between
+ADC sample apertures. This tool never opens a device.
 """
 
 import argparse
@@ -14,7 +15,8 @@ from statistics import median
 import sys
 
 from verify_live_reference import (_baseline, _cycle, _header, _key, _settled, _successor,
-                                   _calibration_band, _profile, _source, near, require)
+                                   _calibration_band, _profile, _read, _source, alignment, near, require)
+from verify_native_selfcal import SCAN, binding, same, unique
 
 MASK = (1 << 61) - 1
 LIMIT = 152 << 28
@@ -270,6 +272,7 @@ def audit(doc):
     permitted = [0x53ac0000 | flags | int(trig) | (n << 2) for n in range(1 if diag else 3)]
     sequence = reads = partial = cancelled = 0
     leads, errors, tails, gaps, idle = [], [], [], [], []
+    listener_idle, response = [], []
     setup_overlap, ready_to_arm, read_overlap = [], [], []
     progress, counts, releases = [], [], []
     detailed = "sourceDMA" in rows[0]
@@ -395,6 +398,8 @@ def audit(doc):
                 gaps.append(delay)
             elif not previous["partial"] and not previous["cancelled"]:
                 idle.append(delay)
+                listener_idle.append(x["armedUS"]-previous["listenerCycle"]["observedUS"])
+                response.append(previous["sourceCycle"]["observedUS"]-previous["listenerCycle"]["publishedUS"])
         prior = tx, rx
 
     def stats(values):
@@ -414,10 +419,13 @@ def audit(doc):
                 sourceClippedCodes=clipped, relativeMeasurements=len(changes),
                 firstFineInRange=first[1] is not None if first else None,
                 observedToBothPublishedUS=stats(tails), observedToNextSourceArmUS=stats(gaps),
-                emptyToNextSourceArmUS=stats(idle),
+                emptyToNextSourceArmUS=stats(idle), listenerExpiryToArmUS=stats(listener_idle),
+                listenerPublishedToSourceStopUS=stats(response),
                 recentTiming=dict(observedToBothPublishedUS=recent_timing(tails),
                                   observedToNextSourceArmUS=recent_timing(gaps),
-                                  emptyToNextSourceArmUS=recent_timing(idle)),
+                                  emptyToNextSourceArmUS=recent_timing(idle),
+                                  listenerExpiryToArmUS=recent_timing(listener_idle),
+                                  listenerPublishedToSourceStopUS=recent_timing(response)),
                 concurrentPreparations=sum(v>0 for v in setup_overlap), preparationOverlapUS=stats(setup_overlap),
                 listenerReadyToArmUS=stats(ready_to_arm), readoutOverlapUS=stats(read_overlap),
                 dmaTrace=detailed, gatedReadout=gated, readReleaseDifferenceUS=stats(releases),
@@ -426,14 +434,69 @@ def audit(doc):
                 samplePhaseMeasured=False)
 
 
+def audit_after_calibration(doc, calibration):
+    """Compare the *next* paired run with independent source DAC witnesses.
+
+    This verifies a continuous source history only. The listener may have
+    a different ordinal and does not use the source's analog comparator.
+    Interpolated targets have no direct witnesses and cannot pass this test.
+    """
+    stats = audit(doc)
+    require(not doc["diagnostic"] and "correction" in doc, "expected corrected Normal")
+    binding(doc["source"])
+    binding(calibration["module"])
+    same(doc["source"], calibration["module"], "calibration binding")
+    same(doc["correction"], calibration["correction"], "calibration parameters")
+    last = calibration["receipts"][-1]
+    prev, low, high = _header(last)
+    first = doc["arms"][0]
+    active = [int(v, 16) for v in first["sourceHeader"]]
+    require(not (active[2] & 0xc00), "DAC witnesses require automatic hysteresis")
+    require(active[0] == prev[0] and active[5] >> 32 == high[5] and
+            active[6] & 0xffffffff == low[6], "source protocol, centers or TDC changed")
+    require(type(last["ordinal"]) is int and type(last["reference"]) is int and
+            first["a"]["ordinal"] == last["ordinal"]+1 and
+            active[14] == last["reference"] == prev[15], "calibration handoff")
+    _baseline(active, last)
+    evidence = alignment(calibration)
+    count = evidence["validationCount"]
+    single = "exactMV" in evidence
+    targets = (evidence["exactMV"],)*count if single else tuple(2.5*t for t in SCAN)
+    require(len(targets) == count and stats["requestedMV"] in targets, "unmeasured target")
+    witnesses = [r for mv, r in zip(targets, calibration["receipts"][-count:])
+                 if mv == stats["requestedMV"]]
+    require(len(witnesses) == (9 if single else 3), "incomplete level verification")
+    dac = active[5] & 0xffffffff
+    for r in witnesses:
+        require(_header(r)[1][5] == dac and near(r["activeMV"], first["sourceTableMV"]),
+                "source trip or rearm DAC differs from validation")
+    # audit() has already checked each subsequent header's DAC pair,
+    # source table voltage, comparator, route and ordinal continuity.
+    stats["calibrationHandoff"] = dict(singleLevel=single, frames=len(calibration["receipts"]),
+                                       independentChecks=len(witnesses), matchingArms=stats["arms"],
+                                       maximumMedianErrorMV=evidence["maximumMedianErrorMV"])
+    return stats
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--after-calibration", type=Path, metavar="CALIBRATION",
+                        help="verify the source's immediately preceding live-ref-calibrate-disconnected "
+                             "report against one paired run (use - for a calibration on stdin)")
     parser.add_argument("receipts", type=Path, nargs="+")
     args = parser.parse_args()
+    if args.after_calibration and len(args.receipts) != 1:
+        parser.error("supply exactly one paired run after calibration")
     result = []
     for path in args.receipts:
         try:
-            result.append(audit(json.loads(path.read_bytes())))
+            doc = json.loads(path.read_bytes(), object_pairs_hook=unique)
+            if args.after_calibration:
+                source = args.after_calibration
+                cal = _read(None if source == Path("-") else source, "calibration")
+                result.append(audit_after_calibration(doc, cal))
+            else:
+                result.append(audit(doc))
         except (KeyError, ValueError, TypeError, IndexError, ArithmeticError, OSError) as e:
             sys.exit(f"{path.name} rejected: {e}")
     print(json.dumps(result, indent=2, allow_nan=False))

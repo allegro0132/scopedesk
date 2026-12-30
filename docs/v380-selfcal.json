@@ -1,0 +1,322 @@
+{
+  "extensionBuild": 380,
+  "connection": "PXI_Clk10 and PXI_Trig0, external inputs disconnected",
+  "bandMHz": 300,
+  "frontMVpp": 1000,
+  "impedanceOhms": 1000000,
+  "fullRejection": {
+    "port": 2,
+    "completed": 117,
+    "planned": 276,
+    "input": 0,
+    "edge": "falling",
+    "attemptedForComparator": 15,
+    "exactReasonAvailable": false,
+    "peerUnchanged": true,
+    "restored": true,
+    "correctionSaved": false
+  },
+  "native": [
+    {
+      "bandwidthMHz": 300,
+      "edges": [],
+      "frames": 48,
+      "lanes": [
+        {
+          "afterMV": 0.49244,
+          "beforeMV": 1.24694,
+          "eligibleForDC": true,
+          "input": 0,
+          "offsetMV": 0.79162,
+          "ratio": 0.98751
+        },
+        {
+          "afterMV": 0.56479,
+          "beforeMV": 0.47031,
+          "eligibleForDC": false,
+          "input": 1,
+          "offsetMV": 0.18676,
+          "ratio": 0.99851
+        }
+      ],
+      "port": 2
+    },
+    {
+      "bandwidthMHz": 300,
+      "edges": [
+        {
+          "biasMV": 9.30486,
+          "maximumMedianErrorMV": 2.12246,
+          "source": {
+            "input": 0,
+            "rising": true
+          }
+        },
+        {
+          "biasMV": 1.36134,
+          "maximumMedianErrorMV": 2.07216,
+          "measurementLeadPS": 65180,
+          "source": {
+            "input": 0,
+            "rising": false
+          }
+        },
+        {
+          "biasMV": -6.19694,
+          "maximumMedianErrorMV": 1.42197,
+          "source": {
+            "input": 1,
+            "rising": true
+          }
+        },
+        {
+          "biasMV": -20.55521,
+          "maximumMedianErrorMV": 0.89802,
+          "measurementLeadPS": 65000,
+          "source": {
+            "input": 1,
+            "rising": false
+          }
+        }
+      ],
+      "frames": 276,
+      "lanes": [
+        {
+          "afterMV": 0.19224,
+          "beforeMV": 0.206,
+          "eligibleForDC": false,
+          "input": 0,
+          "offsetMV": -0.04617,
+          "ratio": 0.99843
+        },
+        {
+          "afterMV": 0.36477,
+          "beforeMV": 0.75465,
+          "eligibleForDC": true,
+          "input": 1,
+          "offsetMV": 0.86784,
+          "ratio": 0.99954
+        }
+      ],
+      "port": 3
+    }
+  ],
+  "independent": [
+    {
+      "calibration": {
+        "anchorMV": -10.72462,
+        "bandwidthMHz": 300,
+        "biasMV": -10.72462,
+        "channel": 1,
+        "comparisonCount": 18,
+        "consistentDAC": true,
+        "controlCount": 6,
+        "exactMV": 40,
+        "fitCount": 9,
+        "maximumMedianErrorMV": 0.68011,
+        "measurementLeadPS": 66260,
+        "port": 2,
+        "rising": false,
+        "shiftMV": 10,
+        "shiftsMV": {
+          "40": 10
+        },
+        "trainingPeaks": 5,
+        "trainingRMSMV": 1.2355,
+        "validationCount": 9,
+        "validationMaximumMV": 1.08287
+      },
+      "normal": {
+        "source": 2,
+        "listener": 3,
+        "input": "CH 1",
+        "edge": "falling",
+        "requestedMV": 40,
+        "programmedMV": 50,
+        "estimatedTripMV": 39.31989,
+        "arms": 2,
+        "completedPairs": 0,
+        "physicalWindowReads": 0,
+        "calibrationHandoff": {
+          "singleLevel": true,
+          "frames": 42,
+          "independentChecks": 9,
+          "matchingArms": 2,
+          "maximumMedianErrorMV": 0.68011
+        }
+      }
+    },
+    {
+      "calibration": {
+        "anchorMV": -20.26091,
+        "bandwidthMHz": 300,
+        "biasMV": -19.8733,
+        "channel": 1,
+        "comparisonCount": 18,
+        "consistentDAC": true,
+        "controlCount": 6,
+        "exactMV": 40,
+        "fitCount": 9,
+        "maximumMedianErrorMV": 0.3938,
+        "measurementLeadPS": 64980,
+        "port": 3,
+        "rising": false,
+        "shiftMV": 20,
+        "shiftsMV": {
+          "40": 20
+        },
+        "trainingPeaks": 7,
+        "trainingRMSMV": 1.64692,
+        "validationCount": 9,
+        "validationMaximumMV": 1.23787
+      },
+      "normal": {
+        "source": 3,
+        "listener": 2,
+        "input": "CH 1",
+        "edge": "falling",
+        "requestedMV": 40,
+        "programmedMV": 60,
+        "estimatedTripMV": 39.6062,
+        "arms": 2,
+        "completedPairs": 0,
+        "physicalWindowReads": 0,
+        "calibrationHandoff": {
+          "singleLevel": true,
+          "frames": 42,
+          "independentChecks": 9,
+          "matchingArms": 2,
+          "maximumMedianErrorMV": 0.3938
+        }
+      }
+    },
+    {
+      "calibration": {
+        "bandwidthMHz": 300,
+        "biasMV": 1.82569,
+        "channel": 0,
+        "comparisonCount": 30,
+        "fitCount": 9,
+        "maximumMedianErrorMV": 1.63096,
+        "port": 2,
+        "rising": true,
+        "shiftMV": -2.5,
+        "shiftsMV": {
+          "0": -2.5,
+          "20": -2.5,
+          "40": -2.5,
+          "-40": -2.5,
+          "-20": -2.5
+        },
+        "validationCount": 15,
+        "validationMaximumMV": 2.43348
+      },
+      "normal": {
+        "source": 2,
+        "listener": 3,
+        "input": "CH 0",
+        "edge": "rising",
+        "requestedMV": -40,
+        "programmedMV": -42.5,
+        "estimatedTripMV": -40.83434,
+        "arms": 2,
+        "completedPairs": 0,
+        "physicalWindowReads": 0,
+        "calibrationHandoff": {
+          "singleLevel": false,
+          "frames": 54,
+          "independentChecks": 3,
+          "matchingArms": 2,
+          "maximumMedianErrorMV": 1.63096
+        }
+      }
+    },
+    {
+      "calibration": {
+        "bandwidthMHz": 300,
+        "biasMV": 4.48388,
+        "channel": 1,
+        "comparisonCount": 30,
+        "fitCount": 9,
+        "maximumMedianErrorMV": 1.30575,
+        "port": 2,
+        "rising": true,
+        "shiftMV": -5,
+        "shiftsMV": {
+          "0": -5,
+          "20": -5,
+          "40": -2.5,
+          "-40": -5,
+          "-20": -5
+        },
+        "validationCount": 15,
+        "validationMaximumMV": 1.74718
+      },
+      "normal": {
+        "source": 2,
+        "listener": 3,
+        "input": "CH 1",
+        "edge": "rising",
+        "requestedMV": -40,
+        "programmedMV": -45,
+        "estimatedTripMV": -40.36921,
+        "arms": 2,
+        "completedPairs": 0,
+        "physicalWindowReads": 0,
+        "calibrationHandoff": {
+          "singleLevel": false,
+          "frames": 54,
+          "independentChecks": 3,
+          "matchingArms": 2,
+          "maximumMedianErrorMV": 1.30575
+        }
+      }
+    },
+    {
+      "calibration": {
+        "anchorMV": -3.59856,
+        "bandwidthMHz": 300,
+        "biasMV": -2.90709,
+        "channel": 0,
+        "comparisonCount": 18,
+        "consistentDAC": true,
+        "controlCount": 6,
+        "exactMV": 40,
+        "fitCount": 9,
+        "maximumMedianErrorMV": 0.44257,
+        "measurementLeadPS": 66140,
+        "port": 2,
+        "rising": false,
+        "shiftMV": 2.5,
+        "shiftsMV": {
+          "40": 2.5
+        },
+        "trainingPeaks": 4,
+        "trainingRMSMV": 1.55461,
+        "validationCount": 9,
+        "validationMaximumMV": 3.26565
+      },
+      "normal": {
+        "source": 2,
+        "listener": 3,
+        "input": "CH 0",
+        "edge": "falling",
+        "requestedMV": 40,
+        "programmedMV": 42.5,
+        "estimatedTripMV": 39.55743,
+        "arms": 2,
+        "completedPairs": 0,
+        "physicalWindowReads": 0,
+        "calibrationHandoff": {
+          "singleLevel": true,
+          "frames": 42,
+          "independentChecks": 9,
+          "matchingArms": 2,
+          "maximumMedianErrorMV": 0.44257
+        }
+      }
+    }
+  ],
+  "factoryTableUnchanged": true,
+  "externalAccuracyVerified": false
+}

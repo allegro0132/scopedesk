@@ -168,6 +168,10 @@ struct LiveBusHistory:Sendable {
     private(set) var deliveredUS=Durations()
     private(set) var rearmUS=Durations()
     private(set) var idleUS=Durations()
+    // The listener leaves the armed state first. Measuring only from
+    // source expiry omits the handoff that protects the shared line.
+    private(set) var listenerIdleUS=Durations()
+    private(set) var closeUS=Durations()
     private(set) var first:LiveBusTiming.Origin?
     private(set) var tickChanges=0
     private(set) var alignedSegments=0
@@ -216,7 +220,13 @@ struct LiveBusHistory:Sendable {
             if let prior=last,let previous=prior.source.cycle,next.armedUS>=previous.observedUS {
                 let us=next.armedUS-previous.observedUS
                 if prior.hit {rearmUS.add(us)}
-                else if !prior.cancelled && !prior.partial {idleUS.add(us)}
+                else if !prior.cancelled && !prior.partial {
+                    idleUS.add(us)
+                    if let rx=prior.listener.cycle,rx.publishedUS<=previous.observedUS {
+                        listenerIdleUS.add(next.armedUS-rx.observedUS)
+                        closeUS.add(previous.observedUS-rx.publishedUS)
+                    }
+                }
             }
         }
         source=a;listener=b;last=frame

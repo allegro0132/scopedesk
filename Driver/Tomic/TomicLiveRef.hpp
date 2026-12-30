@@ -512,7 +512,8 @@ struct BusInput {
         if (attempted) stamp->enabledUS=at;
         bool active=attempted && c.get(trigger::tx,stamp->enableRead) &&
             (!stamp->enableRead || stamp->enableRead==enable);
-        bool result=active && (test ? DisconnectedStep{}.acquire(t):t.observe());
+        const passive::ListenerStopWatch watch{(io.code>>16)==0x53ac ? control:nullptr,ordinal,peer,began};
+        bool result=active && (test ? DisconnectedStep{}.acquire(t):t.observe(watch));
         // Failure and STOP follow the same deassert, clear and check path.
         // Timestamp DMA is still at zero credit throughout.
         if (c.lost || c.cleaning || !b.serial.command(2)) return b.r.fail(record::Error::restore);

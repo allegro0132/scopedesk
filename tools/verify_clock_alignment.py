@@ -7,6 +7,7 @@ from pathlib import Path
 import argparse
 import json
 import math
+from statistics import median
 from verify_clock_pulse import integer, flag, phase_pair, require
 from verify_clock_response import analyze, observe, compare, wrap, PERIOD
 
@@ -336,7 +337,75 @@ def inspect(report):
                 digitalEvents=128,reportedTickChanges=0,periodPS=400,measuredAperture=False,**detail)
 
 
-def follow(report, sessions):
+def idle_restart_times(rows, restarts):
+    """Split the complete listener-expiry to next-source-arm intervals.
+
+    This includes every adjacent pair, not just the 32 most recent intervals
+    in the UI. Compute total percentiles from actual totals, never as a sum
+    of marginal percentiles. Count a renewal on either side once.
+    """
+    def distribution(us):
+        return dict(count=len(us), min=min(us), median=median(us),
+                    p95=sorted(us)[(95*len(us)-1)//100], max=max(us))
+
+    intervals = []
+    boundaries = []
+    for index, (a, b) in enumerate(zip(rows, rows[1:]), 1):
+        listener, source, upcoming = a["listenerCycle"], a["sourceCycle"], b["sourceCycle"]
+        times = [listener["observedUS"], listener["publishedUS"], source["observedUS"],
+                 source["publishedUS"], upcoming["beganUS"], upcoming["armedUS"]]
+        costs = [y-x for x, y in zip(times, times[1:])]
+        require(min(costs) >= 0 and sum(costs) == restarts[index-1], "invalid restart chronology")
+        intervals.append(costs)
+        if listener["renewalOffered"] or source["renewalOffered"]:
+            boundaries.append(index)
+    names = ("listenerStopUS", "sourceResponseUS", "sourceStopUS", "nextSetupDelayUS", "nextArmUS")
+    return dict(zip(names, map(distribution, zip(*intervals))),
+                fullRestartUS=distribution(restarts), renewalArmIndex=boundaries)
+
+
+def renewed_wait(sessions, checked):
+    """Cross-check a Normal run bracketed by two independently audited step runs.
+
+    The host times bracket the two events. Only the reference counters
+    establish whether both devices retained the same coarse tick across
+    the wait. No analog phase estimate is made here.
+    """
+    require(len(sessions) == len(checked) == 3, "provide before, Normal and after in order")
+    first, wait, last = checked
+    keys = ("input", "edge", "requestedMV", "segments", "bandMHz", "sourcePort", "listenerPort")
+    require(all(first[k] == wait[k] == last[k] for k in keys) and first["segments"] == 1 and
+            first["points"] == last["points"] and first["programmedMV"] == last["programmedMV"] and
+            all(x["testStep"] and x["completedPairs"] == x["arms"] and x["arms"] >= 2 and
+                not x["backplane"]["nonzeroTicks"] and not x["backplane"]["outsideWindow"] and
+                x["physicalWindowReads"] >= 4*x["arms"] for x in (first, last)), "event witnesses")
+    require(not wait["testStep"] and wait["gatedReadout"] and not wait["completedPairs"] and
+            not wait["physicalWindowReads"] and not wait["partialPairs"] and not wait["cancellations"] and
+            all(wait["renewals"][k] for k in ("source", "listener")), "no complete paired renewal")
+    rows = sessions[1]["arms"]
+    windows = [(row["sourceCycle"]["armedUS"], row["listenerCycle"]["observedUS"]) for row in rows]
+    span = windows[-1][1]-windows[0][0]
+    active = sum(stop-start for start, stop in windows)
+    restarts = [new[0]-old[1] for old, new in zip(windows, windows[1:])]
+    require(span >= 60_000_000 and 0 < active <= span and min(restarts) > 0 and
+            active+sum(restarts) == span, "invalid Normal interval")
+    left, right = sessions[0]["arms"][-1], sessions[2]["arms"][0]
+    a, b = left["sourceCycle"], left["listenerCycle"]
+    c, d = right["sourceCycle"], right["listenerCycle"]
+    lower = min(c["armedUS"], d["armedUS"])-max(a["observedUS"], b["observedUS"])
+    upper = max(c["observedUS"], d["observedUS"])-min(a["armedUS"], b["armedUS"])
+    ticks = right["sourceREF"]-left["sourceREF"]
+    margin = 4000+upper//1000
+    require(0 < span <= lower <= upper and ticks == right["listenerREF"]-left["listenerREF"] and
+            (lower-margin)*625 <= ticks*4 <= (upper+margin)*625, "clock moved across Normal")
+    return dict(normalArms=len(windows), sourceRenewals=len(wait["renewals"]["source"]),
+                listenerRenewals=len(wait["renewals"]["listener"]), normalSpanUS=span,
+                sourceArmToListenerExpiryUS=active, listenerExpiryToNextArmUS=sum(restarts),
+                restartTiming=idle_restart_times(rows, restarts),
+                witnessIntervalTicks=ticks, witnessBoundsUS=[lower, upper], measuredAperture=False)
+
+
+def follow(report, sessions, require_renewal=False):
     """Audit a contiguous series of shared-trigger receipts after alignment.
 
     Clock alignment only sets an origin. Subsequent bus headers confirm
@@ -406,6 +475,9 @@ def follow(report, sessions):
         results.append(stats)
     verified["following"]=dict(originPS=origin,rechecked=bool(latest),phaseReadBackDuringCapture=False,
                                measuredAperture=False,sessions=results)
+    if require_renewal:
+        require(latest is not None, "renewal needs a post-trigger clock check")
+        verified["following"]["renewedWait"] = renewed_wait(sessions, results)
     return verified
 
 
@@ -418,12 +490,16 @@ if __name__=="__main__":
                         help="require 33 independently measured pulses after the last 128 pairs")
     parser.add_argument("--require-hold",type=int,choices=(60,300,900),
                         help="require a verified interval in seconds between pairs 64 and 65")
+    parser.add_argument("--require-renewal", action="store_true",
+                        help="verify clock continuity across a full quiet Live renewal between two step runs")
     parser.add_argument("--follow",type=Path,nargs="+",
                         help="audit uninterrupted live-bus receipt files in capture order after alignment")
     args=parser.parse_args()
     try:
         record=json.loads(args.receipt.read_bytes())
-        result=follow(record,[json.loads(p.read_bytes()) for p in args.follow]) if args.follow else inspect(record)
+        require(not args.require_renewal or args.follow, "renewal requires --follow")
+        result=follow(record,[json.loads(p.read_bytes()) for p in args.follow],
+                      args.require_renewal) if args.follow else inspect(record)
         if args.require_hold is not None:
             require(result.get("hold",{}).get("seconds")==args.require_hold,"missing or different hold duration")
         if args.require_recheck:

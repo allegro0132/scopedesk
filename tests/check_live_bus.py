@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from verify_live_bus import audit, recent_timing, require
+from verify_live_bus import audit, audit_after_calibration, recent_timing, require
 
 
 def pair(lo, hi):
@@ -246,7 +246,62 @@ def check_renewal():
     require(audit(d)["renewals"] == dict(source=[], listener=[]), "an offer alone is not a renewal")
 
 
+def calibration_checks():
+    # Start from a true raw synthetic fit, including all held-out ADC words.
+    # The source continues immediately. Listener ordinals are independent.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from test_live_reference import TestLiveReference
+    for exact in (False, True):
+        raw = TestLiveReference()._wide_timed_data(exact=exact)
+        d = traced(session(16384, 1, False))
+        d["source"].update(raw["module"])
+        raw["module"] = dict(d["source"])
+        last = raw["receipts"][-1]
+        d.update(bandMHz=175, correction=deepcopy(raw["correction"]), requestedMV=40, programmedMV=50)
+        for i, row in enumerate(d["arms"], 1):
+            n = last["ordinal"]+i
+            row.update(sourceTableMV=50, sourceTripMV=40)
+            row["sourceCycle"].update(firstOrdinal=last["ordinal"]+1, leaseFirst=last["ordinal"]+1, ordinal=n)
+            row["a"]["ordinal"] = n
+            row["sourceDMA"]["ordinal"] = n
+            for side, k in (("source", "a"), ("listener", "b")):
+                row[side+"DMA"]["passiveGate"] = True
+                row[k]["code"] |= 0x4000
+                h = row[side+"Header"]
+                h[0] = last["proof"][0]
+                h[28] = hex(pair(25, row[k]["code"]))
+            h = row["sourceHeader"]
+            h[1] = hex(d["source"]["registryID"])
+            h[2] = hex(0x59a4000000000000 | n << 16 | 595)
+            h[5] = last["proof"][5]
+            h[6] = hex(pair(int(last["proof"][6], 16) & 0xffffffff, 0x7d7f))
+            h[14] = hex(last["reference"])
+        receipt = audit_after_calibration(d, raw)["calibrationHandoff"]
+        require(receipt == dict(singleLevel=exact, frames=42 if exact else 60, matchingArms=2,
+                                independentChecks=9 if exact else 3, maximumMedianErrorMV=0), "witnesses")
+        for bad in ("DAC", "rearm", "TDC", "centers", "binding", "reference", "correction", "manual"):
+            damaged = deepcopy(d)
+            if bad == "binding":
+                damaged["source"]["serviceID"] += 1
+            elif bad == "correction":
+                damaged["correction"]["maximumMedianErrorMV"] = 1
+            else:
+                index, bit = {"DAC": (5, 0), "rearm": (5, 16), "centers": (5, 32), "manual": (2, 10),
+                              "reference": (14, 1), "TDC": (6, 0)}[bad]
+                for row in damaged["arms"]:
+                    h = row["sourceHeader"]
+                    h[index] = hex(int(h[index], 16) ^ (1 << bit))
+            audit(damaged)  # Valid on its own, invalid next to this fit.
+            try:
+                audit_after_calibration(damaged, raw)
+            except ValueError:
+                continue
+            raise AssertionError(bad)
+    print("Full and exact comparator calibration to paired Normal, 16 inconsistent handoffs rejected")
+
+
 def main():
+    calibration_checks()
     passive_checks()
     check_renewal()
     require(recent_timing([]) is None and recent_timing([100]*5 + list(range(32, 0, -1))) ==
@@ -261,6 +316,8 @@ def main():
     require(samples["observedToBothPublishedUS"] == dict(count=1, last=1400, median=1400, p95=1400)
             and samples["observedToNextSourceArmUS"]["last"] == 4979000
             and samples["observedToNextSourceArmUS"]["count"] == 1
+            and samples["listenerExpiryToArmUS"] == dict(count=2, last=1302000, median=1302000, p95=1302000)
+            and samples["listenerPublishedToSourceStopUS"] == dict(count=2, last=3600, median=3600, p95=3600)
             and samples["emptyToNextSourceArmUS"] == dict(count=2, last=1297000, median=1297000, p95=1297000),
             "empty polls must preserve the last rearm after a hit")
     cases = 0

@@ -461,6 +461,45 @@ template<unsigned slots> struct SlotOutcome {
 using Outcome=SlotOutcome<2>;
 static_assert(Outcome::wordCount==words);
 
+// A quiet shared listener stops first. Only the caller that validated its
+// ready ticket supplies a watch. In the final part of a long wait, check
+// the host's release word between sleeps. This can advance the next real
+// hardware latch, never report a stop or authorize a transfer on its own.
+struct ListenerStopWatch {
+    const PXIeLiveRefControl *control=nullptr;
+    uint32_t ordinal=0,peer=0;
+    uint64_t readyUS=0;
+
+    template<class Timer> bool pause(Timer &timer,uint32_t period,uint64_t armedAt,uint32_t floor) const {
+        constexpr uint32_t end=PXIeLiveRefHoldUS-PXIeLiveBusReserveUS;
+        // The receiver's ready timestamp follows its arm. Allow 40 ms
+        // before the expected release for this offset and poll jitter.
+        constexpr uint32_t lead=40000, slice=1000;
+        static_assert(PXIeLiveRefSteadyUS==5*slice && end>lead);
+        const auto begin=timer.nowUS();
+        // Retain the original lower bound for *all* poll counts, including
+        // an early wake followed by a late edge or a cancelled wait.
+        if (!control || !ordinal || !peer || !readyUS || period!=PXIeLiveRefSteadyUS ||
+            begin<armedAt || begin-armedAt<floor || begin<readyUS || begin-readyUS<end-lead ||
+            begin-readyUS>=PXIeLiveRefHoldUS) {
+            timer.delayUS(period);
+            const auto now=timer.nowUS();
+            return now>=begin && now-begin>=period;
+        }
+        auto last=begin;
+        for (unsigned i=0;i<5;++i) {
+            if (PXIeLiveBusClosed(control)==ordinal && PXIeLiveBusPermit(control)==ordinal &&
+                PXIeLiveBusPeerTime(control)==readyUS && PXIeLiveBusPeerOrdinal(control)==peer) return true;
+            timer.delayUS(slice);
+            const auto now=timer.nowUS();
+            if (now<last || now-last<slice) return false;
+            if (now-begin>=period) return true;
+            last=now;
+        }
+        return false;
+    }
+};
+
 // The default receiver cannot export a trigger. Only the paired
 // dispatcher can instantiate a route with a second endpoint.
 struct LocalInput {
@@ -499,7 +538,7 @@ struct Transfer final: dma::EventBatch<slots> {
     Transfer(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,SlotOutcome<slots> &o):
         b(pci,bar,timer,o.frontend.edge,online),out(o) { deferred=true; }
 
-    bool observe() {
+    bool observe(ListenerStopWatch watch={}) {
         auto &c=b.c;
         auto &r=b.r;
         auto &timer=c.timer;
@@ -568,10 +607,7 @@ struct Transfer final: dma::EventBatch<slots> {
                 out.expired=true;
                 return false;
             }
-            const auto start=timer.nowUS();
-            const auto period=out.period(i);
-            timer.delayUS(period);
-            if (timer.nowUS()-start<period) return r.fail(Error::timeout);
+            if (!watch.pause(timer,out.period(i),out.armedAt,out.minimumWait(i+1))) return r.fail(Error::timeout);
         }
         return r.fail(Error::timeout);
     }

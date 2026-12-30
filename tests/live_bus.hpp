@@ -4,7 +4,23 @@
 struct JointRefBus:IOBus {
     unsigned role=0,transitions=0,tx=0,err=0,rxMoves=0;
     unsigned waiting=0,snapshots=0,shortReads=0;
+    bool notifyDuringPause=false;
+    unsigned slices=0;
+    uint64_t notifiedAt=0,latchAt=0;
     void delayUS(unsigned us) {
+        if (notifyDuringPause && board.arm && !notifiedAt) {
+            if (us==5000) {time+=40;board.time=time;} // allow for polling overhead
+            if (us==1000 && time>=PXIeLiveBusPeerTime(&stop)+3660000) {
+                assert(!masterStarts && !grants && tx && cmd==2);
+                time+=us;
+                board.time=time;
+                if (++slices%5==1 && time>=PXIeLiveBusPeerTime(&stop)+3705000) {
+                    PXIeLiveBusClose(&stop,1);
+                    notifiedAt=time;
+                }
+                return;
+            }
+        }
         if (err>=21 && board.arm && snapshots && us==5) {
             assert(cmd==2 && !grants && !masterStarts && ++shortReads==1);
             time+=err==24 ? 1000:us;
@@ -67,7 +83,8 @@ struct JointRefBus:IOBus {
             if (snapshots==(err==23 ? 1u:2u) || (err==22 && snapshots==3) ||
                 (err==25 && snapshots==5)) *v=14;
         }
-        if (err==11 && a==0x201a0 && time>=PXIeLiveBusPeerTime(&stop)+3705000)
+        if (notifyDuringPause && !latchAt && notifiedAt && a==0x201a0 && tx && board.arm) latchAt=time;
+        if (err==11 && !notifyDuringPause && a==0x201a0 && time>=PXIeLiveBusPeerTime(&stop)+3705000)
             PXIeLiveBusClose(&stop,1);
         if (role==2 && board.arm && !board.records && incoming && (a==0x2109c || a==0x210a0)) {
             *v=err==6 ? 0:a==0x2109c ? 123456:0;
@@ -222,10 +239,58 @@ static void stoppedReadTests() {
     puts("Live stopped readout: 10 diagnostic and 12 passive barriers, 8 ordered windows and 9 invalid byte clocks passed");
 }
 
+static void listenerStopWatchTests() {
+    using Watch=topaz::analog::passive::ListenerStopWatch;
+    struct Timer {
+        PXIeLiveRefControl stop{};
+        unsigned calls=0,when=0;
+        uint64_t time=3800000;
+        bool shortSleep=false;
+        uint64_t nowUS() const {return time;}
+        void delayUS(unsigned us) {
+            assert(us==5000 || us==1000);
+            time+=us-unsigned(shortSleep);
+            if (++calls==when) PXIeLiveBusClose(&stop,4);
+        }
+    };
+    // No hardware polling in the subintervals. Shortening the last pause
+    // must not compromise the cumulative bound even on a fast controller.
+    for (unsigned i=0;i<=6;++i) {
+        Timer clock;
+        auto &c=clock.stop;
+        PXIeLiveBusGrant(&c,4,8,100000);
+        if (!i) PXIeLiveBusClose(&c,4);
+        clock.when=i;
+        const Watch w{&c,4,8,100000};
+        assert(w.pause(clock,5000,101000,3500000));
+        assert(clock.calls==std::min(i,5u) && clock.time==3800000+1000*clock.calls);
+    }
+    for (int mode=0;mode<10;++mode) {
+        Timer clock;
+        auto &c=clock.stop;
+        const Watch watch{&c,4,8,100000};
+        PXIeLiveBusGrant(&c,mode==1 ? 5:4,mode==2 ? 7:8,mode==3 ? 100001:100000);
+        if (mode!=4) PXIeLiveBusClose(&c,mode==0 ? 3:mode==5 ? 5:4);
+        if (mode==6) clock.time=3700000; // not near the listener deadline
+        const auto start=clock.time;
+        clock.shortSleep=mode==8;
+        if (mode==8) PXIeLiveBusClose(&c,3);
+        const auto w=mode==9 ? Watch{}:watch;
+        assert(w.pause(clock,5000,101000,mode==7 ? 3700000:3500000)==(mode!=8));
+        if (mode!=8) {
+            assert(clock.time==start+5000);
+            assert(clock.calls==unsigned(mode==6 || mode==7 || mode==9 ? 1:5));
+        }
+    }
+    puts("Idle handoff: expiry, wrong peer, stale and future stops, slack and short sleeps passed");
+}
+
 template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal,Reader read,std::ofstream &file) {
+    listenerStopWatchTests();
     listenerLatchTests();
     stoppedReadTests();
-    for (unsigned mode=0;mode<=25;++mode) {
+    for (unsigned trial=0;trial<=26;++trial) {
+        const unsigned mode=trial==26 ? 11:trial;
         const bool listener=mode==0 || mode==6 || mode==8 || mode==9 || mode>=21;
         const bool step=mode==13;
         const bool test=mode==7 || step;
@@ -279,6 +344,7 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         auto bus=std::make_unique<JointRefBus>(s,choice,cal);
         auto &d=*bus;
         d.err=mode;
+        d.notifyDuringPause=trial==26;
         if (!listener && mode!=4) PXIeLiveBusGrant(&d.stop,mode==5 ? 2:1,23,mode==10 ? d.time-500000:d.time);
         if (overlaps) {
             PXIeLiveBusPrepare(&d.stop,2);
@@ -310,6 +376,10 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
             assert(false);
         }
         if (mode==11) assert(run->result.busClosed && !run->result.cancelled && run->result.expired);
+        if (trial==26) {
+            assert(d.slices%5==1 && d.notifiedAt && d.latchAt>=d.notifiedAt && d.latchAt-d.notifiedAt<1000);
+            assert(!d.masterStarts && !d.grants);
+        }
         assert(d.transitions==(listener?0u:3u) && d.rxMoves==(listener?0u:2u));
         assert(d.masterStarts==unsigned(d.incoming) && front.active && d.incoming==run->hit());
         auto p=read(run,book,&page.bus);
@@ -321,7 +391,7 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
             assert(run->result.frontend.edge.clockActive==0x11df && run->result.testCursor);
             assert((p->contents[3]&UINT32_MAX)==32768 && p->contents[21]==run->result.testCursor);
         }
-        if (file.is_open() && !pilot && !step && mode<14) {
+        if (file.is_open() && !pilot && !step && trial<14) {
             const uint64_t info[]={mode,run->result.armedAt,run->result.readyDelay,run->result.biasUS};
             file.write(reinterpret_cast<const char *>(info),sizeof info);
             file.write(reinterpret_cast<const char *>(&p->bus),sizeof p->bus);
