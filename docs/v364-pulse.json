@@ -1,0 +1,68 @@
+{
+  "version": 364,
+  "disconnected": true,
+  "source": 3,
+  "listener": 2,
+  "step": {
+    "input": 1,
+    "edge": "falling",
+    "levelMV": 40,
+    "points": 4096,
+    "slots": 1,
+    "pairs": 4,
+    "intervals": 3,
+    "nonzeroIntervals": 0,
+    "rearmUS": {
+      "min": 14605,
+      "median": 15254,
+      "max": 15978
+    }
+  },
+  "phaseZero": [
+    {
+      "port": 3,
+      "code": 21152
+    },
+    {
+      "port": 2,
+      "code": 21223
+    }
+  ],
+  "internalPulse": {
+    "port": 3,
+    "protocol": 3,
+    "issued": 0,
+    "armProof": "0x63",
+    "armBefore": 0,
+    "armActive": 0,
+    "armAfter": 0,
+    "dividerWrites": "0x0",
+    "dividerAcks": "0x0",
+    "dividerStatus": "0x4004",
+    "issuedStatus": "0x0",
+    "stage": 2,
+    "seenStates": [],
+    "polls": 0,
+    "elapsedUS": 1338,
+    "masterUS": 0,
+    "bytes": 0,
+    "result": "armValueNotEchoed",
+    "activeRX": "0x0",
+    "finalRX": "0x3c076",
+    "restored": true,
+    "retained": 0,
+    "retries": 0
+  },
+  "pciCommandsAfter": [
+    0,
+    0
+  ],
+  "samplePhaseMeasured": false,
+  "internalTimingMeasured": false,
+  "offline": {
+    "niSyntheticTuples": 196,
+    "syntheticLivePairArms": 90,
+    "asanUbsan": true,
+    "fixturesMatched": true
+  }
+}

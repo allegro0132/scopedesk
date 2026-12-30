@@ -11,6 +11,9 @@ namespace link=dma::link;
 using record::Error;
 constexpr uint32_t limit=64;
 constexpr uint32_t clockIdle=0x10df,clockTDC=0x12df,rx=0x20a58;
+// Crosspoint 37 (MRU selector 26) is distinct from the TClk controller.
+// There are no panel or RTSI output actions in this route.
+constexpr uint32_t armInput=0x20a08,armLocal=2;
 static_assert(PXIeClockControl==clockIdle);
 
 struct Token {
@@ -91,6 +94,7 @@ struct Probe final : dma::EventBatch<1> {
     uint64_t previous=0;
     uint32_t dividerWrites=0,dividerAcks=0,dividerStatus=0,pulseStatus=0,captureStatus=0;
     bool programmed=false,cleared=false;
+    uint32_t routeProof=0,armBefore=0,armActive=0,armAfter=0;
     bool entered=false,mux=false,clock=false,select=false,mode=false;
     bool pulsed=false,released=false,clean=false;
     Probe(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online):c{pci,bar,timer,r,online} {
@@ -142,6 +146,10 @@ struct Probe final : dma::EventBatch<1> {
         return write(5,0x20910,enabling ? 2:0x200) && ok;
     }
     bool install() {
+        if (!c.put(armInput,armLocal)) return false;
+        routeProof|=2;
+        if (!c.get(armInput,armActive) || armActive!=armLocal || !outputsOff()) return false;
+        routeProof|=4;
         programmed=divider(true);
         if (!programmed || !observeDivider(1)) return false;
         // k803 uses a fixed input and special timestamp geometry.
@@ -187,6 +195,8 @@ struct Probe final : dma::EventBatch<1> {
                     return r.fail(Error::count);
                 // k10856 and k10854. No TClk advance commands, software REF,
                 // front-panel or backplane drive.
+                if (!check(armInput,armLocal)) return r.fail(Error::mode);
+                routeProof|=8;
                 stage=5;
                 if (!c.put(0x20910,1)) return false;
                 const bool ok=ack();
@@ -206,6 +216,8 @@ struct Probe final : dma::EventBatch<1> {
         if (entered || !io.command(2) || !inspect(io) || !c.preflight() ||
             r.oldEvent!=eventOld || r.oldControl!=timingOld || !idle(finalRX) || !observeDivider(0))
             return r.fail(Error::unsafe);
+        if (!c.get(armInput,armBefore) || armBefore) return r.fail(Error::unsafe);
+        routeProof=1;
         priorStatus=statusWord;
         entered=true;
         stage=2;
@@ -216,6 +228,8 @@ struct Probe final : dma::EventBatch<1> {
         hostBeginUS=io.timer.nowUS();
         if (!observe(io) || !c.pending || !confirmComplete(io) || statusAtCompletion!=0xc03 ||
             !outputsOff() || !check(0x20e00,clockTDC) || !ack()) return r.fail(Error::status);
+        if (!check(armInput,armLocal)) return r.fail(Error::mode);
+        routeProof|=16;
         stage=7;
         return true;
     }
@@ -241,9 +255,14 @@ struct Probe final : dma::EventBatch<1> {
                 if (mux) ok=c.put(0x20b1c,0) && ok;
                 if (mode && stopped) ok=c.put(0x20184,0x10004) && ok;
                 if (!c.lost && (dividerWrites&0x3f)) cleared=divider(false);
-                return cleared && ok;
+                if (!c.lost && (routeProof&2u) && c.put(armInput,0)) {
+                    routeProof|=32;
+                    if (c.get(armInput,armAfter) && !armAfter) routeProof|=64;
+                }
+                return (routeProof&96u)==96u && (cleared || !dividerWrites) && ok;
             });
-            released=cleared && !c.lost && io.command(2) && idle(finalRX) && observeDivider(3);
+            released=(routeProof&96u)==96u && (cleared || !dividerWrites) &&
+                !c.lost && io.command(2) && idle(finalRX) && observeDivider(3);
             if (!released) r.fail(Error::cleanup);
         }
         if (c.lost || !io.backend.online()) return false;
@@ -281,7 +300,7 @@ struct Probe final : dma::EventBatch<1> {
             r.error!=Error::none || !r.template slotReady<1>() || r.finalState!=1 ||
             !r.polls || r.polls>128 || !(r.seen&32) || !(r.seen&1024) || (r.seen&~0x468u) ||
             !bus.masterUS || bus.masterUS>=link::limitUS || r.elapsed>=500000 ||
-            !programmed || !cleared || dividerWrites!=0xfff || dividerAcks!=0xfff ||
+            routeProof!=0x7f || !programmed || !cleared || dividerWrites!=0xfff || dividerAcks!=0xfff ||
             (dividerStatus&0x4444)!=0x4444 || captureStatus!=0xc03 ||
             ackPolls<23 || ackPolls>23*record::maxPolls ||
             r.routeTrace!=15 || r.sources!=4 || r.stoppedMask!=link::all || r.afterMask!=link::all ||

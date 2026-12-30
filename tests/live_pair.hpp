@@ -169,6 +169,10 @@ static void pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &boo
     if (!hit) assert(!q.timing.observed && !r.emitted && q.noTransfer() && r.afterRecords==d.incoming);
     auto page=std::make_unique<lr::Page>();
     memset(page->contents,0x5a,sizeof page->contents);
+    // DMA timing, bus witnesses and the trailer have their own publishers.
+    // Guard all three independently of the array object holding the samples.
+    memset(&page->trace,0xa3,sizeof page->trace);
+    memset(&page->bus,0xa4,sizeof page->bus);
     memset(&page->trailer,0xa5,sizeof page->trailer);
     uint64_t reply[16]{};
     const bool read=run->read([&](auto &w) {
@@ -193,14 +197,21 @@ static void pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &boo
     assert((run->header[25]>>32==6)==cleared);
     if (cleared) assert(run->header[24]==d.baselineRaw && !(run->header[25]&0xffffffffu));
     const unsigned groups=hit?tiles*lr::tile:0;
-    for (unsigned i=PXIeLiveRefPairWords+2*groups;i<PXIeLiveRefTrailerOffset/8;++i)
+    constexpr auto capacity=sizeof page->contents / sizeof page->contents[0];
+    assert(PXIeLiveRefPairWords+2*groups<=capacity);
+    for (unsigned i=PXIeLiveRefPairWords+2*groups;i<capacity;++i)
         assert(!page->contents[i]);
-    for (unsigned i=0;i<sizeof page->trailer;++i)
-        assert(reinterpret_cast<const unsigned char *>(&page->trailer)[i]==0xa5);
+    auto guard=[](const auto &field,unsigned char expected) {
+        for (unsigned i=0;i<sizeof field;++i)
+            assert(reinterpret_cast<const unsigned char *>(&field)[i]==expected);
+    };
+    guard(page->trace,0xa3);
+    guard(page->bus,0xa4);
+    guard(page->trailer,0xa5);
     const unsigned per=mode==PairBus::split?4:hit?2:0;
     assert(seq.objects.reads()==previous+2*per && reply[3]==topaz::dma::pair(groups,2*per));
     assert(run->header[37]==topaz::dma::pair(per,per) && !memcmp(page.get(),run->header,sizeof run->header));
-    auto *data=reinterpret_cast<const uint64_t *>(page.get())+PXIeLiveRefPairWords;
+    auto *data=page->contents+PXIeLiveRefPairWords;
     for (unsigned j=0;j<2;++j) for (unsigned i=0;i<groups;++i)
         assert(data[j*groups+i]==PassiveWave::sample(channel,!channel,j,int(i)-int(groups*quarter/4),true));
     if (file) {

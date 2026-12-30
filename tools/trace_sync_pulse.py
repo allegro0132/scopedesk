@@ -6,6 +6,7 @@ only. A slot-selection test cannot prove a physical route or its latency.
 """
 import json
 import struct
+from pathlib import Path
 import sys
 
 from trace_capture import decode_record
@@ -53,6 +54,44 @@ def model(lo, hi):
     return b,t
 
 
+def pulse_arm_route(directory):
+    # NI-MRU controller and NI-SCOPE DSF have separate state. Validate that
+    # the dedicated selector can be reserved alongside all four routes.
+    from trace_mru import fixture
+    from trace_route_fields import Fabric
+    from trace_route_requests import Oracle, Reservation
+
+    x,names,edges,rows,through,_=fixture(directory)
+    assert names["TDCArm"]==52 and names["Clock10Pulse"]==53
+    owner,plan=Reservation(x),Oracle(edges,rows,through)
+    used={}
+    owner.clear()
+    for src,dst,path in ((53,52,[[26,3]]),(9,43,[[0,2]]),(54,44,[[1,0]]),
+                         (37,40,[[20,4],[25,0]]),(54,46,[[4,0]])):
+        reservation=plan.verify(owner,src,dst,0,1,used)
+        assert reservation["selectors"]==path
+    assert len(used)==6
+    cross=Fabric(rows)
+    cross.fresh()
+    dst,restore,options=rows[26]
+    fields=options[53,0]
+    assert dst==52 and fields==[(37,2)] and restore==[(37,0)]
+    assert cross.commit(fields)==[("0x20a08","0x2")]
+    assert cross.commit(restore)==[("0x20a08","0x0")]
+    return fields,restore
+
+
+def select_arm(b,fields):
+    # Route the same crosspoint instance that k803 and k800 will use.
+    i,value=fields[0]
+    h=b.cross+0x5b0
+    assert i==37 and b.g(h+8,4)==0x20a08 and b.g(h+12,4)==i
+    methods={addr:name for name,addr in b.syms.items()}
+    b.call(methods[b.g(b.g(h)+0x30)],h,0,value,b.status)
+    b.call(methods[b.g(b.g(h)+0x18)],h,b.status,0)
+    assert b.section()==[('W',0x20a08,value)]
+
+
 def controls():
     b,t=model(73,171)
     reset=[(0x20910,1),(0x20910,0x100)]
@@ -87,10 +126,11 @@ def divider(b,t,enable):
     assert b.section()==expected
 
 
-def measure(lo,hi,phase,code,coarse,sync):
+def measure(routes,lo,hi,phase,code,coarse,sync):
     b,t=model(lo,hi)
     out=[b.alloc(128) for _ in range(5)]
     route=(0x20a58,0x20e00,0x20910,0x20914)
+    select_arm(b,routes[0])
     divider(b,t,True)
     b.call(803,t,b.status)
     arm=b.section()
@@ -136,11 +176,13 @@ def measure(lo,hi,phase,code,coarse,sync):
     assert writes(release)[-1]==(0x20184,0x10004)
     assert not any(0x20a00<=a<0x20a50 for a,_ in writes(arm+pulse+get+release))
     divider(b,t,False)
+    select_arm(b,routes[1])
     return numerator
 
 
 def main():
     controls()
+    routes=pulse_arm_route(Path(sys.argv[1]))
     out=[]
     for lo,hi in ((73,171),(75,178)):
         values=[]
@@ -148,11 +190,11 @@ def main():
             for i,code in enumerate((lo-1,lo,lo+1,hi-1,hi,hi+1)):
                 coarse=(-19,-1,0,1,2,31)[i]
                 sync=(-2,-1,0,1,2,31)[(i+phase)%6]
-                values.append(measure(lo,hi,phase,code,coarse,sync))
-        assert measure(lo,hi,3,lo+23,-19,1)==measure(lo,hi,3,lo+23,100,1)
+                values.append(measure(routes,lo,hi,phase,code,coarse,sync))
+        assert measure(routes,lo,hi,3,lo+23,-19,1)==measure(routes,lo,hi,3,lo+23,100,1)
         out.append(dict(lower=lo,upper=hi,cases=len(values)+2,
                         minNumerator=min(values),maxNumerator=max(values)))
-    print(json.dumps(dict(virtual=True,scope='26.8',divider=125,tdc=out)))
+    print(json.dumps(dict(virtual=True,scope='26.8',tdcArm='Clock10Pulse',divider=125,tdc=out)))
 
 
 if __name__=='__main__':

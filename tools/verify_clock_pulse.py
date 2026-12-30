@@ -109,7 +109,8 @@ def audit(controls, reports):
         previous = r["reference"]
         for doc in batch:
             require(doc["id"]==r["id"] and doc["tableSHA256"]==r["tableSHA256"], "binding")
-            require(doc["divider"]==125 and (doc["lower"],doc["upper"])==(lo,hi) and doc["phaseStep"]==r["step"]
+            require(doc.get("tdcArm")=="Clock10Pulse" and doc["divider"]==125
+                    and (doc["lower"],doc["upper"])==(lo,hi) and doc["phaseStep"]==r["step"]
                     and doc["phaseSequence"]==r["sequence"] and doc["dacCode"]==r["code"], "phase state")
             flag(doc,"samplePhaseMeasured",False)
             flag(doc,"externalSignalMeasured",False)

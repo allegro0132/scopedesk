@@ -510,9 +510,11 @@ extension FleetDesktopTests {
         p["SyncPulseRestored"]=1
         p["SyncPulseDividerWrites"]=0xfff;p["SyncPulseDividerAcks"]=0xfff
         p["SyncPulseDivider"]=125;p["SyncPulseCleared"]=1
+        p["SyncPulseArmProof"]=0x7f;p["SyncPulseArmActive"]=2
+        p["SyncPulseArmBefore"]=0;p["SyncPulseArmAfter"]=0
         try q.matches(p,after:1)
-        for name in ["DividerWrites","DividerAcks","Divider","Cleared"] {
-            var broken=p;broken["SyncPulse"+name]=0
+        for name in ["DividerWrites","DividerAcks","Divider","Cleared","ArmProof","ArmActive","ArmBefore","ArmAfter"] {
+            var broken=p;broken["SyncPulse"+name]=nil
             requireFailure {try q.matches(broken,after:1)}
         }
         requireFailure {try q.matches(p,after:0)}
@@ -599,6 +601,37 @@ extension FleetDesktopTests {
             requireFailure {try pair[1].paired(with:pair[0])}
         }
         print("Live physical clock control · 16 receipts, 256 word corruptions, role, quiet restore and freshness gates passed")
+    }
+    static func desktopPairLaunch(_ leader:FleetBinding) async throws {
+        let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
+        let cmd=["desk-live-bus","9","0x1c8","273","10","0x1c9","274","1","falling","40","4096","normal"]
+        let plan=try DeskBusStartup.plan(cmd,leader,peer)
+        for i in cmd.indices {
+            var bad=cmd;bad[i]="invalid"
+            requireFailure {try DeskBusStartup.plan(bad,leader,peer)}
+        }
+        for (i,v) in [(3,"275"),(6,"276"),(7,"trig"),(7,"pfi0"),(11,"single")] {
+            var bad=cmd;bad[i]=v
+            requireFailure {try DeskBusStartup.plan(bad,leader,peer)}
+        }
+        requireFailure {try DeskBusStartup.plan(Array(cmd.dropLast()),leader,peer)}
+        requireFailure {try DeskBusStartup.plan(cmd+["clk-out"],leader,peer)}
+        requireFailure {try DeskBusStartup.plan(cmd,peer,leader)}
+        let cards=[leader,peer].map {id -> FleetDevice in
+            var d=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:364)
+            d.supportsLiveBus=true;d.liveRefAvailable=true;d.front=plan.source.io.frontPreset
+            return d
+        }
+        let receiver=DeskLiveReceiver(leader)
+        let console=DeskFleetConsole(inventory:{_ in cards})
+        requireFailure {try DeskBusStartup.apply(plan,to:receiver,console:console)}
+        await console.refresh()
+        requireFailure {try DeskBusStartup.apply(plan,to:DeskLiveReceiver(peer),console:console)}
+        try DeskBusStartup.apply(plan,to:receiver,console:console)
+        precondition(receiver.busPlan==plan && !receiver.running && receiver.listenerID==peer)
+        precondition(receiver.input==1 && !receiver.rising && receiver.steps==16 && receiver.points==4096)
+        precondition(DeskBusStartup.take()==nil)
+        print("Desktop shared Normal launch: pinned pair, fresh discovery, stale identities and option refusals passed")
     }
     static func sharedBus(_ leader:FleetBinding)throws {
         func checked<T>(_ line:Int = #line,_ body:()throws->T)throws->T {

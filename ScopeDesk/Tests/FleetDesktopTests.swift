@@ -310,6 +310,7 @@ enum FleetDesktopTests {
     static func main() async throws {
         let testID=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         try sharedBus(testID)
+        try await desktopPairLaunch(testID)
         let sharedPanel=try await sharedConsole(testID)
         let command=["live-ref-clock","9","0x1c8","273","1","falling","40","4096","1","pre75","sample","1500000000"]
         let (preset,clockArms)=try LiveRefCLI.settings(command,id:testID)

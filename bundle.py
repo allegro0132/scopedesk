@@ -36,7 +36,7 @@ def bundle(path, name, identifier, kind, **extra):
     shutil.copy2(BUILD / name, contents / 'MacOS' / name)
     info = dict(CFBundleIdentifier=identifier, CFBundleName=extra.get("CFBundleDisplayName", name),
                 CFBundleExecutable=name, CFBundlePackageType=kind,
-                CFBundleVersion=os.environ.get('BUILD_NUMBER', '363' if FLEET else VERSION[0]),
+                CFBundleVersion=os.environ.get('BUILD_NUMBER', '364' if FLEET else VERSION[0]),
                 CFBundleShortVersionString=VERSION[1], **extra)
     (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
 

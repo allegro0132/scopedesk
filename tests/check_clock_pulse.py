@@ -42,7 +42,7 @@ def fixture(role,step):
                             fine=fine,rawCode=raw,phase=5,units=units,width=98,
                             internalDelayPS=400*units/98,clipped=raw!=101,words=words,
                             checks=23,polls=3,elapsedUS=12000,masterUS=1300))
-    return control,[dict(id=card,tableSHA256=control["tableSHA256"],lower=73,upper=171,divider=125,
+    return control,[dict(id=card,tableSHA256=control["tableSHA256"],lower=73,upper=171,divider=125,tdcArm="Clock10Pulse",
                          phaseStep=step,phaseSequence=seq,dacCode=code,role=role,
                          samples=chunk,samplePhaseMeasured=False,externalSignalMeasured=False)
                     for chunk in (samples[5:],samples[:5])]
@@ -80,6 +80,7 @@ for stage in (1,2):
             reject(controls,[report])
         for key in ("tableSHA256","phaseStep","phaseSequence","dacCode","role","upper","lower","divider"):
             reject(pair,[dict(report,**{key:0})])
+        reject(pair,[dict(report,tdcArm="PFI0")])
         reject(pair,[dict(report,samplePhaseMeasured=True)])
         reject(pair,[dict(report,externalSignalMeasured=True)])
         for key in report["samples"][0]:

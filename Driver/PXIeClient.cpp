@@ -1082,6 +1082,8 @@ static kern_return_t measureSyncPulse(PXIeClient_IVars *client,PXIeProbe *probe,
             put(m,"PXIeSyncPulseState",p.r.state) && put(m,"PXIeSyncPulseSeen",p.r.seen) &&
             put(m,"PXIeSyncPulseInitial",p.priorStatus) && put(m,"PXIeSyncPulseStatus",p.statusWord) &&
             put(m,"PXIeSyncPulseActiveRX",p.activeRX) && put(m,"PXIeSyncPulseFinalRX",p.finalRX) &&
+            put(m,"PXIeSyncPulseArmProof",p.routeProof) && put(m,"PXIeSyncPulseArmBefore",p.armBefore) &&
+            put(m,"PXIeSyncPulseArmActive",p.armActive) && put(m,"PXIeSyncPulseArmAfter",p.armAfter) &&
             put(m,"PXIeSyncPulseDividerStatus",p.dividerStatus) &&
             put(m,"PXIeSyncPulseIssuedStatus",p.pulseStatus) && put(m,"PXIeSyncPulseCaptureStatus",p.captureStatus) &&
             put(m,"PXIeSyncPulseDividerWrites",p.dividerWrites) && put(m,"PXIeSyncPulseDividerAcks",p.dividerAcks) &&

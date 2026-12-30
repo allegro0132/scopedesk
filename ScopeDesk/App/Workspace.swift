@@ -66,7 +66,8 @@ struct DeskWorkspace: View {
     @ObservedObject var language: DeskLanguage
     #if PXIE_NATIVE_DESK && os(macOS)
     @Environment(\.openWindow) private var openLiveWindow
-    @State private var openTriggerOnLaunch=CommandLine.arguments.dropFirst().elementsEqual(["desk-trigger"])
+    @State private var openTriggerOnLaunch=CommandLine.arguments.dropFirst().elementsEqual(["desk-trigger"]) ||
+        CommandLine.arguments.dropFirst().first=="desk-live-bus"
     #endif
 
     private var instrument:some View {

@@ -661,6 +661,48 @@ private final class LiveBusCollector:@unchecked Sendable {
     }
 }
 
+/// A new process can explicitly request Normal for a pinned, ready pair.
+/// Consume the request before awaiting discovery. Restoring/reopening a
+/// window or reconnecting a device must never start a new acquisition.
+@MainActor enum DeskBusStartup {
+    private static var pending:LiveBusPlan?
+    static func prepare(_ args:[String])throws {
+        guard pending==nil,args.count==12,args.first=="desk-live-bus" else {throw LiveRefFrame.invalid}
+        try SD200Plan.checkedHost()
+        let lead=try LiveRefCLI.pin(args)
+        let peer=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
+        pending=try plan(args,lead,peer)
+    }
+    static func take()->LiveBusPlan? {
+        defer {pending=nil}
+        return pending
+    }
+    static func plan(_ args:[String],_ a:FleetBinding,_ b:FleetBinding)throws->LiveBusPlan {
+        func pinned(_ id:FleetBinding,_ i:Int)->Bool {
+            Int(args[i])==id.port && args[i+1].hasPrefix("0x") &&
+            UInt64(args[i+1].dropFirst(2),radix:16)==id.registryID && UInt64(args[i+2])==id.serviceID
+        }
+        guard args.count==12,args.first=="desk-live-bus",args.last=="normal",
+              pinned(a,1),pinned(b,4),["0","1"].contains(args[7]) else {throw LiveRefFrame.invalid}
+        let cmd=["live-bus"]+Array(args[1...10])+["1","pre50"]
+        let (bus,_)=try LiveBusCLI.parse(cmd,lead:a,peer:b)
+        return bus
+    }
+    static func apply(_ plan:LiveBusPlan,to receiver:DeskLiveReceiver,console:DeskFleetConsole)throws {
+        let s=plan.source
+        guard console.availableForBus(plan),receiver.id==s.id,!receiver.running,
+              receiver.history.attempts==0,!receiver.outputUncertain,!receiver.balanceUnconfirmed,
+              !s.diagnostic,!s.io.drives,s.io.source == .local,s.hold,s.batch,
+              s.io.clockInput==nil,s.io.bandMHz==nil,s.quarter==2,!s.dual else {throw SD200Plan.changed}
+        receiver.selectConnector(s.input)
+        receiver.rising=s.rising
+        receiver.steps=s.steps
+        receiver.points=s.points
+        receiver.listenerID=plan.listener.id
+        guard receiver.busPlan==plan,receiver.canShare(console) else {throw SD200Plan.changed}
+    }
+}
+
 struct DeskLiveReference:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var console:DeskFleetConsole
@@ -724,7 +766,29 @@ struct DeskLiveReference:View {
         .foregroundStyle(DeskColor.ink).background(DeskColor.background)
         .tint(DeskColor.accent).preferredColorScheme(.dark)
         .onAppear {reconcile()}
-        .task {await console.refresh();reconcile()}
+        .task {
+            let plan=DeskBusStartup.take()
+            if plan != nil {
+                for _ in 0..<60 where console.scanning && !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds:50_000_000)
+                }
+            }
+            guard !Task.isCancelled else {return}
+            await console.refresh(force:plan != nil)
+            reconcile()
+            guard !Task.isCancelled,let plan else {return}
+            do {
+                guard !console.scanning,let receiver=receivers[plan.source.id] else {throw SD200Plan.changed}
+                selected=receiver.id
+                try DeskBusStartup.apply(plan,to:receiver,console:console)
+                receiver.start(console,once:false)
+                guard receiver.running else {throw SD200Plan.changed}
+            } catch {
+                receivers[plan.source.id]?.message=error.scopeDescription
+                console.message=error.scopeDescription
+                FileHandle.standardError.write(Data(("ScopeDesk: "+error.scopeDescription+"\n").utf8))
+            }
+        }
         .onChange(of:console.rows) {_ in reconcile()}
         .onDisappear {receivers.values.forEach {$0.halt()}}
     }
