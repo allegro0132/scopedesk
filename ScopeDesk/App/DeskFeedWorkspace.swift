@@ -62,8 +62,7 @@ struct DeskFeedWorkspace:View {
                 HStack(spacing:0) {
                     workspace.signalWorkspace(receiving:receiving,hold:receiving ? $held:nil,analysisMenu:analysisMenu)
                     DeskDivider(vertical:true)
-                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce,
-                                  liveOwner:liveOwner)
+                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce)
                         .frame(width:322).background(DeskColor.panel)
                 }
             } else {

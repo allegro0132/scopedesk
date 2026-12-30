@@ -530,7 +530,15 @@ enum FleetDesktopTests {
         let live=DeskFleetConsole(inventory:{_ in armRows},prepare:{_ in fatalError("No hardware operation")})
         await live.refresh()
         let s0=StreamStop(),s1=StreamStop()
+        live.squareModule=armRows[1].id
+        do {
+            try await live.ownReference(armRows[1].id,stop:s1)
+            fatalError("The PFI output card cannot also acquire")
+        } catch {}
         try await live.ownReference(armRows[0].id,stop:s0)
+        precondition(live.reserved==Set(armRows.map(\.id)) && live.referenceCount==1)
+        live.squareModule=nil
+        precondition(live.reserved==[armRows[0].id] && !s0.requested)
         try await live.ownReference(armRows[1].id,stop:s1)
         precondition(live.busy && live.referenceCount==2 && live.selectable.isEmpty)
         await live.endReference(armRows[0].id,stop:s1)

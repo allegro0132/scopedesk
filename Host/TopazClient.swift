@@ -3482,6 +3482,46 @@ extension TopazClient {
             transfer:transfer,unmap:unmap,progress:{i,page,total in progress(ids[i],page,total)})
     }
 
+    /// Both timed tests and continuous output reserve only the emitting card.
+    /// Continuous output uses the Live owner's existing heartbeat and stop path.
+    func moduleSquare(stop:StreamStop,lease:FleetCoordinator.Lease,
+                      continuous:SquareLease?=nil)throws {
+        guard let module,lease.operation == .liveReference,lease.devices==[module],
+              !stop.requested,!lease.cancelled(module) else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false)
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.passiveSquare}),
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        let control=try RingMapping(conn,payload:false)
+        let beat=continuous ?? SquareLease(module.label)
+        defer {beat.detach();control.close()}
+        try beat.attach(control)
+        try lease.beginTransfer(module)
+        guard !stop.requested,!lease.cancelled(module) else {return}
+        lease.onStop(module) {beat.stop()}
+        var timer:DispatchSourceTimer?
+        if continuous==nil {
+            let deadline=DispatchTime.now() + .seconds(4)
+            let pulse=DispatchSource.makeTimerSource(queue:.main)
+            pulse.schedule(deadline:.now(),repeating:.milliseconds(40))
+            pulse.setEventHandler {
+                if stop.requested || lease.cancelled(module) || DispatchTime.now() >= deadline {beat.stop()}
+                else {_=beat.renew()}
+            }
+            pulse.resume()
+            timer=pulse
+            DispatchQueue.global(qos:.userInitiated).asyncAfter(deadline:deadline) {beat.stop()}
+        }
+        defer {timer?.cancel()}
+        let result=try call(conn,card,PXIePFI1Continuous,count:1)
+        beat.detach()
+        guard result==[module.registryID],control.close(),
+              try Chassis.driverBinding(module.registryID)==module.serviceID,
+              try Chassis.scan().fleetDevices().contains(where:{$0.id==module && $0.passiveSquare})
+        else {throw SD200Plan.changed}
+    }
+
     func panelOutput(_ source:PanelOutput.Source,stop:StreamStop,lease:FleetCoordinator.Lease,
                      panel:Bool)throws->PanelOutput {
         guard let module,lease.operation == .liveReference,lease.devices==[module],!lease.cancelled(module)

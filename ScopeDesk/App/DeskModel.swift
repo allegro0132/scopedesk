@@ -2318,10 +2318,27 @@ final class DeskModel: ObservableObject {
         else {resumeSquare()}
     }
 
+    #if os(macOS)
+    private func squareModule(_ name:String,expected:InstrumentStatus)->FleetBinding? {
+        guard liveTarget?.passiveLive==true,let controller=expected.controllers?.first,
+              let card=expected.cards.first(where:{$0.port==(name=="A" ? 2:3)}),
+              card.probe["PassiveTriggerProtocol"]==1,let port=card.port,
+              let service=card.serviceID,let bridge=card.switchID else {return nil}
+        let id=FleetBinding(switchID:bridge,controller:controller.registryID,port:port,
+                            registryID:card.registryID,serviceID:service,bdf:card.bdf)
+        return id.valid ? id:nil
+    }
+    #endif
+
     func resumeSquare() {
         guard squareSources.count==1,let name=squareSource,squareLease==nil,!locked,!squareStopping,
               let expected=hardware,devices.observation.trusted==expected,
               squareBinding==devices.observation.binding,liveTarget?.canDrivePFI(name)==true else {return}
+        #if os(macOS)
+        let module=squareModule(name,expected:expected)
+        let generation=FleetNative.coordinator.generation
+        fleet.squareModule=module
+        #endif
         let lease=TopazClient.SquareLease(name)
         squareLease=lease
         let pulse=Task { [weak self] in
@@ -2334,13 +2351,27 @@ final class DeskModel: ObservableObject {
         squareJob=Task {
             defer {
                 pulse.cancel()
+                #if os(macOS)
+                fleet.squareModule=nil
+                #endif
                 squareLease=nil
                 squareJob=nil
                 squareActive=false
                 squareStopping=false
             }
             do {
-                try await Task.detached(priority:.userInitiated) {try TopazClient.square(lease,expected:expected)}.value
+                try await Task.detached(priority:.userInitiated) {
+                    #if os(macOS)
+                    if let module {
+                        let scan=try Chassis.scan()
+                        try scan.verifyTunnelMembers()
+                        guard try DeskDiscovery.decode(scan).cards==expected.cards else {throw SD200Plan.changed}
+                        try LiveRefRun.continuousSquare(module,beat:lease,generation:generation)
+                        return
+                    }
+                    #endif
+                    try TopazClient.square(lease,expected:expected)
+                }.value
                 if !squareStopping || squareSource==nil {
                     squareSources.removeAll()
                     squareBinding=nil
@@ -2359,16 +2390,28 @@ final class DeskModel: ObservableObject {
         }
     }
 
-    private func handoffSquare(_ memory:RollingMemory,card:String) async throws {
-        guard let source=squareSource else {return}
+    private func handoffSquare(_ memory:RollingMemory,card:String,target:SD200Target) async throws -> SD200Target {
+        guard let source=squareSource else {return target}
+        var current=target
         if let lease=squareLease,let job=squareJob {
             squareStopping=true
             lease.stop()
             guard await job.value else {throw SD200Plan.changed}
+            #if os(macOS)
+            // The receiving card may have published new hardware references
+            // while the other module held the pin. Recheck both attachments.
+            let refreshed=try await Task.detached(priority:.userInitiated) {
+                try SD200Target(InstrumentStatus.scan())
+            }.value
+            guard refreshed.cards.map(\.attachment)==target.cards.map(\.attachment),
+                  refreshed.canDrivePFI(source) else {throw SD200Plan.changed}
+            current=refreshed
+            #endif
         }
         guard squareSource==source,squareCompatible(card),liveTarget?.canDrivePFI(source)==true,
               !memory.stopRequested else {throw SD200Plan.changed}
         routeSquare(memory,card:card)
+        return current
     }
     #endif
 
@@ -2381,8 +2424,10 @@ final class DeskModel: ObservableObject {
         guard !sdStopping,playback==nil,!readingTables,!fleet.usingHardware,
               !locked || liveActive != nil else {return}
         guard continuous==nil else {error=L("Stop recording");return}
-        guard squareSource==nil,squareLease==nil,!squareStopping else {
-            error=L("Switch off PFI 1 or use Live.");return
+        // Rolling Live releases its pins during shutdown. Reopen only a
+        // previously requested single output, on its exact driver binding.
+        if let name=squareSource,let hardware,squareModule(name,expected:hardware)==nil {
+            stopSquare()
         }
         devices.followStartup=false
         if liveActive != nil {
@@ -2628,9 +2673,9 @@ final class DeskModel: ObservableObject {
             Task {
                 defer {bufferCapture=nil; busy=false; scheduleInventory()}
                 do {
-                    try await handoffSquare(memory,card:name)
+                    let current=try await handoffSquare(memory,card:name,target:target)
                     let (clip,updated)=try await Task.detached(priority:.userInitiated) {
-                        let capture=try SD200Live.capture(target,card:name,memory:memory)
+                        let capture=try SD200Live.capture(current,card:name,memory:memory)
                         guard !memory.stopRequested, capture.receipt.droppedFromHistory==0, capture.groups>=record.samples/2 else {throw SD200Plan.changed}
                         let start=calibration==nil ? 0:capture.groups-record.samples/2
                         let raw=try capture.frame(start:start,count:record.samples/2)
@@ -2756,7 +2801,7 @@ final class DeskModel: ObservableObject {
                     }
                     #endif
                     guard !memory.stopRequested,!waitingForDevice,!Task.isCancelled else {throw SD200Plan.changed}
-                    try await handoffSquare(memory,card:card)
+                    checked=try await handoffSquare(memory,card:card,target:checked)
                     let (recording,updated)=try await Task.detached(priority:.userInitiated) { [checked] in
                         try acquire(checked,card,memory)
                     }.value

@@ -169,6 +169,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var edgeAvailable=false
     var liveRefAvailable=false
     var passiveTrigger=false
+    var passiveSquare=false
     var liveRefPending=false
     var cableSense:CableSenseEvidence?
     var supportsInternalCal=false

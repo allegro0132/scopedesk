@@ -99,8 +99,11 @@ final class DeskFleetConsole: ObservableObject {
         if measure,complete,load.nominalMBps>0 {load.measuredMBps=observed}
         return load
     }
+    @Published var squareModule:FleetBinding?
     var reserved:Set<FleetBinding> {
-        Set(operations.keys).union(usage().owners.keys)
+        var ids=Set(operations.keys).union(usage().owners.keys)
+        if let squareModule {ids.insert(squareModule)}
+        return ids
     }
     func inUse(_ id:UUID) -> Bool {starting[id] != nil || running[id] != nil}
 

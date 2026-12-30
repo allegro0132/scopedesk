@@ -65,6 +65,7 @@ extension Chassis {
                 result.passiveTrigger=p["PassiveTriggerProtocol"]==1
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
+                result.passiveSquare=result.liveRefAvailable && p["PassivePFIProtocol"]==1
                 result.liveRefPending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
                 result.supportsLiveIO2=result.liveRefAvailable && p["LiveIOProtocol"]==2
                 return result

@@ -238,6 +238,17 @@ enum LiveRefRun {
     static func checkClock(_ id:FleetBinding,_ q:ClockCheck.Request,generation:UUID)throws->ClockCheck {
         try inspect(id,generation:generation) {client,lease in try client.clockInput(q,lease:lease)}
     }
+    static func testSquare(_ id:FleetBinding,stop:StreamStop,generation:UUID)throws {
+        try inspect(id,generation:generation) {client,lease in
+            try client.moduleSquare(stop:stop,lease:lease)
+        }
+    }
+    static func continuousSquare(_ id:FleetBinding,beat:TopazClient.SquareLease,
+                                 generation:UUID)throws {
+        try inspect(id,generation:generation) {client,lease in
+            try client.moduleSquare(stop:StreamStop(),lease:lease,continuous:beat)
+        }
+    }
     static func output(_ id:FleetBinding,_ source:PanelOutput.Source,stop:StreamStop,generation:UUID,panel:Bool=false)throws->PanelOutput {
         try inspect(id,generation:generation) {client,lease in
             try client.panelOutput(source,stop:stop,lease:lease,panel:panel)

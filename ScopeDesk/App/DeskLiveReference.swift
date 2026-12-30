@@ -445,7 +445,8 @@ struct DeskLiveReferenceButton:View {
     }
     func testOutput(_ console:DeskFleetConsole,_ selected:PanelOutput.Source) {
         guard !running,!io.drives,!outputConflict,selected==outputSource,!console.reserved.contains(id),
-              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsPanelOutput})
+              let row=console.rows.first(where:{$0.id==id && $0.liveRefAvailable}),
+              row.supportsPanelOutput || (row.passiveSquare && selected == .square)
         else {return}
         let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
         outputReport=nil
@@ -459,10 +460,16 @@ struct DeskLiveReferenceButton:View {
                 try await console.ownReference(module,stop:cancel,label:L("Testing {0} · up to 4 s",selected.label))
                 if !cancel.requested {
                     submitted=true
-                    let worker=Task.detached(priority:.userInitiated) {
-                        try LiveRefRun.output(module,selected,stop:cancel,generation:generation,panel:true)
+                    if row.passiveSquare {
+                        try await Task.detached(priority:.userInitiated) {
+                            try LiveRefRun.testSquare(module,stop:cancel,generation:generation)
+                        }.value
+                        message=L("Test finished · output off")
+                    } else {
+                        outputReport=try await Task.detached(priority:.userInitiated) {
+                            try LiveRefRun.output(module,selected,stop:cancel,generation:generation,panel:true)
+                        }.value
                     }
-                    outputReport=try await worker.value
                     outputUncertain=false
                 }
             } catch {
@@ -816,7 +823,8 @@ struct DeskLiveReference:View {
         receivers=receivers.filter {ids.contains($0.key)}
         desk.triggerReceivers=receivers
         if selected==nil {
-            let port=(desk.finiteCanvas ? desk.devices.selectedCard:desk.liveCard)=="B" ? 3:2
+            let preferred=(desk.finiteCanvas ? desk.devices.selectedCard:desk.liveCard)=="B" ? 3:2
+            let port=desk.squareSource.map {$0=="A" ? 3:2} ?? preferred
             selected=console.rows.first {$0.id.port==port && $0.liveRefAvailable}?.id ??
                 console.rows.first(where:\.liveRefAvailable)?.id ?? ids.first
         }
@@ -826,7 +834,11 @@ struct DeskLiveReference:View {
     private var ready:Bool {
         !desk.locked && !desk.waitingForDevice && !desk.verifyAfterWake && !desk.readingTables &&
         !desk.devices.scanning && !desk.devices.rechecking && desk.devices.observation.trusted==desk.hardware &&
-        !console.scanning && !console.usingHardware && desk.squareSource==nil && !desk.squareStopping
+        !console.scanning && !console.usingHardware && outputReady
+    }
+
+    private var outputReady:Bool {
+        !desk.squareStopping && (desk.squareSource==nil || (console.squareModule != nil && desk.squareActive))
     }
 
     private var modules:some View {
@@ -837,6 +849,7 @@ struct DeskLiveReference:View {
                             if let rx=receivers[key] {
                                 LiveRefTab(rx:rx,selection:$selected,connected:console.rows.contains {$0.id==key},
                                            owner:console.liveSources[key])
+                                    .disabled(console.squareModule==key)
                             }
                         }
                     }
@@ -853,12 +866,23 @@ struct DeskLiveReference:View {
     var body:some View {
         VStack(spacing:0) {
             DeskRecoveryBar(desk:desk)
+            if let source=desk.squareSource {
+                HStack {
+                    Label("PFI 1 · "+source+" · 1 kHz",systemImage:"waveform.path")
+                        .foregroundStyle(DeskColor.amber)
+                    if !desk.squareActive {ProgressView().controlSize(.small)}
+                    Spacer()
+                    Button(L("Turn off card {0}",source)) {desk.stopSquare()}
+                        .accessibilityIdentifier("desk.trigger.squareOff")
+                }.padding(.horizontal).padding(.vertical,5).background(DeskColor.panel)
+            }
             if let selected,let rx=receivers[console.liveSources[selected] ?? selected] {
                 let bound=desk.hardware?.cards.contains {
                     $0.port==rx.id.port && $0.registryID==rx.id.registryID && $0.serviceID==rx.id.serviceID
                 }==true
                 DeskLiveRefDetails(rx:rx,console:console,bufferMode:desk.finiteCanvas,
                     bufferReady:ready && bound,owner:desk,language:language,modules:AnyView(modules)).id(rx.id)
+                    .disabled(!outputReady && !console.usingHardware)
             } else {
                 HStack {
                     DeskNavigation(desk:desk,hardware:{desk.hardwareCanvas=false;desk.openHardwareSettings()},
@@ -908,6 +932,10 @@ struct DeskLiveReference:View {
                 await console.refresh(force:true)
                 reconcile()
             }
+        }
+        .onChange(of:console.squareModule) {module in
+            if module==nil {Task {await console.refresh(force:true)}}
+            else if selected==module {selected=nil;reconcile()}
         }
         .onChange(of:console.rows) {_ in reconcile()}
         .onChange(of:console.usingHardware) {busy in if !busy {desk.scheduleInventory()} }
@@ -1127,7 +1155,7 @@ private struct LiveRefTab:View {
         Button {selection=owner ?? rx.id} label:{
             HStack(spacing:7) {
                 Circle().fill(!connected ? DeskColor.amber:rx.running || owner != nil ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
-                Text(verbatim:rx.id.label)
+                Text(verbatim:rx.id.port==2 ? "A · P2":rx.id.port==3 ? "B · P3":rx.id.label)
                 if !connected {Text(L("Offline"))}
                 else if let owner {Text(verbatim:"← "+owner.label)}
                 else if rx.testingOutput != nil || rx.pilotMode?.output==true || (rx.running && rx.io.drives) {
@@ -1294,14 +1322,18 @@ struct DeskLiveRefDetails:View {
 
     private var triggerSettings:some View {
         VStack(alignment:.leading,spacing:10) {
-                acquisition
-                hardwareHeader
-                Picker(L("Hardware controls"),selection:Binding(get:{pane},set:{rx.pane=$0})) {
-                    ForEach(panes,id:\.rawValue) {item in Text(verbatim:item.title).tag(item)}
+                modules
+                if !simpleTrigger {
+                    hardwareHeader
+                    Picker(L("Hardware controls"),selection:Binding(get:{pane},set:{rx.pane=$0})) {
+                        ForEach(panes,id:\.rawValue) {item in Text(verbatim:item.title).tag(item)}
+                    }
+                    .pickerStyle(.segmented).controlSize(.small).labelsHidden()
+                    .accessibilityIdentifier("desk.liveRef.pane")
+                    .padding(.horizontal,12).padding(.bottom,12)
+                } else if row?.adcCheckNotice != nil || row?.state != .ready || rx.balanceUnconfirmed {
+                    hardwareHeader
                 }
-                .pickerStyle(.segmented).controlSize(.small).labelsHidden()
-                .accessibilityIdentifier("desk.liveRef.pane")
-                .padding(.horizontal,12).padding(.bottom,12)
                 Divider()
                 Group {
                         if let issue=rx.message ?? blocked {
@@ -1309,6 +1341,12 @@ struct DeskLiveRefDetails:View {
                                 .fixedSize(horizontal:false,vertical:true)
                         }
                         paneControls
+                        if simpleTrigger {
+                            DisclosureGroup(L("Display")) {display}
+                            if !bufferMode && row?.passiveSquare==true {
+                                DisclosureGroup(L("Test an output")) {outputPanel}
+                            }
+                        }
                 }.id(pane)
                 Divider()
                 if let notice=row?.outputNotice {
@@ -1342,8 +1380,9 @@ struct DeskLiveRefDetails:View {
         }
     }
 
+    private var simpleTrigger:Bool {bufferMode || row?.passiveTrigger==true}
     private var panes:[DeskLiveReceiver.Pane] {
-        if bufferMode || row?.passiveTrigger==true {return [.trigger,.display]}
+        if simpleTrigger {return [.trigger]}
         var items:[DeskLiveReceiver.Pane]=[.trigger,.outputs]
         if row?.supportsClockCheck==true || rx.checkingClock || rx.runningClock != nil ||
             (row?.supportsLivePilot==true && (rx.listenerID != nil || row?.livePhaseStep != 0)) || rx.pilotMode != nil {
@@ -1501,7 +1540,6 @@ struct DeskLiveRefDetails:View {
     private var setup:some View {
         VStack(alignment:.leading,spacing:10) {
             sharing
-            Text(L("Trigger source")).font(.headline)
             Picker(L("Trigger source"),selection:Binding(get:{rx.connector},set:rx.selectConnector)) {
                 Text(verbatim:"CH 0").tag(0)
                 Text(verbatim:"CH 1").tag(1)
@@ -1509,7 +1547,7 @@ struct DeskLiveRefDetails:View {
                 Text(verbatim:"PFI 0").tag(3)
                 Text(verbatim:"PFI 1").tag(4)
                 if row?.supportsLiveIO2==true {Text(verbatim:"PFI 0 · TDC").tag(5)}
-            }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.source")
+            }.pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.source")
             Picker(L("Edge"),selection:$rx.rising) {
                 Text(L("Rising")).tag(true)
                 Text(L("Falling")).tag(false)
@@ -1523,20 +1561,6 @@ struct DeskLiveRefDetails:View {
             } else {
                 triggerLevel
             }
-            Picker(L("Points per input"),selection:$rx.points) {
-                ForEach(LiveRefSettings.sizes,id:\.self) {n in
-                    Text(verbatim:String(n)).tag(n)
-                }
-            }
-            Picker(L("Pretrigger"),selection:$rx.quarter) {
-                ForEach(1...3,id:\.self) {q in Text(verbatim:"\(q*25)%").tag(q)}
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("desk.liveRef.position")
-            Text(L("Before {0} µs · After {1} µs",
-                   String(format:"%.4f",Double(rx.settings.visibleBefore)*0.0004),
-                   String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*0.0004)))
-                .font(.caption).foregroundStyle(DeskColor.muted)
             if bufferMode {
                 Picker(L("Record count"),selection:Binding(get:{rx.bufferDepth},set:{depth in
                     rx.bufferDepth=depth
@@ -1568,6 +1592,12 @@ struct DeskLiveRefDetails:View {
                 Text(L("Two edges in 4 s. Incomplete pairs are counted and discarded."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             }
+            DisclosureGroup(L("Advanced options")) {
+                VStack(alignment:.leading,spacing:10) {
+                    if !rx.io.digital {analogOptions}
+                    timingOptions
+                }.padding(.top,6)
+            }
         }
     }
     @ViewBuilder private var triggerLevel:some View {
@@ -1593,6 +1623,24 @@ struct DeskLiveRefDetails:View {
             Spacer()
             Text(verbatim:"+\(rx.levelRange.upperBound*5*scale/2)")
         }.font(mono(11)).foregroundStyle(DeskColor.muted)
+    }
+    @ViewBuilder private var timingOptions:some View {
+            Picker(L("Points per input"),selection:$rx.points) {
+                ForEach(LiveRefSettings.sizes,id:\.self) {n in
+                    Text(verbatim:String(n)).tag(n)
+                }
+            }
+            Picker(L("Pretrigger"),selection:$rx.quarter) {
+                ForEach(1...3,id:\.self) {q in Text(verbatim:"\(q*25)%").tag(q)}
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("desk.liveRef.position")
+            Text(L("Before {0} µs · After {1} µs",
+                   String(format:"%.4f",Double(rx.settings.visibleBefore)*0.0004),
+                   String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*0.0004)))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+    }
+    @ViewBuilder private var analogOptions:some View {
         Picker(L("Trigger filter"),selection:$rx.io.reject) {
             Text(L("Off")).tag(LiveRefIO.Reject.off)
             Text(L("HF reject")).tag(LiveRefIO.Reject.high)
@@ -1657,12 +1705,16 @@ struct DeskLiveRefDetails:View {
     @ViewBuilder private var outputPanel:some View {
         Divider()
         VStack(alignment:.leading,spacing:8) {
+            if row?.passiveSquare==true {
+                Text(verbatim:rx.id.label+" · "+PanelOutput.Source.square.label)
+            } else {
             Text(L("Test an output")).font(.headline)
             Picker(L("Connector"),selection:$rx.outputSource) {
                 ForEach(PanelOutput.Source.allCases,id:\.self) {source in
                     Text(verbatim:source.label).tag(source)
                 }
             }.disabled(rx.running).accessibilityIdentifier("desk.liveRef.outputSource")
+            }
             if rx.outputConflict || rx.io.drives {
                 Text(rx.outputConflict ? L("Deselect PFI 1 as the trigger input first.") :
                     L("Turn off the PFI event and CLK OUT for acquisition first."))
@@ -1671,7 +1723,7 @@ struct DeskLiveRefDetails:View {
             Button(L("Test for 4 seconds…")) {confirmingOutput=true}
                 .accessibilityIdentifier("desk.liveRef.testOutput")
                 .disabled(rx.running || rx.io.drives || rx.outputConflict || console.reserved.contains(rx.id) ||
-                    row?.liveRefAvailable != true || row?.supportsPanelOutput != true)
+                    row?.liveRefAvailable != true || (row?.supportsPanelOutput != true && row?.passiveSquare != true))
                 .alert(L("Drive {0} on {1}?",rx.outputSource.label,rx.id.label),isPresented:$confirmingOutput) {
                     Button(L("Cancel"),role:.cancel) {}
                     Button(L("Start output")) {rx.testOutput(console,rx.outputSource)}
@@ -1957,7 +2009,7 @@ struct DeskLiveRefDetails:View {
         } else {
             HStack {
                 Button {rx.start(console,once:false)} label:{
-                    Label(L("Normal"),systemImage:"play.fill").frame(maxWidth:.infinity)
+                    Label(L("Continuous"),systemImage:"play.fill").frame(maxWidth:.infinity)
                 }.keyboardShortcut(.space,modifiers:[])
                     .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.liveRef.run")
                     .help(rx.dual ? L("Rearm after each complete pair."):L("Rearm after each edge. Hold the last trace while waiting."))
@@ -1982,7 +2034,7 @@ struct DeskLiveRefDetails:View {
     }
     private var display:some View {
         VStack(alignment:.leading,spacing:8) {
-            Text(L("Display")).font(.headline)
+            if !simpleTrigger {Text(L("Display")).font(.headline)}
             if rx.busHistory != nil {
             Picker(L("Time zoom"),selection:$rx.zoom) {
                 ForEach([1,4,16,64,256],id:\.self) {n in Text(verbatim:"\(n)×").tag(n)}
