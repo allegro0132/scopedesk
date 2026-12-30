@@ -26,7 +26,7 @@ final class NativeBoardCalibration {
             var results=[LiveRefCorrection]()
             for (i,edge) in edges.enumerated() {
                 let c=try edge.checked(for:id,boot:boot,hash:h,bandMHz:bandMHz)
-                guard c.source==sources[i],let first=edge.firstPoint,first.ordinal==ordinal+1,
+                guard c.exactStep==nil,c.source==sources[i],let first=edge.firstPoint,first.ordinal==ordinal+1,
                       first.reference>ref else {throw LiveRefAlignment.invalid}
                 results.append(c)
                 ordinal=edge.points.last!.ordinal
@@ -76,7 +76,7 @@ final class NativeBoardCalibration {
         _=try adc.checked(for:id,boot:LiveRefAlignmentCache.boot,hash:hash ?? "",bandMHz:bandMHz)
     }
     func append(_ alignment:LiveRefAlignment)throws {
-        guard full,edges.count<Self.sources.count,alignment.source==Self.sources[edges.count],
+        guard full,edges.count<Self.sources.count,alignment.exactStep==nil,alignment.source==Self.sources[edges.count],
               let h=hash else {throw LiveRefAlignment.invalid}
         _=try alignment.checked(for:id,boot:LiveRefAlignmentCache.boot,hash:h,bandMHz:bandMHz)
         edges.append(alignment)

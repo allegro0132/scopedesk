@@ -235,6 +235,23 @@ def recent_timing(values):
     return dict(count=n, last=values[-1], median=median(window), p95=window[(19*n-1)//20])
 
 
+def renewals(rows):
+    """Count completed handoffs only. A final offer may not be accepted."""
+    result = {}
+    for side in CYCLES:
+        cycles = [row[side+"Cycle"] for row in rows]
+        renewed = []
+        for i, (old, new) in enumerate(zip(cycles, cycles[1:]), 1):
+            if not old["renewalOffered"]:
+                continue
+            require(new["firstOrdinal"] == old["firstOrdinal"] and
+                    new["leaseFirst"] == new["ordinal"] == old["ordinal"]+1 and
+                    old["publishedUS"] <= new["leaseBeganUS"] <= new["beganUS"], "renewal boundary")
+            renewed.append(dict(afterArm=i, observedToRearmUS=new["armedUS"]-old["observedUS"]))
+        result[side] = renewed
+    return result
+
+
 def audit(doc):
     identity(doc["source"], doc["listener"])
     rows = doc["arms"]
@@ -386,7 +403,7 @@ def audit(doc):
     return dict(sourcePort=doc["source"]["port"], listenerPort=doc["listener"]["port"],
                 input=doc["input"], edge="rising" if doc["rising"] else "falling",
                 requestedMV=requested, programmedMV=doc["programmedMV"], estimatedTripMV=rows[0]["sourceTripMV"],
-                bandMHz=band, testStep=diag,
+                bandMHz=band, testStep=diag, renewals=renewals(rows),
                 points=doc["points"], segments=doc["segments"], pretriggerPercent=25*tx["layout"][0],
                 holdoffUS=tx["layout"][1], arms=len(rows), completedPairs=sequence, partialPairs=partial,
                 cancellations=cancelled, recordsPerModule=sequence*doc["segments"],

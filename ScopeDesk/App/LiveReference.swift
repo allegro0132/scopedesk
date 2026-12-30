@@ -148,7 +148,7 @@ struct LiveRefSettings: Equatable, Sendable {
             guard traverse,(rising ? -steps:steps)+4*hysteresis.percent<=28 else {return nil}
         }
         if let correction {
-            guard correction.valid,source==correction.source,correction.bandMHz==io.bandMHz,!diagnostic,(-16...16).contains(steps) else {return nil}
+            guard correction.covers(steps),source==correction.source,correction.bandMHz==io.bandMHz,!diagnostic else {return nil}
         }
         return SenseChoice.request(rangeMV:1000,input:input,rising:rising,
                                    steps:steps+(correction?.shift(steps) ?? 0),hysteresis:hysteresis,preset:preset)

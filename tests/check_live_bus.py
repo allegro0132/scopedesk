@@ -189,6 +189,27 @@ def passive_checks():
     reject(dict(d, requestedMV=40))
     reject(dict(d, correction=dict(trim, source=dict(input=0, rising=False))))
     reject(dict(d, correction=dict(trim, bandMHz=175)))
+    # A single target can change the source DAC, but only at its own level.
+    level = deepcopy(d)
+    narrow = dict(trim, measurementLeadPS=63200, bandMHz=300, exactStep=8, deltaSteps=8,
+                  biasMV=-20., nodeSteps=[8], nodeBiasMV=[-20.])
+    level.update(requestedMV=20, correction=narrow, bandMHz=300)
+    for row in level["arms"]:
+        row.update(sourceTripMV=20)
+        for side, k in (("source", "a"), ("listener", "b")):
+            row[k]["code"] |= 0x8000
+            header = row[side+"Header"]
+            header[0] = hex(pair(0x52454631, 16))
+            header[28] = hex(pair(25, row[k]["code"]))
+    result = audit(level)
+    require(result["estimatedTripMV"] == result["requestedMV"] == 20 and
+            result["programmedMV"] == 40, "passive readout with exact trim")
+    for bad in ({"exactStep": True}, {"exactStep": 8.}, {"exactStep": 16},
+                {"nodeSteps": [8]*5, "nodeBiasMV": [-20.]*5}, {"bandMHz": 175},
+                {"measurementLeadPS": 63201}, {"source": dict(input=1, rising=True)}):
+        reject(dict(level, correction=dict(narrow, **bad)))
+    for omit in ("measurementLeadPS", "exactStep"):
+        reject(dict(level, correction={k: v for k, v in narrow.items() if k != omit}))
     for points in (4096, 16384, 65536):
         for segments in (1, 2):
             for stop in (False, True):
@@ -204,8 +225,30 @@ def passive_checks():
                     reject(quiet)
 
 
+def check_renewal():
+    # At t=65 s the thirteenth expiry offers renewal. The fourteenth
+    # arm accepts. An offer at the end of a run is not evidence.
+    d = session(16384, 1, False)
+    d["arms"] = [arm(i, 16384, 1, False) for i in range(1, 15)]
+    for side in ("sourceCycle", "listenerCycle"):
+        cycles = [r[side] for r in d["arms"]]
+        cycles[12]["renewalOffered"] = True
+        cycles[13].update(leaseFirst=cycles[13]["ordinal"], leaseBeganUS=cycles[13]["beganUS"])
+    require(audit(d)["renewals"] == dict(source=[dict(afterArm=13, observedToRearmUS=1297000)],
+                                           listener=[dict(afterArm=13, observedToRearmUS=1300000)]),
+            "completed renewal on both modules")
+    for side in ("sourceCycle", "listenerCycle"):
+        for key, value in (("leaseFirst", 1), ("leaseBeganUS", 1), ("firstOrdinal", 2)):
+            broken = deepcopy(d)
+            broken["arms"][-1][side][key] = value
+            reject(broken)
+    d["arms"].pop()
+    require(audit(d)["renewals"] == dict(source=[], listener=[]), "an offer alone is not a renewal")
+
+
 def main():
     passive_checks()
+    check_renewal()
     require(recent_timing([]) is None and recent_timing([100]*5 + list(range(32, 0, -1))) ==
             dict(count=32, last=1, median=16.5, p95=31), "recent timings window")
     mixed = session()

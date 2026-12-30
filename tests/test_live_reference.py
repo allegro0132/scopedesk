@@ -639,7 +639,7 @@ class TestLiveReference(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "rearm setting"):
                 quiet(d)
 
-    def _fit_data(self, version, channel, rising, extra=None):
+    def _fit_data(self, version, channel, rising, extra=None, exact=False, prior=0):
         d = dict(module=receipt()["module"], verifiedUnmap=True, receipts=[], points=[],
                  correction=dict(deltaSteps=4, biasMV=-10, maximumMedianErrorMV=0))
         fit = [-16, 0, 16, 0, 16, -16, 16, -16, 0]
@@ -650,10 +650,14 @@ class TestLiveReference(unittest.TestCase):
             d["correction"].update(source=source)
         if cycles == 3:
             d["correction"].update(nodeSteps=[4]*5, nodeBiasMV=[-10]*5)
+        if exact:
+            checks = [16]*9
+            d["correction"].update(exactStep=16, nodeSteps=[4], nodeBiasMV=[-10])
         controls = extra or []
         for n, target in enumerate(controls+fit+checks*cycles, 1):
             index = n-len(controls)
-            steps = target+(0 if index <= 9 else 3 if 25 <= index <= 39 else 4)
+            n += prior
+            steps = target+(0 if index <= 9 else 3 if 9+len(checks) < index <= 9+2*len(checks) else 4)
             mv = steps*5//2
             side = channel + (0 if rising else 2) + (4 if steps < 0 else 0)
             key = (0xe000+abs(steps)*8 if steps % 2 else 512+abs(steps)*4)+side
@@ -713,10 +717,10 @@ class TestLiveReference(unittest.TestCase):
         _, calm, position = _timed_window([0.]*65536, stats, True)
         self.assertEqual(calm(61600), (0., 0., 0.))
 
-    def test_wide_timed_alignment(self):
+    def _wide_timed_data(self, exact=False, prior=0):
         # Hardware-independent. Construct both the scalar cache evidence and
         # the raw interleaved words, including six quiet control acquisitions.
-        d = self._fit_data(16, 1, False, extra=[24, 22, 20, 24, 20, 22])
+        d = self._fit_data(16, 1, False, extra=[24, 22, 20, 24, 20, 22], exact=exact, prior=prior)
         d["correction"].update(bandMHz=175, measurementLeadPS=62000)
         training = []
         for i, (r, pt) in enumerate(zip(d["receipts"], d["points"])):
@@ -759,6 +763,74 @@ class TestLiveReference(unittest.TestCase):
         d["timing"] = dict(leadPS=62000, anchorMV=-10., controls=controls,
                            coarse=list(map(cost, range(48000, 80001, 200))),
                            fine=list(map(cost, range(61820, 62181, 20))))
+        return d
+
+    def test_timed_selection_in_one_session(self):
+        full = self._wide_timed_data()
+        one = self._wide_timed_data(exact=True, prior=60)
+        later = self._wide_timed_data(prior=102)
+
+        def wait(fit, target, after):
+            n, command = after+1, target+10
+            d = renewed_session()
+            r = d["receipts"][0]
+            d.update(receipts=[r], module=fit["module"], correction=deepcopy(fit["correction"]),
+                     segmentsPerArm=1, partialArms=0, incompleteTest=False, records=0,
+                     hysteresisPercent=0, shortPretriggerPercent=50, holdoffUS=0,
+                     levelMV=target, programmedMV=command, triggerSource="CH 1",
+                     frontIO=dict(source=0, reject=0, pin=0, event=0, clockOut=False, bandMHz=175))
+            r.update(ordinal=n, activeMV=command, rearmMV=command+55,
+                     partial=False, pretriggerPoints=8192, preTicks=1540, postTicks=1553)
+            r["cycle"].update(firstOrdinal=n, ordinal=n, leaseFirst=n)
+            p = r["proof"]
+            p[0] = hex(16 << 32 | 0x52454631)
+            p[2] = hex(0x59a4000000000000 | n << 16 | (515+8*(command//5)))
+            p[5] = fit["receipts"][-1]["proof"][5]
+            p[14] = hex(after*1280000)
+            p[28] = hex(0x51604000 << 32 | 22)
+            return d
+
+        # A new +40 mV check overrides the sweep only at +40 mV.
+        for fit, target in ((full, 20), (one, 40)):
+            result = session([full, one, wait(fit, target, 102)])
+            self.assertEqual(result["matchedCalibrationArms"], 1)
+            self.assertEqual(result["alignmentArms"], 102)
+        with self.assertRaisesRegex(ValueError, "calibration changed"):
+            session([full, one, wait(full, 40, 102)])
+        self.assertEqual(session([full, one, later, wait(later, 40, 162)])["matchedCalibrationArms"], 1)
+        with self.assertRaisesRegex(ValueError, "calibration changed"):
+            session([full, one, later, wait(one, 40, 162)])
+
+    def test_timed_calibration_stdin(self):
+        from tools.verify_live_reference import main
+        source = io.TextIOWrapper(io.BytesIO(json.dumps(self._wide_timed_data(exact=True)).encode()))
+        with patch("sys.argv", ["verify_live_reference", "--calibration", "-"]), \
+                patch("sys.stdin", source), patch("sys.stdout", io.StringIO()) as output:
+            self.assertEqual(main(), 0)
+            self.assertEqual(json.loads(output.getvalue())[0]["exactMV"], 40)
+
+    def test_exact_timed_alignment(self):
+        from tools.verify_live_reference import _profile
+        d = self._wide_timed_data(exact=True)
+        result = alignment(d)
+        self.assertEqual(result["comparisonCount"], 18)
+        self.assertEqual(result["validationCount"], 9)
+        self.assertEqual(result["exactMV"], 40)
+        self.assertEqual(result["errorsMV"], {40: [0.]*9})
+        c = d["correction"]
+        self.assertEqual(_profile(c, 40, 16), (4, -10))
+        for mv in (-40, 0, 30, 37.5, 42.5):
+            self.assertRaises(ValueError, _profile, c, mv, 16)
+        for key, bad in [("exactStep", 8), ("exactStep", 16.), ("exactStep", True), ("exactStep", None),
+                         ("nodeSteps", [4]*5), ("nodeBiasMV", [-10]*5), ("measurementLeadPS", 62020)]:
+            old, c[key] = c[key], bad
+            self.assertRaises(ValueError, alignment, d)
+            c[key] = old
+        del c["exactStep"]
+        self.assertRaises(ValueError, alignment, d)
+
+    def test_wide_timed_alignment(self):
+        d = self._wide_timed_data()
         result = alignment(d)
         self.assertEqual(result["measurementLeadPS"], 62000)
         self.assertEqual(result["controlCount"], 6)

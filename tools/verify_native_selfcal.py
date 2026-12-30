@@ -267,37 +267,46 @@ def choice(original, alternative, shift, neighbor, anchor=None):
 def comparator(edge, source, band):
     same(edge["source"], source, "edge source")
     rows = edge["points"]
-    require(len(rows) == 54, "comparator count")
+    nodes, schedule = NODES, SCAN
+    if "exactStep" in edge:
+        target = edge["exactStep"]
+        require(type(target) is int and target in NODES and "timing" in edge and
+                band in (175, 300) and source["rising"] is False, "exact calibration target")
+        nodes, schedule = (target,), (target,)*9
+    require(len(rows) == len(FIT)+3*len(schedule), "comparator count")
+    if "exactStep" in edge and band == 300:
+        require("slewMVPerNS" in rows[0]["internalSample"], "exact calibration slope")
     anchor = timing_profile(edge, source, band)
     fit, shift = fit_check(rows[:len(FIT)], source)
     require(fit["passed"], "comparator fit")
     bias = fit["medianMV"]
 
     def scan(n, shifts):
-        errors, offsets = {t: [] for t in NODES}, {t: [] for t in NODES}
-        for i, t in enumerate(SCAN):
-            center, residual = sample(rows[9+n*15+i], t+shifts[t], source)
+        errors, offsets = {t: [] for t in nodes}, {t: [] for t in nodes}
+        for i, t in enumerate(schedule):
+            center, residual = sample(rows[len(FIT)+n*len(schedule)+i], t+shifts[t], source)
             errors[t].append(center-2.5*t)
             offsets[t].append(residual)
         return errors, offsets
 
     # Test the neighboring DAC code, then select by median absolute
     # error. Only the final independent scan enters the reported score.
-    original, _ = scan(0, dict.fromkeys(NODES, shift))
-    neighbor = {t: shift+(1 if median(original[t]) < 0 else -1) for t in NODES}
+    original, _ = scan(0, dict.fromkeys(nodes, shift))
+    neighbor = {t: shift+(1 if median(original[t]) < 0 else -1) for t in nodes}
     for t, value in neighbor.items():
         if abs(value) > 8:
             neighbor[t] = 2*shift-value
     alternative, _ = scan(1, neighbor)
-    choices = {t: choice(original[t], alternative[t], shift, neighbor[t], anchor) for t in NODES}
+    choices = {t: choice(original[t], alternative[t], shift, neighbor[t], anchor) for t in nodes}
     held, residual = scan(2, choices)
     worst = max(abs(median(v)) for v in held.values())
     require(all(abs(e) <= 7.5 for v in held.values() for e in v) and worst <= 3.75 and
             (abs(bias) < 5 or worst < abs(bias)*.75) and
-            all(abs(median(residual[k])+2.5*choices[k]) < 4.75 for k in NODES), "held-out edge")
+            all(abs(median(residual[k])+2.5*choices[k]) < 4.75 for k in nodes), "held-out edge")
     return dict(source=source, biasMV=bias, deltaSteps=shift, maximumMedianErrorMV=worst,
-                nodeSteps=list(choices.values()), nodeBiasMV=[median(residual[k]) for k in NODES],
+                nodeSteps=list(choices.values()), nodeBiasMV=[median(residual[k]) for k in nodes],
                 **({"measurementLeadPS": edge["timing"]["leadPS"]} if anchor is not None else {}),
+                **({"exactStep": edge["exactStep"]} if "exactStep" in edge else {}),
                 **band_key(band))
 
 

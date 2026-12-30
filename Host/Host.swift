@@ -201,7 +201,7 @@ enum PXIeHost {
         help += "\nPXIeHost module-self-calibrate-disconnected <port> <0xentryID> <serviceID> [band175|band300]    All cables removed. Verify four ADC lanes and four comparator directions, with calibration bound to this service only."
         help += "\nPXIeHost module-adc-calibrate-disconnected <port> <0xentryID> <serviceID> [band175|band300]    All cables removed. ADC-only check with five internal levels. No EEPROM writes."
         help += "\nPXIeHost live-ref-fit-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling [band175|band300]    Nine disconnected steps. Report fit diagnostics without saving a correction."
-        help += "\nPXIeHost live-ref-calibrate-disconnected <port> <0xentryID> <serviceID> [0|1 rising|falling] [band175|band300]    Verify one comparator with 54 disconnected transitions (60 on a wide falling edge, default CH 1 falling). Passive requests within ±40 mV use the result on this binding."
+        help += "\nPXIeHost live-ref-calibrate-disconnected <port> <0xentryID> <serviceID> [0|1 rising|falling] [band175|band300 [at-40|at-20|at0|at20|at40]]    Verify a comparator with 54 internal steps (60 for a wide falling edge). On a wide falling edge an optional exact mV target uses 42 new steps and applies only at that target."
         help += "\nPXIeHost live-ref-bench-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 <1..64>    Repeated internal steps with all cables disconnected."
         help += "\nAppend pre25, pre50 or pre75 after the arm count to select a short FPGA record and REF position. Omit for the original long hardware depth."
         help += "\nOn passive or full-span arms append h1, h5 or h10 after the count or position to request 1%, 5% or 10% hysteresis plus calibrated margin. Default 2.5% plus margin."
@@ -346,7 +346,7 @@ enum PXIeHost {
             try emit(LiveRefCLI.prepare(args))
         case ("live-ref-fit-disconnected",6...7):
             try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})
-        case ("live-ref-calibrate-disconnected",4...7):
+        case ("live-ref-calibrate-disconnected",4...8):
             try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
         case ("group-buffer-test-disconnected",7):
             try emit(LiveRefCLI.testBuffer(args))

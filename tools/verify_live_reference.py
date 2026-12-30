@@ -198,6 +198,12 @@ def _interpolate(values, level):
 
 
 def _profile(trim, requested, version):
+    exact = "exactStep" in trim
+    if exact:
+        target = trim["exactStep"]
+        require(type(target) is int and target in (-16, -8, 0, 8, 16) and
+                "measurementLeadPS" in trim and type(requested) in (int, float) and
+                requested == target*2.5, "unverified target")
     if "measurementLeadPS" in trim:
         lead = trim["measurementLeadPS"]
         require(version >= 16 and _calibration_band(trim) in (175, 300) and not _source(trim, version)[1]
@@ -210,9 +216,11 @@ def _profile(trim, requested, version):
         require("nodeSteps" not in trim and "nodeBiasMV" not in trim, "unexpected profile")
         return shift, bias
     codes, offsets = trim["nodeSteps"], trim["nodeBiasMV"]
-    require(len(codes) == len(offsets) == 5 and
+    require(len(codes) == len(offsets) == (1 if exact else 5) and
             all(type(n) is int and abs(n) <= 8 and abs(n-shift) <= 1 and abs(x+2.5*n) < 4.75
                 for n, x in zip(codes, offsets)), "correction profile")
+    if exact:
+        return codes[0], offsets[0]
     return _rounded(_interpolate(codes, requested)), _interpolate(offsets, requested)
 
 
@@ -932,16 +940,21 @@ def _timed_alignment(d):
     else:
         import verify_native_selfcal as native
     rows, timing, correction = d["receipts"], d["timing"], d["correction"]
-    require(d["verifiedUnmap"] is True and len(rows) == 60, "timed alignment count")
+    single = "exactStep" in correction
+    require(d["verifiedUnmap"] is True and len(rows) == (42 if single else 60), "timed alignment count")
     version = _header(rows[0])[2][0]
     channel, rising = _source(correction, version)
     band = _calibration_band(correction)
     require(16 <= version <= VERSION and band in (175, 300) and not rising, "timed alignment route")
     source = dict(input=channel, rising=rising)
     report = dict(source=source, points=d["points"], timing=timing)
+    nodes, scan = native.NODES, native.SCAN
+    if single:
+        report["exactStep"] = correction["exactStep"]
+        nodes, scan = (report["exactStep"],), (report["exactStep"],)*9
     calculated = native.comparator(report, source, band)
     native.same(correction, calculated, "timed correction")
-    _profile(correction, 0, version)
+    _profile(correction, nodes[0]*2.5 if single else 0, version)
     controls = native.controls(report)
     front = dict(triggerSource=f"CH {channel}",
                  frontIO=dict(source=0, reject=0, pin=0, event=0, clockOut=False, bandMHz=band))
@@ -974,15 +987,16 @@ def _timed_alignment(d):
     center = 48000+200*coarse.index(min(coarse))
     fine = [score(t) for t in range(center-180, center+181, 20)]
     require(coarse == timing["coarse"] and fine == timing["fine"], "raw timing search")
-    errors = {int(t*2.5): [] for t in native.NODES}
-    for t, p in zip(native.SCAN, d["points"][-len(native.SCAN):]):
+    errors = {int(t*2.5): [] for t in nodes}
+    for t, p in zip(scan, d["points"][-len(scan):]):
         measured, _ = native.sample(p, p["steps"], source)
         errors[int(t*2.5)].append(measured-2.5*t)
-    shifts = {int(t*2.5): 2.5*k for t, k in zip(native.NODES, calculated["nodeSteps"])}
+    shifts = {int(t*2.5): 2.5*k for t, k in zip(nodes, calculated["nodeSteps"])}
     return dict(port=d["module"]["port"], channel=channel, rising=rising, bandwidthMHz=band,
                 biasMV=calculated["biasMV"], shiftMV=calculated["deltaSteps"]*2.5, shiftsMV=shifts,
-                comparisonCount=30, maximumMedianErrorMV=calculated["maximumMedianErrorMV"],
-                controlCount=len(controls), fitCount=len(fit), validationCount=len(native.SCAN),
+                comparisonCount=2*len(scan), maximumMedianErrorMV=calculated["maximumMedianErrorMV"],
+                controlCount=len(controls), fitCount=len(fit), validationCount=len(scan),
+                **({"exactMV": nodes[0]*5//2} if single else {}),
                 measurementLeadPS=timing["leadPS"], anchorMV=timing["anchorMV"], errorsMV=errors)
 
 
@@ -991,7 +1005,7 @@ def alignment(d):
     require(type(d.get("correction")) is dict, "alignment correction")
     if "timing" in d:
         return _timed_alignment(d)
-    require("measurementLeadPS" not in d["correction"] and
+    require("measurementLeadPS" not in d["correction"] and "exactStep" not in d["correction"] and
             all("internalSample" not in p for p in d["points"]), "missing timing")
     train = [-16, 0, 16, 0, 16, -16, 16, -16, 0]
     test = [-16, -8, 0, 8, 16, 16, 8, 0, -8, -16, 0, 16, -8, 8, -16]
@@ -1116,18 +1130,25 @@ def session(documents):
                     0 < centers >> 16 < 65535, "session version or centers")
         check = None
         if kind == "calibration":
-            alignment(d)
+            checked = alignment(d)
             aligned += len(rows)
-            # Only the independent final pass establishes the expected DAC
-            # codes at the five nodes. Do not infer codes between nodes.
+            # Only the final independent pass establishes the expected DAC
+            # codes. A single level has nine observations, a sweep has 15.
+            count = checked["validationCount"]
             codes = {}
-            for r, point in zip(rows[-15:], d["points"][-15:]):
+            for r, point in zip(rows[-count:], d["points"][-count:]):
                 dac = _header(r)[1][5]
                 require(codes.setdefault(point["steps"], dac) == dac, "unstable calibration DAC")
-            fits[_source(d["correction"], version)] = (d["correction"], codes)
+            source = _source(d["correction"], version)
+            # A newer full sweep supersedes all earlier single levels on
+            # this comparator. A single level supersedes only its target.
+            if "exactMV" not in checked:
+                fits[source] = {}
+            fits.setdefault(source, {})[checked.get("exactMV")] = (d["correction"], codes)
         elif kind == "quiet":
             quiet(d)
-            fit = fits.get((d["input"], d["rising"]))
+            known = fits.get((d["input"], d["rising"]), {})
+            fit = known.get(d["levelMV"], known.get(None))
             if fit and d.get("correction") is not None:
                 require(d["correction"] == fit[0], "calibration changed")
                 check = fit[1].get(d["programmedMV"]/2.5)
@@ -1183,7 +1204,7 @@ def _read(path, kind=None):
         return d
     limit = _LIMIT_MIB[kind or "bench"] << 20
     if path is None:
-        require(kind == "step", "stdin is limited to a single diagnostic")
+        require(kind in ("step", "calibration"), "stdin requires a bounded step or calibration receipt")
         data = sys.stdin.buffer.read(limit+1)
     else:
         require(path.stat().st_size <= limit, "oversized receipt")
@@ -1208,11 +1229,11 @@ def main():
     mode.add_argument("--events", action="store_true", help="verify live-ref-fast hardware event receipts")
     mode.add_argument("--bench", action="store_true", help="verify every step of a disconnected batch")
     mode.add_argument("--transition", action="store_true", help="profile the internal edge on a 65536-point span (use - for stdin)")
-    mode.add_argument("--calibration", action="store_true", help="recompute the selected comparator fit and independent checks")
+    mode.add_argument("--calibration", action="store_true", help="recompute the selected comparator fit and independent checks (use - for stdin)")
     mode.add_argument("--session", action="store_true", help="audit consecutive calls for one binding in given order, including intervening module-live JSON")
     parser.add_argument("receipts", nargs="+", type=Path)
     args = parser.parse_args()
-    if args.transition and args.receipts.count(Path("-")) > 1:
+    if (args.transition or args.calibration) and args.receipts.count(Path("-")) > 1:
         parser.error("only one receipt can come from stdin")
     results = []
     path = None
@@ -1232,7 +1253,7 @@ def main():
                 elif args.transition:
                     results.append(transition(_read(None if path == Path("-") else path, "step")))
                 elif args.calibration:
-                    results.append(alignment(_read(path, "calibration")))
+                    results.append(alignment(_read(None if path == Path("-") else path, "calibration")))
                 elif args.bench:
                     results.append(bench(_read(path, "bench")))
                 else:

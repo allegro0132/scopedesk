@@ -3837,7 +3837,8 @@ extension TopazClient {
         }
         if let correction=settings.correction {
             guard let hash=front.table.sha256,
-                  LiveRefAlignmentCache.load(module,source:settings.source,hash:hash,bandMHz:settings.io.bandMHz)==correction
+                  LiveRefAlignmentCache.load(module,source:settings.source,hash:hash,bandMHz:settings.io.bandMHz,
+                                             steps:settings.steps)==correction
             else {throw LiveRefAlignment.invalid}
         }
         if let calibration {

@@ -22,13 +22,24 @@ struct LiveRefCorrection:Codable,Equatable,Sendable {
     // Only the internal calibration stimulus is measured at this lead.
     // It never shifts the displayed waveform or the common reference.
     var measurementLeadPS:Int?=nil
+    /// Only this requested 2.5 mV step is verified. Never interpolate an
+    /// exact reading or use it as one of the five full-profile nodes.
+    var exactStep:Int?=nil
+    func covers(_ steps:Int)->Bool {
+        if let exactStep {return valid && steps==exactStep}
+        return valid && (-16...16).contains(steps)
+    }
     var valid:Bool {
+        if let exactStep {
+            guard LiveRefAlignment.canCheck(exactStep,source,bandMHz),measurementLeadPS != nil
+            else {return false}
+        }
         if let ps=measurementLeadPS {
             guard !source.rising,bandMHz != nil,LiveRefAlignment.Timing.inRange(ps) else {return false}
         }
         guard source.valid,LiveRefIO.calibrationBand(bandMHz),(-8...8).contains(deltaSteps),abs(biasMV)<=22.5,
               abs(biasMV+2.5*Double(deltaSteps))<=2.5,(0...3.75).contains(maximumMedianErrorMV),
-              nodeSteps.count==5,nodeBiasMV.count==5 else {return false}
+              nodeSteps.count==(exactStep==nil ? 5:1),nodeBiasMV.count==nodeSteps.count else {return false}
         return zip(nodeSteps,nodeBiasMV).allSatisfy {d,z in
             (-8...8).contains(d) && abs(d-deltaSteps)<=1 && abs(z+2.5*Double(d))<4.75
         }
@@ -36,6 +47,7 @@ struct LiveRefCorrection:Codable,Equatable,Sendable {
     // Interpolate within the five independently checked nodes only.
     // The requested comparator grid is still the driver's 2.5 mV grid.
     private func interpolate(_ target:Int,_ a:[Double])->Double {
+        if let exactStep {return target==exactStep && a.count==1 ? a[0]:0}
         guard (-16...16).contains(target),a.count==5 else {return 0}
         let k=min(3,(target+16)/8), f=Double(target+16-8*k)/8
         return a[k]+(a[k+1]-a[k])*f
@@ -156,7 +168,28 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     // each selected setting. Never use validation rows for selection.
     static let targets=[-16,-8,0,8,16]
     static let check=[-16,-8,0,8,16, 16,8,0,-8,-16, 0,16,-8,8,-16]
+    static func canCheck(_ step:Int,_ source:LiveRefComparator,_ bandMHz:UInt32?)->Bool {
+        source.valid && targets.contains(step) && Timing.applies(source,bandMHz)
+    }
+    // All schedules are chosen before the first measurement. An exact
+    // check starts from a fresh timing fit. None of the earlier samples
+    // can serve as its independent validation.
+    static let checksPerLevel=9
+    struct Schedule {
+        let targets,check:[Int]
+        init(_ step:Int?)throws {
+            if let step {
+                guard LiveRefAlignment.targets.contains(step) else {throw LiveRefAlignment.invalid}
+                targets=[step];check=Array(repeating:step,count:checksPerLevel)
+            } else {
+                targets=LiveRefAlignment.targets;check=LiveRefAlignment.check
+            }
+        }
+        var count:Int {fit.count+3*check.count}
+        func index(_ step:Int)->Int {targets.count==1 ? 0:(step+16)/8}
+    }
     static var count:Int {fit.count+3*check.count}
+    static let exactCount=Timing.controlSteps.count+fit.count+3*checksPerLevel
     static func count(_ source:LiveRefComparator,_ bandMHz:UInt32?)->Int {
         count+(Timing.applies(source,bandMHz) ? Timing.controlSteps.count:0)
     }
@@ -167,6 +200,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     var firstPoint:Point? {timing?.controls.first?.point ?? points.first}
     var bandMHz:UInt32? {points.first?.bandMHz}
     var source:LiveRefComparator = .ch1Falling
+    var exactStep:Int?=nil
     static func median(_ a:[Double])->Double {a.sorted()[a.count/2]}
     static func fitOffset(_ rows:[Point])throws->(Int,Double) {
         guard rows.count==fit.count,rows.map(\.steps)==fit,rows.allSatisfy(\.valid) else {throw invalid}
@@ -202,29 +236,31 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     }
     // Derive each pass from complete preceding passes. Recheck the
     // measured setpoint at every row when loading the saved summary.
-    static func pass(_ rows:[Point],_ number:Int,_ shifts:[Int])throws->[[Double]] {
+    static func pass(_ rows:[Point],_ number:Int,_ shifts:[Int],_ plan:Schedule)throws->[[Double]] {
+        let targets=plan.targets,check=plan.check
         let start=fit.count+number*check.count
         guard rows.count>=start+check.count,shifts.count==targets.count else {throw invalid}
         var errors=[[Double]](repeating:[],count:targets.count)
         for (j,t) in check.enumerated() {
-            let pt=rows[start+j], k=(t+16)/8
+            let pt=rows[start+j], k=plan.index(t)
             guard pt.valid,pt.steps==t+shifts[k] else {throw invalid}
             errors[k].append(pt.meanMV-Double(t)*2.5)
         }
         return errors
     }
-    static func settings(_ rows:[Point],pass number:Int,anchor:Double?=nil)throws->[Int] {
+    static func settings(_ rows:[Point],pass number:Int,anchor:Double?=nil,plan:Schedule)throws->[Int] {
+        let targets=plan.targets
         let (delta,_)=try fitOffset(Array(rows.prefix(fit.count)))
         let base=targets.map{_ in delta}
         if number==0 {return base}
-        let original=try pass(rows,0,base)
+        let original=try pass(rows,0,base,plan)
         let adjacent=original.map {samples->Int in
             let n=delta+(median(samples)<0 ? 1 : -1)
             return (-8...8).contains(n) ? n:2*delta-n
         }
         if number==1 {return adjacent}
         guard number==2 else {throw invalid}
-        let alternative=try pass(rows,1,adjacent)
+        let alternative=try pass(rows,1,adjacent,plan)
         return targets.indices.map {i in
             guard median(alternative[i].map({abs($0)}))<median(original[i].map({abs($0)})) else {return delta}
             if let anchor {
@@ -237,45 +273,52 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
             return adjacent[i]
         }
     }
-    static func nextStep(_ rows:[Point],anchor:Double?=nil)throws->Int? {
+    static func nextStep(_ rows:[Point],anchor:Double?=nil,exactStep:Int?=nil)throws->Int? {
+        let plan=try Schedule(exactStep)
+        let count=plan.count,check=plan.check
         if rows.count<fit.count {return fit[rows.count]}
         if rows.count==count {return nil}
         guard rows.count<count else {throw invalid}
         let i=rows.count-fit.count,target=check[i%check.count]
-        let shifts=try settings(rows,pass:i/check.count,anchor:anchor)
-        return target+shifts[(target+16)/8]
+        let shifts=try settings(rows,pass:i/check.count,anchor:anchor,plan:plan)
+        return target+shifts[plan.index(target)]
     }
     func checked(for module:FleetBinding,boot session:String,hash:String,bandMHz expected:UInt32?=nil)throws->LiveRefCorrection {
+        let plan=try Schedule(exactStep)
+        if let exactStep {
+            guard timing != nil,Self.canCheck(exactStep,source,expected),
+                  expected != 300 || points.first?.internalSample?.slewMVPerNS != nil else {throw Self.invalid}
+        }
         guard id==module,id.valid,boot==session,!session.isEmpty,tableSHA256==hash,hash.utf8.count==64,
-              source.valid,bandMHz==expected,points.count==Self.count,
+              source.valid,bandMHz==expected,points.count==plan.count,
               points.allSatisfy({$0.valid && $0.source==source && $0.bandMHz==expected}),
               zip(points,points.dropFirst()).allSatisfy({$1.ordinal==$0.ordinal+1 && $1.reference>$0.reference})
         else {throw Self.invalid}
         let (delta,bias)=try Self.fitOffset(Array(points.prefix(Self.fit.count)))
         if let timing {try timing.check(points)}
         else if points.contains(where:{$0.internalSample != nil}) {throw Self.invalid}
-        let shifts=try Self.settings(points,pass:2,anchor:timing?.anchorMV)
-        let errors=try Self.pass(points,2,shifts)
+        let shifts=try Self.settings(points,pass:2,anchor:timing?.anchorMV,plan:plan)
+        let errors=try Self.pass(points,2,shifts,plan)
         let medians=errors.map{abs(Self.median($0))}
         guard let worst=medians.max(),let i=medians.firstIndex(of:worst),
               let largest=errors.joined().map({abs($0)}).max() else {throw Self.invalid}
-        let verification=Array(points.suffix(Self.check.count))
-        let offsets=Self.targets.map {t in
-            Self.median(Self.check.indices.filter{Self.check[$0]==t}.map{verification[$0].residual})
+        let verification=Array(points.suffix(plan.check.count))
+        let offsets=plan.targets.map {t in
+            Self.median(plan.check.indices.filter{plan.check[$0]==t}.map{verification[$0].residual})
         }
         let correction=LiveRefCorrection(deltaSteps:delta,biasMV:bias,maximumMedianErrorMV:worst,
                                          nodeSteps:shifts,nodeBiasMV:offsets,source:source,bandMHz:expected,
-                                         measurementLeadPS:timing?.leadPS)
+                                         measurementLeadPS:timing?.leadPS,exactStep:exactStep)
         let improved=abs(bias)<5 || worst<abs(bias)*0.75
         guard largest<=7.5,correction.valid,improved else {
             let n=points.count+(timing?.controls.count ?? 0)
-            let j=Self.check.indices.max {a,b in
-                abs(verification[a].meanMV-Double(Self.check[a])*2.5) <
-                    abs(verification[b].meanMV-Double(Self.check[b])*2.5)
+            let j=plan.check.indices.max {a,b in
+                abs(verification[a].meanMV-Double(plan.check[a])*2.5) <
+                    abs(verification[b].meanMV-Double(plan.check[b])*2.5)
             } ?? 0
             let why=Validation(maximumPointMV:largest,maximumMedianMV:worst,
-                               worstLevelMV:Self.targets[i]*5/2,medianWithinBound:worst<=3.75,
-                               improved:improved,worstRecord:n-Self.check.count+j+1)
+                               worstLevelMV:plan.targets[i]*5/2,medianWithinBound:worst<=3.75,
+                               improved:improved,worstRecord:n-plan.check.count+j+1)
             throw Rejected(sample:n,source:source,total:n,validation:why)
         }
         return correction

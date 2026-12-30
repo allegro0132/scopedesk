@@ -99,6 +99,7 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var single=false
     @Published private(set) var correction:LiveRefCorrection?
     @Published private(set) var calibrationStep:Int?
+    private var calibrationCount=0
     @Published private(set) var boardStep:Int?
     @Published var clockSource:ClockCheck.Source = .pxi10
     @Published var clockHz="2500000000"
@@ -137,7 +138,7 @@ struct DeskLiveReferenceButton:View {
     var source:LiveRefComparator {LiveRefComparator(input:input,rising:rising)}
     private func changeSource() {
         let selected=source
-        correction=LiveRefAlignmentCache.load(id,source:selected,bandMHz:io.bandMHz)
+        correction=LiveRefAlignmentCache.load(id,source:selected,bandMHz:io.bandMHz,steps:steps)
         useCorrection=abs(steps)<=16 && (preferences[selected] ?? true)
         widthNotice=nil
         // Preserve the chosen voltage across changes of polarity.
@@ -159,11 +160,14 @@ struct DeskLiveReferenceButton:View {
     }
     private func checkLevel() {
         widthNotice=nil
+        if correction?.exactStep != nil || LiveRefAlignment.canCheck(steps,source,io.bandMHz) {
+            correction=LiveRefAlignmentCache.load(id,source:source,bandMHz:io.bandMHz,steps:steps)
+        }
         // A wide-range level carried over from another comparator must
         // not silently switch to a different scale while moving the knob.
         if abs(steps)>16 && useCorrection {useCorrection=false}
     }
-    var corrected:Bool {io.analogCorrection && useCorrection && correction?.source==source && correction?.bandMHz==io.bandMHz && abs(steps)<=16}
+    var corrected:Bool {io.analogCorrection && useCorrection && correction?.source==source && correction?.bandMHz==io.bandMHz && correction?.covers(steps)==true}
     var levelRange:ClosedRange<Int> {
         corrected ? -16...16 : LiveRefSettings.stepRange(rising:rising,hysteresis:hysteresis)
     }
@@ -384,7 +388,7 @@ struct DeskLiveReferenceButton:View {
         if let test=testingOutput {return L("Testing {0} · up to 4 s",test.label)}
         if runningClock != nil {return L("CLK IN · single acquisition")}
         if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count(io.bandMHz))}
-        if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,LiveRefAlignment.count(source,io.bandMHz))}
+        if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,calibrationCount)}
         if running {
             if history.latest?.hit==true {return L("Triggered")}
             if dual {return single ? L("Single · waiting for two edges"):L("Normal · waiting for two edges")}
@@ -562,19 +566,24 @@ struct DeskLiveReferenceButton:View {
             stop=nil
         }
     }
-    func calibrate(_ console:DeskFleetConsole) {
+    func calibrate(_ console:DeskFleetConsole,exactStep:Int?=nil) {
+        if let exactStep {
+            guard steps==exactStep,LiveRefAlignment.canCheck(exactStep,source,io.bandMHz) else {return}
+        }
         guard !running,source.valid,io.analogCorrection,!io.drives,!console.reserved.contains(id),
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
         let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation,selected=source
         let band=io.bandMHz
         stop=cancel
+        calibrationCount=exactStep==nil ? LiveRefAlignment.count(selected,band):LiveRefAlignment.exactCount
         calibrationStep=0
         message=nil
         Task {
             do {
                 try await console.ownReference(module,stop:cancel)
                 let worker=Task.detached(priority:.userInitiated) { [self] in
-                    let entry=try LiveRefRun.calibrate(module,source:selected,stop:cancel,generation:generation,bandMHz:band) { _ in
+                    let entry=try LiveRefRun.calibrate(module,source:selected,stop:cancel,generation:generation,
+                                                       bandMHz:band,exactStep:exactStep) { _ in
                         Task { @MainActor in
                             if self.stop === cancel,let n=self.calibrationStep {self.calibrationStep=n+1}
                         }
@@ -582,7 +591,7 @@ struct DeskLiveReferenceButton:View {
                     return try entry.checked(for:module,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256,bandMHz:band)
                 }
                 let accepted=try await worker.value
-                if selected==source && io.bandMHz==band {
+                if selected==source && io.bandMHz==band && (exactStep==nil || steps==exactStep) {
                     correction=accepted
                     useCorrection=abs(steps)<=16
                 }
@@ -1091,6 +1100,7 @@ struct DeskLiveRefDetails:View {
     @ObservedObject var rx:DeskLiveReceiver
     @ObservedObject var console:DeskFleetConsole
     @State private var confirmingAlignment=false
+    @State private var exactRequest:LiveRefSettings?
     @State private var pairCursor=LiveRefCursor()
     @State private var confirmingSelfCal=false
     @State private var confirmingBalance=false
@@ -1714,8 +1724,10 @@ struct DeskLiveRefDetails:View {
                     .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
                     .help(L("Applies only to the calibration step. Waveform and trigger times stay unchanged."))
             }
-            Toggle(L("{0} correction · ±40 mV",rx.source.label),isOn:$rx.useCorrection)
-                .disabled(abs(rx.steps)>16)
+            let label=c.exactStep.map {L("{0} correction · {1} mV only",rx.source.label,$0*5/2)} ??
+                L("{0} correction · ±40 mV",rx.source.label)
+            Toggle(label,isOn:$rx.useCorrection)
+                .disabled(!c.covers(rx.steps))
                 .accessibilityIdentifier("desk.liveRef.correct")
             if rx.corrected {
                 Text(L("Set {0} mV · worst median error {1} mV",
@@ -1728,8 +1740,29 @@ struct DeskLiveRefDetails:View {
             }
         }
     }
+    @ViewBuilder private var exactAlignment:some View {
+        if LiveRefAlignment.canCheck(rx.steps,rx.source,rx.io.bandMHz) {
+            Button(L("Calibrate only {0} mV…",rx.steps*5/2)) {exactRequest=rx.settings}
+                .font(.caption).disabled(!canStart || rx.io.drives)
+                .accessibilityIdentifier("desk.liveRef.calibrateLevel")
+                .alert(L("Check the selected trigger level?"),
+                       isPresented:Binding(get:{exactRequest != nil},set:{if !$0 {exactRequest=nil}}),
+                       presenting:exactRequest) {s in
+                    Button(L("Cancel"),role:.cancel) {}
+                    Button(L("Cables disconnected · calibrate")) {
+                        if s==rx.settings {rx.calibrate(console,exactStep:s.steps)}
+                    }
+                } message:{s in
+                    Text(L("Disconnect all cables from {0}. Test {1} at {2} mV and {3} MHz with 42 new internal steps. Only this level can use the result. PFI stays off.",s.id.label,s.source.label,s.steps*5/2,s.io.bandwidth))
+                }
+        } else if LiveRefAlignment.Timing.applies(rx.source,rx.io.bandMHz) {
+            Text(L("To check a single level, select −40, −20, 0, +20 or +40 mV in Trigger."))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+        }
+    }
     @ViewBuilder private var alignment:some View {
         correctionSwitch
+        exactAlignment
         Button(L("Calibrate {0} with cables disconnected…",rx.source.label)) {confirmingAlignment=true}
             .font(.caption).disabled(!canStart || rx.io.drives)
             .accessibilityIdentifier("desk.liveRef.calibrate")

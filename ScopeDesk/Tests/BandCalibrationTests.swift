@@ -50,6 +50,69 @@ extension FleetDesktopTests {
         let data=try JSONEncoder().encode(x)
         precondition(correction.measurementLeadPS==62000 && correction.deltaSteps==4 &&
                      correction.nodeSteps==[4,4,4,4,4] && correction.maximumMedianErrorMV<1e-8 && data.count<=32768)
+        var exactKeys=Set<String>()
+        for target in Run.targets {
+            var values=training
+            var n=training.last!.ordinal+1
+            while let step=try Run.nextStep(values,anchor:timing.anchorMV,exactStep:target) {
+                values.append(try make(step,n,step>=16).pick(timing.leadPS))
+                n+=1
+            }
+            var one=entry(timing,values)
+            one.exactStep=target
+            let profile=try checked(one)
+            let command=try LiveRefCLI.exactTarget("at\(target*5/2)")
+            precondition(command==target && values.count+Timing.controlSteps.count==42 && Run.exactCount==42)
+            precondition(profile.valid && profile.nodeSteps==[4] && profile.exactStep==target)
+            let unique=LiveRefAlignmentCache.key(id,source,width,exactStep:target)
+            precondition(exactKeys.insert(unique).inserted && unique != LiveRefAlignmentCache.key(id,source,width))
+            let data=try JSONEncoder().encode(one)
+            let roundTrip=try checked(JSONDecoder().decode(Run.self,from:data))
+            precondition(data.count<=32768 && roundTrip==profile)
+            let full=LiveRefAlignmentCache.key(id,source,width)
+            func pick(_ level:Int?,_ records:[String:Data],_ digest:String?=nil)->LiveRefCorrection? {
+                LiveRefAlignmentCache.resolve(id,source:source,hash:digest ?? hash,bandMHz:width,
+                                              steps:level,board:nil) {records[$0]}
+            }
+            let entire=try JSONEncoder().encode(x)
+            precondition(pick(target,[unique:data])==profile)
+            precondition(pick(target,[full:data])==nil && pick(target,[unique:entire])==nil)
+            precondition(pick(target+1,[unique:data])==nil && pick(nil,[unique:data])==nil)
+            precondition(pick(target,[unique:data],String(repeating:"b",count:64))==nil)
+            precondition(pick(target,[full:entire,unique:data])==correction)
+            precondition(pick(target,[full:entire,unique:Data()])==correction)
+            precondition(pick(target,[full:Data(),unique:data])==profile)
+            for j in -16...16 {
+                let own=j==target
+                precondition(profile.covers(j)==own && profile.shift(j)==(own ? 4:0))
+                precondition(abs(profile.bias(j)-(own ? -10:0))<1e-8)
+                let s=LiveRefSettings(id:id,input:source.input,rising:false,steps:j,points:16384,
+                                      diagnostic:false,hold:true,batch:true,correction:profile,quarter:2,io:LiveRefIO(bandMHz:width))
+                precondition((s.choice != nil)==own)
+            }
+            for wrong in [nil,target==16 ? 8:16,1,Int.max] {
+                var bad=one
+                bad.exactStep=wrong
+                requireFailure {try checked(bad)}
+            }
+            var swapped=x
+            swapped.exactStep=target
+            requireFailure {try checked(swapped)}
+            var bad=one
+            bad.timing=nil
+            requireFailure {try checked(bad)}
+            for i in [0,8,9,17,18,26,27,35] {
+                var short=values
+                short.remove(at:i)
+                var broken=entry(timing,short)
+                broken.exactStep=target
+                requireFailure {try checked(broken)}
+            }
+        }
+        for token in ["at","at-0","at+40","at19","at10","at040","at40 "] {
+            requireFailure {try LiveRefCLI.exactTarget(token)}
+        }
+        requireFailure {try Run.Schedule(17)}
         requireFailure {try Timing.estimate(Array(input.dropLast()))}
         requireFailure {try checked(entry(nil,measurements))}
         let wrong=Timing(controls:timing.controls,anchorMV:timing.anchorMV,leadPS:timing.leadPS+20,
@@ -221,6 +284,6 @@ extension FleetDesktopTests {
         for invalid in [["band500"],["band175","band300"],["175"],["band20"],["band175","extra"]] {
             requireFailure {try LiveRefCLI.calibrationBand(args+invalid)}
         }
-        print("Band calibration: 3 front presets, 18 cache keys, 6 complete reports, 4 independent timing fits, stale binding, wrong band and old 20 MHz format passed")
+        print("Band calibration: 3 front presets, 18 cache keys, 6 complete reports, 4 independent timing fits, 20 exact levels, precedence, stale binding, wrong band and old 20 MHz format passed")
     }
 }
