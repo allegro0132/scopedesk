@@ -973,8 +973,8 @@ enum DeskDevicePanels {
                 }
                 let probePoint=NSPoint(x:120,y:135)
                 let probeScale=TriggerScale(calibration:nil,estimated:true,probeFactor:10)
-                guard probeScale.axisText(-125.4,.millivolts)=="≈-1254mV",
-                      probeScale.axisText(125.4,.volts)=="≈1.25V" else {throw ScopeError("Live axis units")}
+                guard probeScale.axisText(-125.4,.millivolts)=="-1254mV",
+                      probeScale.axisText(125.4,.volts)=="1.25V" else {throw ScopeError("Live axis units")}
                 let originalInput=analysis.primary
                 for factor in [10,1] {
                     try await dragAxis(probePoint,probePoint)

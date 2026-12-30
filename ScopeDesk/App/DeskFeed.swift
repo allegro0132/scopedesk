@@ -3,8 +3,14 @@ import Foundation
 /// Trigger search stays in sample units. Only absolute levels include the DC offset.
 struct TriggerScale {
     enum Unit: String, CaseIterable {
-        case millivolts = "≈ mV", volts = "≈ V", percent = "%FS", fullScale = "FS"
-        static let key = "ScopeDesk.triggerUnit"
+        case millivolts = "mV", volts = "V", percent = "%FS", fullScale = "FS"
+        static let key:String = {
+            let key="ScopeDesk.triggerUnit"
+            if let prior=UserDefaults.standard.string(forKey:key),["≈ V","≈ mV"].contains(prior) {
+                UserDefaults.standard.set(String(prior.dropFirst(2)),forKey:key)
+            }
+            return key
+        }()
         static var preferred: Self {
             UserDefaults.standard.string(forKey:key).flatMap(Self.init(rawValue:)) ?? .millivolts
         }
@@ -55,7 +61,7 @@ struct TriggerScale {
 
 // Logarithmic plots retain their original numerical reference.
 func amplitudeReference(_ unit:String) -> String {
-    unit == "code" ? "1/512 FS" : "1 " + (unit == ScopeFrame.estimatedMV ? "≈ mV" : unit)
+    unit == "code" ? "1/512 FS" : "1 " + (unit == ScopeFrame.estimatedMV ? "mV" : unit)
 }
 
 /// A bounded, read-only source for the normal DeskPage analysis pipeline.

@@ -398,7 +398,7 @@ struct SD200Controls: View {
         if desk.devices.bufferConnections[name,edge.wrappedValue.input],
            let plan=desk.bufferPlan(target,menu:SD200Operations.buffer(target.actions(seconds:desk.sdSeconds),preferred:.hardware)),
            let choice=plan.sense {
-            Text(L("10× probe tip threshold ≈ {0} mV",SenseChoice.millivolts(choice.levelUV*10)))
+            Text(L("10× probe tip threshold {0} mV",SenseChoice.millivolts(choice.levelUV*10)))
                 .font(.caption).foregroundStyle(DeskColor.accent)
         }
         DeskHint(L("Use Start capture above. Changes here apply to the next capture."))

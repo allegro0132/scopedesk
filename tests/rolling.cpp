@@ -276,7 +276,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     if (passive) {
         PXIeCalibrationRequest(&control,1);
         assert(!run.squareUpdate() && !c.pinWrites);
-        PXIeCalibrationRequest(&control,0);
+        PXIeCalibrationRequest(&control,calibration);
     }
     unsigned copied=0;
     c.consume=[&]{
@@ -457,7 +457,8 @@ int main(int argc,char **argv) {
             Journal passive;
             for (int i=0;i<2;++i)
                 trial<50>(role?PXIeRollingPair200:PXIeRolling200,passive,3,LiveFault::none,nullptr,false,role,{},false,1,0xcafe,true);
-            assert(passive.closed==2);
+            trial<50>(role?PXIeRollingPair200:PXIeRolling200,passive,3,LiveFault::none,nullptr,false,role,{},true,1,0xcafe,true);
+            assert(passive.closed==3);
             Journal probe;
             // Shortest fixed Buffer and both clock extremes, then a
             // running capture with an off/on request across DMA blocks.

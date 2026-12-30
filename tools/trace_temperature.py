@@ -58,14 +58,15 @@ class VirtualTemperature(DMA):
         if self.arg(2) != ADDRESS:
             return super().write()
         assert self.arg(0) == self.io and self.arg(1) == 14
-        assert self.arg(3) == LOCAL_READ
+        assert self.arg(3) == self.command
         self.log("W", ADDRESS, self.arg(3))
 
-    def measure(self, raw, before=0, after=0, echo=0):
+    def measure(self, raw, before=0, after=0, echo=0, initial=0):
+        self.command = LOCAL_READ | initial
         self.ops.clear()
-        self.words = [BUSY]*before + [0] + [BUSY]*after + [raw|echo, raw|echo]
+        self.words = [BUSY]*before + [initial] + [BUSY]*after + [raw|echo, raw|echo]
         result = self.call(9448, self.sensor, self.status)
-        ref = [("R", ADDRESS, BUSY)]*before + [("R", ADDRESS, 0), ("W", ADDRESS, LOCAL_READ)]
+        ref = [("R", ADDRESS, BUSY)]*before + [("R", ADDRESS, initial), ("W", ADDRESS, self.command)]
         ref += [("R", ADDRESS, BUSY)]*after + [("R", ADDRESS, raw|echo)]*2
         assert self.ops == ref and not self.words and result == raw*4
         return self.ops
@@ -76,6 +77,9 @@ def verify():
         b = VirtualTemperature()
         for code in range(256):
             b.measure(code)
+        for initial in (0x812a0000, 0x812a0025, 0x012a0025, 0x25):
+            for echo in (LOCAL_READ, 0x812a0000):
+                b.measure(39, after=1, echo=echo, initial=initial)
         trials = 0
         for echo in (0, LOCAL_READ):
             for before in (0, 1, 3):

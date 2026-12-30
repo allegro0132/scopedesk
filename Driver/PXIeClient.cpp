@@ -451,14 +451,14 @@ static bool inputHandoff(const PXIeProbe_IVars *s) {
 
 // Derive the predecessor entirely from this device's journal. The scalar
 // sequence from the signed host can only veto a stale selection.
-static bool streamOrigin(PXIeProbe_IVars *s,bool ring,uint32_t &prior,uint32_t &source,bool rolling=false) {
+static bool streamOrigin(PXIeProbe_IVars *s,bool ring,uint32_t &prior,uint32_t &source,bool allowPassive=false) {
     source=0;
     if (!topaz::record::beforeStream(s->shots,prior) || s->depth.failed || s->depth.open)
         return false;
     if (s->trim) {
         bool passive=false;
 #ifdef PXIE_FLEET
-        passive=rolling && !s->analog && s->inputLease.fresh() && s->attachment.entry;
+        passive=allowPassive && !s->analog && s->inputLease.fresh() && s->attachment.entry;
 #endif
         if (!ring || prior || s->cross.attempted || s->depth.closed || (!s->inputLease.fresh() && !inputHandoff(s)) ||
             s->edge || s->edgeRecords || s->jointSession || s->sense || s->tick || s->comparator || s->jointGate ||
@@ -517,7 +517,7 @@ namespace jointBurst=topaz::analog::jointBurst;
 
 // The normal stream checks have already verified trim, clock, service
 // identity and the two read-only sources. Only paired selectors may
-// issue a single backplane pulse. Neither role can turn on PFI.
+// issue a single backplane pulse. PFI requires a separate control request.
 template<unsigned divider>
 kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &port,
                              uint32_t method,uint64_t request,uint64_t *out) {
@@ -752,12 +752,13 @@ static bool freshCalibrated(PXIeProbe_IVars *state) {
         !state->jointSession && state->depth.fresh();
 }
 
-static bool fullPrerequisites(PXIeProbe_IVars *s,bool local,bool receiverPath,bool allowRenew) {
+static bool fullPrerequisites(PXIeProbe_IVars *s,bool local,bool receiverPath,bool allowRenew,
+                              bool passiveSensor=false) {
     uint32_t prior=0;
     return (s->inputLease.fresh() || (local && s->inputLease.repeatable()) ||
             (allowRenew && s->inputLease.resumable())) &&
-        s->analog && s->analog->ok() &&
-        (local || receiverPath || !s->analog->profile.split()) &&
+        (passiveSensor ? (!s->analog && receiverPath && !local && s->inputLease.fresh()) :
+            (s->analog && s->analog->ok() && (local || receiverPath || !s->analog->profile.split()))) &&
         !s->edge && !s->edgeRecords && s->calibration && s->calibration->ok() &&
         ((local || (allowRenew && receiverPath)) ? moduleAllowed(s->attachment) :
             (devices.a.enabled && devices.b.enabled && (s->attachment.isA() || s->attachment.isB()))) &&
@@ -766,7 +767,7 @@ static bool fullPrerequisites(PXIeProbe_IVars *s,bool local,bool receiverPath,bo
         !s->quarantine && topaz::dma::link::acceptable(s->mapping) && s->link.wide && s->link.ok() &&
         s->stamp.ok() && !s->listen.attempted && !s->cross.attempted && !s->stream &&
         (!s->recordings.attempted || (allowRenew && s->recordings.rollingReady() &&
-          s->analog->profile.key()==PXIeRollingFront)) && !s->active[0].control.attempted &&
+          (passiveSensor || s->analog->profile.key()==PXIeRollingFront))) && !s->active[0].control.attempted &&
         topaz::record::beforeStream(s->shots,prior) && !prior &&
         __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
 }
@@ -810,10 +811,16 @@ static bool publishClockInput(PXIeProbe *probe,const topaz::clockInput::Report &
     return published;
 }
 static bool idleCheckAllowed(PXIeClient_IVars *client,PXIeProbe_IVars *s,bool mailbox=false,
-                             unsigned preset=PXIeRollingFront) {
-    return s->inputLease.fresh() && s->trim && s->trim->ok() && canArmFull(s,false,true,true) &&
-        s->fullPhase==fast::Phase::fresh && s->analog && preset && s->analog->profile.key()==preset &&
-        !s->analog->profile.acMask && !s->analog->profile.loadMask && !s->comparator && !s->jointGate &&
+                             unsigned preset=PXIeRollingFront,bool sensor=false) {
+    // The LM83 transaction does not use the analog front. Keep every
+    // ownership, DMA and idle check even when no sweep has been run.
+    const bool passive=sensor && !s->analog && !mailbox && preset==PXIeRollingFront;
+    return s->inputLease.fresh() && s->trim && s->trim->ok() &&
+        !s->jointSession && s->jointSeries.fresh() && s->fullSeries.available(s->fullPhase) &&
+        fullPrerequisites(s,false,true,true,passive) && s->fullPhase==fast::Phase::fresh &&
+        (passive || (s->analog && preset && s->analog->profile.key()==preset &&
+                     !s->analog->profile.acMask && !s->analog->profile.loadMask)) &&
+        !s->comparator && !s->jointGate &&
         !s->tick && !s->launch && !s->sense && !s->quarantine && !client->fullMemory && !client->refPage &&
         !client->fullPage && !client->pairPage && !client->full && !client->jointMemory &&
         (mailbox ? (client->controlMemory && client->ring.control):!client->controlMemory) &&
@@ -1168,7 +1175,7 @@ static kern_return_t checkTemperature(PXIeClient_IVars *client,PXIeProbe *probe,
     report.token=args->scalarInput[2];
     if (!t::next(report.token,s->temperatureRound) || args->structureOutput ||
         args->structureOutputMaximumSize || args->scalarOutputCount!=12) return kIOReturnBadArgument;
-    if (!idleCheckAllowed(client,s)) return kIOReturnNotReady;
+    if (!idleCheckAllowed(client,s,false,PXIeRollingFront,true)) return kIOReturnNotReady;
     auto pci=s->pci;
     Port port{pci,0,{}};
     if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom ||
@@ -2865,9 +2872,13 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
             !state->aligned || !state->pattern.matchesPattern() || state->checked!=2 ||
             state->previews.next!=1 || state->response.attempted || state->quarantine ||
             !topaz::dma::link::acceptable(state->mapping) || !state->link.wide || !state->stamp.ok() ||
-            !state->link.ok() || !streamOrigin(state,true,prior,source) || prior || source!=PXIeRingAfterFront ||
-            !state->analog || state->analog->profile.key()!=PXIeRollingFront) return kIOReturnNotReady;
+            !state->link.ok() || !streamOrigin(state,true,prior,source,true) || prior || source!=PXIeRingAfterFront ||
+            (state->analog && state->analog->profile.key()!=PXIeRollingFront)) return kIOReturnNotReady;
         Port port{pci,0,{}};
+        if (!state->analog) {
+            topaz::stream::Front<IOPCIDevice,Port> front(pci,port.bar,port,&state->online);
+            if (!front.resolvePassive(state->calibration)) return kIOReturnNotReady;
+        }
         if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom ||
             pci->Open(probe)!=kIOReturnSuccess) return kIOReturnNotReady;
         struct PinIO {

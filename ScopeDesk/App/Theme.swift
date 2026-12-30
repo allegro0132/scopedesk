@@ -66,11 +66,7 @@ extension TriggerScale {
         guard number.isFinite else {return "—"}
         let magnitude=abs(number)
         let text=String(format:magnitude>=999.5 && magnitude<100000 ? "%.0f":"%.3g",number==0 ? 0:number)
-        switch unit {
-        case .millivolts:return "≈"+text+"mV"
-        case .volts:return "≈"+text+"V"
-        case .percent,.fullScale:return text+unit.rawValue
-        }
+        return text+unit.rawValue
     }
 
     func text(_ value: Double, _ preference: Unit, width: Bool = false, digits: Int = 4) -> String {
@@ -83,7 +79,7 @@ extension TriggerScale {
 func displayUnit(_ unit:String, preference:TriggerScale.Unit = .preferred) -> (label:String, gain:Double) {
     switch unit {
     case "code": return preference == .fullScale ? ("FS",1/512.0) : ("%FS",100/512.0)
-    case ScopeFrame.estimatedMV: return preference == .volts ? ("≈ V",0.001) : ("≈ mV",1)
+    case ScopeFrame.estimatedMV: return preference == .volts ? ("V",0.001) : ("mV",1)
     case "V": return preference == .millivolts ? ("mV",1000) : ("V",1)
     default: return (unit,1)
     }

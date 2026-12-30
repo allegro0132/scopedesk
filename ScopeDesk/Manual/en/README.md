@@ -4,7 +4,7 @@ Open ScopeDesk in Applications. The signed app includes its DriverKit extension.
 
 With automatic connection enabled, ScopeDesk selects all supported modules on the first scan, initializes them and starts Live. Signal cables can stay connected. Defaults are 200 MB/s and 128 MiB per card at 1 Vpp, 20 MHz, DC, 1 MΩ. Stopping, rescanning or waking the Mac does not restart capture.
 
-Automatic setup verifies calibration tables and ADC trims and skips the unloaded bias sweep. Voltages are estimates. To verify all four inputs or use PFI 1 output or full-speed analog triggering, stop Live and choose **Hardware → Full self-test**. Disconnect probes, signals, trigger and external clock cables on both cards before confirming. Keep the chassis connected.
+Automatic setup verifies calibration tables and ADC trims and skips the unloaded bias sweep. Live uses each input’s stored gain and offset to display mV or V. Open **… → Calibration and temperature** to check the EEPROM table, ADC trims and last board temperature with its timestamp. The sensor is read before Live, never during DMA. Stop Live to refresh. A difference greater than 3 °C from the stored self-calibration temperature prompts a check. This does not certify absolute accuracy. To verify all four inputs or use full-speed analog triggering, stop Live and choose **Hardware → Full self-test**. Disconnect probes, signals, trigger and external clock cables on both cards before confirming. Keep the chassis connected.
 
 Without cards, the device view waits for a connection. Open a recording or use **Debug** for simulated signals. Connecting later or rescanning does not start capture automatically.
 
@@ -49,7 +49,7 @@ Choose a disk that can sustain the combined input rate. At 200 MB/s per card, tw
 
 ### Continuous PFI 1 output
 
-Use **… → PFI 1 square wave** in Hardware or Live. A+B Live supports independent switches and simultaneous output. If both are on, stopping Live releases both. Prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with v308. Use a 10× high-impedance probe and connect ground first. Disconnect other sources and terminators. Never join outputs or drive a 50 Ω input directly.
+Use **… → PFI 1 square wave** in Hardware or Live. A+B Live supports independent switches and simultaneous output. If both are on, stopping Live releases both. With a compatible driver, automatic Live supports PFI 1 without a full self-test. Use a 10× high-impedance probe and connect ground first. Disconnect other sources and terminators. Never join outputs or drive a 50 Ω input directly.
 
 The nominal 1 kHz, 50% source can be switched during Live without stopping acquisition. For a single capture, enable output before choosing **Record by sample count**. At 50 MS/s, 262144 points span about 5.24 ms. The driver releases and re-arms the route across acquisition transitions, so phase continuity is not guaranteed. The switch reports driver state, not measured voltage. Edge segments require output off. The original 64 ms test remains available on the PFI 1 jack.
 

@@ -432,7 +432,7 @@ struct DeskProbePlot:View {
         HStack(spacing:8) {
             Text(verbatim:String(format:"%.2f mVpp",level.spanMV)).foregroundStyle(color)
             if factor==10 {
-                Text(verbatim:String(format:"≈ %.3f Vpp  ·  10×",level.spanMV/100)).foregroundStyle(DeskColor.accent)
+                Text(verbatim:String(format:"%.3f Vpp  ·  10×",level.spanMV/100)).foregroundStyle(DeskColor.accent)
             }
         }.font(mono(12,.semibold))
         Text(L("Early vs late · high {0}% · low {1}% · {2} cycles",

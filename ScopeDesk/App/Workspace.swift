@@ -630,10 +630,12 @@ struct DeskWorkspace: View {
                 }.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
                     .help(L("In-memory recordings")).accessibilityIdentifier("desk.stream.memory")
             }
-            if desk.sdTransfer != nil {
-                Text(L("Keep external cables disconnected.")).foregroundStyle(DeskColor.muted)
+            if let transfer=desk.sdTransfer {
+                if !transfer.passive {
+                    Text(L("Keep external cables disconnected.")).foregroundStyle(DeskColor.muted)
+                }
             } else if desk.devices.displaying {
-                Text(L("Discovery never starts a capture.")).foregroundStyle(DeskColor.muted)
+                Text(L("Manual rescans do not start capture.")).foregroundStyle(DeskColor.muted)
             } else if desk.frame.intervalS == nil {
                 Text(L("Clock and BNC mapping unverified · sample indices only")).foregroundStyle(DeskColor.amber)
             } else {

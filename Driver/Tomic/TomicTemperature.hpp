@@ -8,7 +8,8 @@ namespace topaz::temperature {
 constexpr uint32_t port=0x20ff0, local=0x012a0000, busy=1u<<30;
 constexpr unsigned polls=256, budgetUS=50000;
 constexpr bool echo(uint32_t word) {
-    return (word&~255u)==0 || (word&~255u)==local;
+    const auto tag=word&~255u;
+    return tag==0 || tag==local || tag==(local|0x80000000u);
 }
 constexpr bool next(uint64_t token,uint32_t previous) {
     return previous<0xffffffffu && uint32_t(token>>32)==PXIeTemperatureTag &&
@@ -90,7 +91,9 @@ template<class PCI,class Timer> struct Probe {
         // word is unfamiliar, leave the bus completely untouched.
         if (!echo(r.before)) {r.result=Result::unknownPort;return true;}
         if (!live() || !pciState(2) || !live()) return false;
-        pci->MemoryWrite32(bar,port,local);
+        // NI 26.8 preserves bit 31 and the previous data byte on a local
+        // read. Echo only the three validated idle forms above.
+        pci->MemoryWrite32(bar,port,local|(r.before&0x800000ffu));
         ++r.writes;
         if (!wait(r.reply,r.post)) return false;
         timer.delayUS(50);

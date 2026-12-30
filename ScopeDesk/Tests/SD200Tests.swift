@@ -4716,6 +4716,12 @@ import CryptoKit
             let connected=try SD200Target(status(passive))
             precondition(connected.passiveLive && connected.livePairAvailable && connected.frontTests==0)
             precondition(!connected.canDrivePFI("A") && !connected.canResumeBuffer)
+            var pfi=passive
+            pfi["PassivePFIProtocol"]=1
+            let capable=try SD200Target(status(pfi))
+            precondition(capable.canDrivePFI("A") && capable.canDrivePFI("B") && !capable.canResumeBuffer)
+            let mismatched=try SD200Target(status(passive,other:pfi))
+            precondition(!mismatched.canDrivePFI("B"))
             let mixed=try SD200Target(status(passive,other:fleet(adjusted)))
             precondition(!mixed.livePairAvailable)
             for key in ["AnalogFailure","LiveRefInFlight","TrimFailure","RollingRetained","InputReady"] {

@@ -325,6 +325,60 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
         }
     }
 
+    #if os(macOS)
+    struct BoardStatus:Sendable {
+        let sensor:BoardTemperature
+        let readAt:Date
+        let history:CalibrationHistory?
+        let selfCalibrated:Bool
+        var drift:Double? {
+            guard let c=sensor.celsius,let baseline=history?.selfCalibration.storedTemperatureC else {return nil}
+            return Double(c)-Double(baseline)
+        }
+    }
+
+    // Read once while both cards are idle. Return only after matching the
+    // sensor reply and the complete property delta for each pinned service.
+    static func boardStatus(_ expected:InstrumentStatus) throws -> (InstrumentStatus,[BoardStatus]) {
+        try SD200Plan.checkedHost()
+        return try SD200Native.serialized {
+            let scan=try Chassis.scanForDesk()
+            let chassis=scan.chassis
+            guard scan.other==0,try DeskDiscovery.decode(chassis)==expected,
+                  try SD200Target(expected).canReadSensors else {throw SD200Plan.changed}
+            try chassis.verifyTunnelMembers()
+            var reports=[BoardStatus]()
+            for role in [Self.a,.b] {
+                let card=try role.target(chassis,cold:false)
+                let id=chassis.fleetID(card),p=card.probe
+                let round=(p["TemperatureRound"] ?? 0)+1
+                guard id.valid,try Chassis.driverBinding(card.registryID)==id.serviceID,
+                      let token=BoardTemperature.token(round) else {throw SD200Plan.changed}
+                let history=try? role.calibrationHistory()
+                let conn=try role.connection(card)
+                defer {IOServiceClose(conn)}
+                guard try role.query(conn,card).consumed,try role.target(Chassis.scan(),cold:false)==card else {
+                    throw SD200Plan.changed
+                }
+                let words=try role.call(conn,card,PXIeBoardTemperature,count:12,sequence:token)
+                let sensor=try BoardTemperature(words,id:id,round:round,afterOrdinal:p["LiveRefOrdinal"] ?? 0)
+                let full=NativeBoardCalibration.load(id,hash:history?.tableSHA256,full:true)
+                reports.append(BoardStatus(sensor:sensor,readAt:Date(),history:history,selfCalibrated:full != nil))
+            }
+            let after=try Chassis.scanForDesk()
+            guard after.other==0,after.chassis.cards.count==2 else {throw SD200Plan.changed}
+            for (i,report) in reports.enumerated() {
+                let card=after.chassis.cards[i]
+                var row=chassis.cards[i].probe
+                for (key,value) in report.sensor.published {row["Temperature"+key]=value}
+                guard after.chassis.fleetID(card)==report.sensor.id,card.probe==row,
+                      report.sensor.matches(row) else {throw BoardTemperature.invalid}
+            }
+            return (try DeskDiscovery.decode(after.chassis),reports)
+        }
+    }
+    #endif
+
     static func square(_ lease:SquareLease,expected:InstrumentStatus) throws {
         try SD200Plan.checkedHost()
         try SD200Native.serialized {

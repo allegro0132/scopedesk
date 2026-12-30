@@ -2685,6 +2685,15 @@ extension SD200Target {
             ["Analog","Input","Edge","Manual","Burst","Preview","Response","Events"].contains(where:key.hasPrefix)
         }
     }
+    var canReadSensors:Bool {
+        canRestartForTest && cards.allSatisfy {c in
+            let p=c.probe
+            return p["IdleTemperatureProtocol"]==1 && p["TemperatureProtocol"]==1 &&
+                (0..<Int(UInt32.max)).contains(p["TemperatureRound"] ?? 0) &&
+                p["InputReady"]==nil && p["LaunchReady"]==nil &&
+                (p["LiveRefVerifiedThrough"] ?? 0)==(p["LiveRefOrdinal"] ?? 0)
+        }
+    }
     var canRestartForTest:Bool {
         otherTunnelFunctions==0 && livePairAvailable &&
         cards.allSatisfy { Self.supportsPassive($0.probe) && $0.probe["UpgradeProtocol"]==1 &&
@@ -2716,8 +2725,9 @@ extension SD200Target {
         version>=RollingRate.pairVersion && ["A","B"].allSatisfy {(liveRound(card:$0) ?? Int.max)<=65535}
     }
     func canDrivePFI(_ card:String) -> Bool {
-        version>=307 && ["A","B"].contains(card) && liveAvailable(card:card,rate:.mb200) &&
-            cards.allSatisfy { $0.probe["InputReady"]==nil && RingFront.settings($0.probe)==PXIeRollingFront }
+        guard ["A","B"].contains(card), liveAvailable(card:card,rate:.mb200) else {return false}
+        if passiveLive {return cards.allSatisfy { $0.probe["PassivePFIProtocol"]==1 }}
+        return version>=307 && cards.allSatisfy { $0.probe["InputReady"]==nil && RingFront.settings($0.probe)==PXIeRollingFront }
     }
 
     func liveAvailable(card:String,rate:RollingRate)->Bool {

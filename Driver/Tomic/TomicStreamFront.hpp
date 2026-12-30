@@ -114,7 +114,8 @@ template<class PCI,class Timer> struct Front {
         c{device,bar,timer,r,online},serial{c} {}
     uint32_t armEvidence() const {return atArm|(serial.latchProof()<<16);}
     uint32_t key() const {return (tag<<16)|profile.key();}
-    // Private to rolling capture. Never manufacture a sweep receipt or
+    // Validate the automatic Live profile for capture or independent PFI.
+    // Never manufacture a sweep receipt or
     // program a test offset, termination, trigger or external stimulus.
     bool resolvePassive(const calibration::Result *table) {
         if (phase || !table || !table->ok() || tag || gate.tag || paired || probeRequested ||

@@ -1521,6 +1521,8 @@ enum DeskDeviceTests {
             precondition(scale.conversion(.millivolts,width:true).display(scale.estimated ? 10:5)==100)
             precondition(scale.conversion(.percent).display(sample)==percent)
         }
+        precondition(TriggerScale.Unit.millivolts.rawValue=="mV" && TriggerScale.Unit.volts.rawValue=="V")
+        precondition(amplitudeReference(ScopeFrame.estimatedMV)=="1 mV")
         precondition(raw.conversion(.millivolts).display(155)==320)
         precondition(raw.conversion(.volts).native(0.32)==155)
         precondition(raw.conversion(.millivolts,width:true).display(6.28)==12.56)

@@ -732,6 +732,13 @@ import Foundation
         }
         let value=try parse(v)
         precondition(value.celsius==37 && value.result == .reading && value.elapsedUS==302)
+        var high=v
+        high[4]=pair(0x812a0000,0x812a0025)
+        high[5]=pair(0x812a0025,37)
+        let observed=try parse(high)
+        precondition(observed.celsius==37 && observed.result == .reading)
+        high[4]=pair(0x812b0000,0x812a0025)
+        reject {_=try parse(high)}
         var fields=["PCICommand":0,"LiveRefOrdinal":13]
         for (k,v) in value.published {fields["Temperature"+k]=v}
         precondition(value.matches(fields))

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One explicit, idle-only reading of the local sensor. Neither refreshing
+/// One pre-capture or manual, idle-only reading of the local sensor. Neither refreshing
 /// inventory nor rendering a trace is allowed to initiate a measurement.
 struct BoardTemperature:Sendable,Equatable,Encodable {
     enum Result:String,Sendable,Encodable {
@@ -29,7 +29,7 @@ struct BoardTemperature:Sendable,Equatable,Encodable {
     init(_ data:[UInt64],id:FleetBinding,round:Int,afterOrdinal:Int)throws {
         func lo(_ i:Int)->Int {Int(data[i]&0xffffffff)}
         func hi(_ i:Int)->Int {Int(data[i]>>32)}
-        func known(_ x:Int)->Bool {x>>8==0 || x>>8==0x012a00}
+        func known(_ x:Int)->Bool {x>>8==0 || x>>8==0x012a00 || x>>8==0x812a00}
         guard id.valid,data.count==12,data[0]==UInt64(PXIeStampAPI),data[1]==id.registryID,
               let token=Self.token(round),data[2]==token,lo(3)==0,
               data[8]<50_000,data[9]==0x100000001,lo(10)==1,

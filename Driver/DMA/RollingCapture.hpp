@@ -271,7 +271,7 @@ struct RollingRun {
     };
     bool squareUpdate(bool closing=false) {
         const auto req=__atomic_load_n(&q.control->calibrationRequest,__ATOMIC_ACQUIRE);
-        if (!closing && req && (front.passive || req!=0x50464931u)) return false;
+        if (!closing && req && req!=0x50464931u) return false;
         if (!square.routed && (closing || !req)) return true;
         PinIO io{capture.pci,capture.timer,capture};
         if (closing || !req) {

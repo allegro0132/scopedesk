@@ -177,7 +177,7 @@ final class PadUITests: XCTestCase {
         wait(for:[changed],timeout:6)
         openSettingsMenu()
         capture("Library-System-Changes")
-        let selected=app.descendants(matching:.any).matching(NSPredicate(format:"label == %@",millivolts ? "≈ mV":"≈ V")).firstMatch.isSelected
+        let selected=app.descendants(matching:.any).matching(NSPredicate(format:"label == %@",millivolts ? "mV":"V")).firstMatch.isSelected
         tap("systemSettings")
         XCTAssertTrue(settings.staticTexts[title("InterfaceLanguage")].firstMatch.waitForExistence(timeout:8))
         change("InterfaceLanguage",language)

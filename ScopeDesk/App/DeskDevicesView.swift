@@ -21,7 +21,12 @@ struct DeskRecoveryBar: View {
                     .accessibilityIdentifier("desk.resetPair")
             }.padding(12).background(DeskColor.amber.opacity(0.09))
         } else if !desk.showingLive,desk.selfTestAvailable,!desk.devices.bufferMode {
-            DeskSelfTest(desk:desk).padding(10)
+            HStack {
+                #if os(macOS)
+                DeskBoardDiagnostics(desk:desk)
+                #endif
+                DeskSelfTest(desk:desk)
+            }.padding(10)
         } else if let plan=desk.recoverySetup {
             HStack(spacing:12) {
                 Image(systemName:"cpu").foregroundStyle(DeskColor.accent)
@@ -1395,6 +1400,56 @@ struct DeskSelfTest:View {
     }
 }
 
+#if os(macOS)
+struct DeskBoardDiagnostics:View {
+    @ObservedObject var desk:DeskModel
+
+    @ViewBuilder private func readings(_ card:InstrumentStatus.Card) -> some View {
+        let p=card.probe
+        let report=desk.boardReadings.first {
+            $0.sensor.id.registryID==card.registryID && $0.sensor.id.serviceID==card.serviceID &&
+            $0.sensor.matches(p)
+        }
+        let table=p["CalReady"]==1 && p["CalFailure"]==0 && p["CalRestored"]==1 && p["CalMatched"]==63
+        let trim=table && TomicTrimReport.published(p)
+        Text(table ? L("EEPROM calibration table verified"):L("Calibration table not verified"))
+        Text(trim ? L("ADC gain, offset and phase applied"):L("ADC trim not verified"))
+        if let report {
+            if let c=report.sensor.celsius {
+                Text(L("Board temperature · {0} °C · {1}",c,report.readAt.formatted(date:.omitted,time:.standard)))
+            } else {Text(L("No confirmed temperature reading"))}
+            if let h=report.history {
+                if let time=h.externalCalibration.storedTime {Text(L("External calibration · {0}",time.stamp))}
+                if let time=h.selfCalibration.storedTime {Text(L("Stored self-calibration · {0}",time.stamp))}
+                if let t=h.selfCalibration.storedTemperatureC {
+                    Text(L("Board at calibration · {0} °C",String(format:"%.1f",t)))
+                }
+                if let delta=report.drift,abs(delta)>3 {
+                    Text(L("Temperature difference {0} °C · recheck calibration",String(format:"%+.1f",delta)))
+                }
+            } else {Text(L("Calibration history unavailable"))}
+            Text(report.selfCalibrated ? L("Session self-calibration verified"):L("No session self-calibration"))
+        } else {Text(L("Board temperature not read"))}
+    }
+
+    var body:some View {
+        Menu(L("Calibration and temperature")) {
+            ForEach(desk.hardware?.cards ?? [],id:\.registryID) {card in
+                Section {
+                    readings(card)
+                } header: {
+                    Text(verbatim:card.port==2 ? "A · PXIe-5160":"B · PXIe-5160")
+                }
+            }
+            Divider()
+            Button(L("Read board temperature")) {desk.refreshTemperature()}
+                .disabled(!desk.canRefreshTemperature)
+            if desk.liveActive != nil {Text(L("Stop Live to refresh temperatures."))}
+        }.accessibilityIdentifier("desk.boardDiagnostics")
+    }
+}
+#endif
+
 struct DeskSquareOutput:View {
     @ObservedObject var desk:DeskModel
     @State private var pending:String?
@@ -1408,6 +1463,10 @@ struct DeskSquareOutput:View {
 
     var body:some View {
         Menu {
+            #if os(macOS)
+            DeskBoardDiagnostics(desk:desk)
+            Divider()
+            #endif
             DeskSelfTest(desk:desk)
             Menu(L("PFI 1 square wave")) {
                 Text(verbatim:"1 kHz · 50%")
@@ -1424,9 +1483,14 @@ struct DeskSquareOutput:View {
                     .accessibilityIdentifier("desk.pfi1.continuous."+name)
                 }
                 Divider()
-                Text(desk.squareCard == nil && desk.squareSource == nil
-                     ? L("Select A or B and prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with driver v308.")
-                     : L("Use A+B Live to control both outputs independently."))
+                if desk.squareCard != nil || desk.squareSource != nil {
+                    Text(L("Use A+B Live to control both outputs independently."))
+                } else if let target=desk.liveTarget, target.passiveLive,
+                          target.cards.contains(where: { $0.probe["PassivePFIProtocol"] != 1 }) {
+                    Text(L("Update the driver to use PFI 1 with automatic Live."))
+                } else {
+                    Text(L("PFI 1 requires ready inputs at 1 Vpp, 1 MΩ, DC and 20 MHz."))
+                }
             }
             if !desk.squareSources.isEmpty {
                 Button(L("Turn off all PFI 1 outputs")) {desk.stopSquare()}

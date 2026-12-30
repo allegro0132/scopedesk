@@ -2640,16 +2640,50 @@ final class DeskModel: ObservableObject {
     }
     #endif
 
+    #if PXIE_NATIVE_DESK && os(macOS)
+    @Published private(set) var boardReadings=[TopazClient.BoardStatus]()
+    var canRefreshTemperature:Bool {
+        recoveryAllowed && !fleet.usingHardware && !readingTables &&
+        hardware==devices.observation.trusted && liveTarget?.canReadSensors==true
+    }
+
+    func refreshTemperature() {
+        guard canRefreshTemperature,let expected=hardware else {return}
+        busy=true
+        Task {
+            defer {busy=false;scheduleInventory()}
+            do {_=try await readBoardStatus(expected)}
+            catch {self.error=error.scopeDescription}
+        }
+    }
+
+    private func readBoardStatus(_ expected:InstrumentStatus) async throws -> SD200Target {
+        let before=devices.observation,feed=discovery
+        guard before.trusted==expected,let binding=before.binding else {throw SD200Plan.changed}
+        let (fresh,results)=try await Task.detached(priority:.userInitiated) {
+            let (updated,reports)=try TopazClient.boardStatus(expected)
+            let proof=feed.read(previous:nil,force:true)
+            guard proof.binding==binding,proof.trusted==updated else {throw SD200Plan.changed}
+            return (proof,reports)
+        }.value
+        guard !waitingForDevice,!devicesSleeping,devices.observation==before,hardware==expected,
+              let status=fresh.trusted else {throw SD200Plan.changed}
+        applyDeviceRead(fresh,explicit:false)
+        boardReadings=results
+        return try SD200Target(status)
+    }
+    #endif
+
     func startLive(replacing:Bool=false) {
         #if PXIE_NATIVE_DESK
-        startLive(replacing:replacing) { target,card,memory in
+        startLive(replacing:replacing,readSensors:true) { target,card,memory in
             let rec=try SD200Live.capture(target,card:card,memory:memory)
             return (rec,try? InstrumentStatus.scan())
         }
         #endif
     }
     #if PXIE_NATIVE_DESK
-    func startLive(replacing:Bool=false,acquire:@escaping @Sendable (SD200Target,String,RollingMemory)throws ->
+    func startLive(replacing:Bool=false,readSensors:Bool=false,acquire:@escaping @Sendable (SD200Target,String,RollingMemory)throws ->
                    (SD200LiveRecording,InstrumentStatus?)) {
         guard !locked,!readingTables,showingLive,squareCompatible(liveCard),replacing || liveRecording==nil,
               let t=liveTarget,t.liveAvailable(card:liveCard,rate:liveRate) else {return}
@@ -2684,11 +2718,19 @@ final class DeskModel: ObservableObject {
                         else {throw SD200Plan.changed}
                         applyDeviceRead(fresh,explicit:false)
                     }
+                    var checked=t
+                    #if os(macOS)
+                    if readSensors,t.canReadSensors,squareSource==nil,squareLease==nil,
+                       !memory.stopRequested,let expected=hardware,expected.cards==t.cards {
+                        checked=try await readBoardStatus(expected)
+                    }
+                    #endif
+                    guard !memory.stopRequested,!waitingForDevice,!Task.isCancelled else {throw SD200Plan.changed}
                     try await handoffSquare(memory,card:card)
-                    let (recording,updated)=try await Task.detached(priority:.userInitiated) {
-                        try acquire(t,card,memory)
+                    let (recording,updated)=try await Task.detached(priority:.userInitiated) { [checked] in
+                        try acquire(checked,card,memory)
                     }.value
-                    if !waitingForDevice,hardware?.cards==t.cards {hardware=updated}
+                    if !waitingForDevice,hardware?.cards==checked.cards {hardware=updated}
                     liveRecording=recording
                     status=L("Live stopped · history held in RAM")
                 } catch {

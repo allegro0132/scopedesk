@@ -24,7 +24,7 @@ struct Board:LinkBus {
         if (io==lag) time+=t::budgetUS;
     }
     void MemoryWrite32(uint8_t b,uint32_t a,uint32_t v) {
-        assert(flag && cmd==2 && b==7 && a==0x20ff0 && v==0x012a0000 && !writes);
+        assert(flag && cmd==2 && b==7 && a==0x20ff0 && v==(0x012a0000u|before) && !writes);
         assert(pollsBefore==pre+1 && t::echo(before) && !pollsAfter);
         ++writes;
     }
@@ -53,14 +53,18 @@ int main() {
     constexpr auto tag=uint64_t(PXIeTemperatureTag)<<32;
     assert(t::next(tag|1,0) && t::next(tag|0xffffffffu,0xfffffffeu));
     assert(!t::next(tag,0xffffffffu) && !t::next(tag|1,1) && !t::next(tag|3,1) && !t::next(2,1));
-    for (unsigned raw=0;raw<256;++raw) for (uint32_t echo:{0u,t::local}) {
+    for (unsigned raw=0;raw<256;++raw) for (uint32_t echo:{0u,t::local,0x812a0000u}) {
         Board b;
+        b.before=echo;
         b.reply=b.second=raw|echo;
         b.pre=1;b.post=2;
         assert(b.run() && b.writes==1 && b.r.valid()==(raw && raw<=125));
         assert(b.r.celsius()==(raw<=125 ? raw:0));
         assert(!b.run() && b.writes==1);
     }
+    {Board b;b.before=0x812a0026;b.reply=b.second=0x812a0027;assert(b.run() && b.r.celsius()==39);}
+    {Board b;b.before=0x812a0026;b.reply=b.second=b.before;assert(b.run() && b.r.result==t::Result::unchanged);}
+    {Board b;b.before=0x812b0000;assert(b.run() && !b.writes && b.r.result==t::Result::unknownPort);}
     {Board b;b.before=0x100;assert(b.run() && !b.writes && b.r.result==t::Result::unknownPort);}
     {Board b;b.before=37;assert(b.run() && !b.r.valid() && b.r.result==t::Result::unchanged);}
     {Board b;b.before=37;b.post=1;assert(b.run() && b.r.celsius()==37);}
@@ -90,5 +94,5 @@ int main() {
     for (unsigned i:{43u,44u,45u}) {
         Board c;c.lag=i;assert(!c.run() && !c.cmd && c.io==i && c.writes==(i>43));
     }
-    puts("5160 local temperature validated with 512 bytes/echo cases, 87 failed reads, 87 disconnects and all idle gates");
+    puts("5160 local temperature validated with 768 bytes/echo cases, 87 failed reads, 87 disconnects and all idle gates");
 }
