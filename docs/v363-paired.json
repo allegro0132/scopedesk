@@ -1,0 +1,214 @@
+{
+  "version": 363,
+  "disconnected": true,
+  "edge": "CH1 falling +40 mV internal step",
+  "epoch": {
+    "batches": 6,
+    "handoffs": 5,
+    "directionSwitches": 2,
+    "arms": 324,
+    "recordsPerCard": 452,
+    "directions": [
+      {
+        "sourcePort": 2,
+        "records": 192,
+        "changes": 0,
+        "rangeTicks": 0
+      },
+      {
+        "sourcePort": 3,
+        "records": 260,
+        "changes": 0,
+        "rangeTicks": 0
+      }
+    ],
+    "sumTicks": [
+      36,
+      36
+    ],
+    "sumPS": [
+      230400,
+      230400
+    ],
+    "samplePhaseMeasured": false,
+    "oneWayLatencyMeasured": false
+  },
+  "batches": [
+    {
+      "source": 3,
+      "points": 4096,
+      "segments": 1,
+      "arms": 4,
+      "gatedReadout": true,
+      "intervals": 3,
+      "nonzeroIntervals": 0,
+      "physicalWindowReads": 16,
+      "progressWindows": 10,
+      "concurrentDMAPairs": 3,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 25,
+        "max": 37
+      },
+      "observedToNextSourceArmUS": {
+        "min": 15783,
+        "median": 16011,
+        "max": 16085
+      }
+    },
+    {
+      "source": 3,
+      "points": 4096,
+      "segments": 1,
+      "arms": 64,
+      "gatedReadout": true,
+      "intervals": 63,
+      "nonzeroIntervals": 0,
+      "physicalWindowReads": 256,
+      "progressWindows": 183,
+      "concurrentDMAPairs": 30,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 38
+      },
+      "observedToNextSourceArmUS": {
+        "min": 14766,
+        "median": 15851,
+        "max": 16885
+      }
+    },
+    {
+      "source": 2,
+      "points": 4096,
+      "segments": 1,
+      "arms": 64,
+      "gatedReadout": true,
+      "intervals": 63,
+      "nonzeroIntervals": 0,
+      "physicalWindowReads": 256,
+      "progressWindows": 184,
+      "concurrentDMAPairs": 32,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 6.5,
+        "max": 38
+      },
+      "observedToNextSourceArmUS": {
+        "min": 15030,
+        "median": 15790,
+        "max": 16964
+      }
+    },
+    {
+      "source": 2,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "gatedReadout": true,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "physicalWindowReads": 512,
+      "progressWindows": 370,
+      "concurrentDMAPairs": 45,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 238,
+        "max": 481
+      },
+      "observedToNextSourceArmUS": {
+        "min": 20755,
+        "median": 22298,
+        "max": 23990
+      }
+    },
+    {
+      "source": 3,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "gatedReadout": true,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "physicalWindowReads": 512,
+      "progressWindows": 367,
+      "concurrentDMAPairs": 47,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 288.5,
+        "max": 481
+      },
+      "observedToNextSourceArmUS": {
+        "min": 21823,
+        "median": 23407,
+        "max": 24854
+      }
+    },
+    {
+      "source": 3,
+      "points": 4096,
+      "segments": 1,
+      "arms": 64,
+      "gatedReadout": false,
+      "intervals": 63,
+      "nonzeroIntervals": 0,
+      "physicalWindowReads": 256,
+      "progressWindows": 0,
+      "concurrentDMAPairs": 0,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "observedToNextSourceArmUS": {
+        "min": 13992,
+        "median": 15475,
+        "max": 17430
+      }
+    }
+  ],
+  "transition": {
+    "source": 3,
+    "listener": 2,
+    "slots": 1,
+    "receiverOrdinal": 320,
+    "first": 14,
+    "second": 10,
+    "elapsedUS": 62,
+    "intervalErrors": [
+      0,
+      0
+    ],
+    "released": true
+  },
+  "clockTest": {
+    "port": 3,
+    "divider": 125,
+    "programWrites": 6,
+    "releaseWrites": 6,
+    "ackMask": "0xfff",
+    "dividerStatusPairs": [
+      0,
+      2,
+      2,
+      2
+    ],
+    "issuedStatus": 2,
+    "endStatus": 0,
+    "internalArmSelected": false,
+    "stage": 6,
+    "state": 5,
+    "elapsedUS": 20005,
+    "polls": 128,
+    "masterUS": 0,
+    "observedBytes": 0,
+    "retained": 0,
+    "finalRX": "0x3c076",
+    "measurement": false,
+    "result": "timeout",
+    "pciCommandsAfter": [
+      0,
+      0
+    ]
+  }
+}

@@ -486,7 +486,7 @@ extension FleetDesktopTests {
         let v:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,try q.token(1),q.reference,
                        pair(q.ordinal,q.code),pair(73,171),pair(1106,98),pair(12000,1300),
                        2<<61|start,3<<61|ref,7<<61|(ref+1),5<<61|delayed,4<<61|322,
-                       pair(3,9),pair(0x7fff,0x420),q.sessionUS]
+                       pair(3,23),pair(0x7fff,0x420),q.sessionUS]
         func parse(_ x:[UInt64])throws->SyncPulseReading {
             try SyncPulseReading(x,intent:q,index:1,bounds:scale,after:q.reference)
         }
@@ -508,7 +508,13 @@ extension FleetDesktopTests {
         requireFailure {try SyncPulseReading(v,intent:q,index:1,bounds:74...171,after:1)}
         p["SyncPulseSequence"]=q.sequence;p["SyncPulseIndex"]=1;p["SyncPulseOrdinal"]=q.ordinal
         p["SyncPulseRestored"]=1
+        p["SyncPulseDividerWrites"]=0xfff;p["SyncPulseDividerAcks"]=0xfff
+        p["SyncPulseDivider"]=125;p["SyncPulseCleared"]=1
         try q.matches(p,after:1)
+        for name in ["DividerWrites","DividerAcks","Divider","Cleared"] {
+            var broken=p;broken["SyncPulse"+name]=0
+            requireFailure {try q.matches(broken,after:1)}
+        }
         requireFailure {try q.matches(p,after:0)}
         let next=try SyncPulseIntent(p,id:id,source:source)
         requireFailure {try next.token(1)}

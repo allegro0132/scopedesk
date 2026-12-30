@@ -69,10 +69,29 @@ def controls():
                                               for op,a,x in ops)
 
 
+def divider(b,t,enable):
+    """Replay the exact fixed programming/disable sequences, including both
+    polls on the shared field. Busy-bit clear is a synthetic response."""
+    if enable:
+        b.call(10850,t,125,b.status)
+        b.call(10867,t,b.status)
+    else:
+        b.call(10866,t,b.status)
+    expected=[]
+    profile=(30,25,0x704) if enable else (0,0,0)
+    for addr,val in ((0x20910,1),(0x20900,profile[0]),(0x20904,profile[1]),
+                     (0x20908,profile[2]),(0x20910,0x100),(0x20910,2 if enable else 0x200)):
+        expected.extend([('W',addr,val),('R',0x20914,0)])
+        if addr==0x20904:
+            expected.append(('R',0x20914,0))
+    assert b.section()==expected
+
+
 def measure(lo,hi,phase,code,coarse,sync):
     b,t=model(lo,hi)
     out=[b.alloc(128) for _ in range(5)]
     route=(0x20a58,0x20e00,0x20910,0x20914)
+    divider(b,t,True)
     b.call(803,t,b.status)
     arm=b.section()
     assert writes(arm,route)==[(0x20a58,0x7000),(0x20e00,0x12df),
@@ -116,6 +135,7 @@ def measure(lo,hi,phase,code,coarse,sync):
     assert writes(release,route)==[(0x20914,0x200),(0x20e00,0x10df),(0x20a58,0x4000)]
     assert writes(release)[-1]==(0x20184,0x10004)
     assert not any(0x20a00<=a<0x20a50 for a,_ in writes(arm+pulse+get+release))
+    divider(b,t,False)
     return numerator
 
 
@@ -132,7 +152,7 @@ def main():
         assert measure(lo,hi,3,lo+23,-19,1)==measure(lo,hi,3,lo+23,100,1)
         out.append(dict(lower=lo,upper=hi,cases=len(values)+2,
                         minNumerator=min(values),maxNumerator=max(values)))
-    print(json.dumps(dict(virtual=True,scope='26.8',tdc=out)))
+    print(json.dumps(dict(virtual=True,scope='26.8',divider=125,tdc=out)))
 
 
 if __name__=='__main__':

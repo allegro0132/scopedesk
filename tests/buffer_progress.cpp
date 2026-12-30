@@ -58,7 +58,55 @@ static void stoppedSeek() {
     witness.resuming=witness.traceBuffer=true;
     assert(!witness.bufferSeek());
 }
+
+template<class Read>
+static void exerciseCounter(CounterBus &d, Read &w) {
+    const auto mode=d.scenario;
+    Test io(&d,7,d,d,w.bus,&w);
+    io.run(true);
+    const bool good=mode<=2 || mode==9;
+    assert(w.ok()==good && !d.cmd && d.grants==1 && d.issues==1);
+    if (!good) return;
+    const auto &v=w.progress;
+    assert(v.issuedUS && v.issuedUS<v.doneUS && v.doneUS-v.issuedUS<=w.bus.masterUS);
+    if (mode==1) {
+        assert(v.firstBytes==1536 && v.lastBytes==9216 && v.lastUS>v.firstUS);
+    } else {
+        assert(v.firstUS==v.lastUS && v.firstBytes==v.lastBytes);
+        assert(v.firstBytes==(mode==2 ? 128:0));
+    }
+}
+
+template<unsigned Slots,bool Deep>
+static void pairedProgress() {
+    using Read=WaveTransfer<Deep,true,false,!Deep,Slots>;
+    for (unsigned mode=0;mode<10;++mode) {
+        CounterBus d;
+        Read w;
+        d.scenario=mode;
+        d.slot=w.slot=Slots-1;
+        d.stride=w.slotSpan;
+        d.seek=w.seek=0x40000;
+        d.initial=d.payloadBytes=w.limit;
+        d.reg(0x24800)=0x402;
+        w.resuming=w.liveRefWindow=w.traceLive=w.pairedProgress=true;
+        assert(w.liveSeek() && w.begin());
+        exerciseCounter(d,w);
+    }
+    Read w;
+    w.pairedProgress=true;
+    w.resuming=true;
+    assert(!w.begin());
+    w.liveRefWindow=true;
+    assert(!w.begin());
+    w.traceLive=w.traceBuffer=true;
+    assert(!w.begin());
+}
+
 int main() {
+    pairedProgress<1,false>();pairedProgress<1,true>();
+    pairedProgress<2,false>();pairedProgress<2,true>();
+    puts("Paired Live TTC: 40 short-window cases, one or two slots, diagnostics only");
     stoppedSeek<2>(); stoppedSeek<4>(); stoppedSeek<8>(); stoppedSeek<16>();
     for (unsigned mode=0;mode<10;++mode) {
         CounterBus d;
@@ -66,19 +114,7 @@ int main() {
         Wave w;
         w.traceBuffer=true;
         assert(w.begin());
-        Test io(&d,7,d,d,w.bus,&w);
-        io.run(true);
-        const bool good=mode<=2 || mode==9;
-        assert(w.ok()==good && !d.cmd && d.grants==1 && d.issues==1);
-        if (!good) continue;
-        const auto &v=w.progress;
-        assert(v.issuedUS && v.issuedUS<v.doneUS && v.doneUS-v.issuedUS<=w.bus.masterUS);
-        if (mode==1) {
-            assert(v.firstBytes==1536 && v.lastBytes==9216 && v.lastUS>v.firstUS);
-        } else {
-            assert(v.firstUS==v.lastUS && v.firstBytes==v.lastBytes);
-            assert(v.firstBytes==(mode==2 ? 128:0));
-        }
+        exerciseCounter(d,w);
     }
     puts("Buffer TTC: short bursts, repeated counts, fast completion, regression and timeout passed");
 }

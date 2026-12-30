@@ -1082,6 +1082,10 @@ static kern_return_t measureSyncPulse(PXIeClient_IVars *client,PXIeProbe *probe,
             put(m,"PXIeSyncPulseState",p.r.state) && put(m,"PXIeSyncPulseSeen",p.r.seen) &&
             put(m,"PXIeSyncPulseInitial",p.priorStatus) && put(m,"PXIeSyncPulseStatus",p.statusWord) &&
             put(m,"PXIeSyncPulseActiveRX",p.activeRX) && put(m,"PXIeSyncPulseFinalRX",p.finalRX) &&
+            put(m,"PXIeSyncPulseDividerStatus",p.dividerStatus) &&
+            put(m,"PXIeSyncPulseIssuedStatus",p.pulseStatus) && put(m,"PXIeSyncPulseCaptureStatus",p.captureStatus) &&
+            put(m,"PXIeSyncPulseDividerWrites",p.dividerWrites) && put(m,"PXIeSyncPulseDividerAcks",p.dividerAcks) &&
+            put(m,"PXIeSyncPulseDivider",p.programmed?125u:0u) && put(m,"PXIeSyncPulseCleared",p.cleared) &&
             put(m,"PXIeSyncPulseAck",p.ackPolls) && put(m,"PXIeSyncPulsePolls",p.r.polls) &&
             put(m,"PXIeSyncPulseIssued",p.pulsed) && put(m,"PXIeSyncPulseControl",uint32_t(p.r.error)) &&
             put(m,"PXIeSyncPulseAt",p.r.errorAt) && put(m,"PXIeSyncPulseLast",p.r.errorValue) &&
@@ -1367,6 +1371,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                 good=sweep->read([&](auto &wave) {
                     if (!monitor) return objects.read(wave,access);
                     wave.traceLive=true;
+                    wave.pairedProgress=pairReads!=0;
                     const auto startRead=port.nowUS();
                     return objects.read(wave,access) &&
                         ref::traceRead(page.trace,wave,startRead,port.nowUS());

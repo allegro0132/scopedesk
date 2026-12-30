@@ -209,7 +209,9 @@ struct SyncPulseIntent:Sendable {
               pxieLiveBusRole(UInt32(q.route))==q.role,q.listener>0,
               (p["SyncPulseFailure"] ?? 0)==0,(p["SyncPulseRetained"] ?? 0)==0,
               last>=0,last<=seq,(0...64).contains(index),
-              last==0 ? index==0 : (index>0 && p["SyncPulseRestored"]==1),
+              last==0 ? index==0 : (index>0 && p["SyncPulseRestored"]==1 &&
+                   p["SyncPulseDividerWrites"]==0xfff && p["SyncPulseDividerAcks"]==0xfff &&
+                   p["SyncPulseDivider"]==125 && p["SyncPulseCleared"]==1),
               last != seq || p["SyncPulseOrdinal"]==q.ordinal else {throw Self.invalid}
         self.id=id;ordinal=q.ordinal;role=q.role;step=q.previousStep;sequence=seq
         code=q.previous;reference=q.reference;sessionUS=q.sessionUS;readyUS=q.readyUS
@@ -246,7 +248,7 @@ struct SyncPulseReading:Sendable,Encodable {
         polls=Int(v[13]&0xffffffff);checks=Int(v[13]>>32)
         elapsedUS=Int(v[7]&0xffffffff);masterUS=Int(v[7]>>32)
         guard seen & ~0x468==0,seen&0x420==0x420,(3...128).contains(polls),
-              (9...1152).contains(checks),(1..<50000).contains(masterUS),elapsedUS>=masterUS,
+              (23...2944).contains(checks),(1..<50000).contains(masterUS),elapsedUS>=masterUS,
               elapsedUS<500000 else {throw bad}
         var t=[UInt64](repeating:0,count:8)
         for w in v[8...12] {
@@ -272,6 +274,7 @@ struct SyncPulseReading:Sendable,Encodable {
                     "State":10,"Seen":Int(words[14]>>32),"FinalRX":0x3c076,"Issued":1,
                     "Control":0,"Link":0,"Bytes":40,"Tags":0xbc,"Mask":0x7fff,"Polls":polls,
                     "Ack":checks,"MasterUS":masterUS,"Elapsed":elapsedUS,"Restored":1,
+                    "Divider":125,"DividerWrites":0xfff,"DividerAcks":0xfff,"Cleared":1,
                     "Failure":0,"Retained":0]
         return fields.allSatisfy{p["SyncPulse"+$0.key]==$0.value}
     }
@@ -282,6 +285,7 @@ struct SyncPulseReport:Sendable,Encodable {
     let tableSHA256:String
     let phaseStep,phaseSequence,dacCode,role,lower,upper:Int
     let samples:[SyncPulseReading]
+    let divider=125
     let samplePhaseMeasured=false
     let externalSignalMeasured=false
     static func cli(_ args:[String])throws->Self {

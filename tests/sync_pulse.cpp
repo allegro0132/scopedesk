@@ -8,6 +8,8 @@ struct MeterBus:EventsBus {
     uint32_t available=1;
     bool armed=false,completedRef=false,latched=false;
     unsigned pulses=0,confirmed=0,selected=0,restores=0,issue=0,syncStep=0,ready=0;
+    bool dividerOpen=false,enabledTClk=false;
+    unsigned entries=0,part=0,ackIndex=0,stallAt=0;
     MeterBus(){
         time=1000000;
         queuedWithoutCredit=true;
@@ -29,7 +31,7 @@ struct MeterBus:EventsBus {
     }
     void ConfigurationWrite16(unsigned where,uint16_t value) {
         if (value==6) {
-            assert(!grants && armed && latched && pulses==1 && confirmed==2 &&
+            assert(enabledTClk && !grants && armed && latched && pulses==1 && confirmed==2 &&
                    reg(0x20e00)==cp::clockTDC);
         }
         EventsBus::ConfigurationWrite16(where,value);
@@ -49,6 +51,9 @@ struct MeterBus:EventsBus {
             *v=armed && !completedRef ? 0:1;
             if (issue==5 && confirmed==2) *v=0;
         }
+        if (a==0x20910) *v=enabledTClk ? (pulses ? 0xc0000000u:0x80000000u):0;
+        if (a==0x20914 && ++ackIndex>=stallAt && stallAt &&
+            ackIndex-stallAt<topaz::record::maxPolls) *v=0x800000;
         if (a==0x20914 && (issue==1 || (issue==6 && pulses && !restores))) *v=0x800000;
         if (a==0x20a30 && issue==7 && !selected) *v=0x152;
         if (a==0x20e00 && issue==8 && restores) *v=cp::clockTDC;
@@ -72,16 +77,41 @@ struct MeterBus:EventsBus {
         ++writes;
         switch (a) {
         case 0x20914:
-            if (v==2) {assert(!selected && !armed && reg(cp::rx)==0x207048);++selected;}
+            if (v==2) {assert(enabledTClk && !selected && !armed && reg(cp::rx)==0x207048);++selected;}
             else if (v==0x200) {assert(selected && !armed);++restores;}
             else {
                 assert(v==0x80 && selected==1 && !restores && armed && !grants &&
                        !pulses && ready==2 && syncStep==2);++pulses;
             }
             return;
+        case 0x20900: case 0x20904: case 0x20908: {
+            assert(!armed && dividerOpen);
+            const uint32_t slot=(a-0x20900)/4;
+            assert(slot==part++);
+            const uint32_t profile[]={30,25,0x704};
+            assert(v==(entries==1 ? profile[slot]:0));
+            break;
+        }
         case 0x20910:
-            assert(armed && ready==2 && !grants && !pulses && syncStep<2 && v==(syncStep?0x100u:1u));
-            ++syncStep;return;
+            if (armed) {
+                assert(ready==2 && !grants && !pulses && syncStep<2 &&
+                       v==(syncStep?0x100u:1u) && enabledTClk && !dividerOpen);
+                ++syncStep;
+            } else if (v==1) {
+                assert(!dividerOpen && entries<2);
+                ++entries;part=0;
+                dividerOpen=true;
+            } else if (v==0x100) {
+                assert(dividerOpen);
+                dividerOpen=false;
+            } else if (v==2) {
+                assert(!dividerOpen && !enabledTClk && part==3 && entries==1);
+                enabledTClk=true;
+            } else {
+                assert(v==0x200 && !dividerOpen && entries==2);
+                enabledTClk=false;
+            }
+            return;
         case 0x20e00:assert(!armed && (v==cp::clockTDC || v==cp::clockIdle));break;
         case 0x20e5c:assert(!armed && v==(0x810180u|PXIeADCMode));break;
         case 0x20e54:assert(!armed && v==0x02021710);break;
@@ -184,6 +214,10 @@ int main() {
             p.bus.errorAt,b.ready,b.confirmed,p.statusWord,p.tags);
         assert(ok==(issue==0) && !b.cmd && !b.armed && b.selected==b.restores);
         if (ok) {
+            assert(b.entries==2 && !b.dividerOpen && !b.enabledTClk && b.part==3 &&
+                   !b.reg(0x20900) && !b.reg(0x20904) && !b.reg(0x20908) &&
+                   p.programmed && p.cleared && p.dividerWrites==0xfff && p.dividerAcks==0xfff &&
+                   p.ackPolls==23 && p.dividerStatus==0x4764 && p.captureStatus==0xc03);
             reads=b.io;
             assert(p.delta(5)==32749 && p.delta(4)==32834 && p.delta(7)==32769);
         } else assert(p.delta(5)==65535);
@@ -191,6 +225,18 @@ int main() {
                        p.reading.sync==100257 && b.grants==1 && b.pulses==1 && p.released);
         if (issue && issue!=8 && issue!=10) assert(!b.grants && !b.startedOnce);
         assert(b.reg(0x20e00)==cp::clockIdle && b.reg(0x20b1c)==0);
+    }
+    for (unsigned check=1;check<=23;++check) {
+        auto board=std::make_unique<MeterBus>();
+        auto &b=*board;
+        b.stallAt=check;
+        cp::Probe<MeterBus,MeterBus> p(&b,7,b,&b.available);
+        assert(!p.run(b,{0,1,false,true,false},{73,171},250));
+        assert(!b.cmd && !b.armed && !b.dividerOpen && !b.enabledTClk && b.pulses<=1 &&
+               b.entries<=2 && b.prepared==b.completed && p.r.error!=topaz::record::Error::none);
+        if (check<=14) assert(!b.startedOnce && !b.grants);
+        if (check>=16 && check<=22) assert(!p.cleared && !p.released);
+        if (check<=8) assert(!p.programmed && !b.pulses);
     }
     for (unsigned drop=0;drop<2;++drop) for (unsigned i=1;i<=reads;++i) {
         auto board=std::make_unique<MeterBus>();
@@ -209,5 +255,5 @@ int main() {
         assert(!b.cmd && b.prepared==3 && !b.completed && (p.bus.flags&retained));
     }
     printf("Clock pulse: 1152 signed values, 128 session steps, %u missing reads and removals, hung engine retained\n",reads);
-    puts("Clock pulse: one release, exact five-word timing, 10 fault injections passed");
+    puts("Clock pulse: one release, exact five-word timing, 10 injected faults and 23 stuck acknowledgements passed");
 }

@@ -89,6 +89,8 @@ struct Probe final : dma::EventBatch<1> {
     Reading reading{};
     uint32_t stage=0,priorStatus=0,statusWord=0,ackPolls=0,activeRX=0,finalRX=0;
     uint64_t previous=0;
+    uint32_t dividerWrites=0,dividerAcks=0,dividerStatus=0,pulseStatus=0,captureStatus=0;
+    bool programmed=false,cleared=false;
     bool entered=false,mux=false,clock=false,select=false,mode=false;
     bool pulsed=false,released=false,clean=false;
     Probe(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online):c{pci,bar,timer,r,online} {
@@ -103,6 +105,14 @@ struct Probe final : dma::EventBatch<1> {
         uint32_t v=0;
         return c.get(at,v) && v==expected;
     }
+    bool observeDivider(unsigned index) {
+        // k10851 reads the two high bits here. They are observations only.
+        // Keep them separate from the command acknowledgement in 0x20914.
+        uint32_t word=0;
+        if (index>3 || !c.get(0x20910,word)) return false;
+        dividerStatus|=(4u|(word>>30))<<(index*4);
+        return true;
+    }
     bool outputsOff() {
         return check(0x20a10,0) && check(0x20a30,0) && check(0x20a34,0);
     }
@@ -110,7 +120,30 @@ struct Probe final : dma::EventBatch<1> {
         return check(0x20e00,clockIdle) && outputsOff() && check(0x20b1c,0) &&
             c.get(rx,value) && value==0x3c076 && check(0x20e08,0x80000440) && ack();
     }
+    // Scope 26.8 k10850(125), k10867, k10866. Only this fixed divider is
+    // permitted. The divider registers are shadowed commands. Confirm the
+    // busy bit after each operation instead of treating them as readback.
+    // The two fields in 0x20908 share a single commit and two checks.
+    bool divider(bool enabling) {
+        const unsigned n=enabling ? 0u:6u;
+        auto write=[&](unsigned which,uint32_t offset,uint32_t value) {
+            if (!c.put(offset,value)) return false;
+            dividerWrites|=1u<<(n+which);
+            if (!ack()) return false;
+            dividerAcks|=1u<<(n+which);
+            return true;
+        };
+        bool ok=write(0,0x20910,1);
+        if (ok) ok=write(1,0x20900,enabling ? 30:0) &&
+            write(2,0x20904,enabling ? 25:0) && ack() &&
+            write(3,0x20908,enabling ? 0x704:0);
+        if (!write(4,0x20910,0x100)) ok=false;
+        if (enabling && !ok) return false;
+        return write(5,0x20910,enabling ? 2:0x200) && ok;
+    }
     bool install() {
+        programmed=divider(true);
+        if (!programmed || !observeDivider(1)) return false;
         // k803 uses a fixed input and special timestamp geometry.
         // Leave the two high-impedance analog paths and DACs alone.
         if (!c.template setup<true>(true)) return false;
@@ -140,8 +173,9 @@ struct Probe final : dma::EventBatch<1> {
             r.seen|=1u<<r.state;
             if (r.state==10) {
                 if (!pulsed || !c.counts(r.raw,r.records) || r.records!=1 || r.raw ||
-                    !c.get(0x201f8,r.status) || r.status!=0xc03 ||
+                    !c.get(0x201f8,captureStatus) || captureStatus!=0xc03 ||
                     c.timer.nowUS()-start>=20000) return r.fail(Error::count);
+                r.status=captureStatus;
                 r.flags|=record::complete;
                 return true;
             }
@@ -151,15 +185,16 @@ struct Probe final : dma::EventBatch<1> {
                     records || raw<64 || raw%8 || raw>=PXIeCrossStride ||
                     !outputsOff() || !check(0x20e00,clockTDC) || !io.command(2))
                     return r.fail(Error::count);
-                // k10856 and k10854. Never adjust the divider or advance
-                // a tick. No software REF, front-panel or backplane drive.
+                // k10856 and k10854. No TClk advance commands, software REF,
+                // front-panel or backplane drive.
                 stage=5;
                 if (!c.put(0x20910,1)) return false;
                 const bool ok=ack();
                 if (!c.put(0x20910,0x100) || !ok || !ack() ||
                     !c.put(0x20914,0x80)) return false;
                 pulsed=true;
-                if (!ack()) return false;
+                if (!ack() || !observeDivider(2)) return false;
+                pulseStatus=statusWord;
                 stage=6;
             } else if (!pulsed && ready && r.state!=5) return r.fail(Error::state);
             c.timer.delayUS(50);
@@ -169,7 +204,7 @@ struct Probe final : dma::EventBatch<1> {
     template<class IO> bool configure(IO &io) {
         stage=1;
         if (entered || !io.command(2) || !inspect(io) || !c.preflight() ||
-            r.oldEvent!=eventOld || r.oldControl!=timingOld || !idle(finalRX))
+            r.oldEvent!=eventOld || r.oldControl!=timingOld || !idle(finalRX) || !observeDivider(0))
             return r.fail(Error::unsafe);
         priorStatus=statusWord;
         entered=true;
@@ -205,9 +240,10 @@ struct Probe final : dma::EventBatch<1> {
                 if (clock) ok=c.put(0x20e00,clockIdle) && ok;
                 if (mux) ok=c.put(0x20b1c,0) && ok;
                 if (mode && stopped) ok=c.put(0x20184,0x10004) && ok;
-                return ok;
+                if (!c.lost && (dividerWrites&0x3f)) cleared=divider(false);
+                return cleared && ok;
             });
-            released=!c.lost && io.command(2) && idle(finalRX);
+            released=cleared && !c.lost && io.command(2) && idle(finalRX) && observeDivider(3);
             if (!released) r.fail(Error::cleanup);
         }
         if (c.lost || !io.backend.online()) return false;
@@ -245,7 +281,9 @@ struct Probe final : dma::EventBatch<1> {
             r.error!=Error::none || !r.template slotReady<1>() || r.finalState!=1 ||
             !r.polls || r.polls>128 || !(r.seen&32) || !(r.seen&1024) || (r.seen&~0x468u) ||
             !bus.masterUS || bus.masterUS>=link::limitUS || r.elapsed>=500000 ||
-            ackPolls<9 || ackPolls>9*record::maxPolls ||
+            !programmed || !cleared || dividerWrites!=0xfff || dividerAcks!=0xfff ||
+            (dividerStatus&0x4444)!=0x4444 || captureStatus!=0xc03 ||
+            ackPolls<23 || ackPolls>23*record::maxPolls ||
             r.routeTrace!=15 || r.sources!=4 || r.stoppedMask!=link::all || r.afterMask!=link::all ||
             !c.available() || !Batch::ok() || !deferredBaseline(preArmCount) ||
             !controllerHeld || preArmCredit || baselineChecks!=2 || zeroCreditChecks!=4 ||

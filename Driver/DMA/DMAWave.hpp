@@ -28,7 +28,7 @@ struct WaveState {
     bool deferred53=false, jointWindow=false, rollingWindow=false, liveRefWindow=false;
     // Fleet readback of an already stopped record. Does not select a
     // rolling route, change a seek address or alter the credit limit.
-    bool traceBuffer=false, traceLive=false;
+    bool traceBuffer=false, traceLive=false, pairedProgress=false;
     PXIeRollingDMA progress{};
     // Nonzero only when a 0x53 confirmation invalidated a ready first read.
     // Keep this separate from the two accepted samples in the wire receipt.
@@ -171,6 +171,7 @@ struct WaveTransfer : WaveState {
     }
     bool begin() {
         if (slot>=slots || deferred53 || discardedSeek || seekPolls || (jointWindow && !jointSeek()) ||
+            (pairedProgress && (!traceLive || traceBuffer || !liveSeek())) ||
             ((liveRefWindow || focused) && !liveSeek()) ||
             !validSeek() || !bus.begin()) return false;
         bus.wide=true;
@@ -397,7 +398,11 @@ struct WaveTransfer : WaveState {
         if (!(flags&issued) || !target || target>limit || observed>=target) return false;
         uint64_t n;
         uint32_t floor=observed;
-        if (traceBuffer && !sampleBuffer(io,target,deadline,floor)) return false;
+        // Only the stopped, gated Live diagnostic can ask for the same
+        // high-cadence TTC snapshots on its short reads. Leave the normal
+        // Live, deep and rolling paths at their existing polling cadence.
+        if ((traceBuffer || (pairedProgress && !bulk)) &&
+            !sampleBuffer(io,target,deadline,floor)) return false;
         while (polls<1024 && active(io) && io.timer.nowUS()<deadline) {
             ++polls;
             uint32_t remaining;
