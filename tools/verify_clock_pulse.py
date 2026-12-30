@@ -32,6 +32,8 @@ def integer(x, lo, hi):
 def phase_pair(controls):
     require(type(controls) is list and len(controls)==2, "two phase receipts")
     a, b = controls
+    require(all(type(r) is dict and "sessionUS" in r for r in controls),
+            "missing phase session (legacy receipts cannot establish a common epoch)")
     identity(a["id"], b["id"])
     require(a["sessionUS"]==b["sessionUS"] and a["step"]==b["step"], "different phase sessions")
     for role, r in enumerate(controls, 1):
@@ -76,7 +78,9 @@ def reading(obj, r, bounds, index, previous):
     polls, checks = v[13]&MASK, v[13]>>32
     require(0<master<50000 and master<=elapsed<500000 and 3<=polls<=128 and 23<=checks<=2944, "budget")
     seen = v[14]>>32
-    require(v[14]&MASK==0x7fff and seen&0x420==0x420 and not seen&~0x468, "incomplete")
+    echo = (v[14]>>16)&255
+    require(echo in (0,2) and v[14]&MASK==0x04007fff|(echo<<16)
+            and seen&0x420==0x420 and not seen&~0x468, "incomplete")
     t = {w>>61:w&((1<<61)-1) for w in v[8:13]}
     require(set(t)=={2,3,4,5,7} and min(t.values())>0, "missing or repeated event")
     require(t[2]>previous and 0<t[3]-t[2]<=3125000 and t[7]>t[2] and abs(t[7]-t[3])<=128, "event time")
@@ -85,7 +89,7 @@ def reading(obj, r, bounds, index, previous):
     phase, code, width = t[5]>>8&15, t[5]&255, hi-lo
     units = ((t[7]-t[3])*16-phase)*width+min(width,max(0,code-lo))
     require(v[6]==pack(units,width), "signed detector interval")
-    expected = dict(start=t[2],reference=t[3],stop=t[4],sync=t[7],fine=t[5],phase=phase,rawCode=code,
+    expected = dict(armEcho=echo,start=t[2],reference=t[3],stop=t[4],sync=t[7],fine=t[5],phase=phase,rawCode=code,
                     width=width,units=units,elapsedUS=elapsed,masterUS=master,polls=polls,checks=checks)
     require(all(type(obj[k]) is int and obj[k]==val for k,val in expected.items()), "decoded fields")
     flag(obj,"clipped",not lo<code<hi)
@@ -97,6 +101,10 @@ def reading(obj, r, bounds, index, previous):
 def audit(controls, reports):
     phase_pair(controls)
     require(len(reports)>0, "no measurements")
+    require(all(type(doc) is dict and integer(doc.get("role"),1,2) and
+                type(doc.get("samples")) is list and 1<=len(doc["samples"])<=64 and
+                all(type(s) is dict and integer(s.get("index"),1,64) for s in doc["samples"])
+                for doc in reports), "malformed detector packet")
     result = []
     for r in controls:
         batch = [x for x in reports if x["role"]==r["role"]]
@@ -105,7 +113,7 @@ def audit(controls, reports):
         batch.sort(key=lambda x:x["samples"][0]["index"])
         lo,hi = batch[0]["lower"],batch[0]["upper"]
         require(integer(lo,60,199) and integer(hi,lo+1,200), "table interval")
-        values, codes, clips = [], [], 0
+        values, codes, clips, echoes = [], [], 0, set()
         previous = r["reference"]
         for doc in batch:
             require(doc["id"]==r["id"] and doc["tableSHA256"]==r["tableSHA256"], "binding")
@@ -120,11 +128,12 @@ def audit(controls, reports):
                 values.append(value)
                 clips += int(s["clipped"])
                 codes.append(s["rawCode"])
-        result.append(dict(port=r["id"]["port"],role=r["role"],count=len(values),clipped=clips,
+                echoes.add(s["armEcho"])
+        require(len(echoes)==1, "arm echo changed")
+        result.append(dict(port=r["id"]["port"],role=r["role"],count=len(values),clipped=clips,armEcho=echoes.pop(),
                            rawRange=[min(codes),max(codes)],meanPS=mean(values),
                            medianPS=median(values),sigmaPS=pstdev(values),
                            rangePS=[min(values),max(values)]))
-    require(all(integer(d["role"],1,2) for d in reports), "unknown role")
     return dict(step=controls[0]["step"],sides=result,samplePhaseMeasured=False,
                 externalSignalMeasured=False)
 
@@ -134,5 +143,8 @@ if __name__=="__main__":
     parser.add_argument("phase",type=Path)
     parser.add_argument("measurements",nargs="+",type=Path)
     args = parser.parse_args()
-    print(json.dumps(audit(json.loads(args.phase.read_bytes()),
-                           [json.loads(p.read_bytes()) for p in args.measurements]), indent=2))
+    try:
+        print(json.dumps(audit(json.loads(args.phase.read_bytes()),
+                               [json.loads(p.read_bytes()) for p in args.measurements]), indent=2))
+    except (KeyError, ValueError, TypeError, OverflowError, OSError) as e:
+        parser.error(str(e))

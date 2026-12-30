@@ -1069,12 +1069,14 @@ static kern_return_t measureSyncPulse(PXIeClient_IVars *client,PXIeProbe *probe,
     }
     auto &p=*pulse;
     journal.pending=t.wire;
+    p.expectedArm=journal.armEcho;
     bool ok=p.run(*backend,book.stopped,bounds,journal.prior(book.lastReference));
     pci->Close(probe);
     if (p.bus.flags&topaz::dma::link::retained) s->quarantine=backend;
     else delete backend;
     ok=ok && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) &&
         journal.finish(t,p.reading.start,p.reading.ref);
+    if (ok) journal.armEcho=p.armActive;
     bool published=false;
     if (auto m=OSDictionary::withCapacity(32)) {
         published=put(m,"PXIeSyncPulseSequence",t.sequence()) && put(m,"PXIeSyncPulseIndex",t.index()) &&
@@ -1110,7 +1112,8 @@ static kern_return_t measureSyncPulse(PXIeClient_IVars *client,PXIeProbe *probe,
         v[6]=pair(uint32_t(p.reading.units),p.reading.width);
         v[7]=pair(p.r.elapsed,p.bus.masterUS);
         for (unsigned i=0;i<5;++i) v[8+i]=p.events[i];
-        v[13]=pair(p.r.polls,p.ackPolls);v[14]=pair(p.r.flags,p.r.seen);v[15]=phase.sessionUS;
+        v[13]=pair(p.r.polls,p.ackPolls);v[14]=pair(p.r.flags|(p.armActive<<16)|(uint32_t(PXIeSyncPulseVersion)<<24),p.r.seen);
+        v[15]=phase.sessionUS;
     } else {
         s->verified=s->compatible=false;
         s->fullPhase=fast::Phase::fault;

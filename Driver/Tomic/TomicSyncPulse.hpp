@@ -26,7 +26,7 @@ struct Token {
     }
 };
 struct Session {
-    uint32_t sequence=0,index=0;
+    uint32_t sequence=0,index=0,armEcho=UINT32_MAX;
     uint64_t pending=0,reference=0;
     template<class Journal>
     bool accepts(Token t,const oscillator::live::Session &o,const Journal &j) const {
@@ -94,7 +94,7 @@ struct Probe final : dma::EventBatch<1> {
     uint64_t previous=0;
     uint32_t dividerWrites=0,dividerAcks=0,dividerStatus=0,pulseStatus=0,captureStatus=0;
     bool programmed=false,cleared=false;
-    uint32_t routeProof=0,armBefore=0,armActive=0,armAfter=0;
+    uint32_t routeProof=0,armBefore=0,armActive=0,armAfter=0,expectedArm=UINT32_MAX;
     bool entered=false,mux=false,clock=false,select=false,mode=false;
     bool pulsed=false,released=false,clean=false;
     Probe(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online):c{pci,bar,timer,r,online} {
@@ -148,7 +148,11 @@ struct Probe final : dma::EventBatch<1> {
     bool install() {
         if (!c.put(armInput,armLocal)) return false;
         routeProof|=2;
-        if (!c.get(armInput,armActive) || armActive!=armLocal || !outputsOff()) return false;
+        // On P3 this crosspoint read back zero immediately after a write
+        // of 2. Pin the observation for this binding, including pulses
+        // across phase changes. Neither value proves delivery of an edge.
+        if (!c.get(armInput,armActive) || (armActive && armActive!=armLocal) ||
+            (expectedArm!=UINT32_MAX && armActive!=expectedArm) || !outputsOff()) return false;
         routeProof|=4;
         programmed=divider(true);
         if (!programmed || !observeDivider(1)) return false;
@@ -195,7 +199,7 @@ struct Probe final : dma::EventBatch<1> {
                     return r.fail(Error::count);
                 // k10856 and k10854. No TClk advance commands, software REF,
                 // front-panel or backplane drive.
-                if (!check(armInput,armLocal)) return r.fail(Error::mode);
+                if (!check(armInput,armActive)) return r.fail(Error::mode);
                 routeProof|=8;
                 stage=5;
                 if (!c.put(0x20910,1)) return false;
@@ -228,7 +232,7 @@ struct Probe final : dma::EventBatch<1> {
         hostBeginUS=io.timer.nowUS();
         if (!observe(io) || !c.pending || !confirmComplete(io) || statusAtCompletion!=0xc03 ||
             !outputsOff() || !check(0x20e00,clockTDC) || !ack()) return r.fail(Error::status);
-        if (!check(armInput,armLocal)) return r.fail(Error::mode);
+        if (!check(armInput,armActive)) return r.fail(Error::mode);
         routeProof|=16;
         stage=7;
         return true;

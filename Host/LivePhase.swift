@@ -196,6 +196,7 @@ enum LivePhaseRun {
 struct SyncPulseIntent:Sendable {
     let id:FleetBinding
     let ordinal,role,step,sequence,code,cursor:Int
+    let previousArmEcho:Int?
     let reference,readyUS,sessionUS:UInt64
     static var invalid:ScopeError {ScopeError("Internal clock check requires a stopped, disconnected, single-record phase pair")}
     init(_ p:[String:Int],id:FleetBinding,source:Bool)throws {
@@ -213,10 +214,11 @@ struct SyncPulseIntent:Sendable {
                    p["SyncPulseDividerWrites"]==0xfff && p["SyncPulseDividerAcks"]==0xfff &&
                    p["SyncPulseDivider"]==125 && p["SyncPulseCleared"]==1 &&
                    p["SyncPulseArmProof"]==0x7f && p["SyncPulseArmBefore"]==0 &&
-                   p["SyncPulseArmActive"]==2 && p["SyncPulseArmAfter"]==0),
+                   (p["SyncPulseArmActive"]==0 || p["SyncPulseArmActive"]==2) && p["SyncPulseArmAfter"]==0),
               last != seq || p["SyncPulseOrdinal"]==q.ordinal else {throw Self.invalid}
         self.id=id;ordinal=q.ordinal;role=q.role;step=q.previousStep;sequence=seq
         code=q.previous;reference=q.reference;sessionUS=q.sessionUS;readyUS=q.readyUS
+        previousArmEcho=last==0 ? nil:p["SyncPulseArmActive"]
         cursor=last==seq ? index:0
     }
     func token(_ index:Int)throws->UInt64 {
@@ -226,13 +228,14 @@ struct SyncPulseIntent:Sendable {
     func matches(_ p:[String:Int],after index:Int)throws {
         let v=try Self(p,id:id,source:role==1)
         guard v.ordinal==ordinal,v.step==step,v.sequence==sequence,v.code==code,
-              v.reference==reference,v.readyUS==readyUS,v.sessionUS==sessionUS,v.cursor==index
+              v.reference==reference,v.readyUS==readyUS,v.sessionUS==sessionUS,v.cursor==index,
+              previousArmEcho==nil || previousArmEcho==v.previousArmEcho
         else {throw Self.invalid}
     }
 }
 
 struct SyncPulseReading:Sendable,Encodable {
-    let index,elapsedUS,masterUS,polls,checks:Int
+    let index,elapsedUS,masterUS,polls,checks,armEcho:Int
     let start,reference,sync,fine,stop:UInt64
     let rawCode,phase,units,width:Int
     let clipped:Bool
@@ -245,7 +248,10 @@ struct SyncPulseReading:Sendable,Encodable {
         guard lo>=60,hi<=200,hi>lo,v.count==16,v[0]==UInt64(PXIeStampAPI),
               v[1]==q.id.registryID,v[2]==token,v[3]==q.reference,
               v[4]==UInt64(q.ordinal)|(UInt64(q.code)<<32),v[5]==UInt64(lo)|(UInt64(hi)<<32),
-              v[6]>>32==hi-lo,v[14]&0xffffffff==0x7fff,v[15]==q.sessionUS else {throw bad}
+              v[6]>>32==hi-lo,v[14]&0xffff==0x7fff,v[15]==q.sessionUS,
+              (v[14]>>24)&255==UInt64(PXIeSyncPulseVersion) else {throw bad}
+        armEcho=Int((v[14]>>16)&255)
+        guard armEcho==0 || armEcho==2,q.previousArmEcho==nil || q.previousArmEcho==armEcho else {throw bad}
         let seen=v[14]>>32
         polls=Int(v[13]&0xffffffff);checks=Int(v[13]>>32)
         elapsedUS=Int(v[7]&0xffffffff);masterUS=Int(v[7]>>32)
@@ -276,7 +282,7 @@ struct SyncPulseReading:Sendable,Encodable {
                     "State":10,"Seen":Int(words[14]>>32),"FinalRX":0x3c076,"Issued":1,
                     "Control":0,"Link":0,"Bytes":40,"Tags":0xbc,"Mask":0x7fff,"Polls":polls,
                     "Ack":checks,"MasterUS":masterUS,"Elapsed":elapsedUS,"Restored":1,
-                    "ArmProof":0x7f,"ArmBefore":0,"ArmActive":2,"ArmAfter":0,
+                    "ArmProof":0x7f,"ArmBefore":0,"ArmActive":armEcho,"ArmAfter":0,
                     "Divider":125,"DividerWrites":0xfff,"DividerAcks":0xfff,"Cleared":1,
                     "Failure":0,"Retained":0]
         return fields.allSatisfy{p["SyncPulse"+$0.key]==$0.value}

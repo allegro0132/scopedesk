@@ -3518,7 +3518,9 @@ extension TopazClient {
             let after=try Chassis.scan(),p=try after.fleetEndpoint(module).probe
             try q.matches(p,after:index)
             try peer.matches(after.fleetEndpoint(peer.id).probe,after:peer.cursor)
-            guard r.matches(p,q) else {throw SyncPulseIntent.invalid}
+            guard r.matches(p,q),samples.isEmpty || samples.last?.armEcho==r.armEcho else {
+                throw SyncPulseIntent.invalid
+            }
             samples.append(r)
         }
         return SyncPulseReport(id:module,tableSHA256:hash,phaseStep:q.step,phaseSequence:q.sequence,

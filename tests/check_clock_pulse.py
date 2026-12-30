@@ -37,8 +37,8 @@ def fixture(role,step):
         words = [0x51600130,card["registryID"],pack(0x53430000|k,seq),ts,pack(n,code),
                  pack(73,171),pack(units,98),pack(12000,1300),2<<61|start,
                  3<<61|ref,7<<61|(ref+delta),5<<61|fine,4<<61|322,
-                 pack(3,23),pack(0x7fff,0x420),900]
-        samples.append(dict(index=k,start=start,reference=ref,sync=ref+delta,stop=322,
+                 pack(3,23),pack(0x04007fff|((role-1)<<17),0x420),900]
+        samples.append(dict(index=k,armEcho=(role-1)*2,start=start,reference=ref,sync=ref+delta,stop=322,
                             fine=fine,rawCode=raw,phase=5,units=units,width=98,
                             internalDelayPS=400*units/98,clipped=raw!=101,words=words,
                             checks=23,polls=3,elapsedUS=12000,masterUS=1300))
@@ -65,7 +65,17 @@ for stage in (1,2):
     assert all(s["count"]==64 and s["clipped"]==51 for s in result["sides"])
     assert not result["samplePhaseMeasured"] and not result["externalSignalMeasured"]
     reject(pair,[])
+    reject(pair,[dict(a[1],samples=[])])
+    reject(pair,[dict(a[1],role=True)])
+    legacy=deepcopy(pair)
+    legacy[1].pop("sessionUS")
+    reject(legacy,a+b)
     reject(pair,a+a)
+    changed=deepcopy(a)
+    s=changed[0]["samples"][0]
+    s["words"][14] ^= 2<<16
+    s["armEcho"] ^= 2
+    reject(pair,changed)
     reject(pair,a[:1])
     reject(pair,[a[1],b[0]])
     reject(pair,[fixture(1,3-stage)[1][1]])
@@ -91,3 +101,64 @@ for stage in (1,2):
             row[key] = row[key]+1
             reject(pair,[bad])
 print("Internal clock receipts: 256 signed intervals, saturation, duplicate, word and phase binding checks passed")
+
+# These synthetic pairs deliberately straddle both ends of the 400 ps
+# interval, with changing integer-period ambiguity on every measurement.
+from verify_clock_response import analyze, characterize
+
+
+def synthetic(step, direction, source=0, receiver=0):
+    controls, packets = [], []
+    for role in (1, 2):
+        control, reports = fixture(role, step)
+        dt = step*1000000
+        control["reference"] += dt
+        control["words"][3] += dt
+        for report in reports:
+            for s in report["samples"]:
+                raw = (144+source if role == 1 else 112+receiver+direction*(step-1)*24)
+                raw += (s["index"]%3)-1
+                s.update(rawCode=raw, clipped=False)
+                w = s["words"]
+                for event, tag, i in (("start",2,8),("reference",3,9),("sync",7,10)):
+                    s[event] += dt
+                    w[i] = tag<<61 | s[event]
+                s["fine"] = ((s["reference"]-19)<<12) | (s["phase"]<<8) | raw
+                w[11] = (5<<61)|s["fine"]
+                units = ((s["sync"]-s["reference"])*16-s["phase"])*98 + raw-73
+                s.update(units=units, internalDelayPS=400*units/98)
+                w[3], w[6] = control["reference"], pack(units,98)
+        controls.append(control)
+        packets.extend(reports)
+    return controls,packets
+
+
+def reject_response(before, pilot):
+    try:
+        analyze(before, pilot)
+    except ValueError:
+        return
+    raise AssertionError("accepted invalid detector response")
+
+
+base=synthetic(1,0)
+for direction in (1,-1):
+    after=synthetic(2,direction)
+    result=analyze(base,after)
+    assert abs(result["relativeChange"]["phasePS"]-100*direction)<3
+    assert not result["samplePhaseMeasured"] and not result["externalSignalMeasured"]
+    reject_response(base, synthetic(2,direction,source=5))
+    reject_response(base, synthetic(2,direction,receiver=-8*direction))
+    reject_response(base, (after[0],after[1][2:]))
+    other = deepcopy(after)
+    for r in other[0]:
+        r["sessionUS"] += 1
+    for p in other[1]:
+        for s in p["samples"]:
+            s["words"][15] += 1
+    reject_response(base,other)
+reject_response(base, synthetic(2,0))
+for values, clipped in [([1.]*64,1),([1.]*28,0),([1.]*32+[201.]*32,0),
+                        ([1.]*56+[101.]*8,0),([0.]*16+[30.]*16+[0.]*32,0)]:
+    assert not characterize(values,clipped)["qualified"]
+print("Internal pilot: both signs, modulo crossings, split peaks, clipping, source drift and binding passed")

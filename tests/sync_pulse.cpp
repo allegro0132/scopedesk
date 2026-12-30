@@ -57,7 +57,9 @@ struct MeterBus:EventsBus {
             ackIndex-stallAt<topaz::record::maxPolls) *v=0x800000;
         if (a==0x20914 && (issue==1 || (issue==6 && pulses && !restores))) *v=0x800000;
         if (a==cp::armInput && issue==11 && !connects) *v=8;
-        if (a==cp::armInput && issue==12 && connects && !disarms) *v=0;
+        if (a==cp::armInput && issue==12 && connects && !disarms) *v=4;
+        if (a==cp::armInput && connects && !disarms && (issue==16 || issue==17 ||
+            (issue==18 && !armed) || (issue==19 && pulses) || (issue==20 && !pulses))) *v=0;
         if (a==cp::armInput && issue==13 && armed && !pulses) *v=3;
         if (a==cp::armInput && issue==14 && pulses && !disarms) *v=8;
         if (a==cp::armInput && issue==15 && disarms) *v=2;
@@ -214,18 +216,21 @@ int main() {
     model();
     admission();
     unsigned reads=0;
-    for (unsigned issue=0;issue<=15;++issue) {
+    for (unsigned issue=0;issue<=21;++issue) {
         auto board=std::make_unique<MeterBus>();
         auto &b=*board;
         b.issue=issue;
         cp::Probe<MeterBus,MeterBus> p(&b,7,b,&b.available);
+        if (issue==17) p.expectedArm=2;
+        if (issue==21) p.expectedArm=0;
+        const bool valid=!issue || issue==16;
         const bool ok=p.run(b,{0,1,false,true,false},{73,171},250);
-        if (ok!=(issue==0)) fprintf(stderr,"mode %u stage %u err %u at %x last %x flags %x link %u at %x ready %u confirms %u status %x tags %x\n",
+        if (ok!=valid) fprintf(stderr,"mode %u stage %u err %u at %x last %x flags %x link %u at %x ready %u confirms %u status %x tags %x\n",
             issue,p.stage,unsigned(p.r.error),p.r.errorAt,p.r.errorValue,p.r.flags,unsigned(p.bus.fault),
             p.bus.errorAt,b.ready,b.confirmed,p.statusWord,p.tags);
-        assert(ok==(issue==0) && !b.cmd && !b.armed && b.selected==b.restores);
+        assert(ok==valid && !b.cmd && !b.armed && b.selected==b.restores);
         if (ok) {
-            assert(p.routeProof==0x7f && p.armBefore==0 && p.armActive==2 && p.armAfter==0);
+            assert(p.routeProof==0x7f && p.armBefore==0 && p.armActive==(issue==16 ? 0u:2u) && p.armAfter==0);
             assert(b.entries==2 && !b.dividerOpen && !b.enabledTClk && b.part==3 &&
                    !b.reg(0x20900) && !b.reg(0x20904) && !b.reg(0x20908) &&
                    p.programmed && p.cleared && p.dividerWrites==0xfff && p.dividerAcks==0xfff &&
@@ -235,10 +240,10 @@ int main() {
         } else assert(p.delta(5)==65535);
         if (ok) assert(p.reading.units==1106 && p.reading.width==98 && p.reading.ref==100256 &&
                        p.reading.sync==100257 && b.grants==1 && b.pulses==1 && p.released);
-        if (issue && issue!=8 && issue!=10 && issue!=15) assert(!b.grants && !b.startedOnce);
+        if (!valid && issue!=8 && issue!=10 && issue!=15) assert(!b.grants && !b.startedOnce);
         assert(!b.reg(cp::armInput) && b.connects==b.disarms && b.connects<=1);
         if (issue==11) assert(!b.connects && !b.entries);
-        if (issue==12) assert(!b.entries && p.released);
+        if (issue==12 || issue==17 || issue==21) assert(!b.entries && p.released);
         if (issue==15) assert(!p.released);
         assert(b.reg(0x20e00)==cp::clockIdle && b.reg(0x20b1c)==0);
     }
@@ -271,5 +276,5 @@ int main() {
         assert(!b.cmd && b.prepared==3 && !b.completed && (p.bus.flags&retained));
     }
     printf("Clock pulse: 1152 signed values, 128 session steps, %u missing reads and removals, hung engine retained\n",reads);
-    puts("Clock pulse: one release, exact five-word timing, 15 injected faults and 23 stuck acknowledgements passed");
+    puts("Clock pulse: one release, exact five-word timing, two consistent arm echoes, 20 injected faults and 23 stuck acknowledgements passed");
 }
