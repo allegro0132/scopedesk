@@ -13,7 +13,8 @@ extension FleetDesktopTests {
             let level=Double(step)*2.5
             let offset=Double((n%4)*100)
             let slope=Double(2+n%2)
-            let baseline=level-10+(quiet ? 0:slope*(6+offset/400))
+            let walk=width==300 ? Run.InternalSample.walkMV(-slope/0.4):0
+            let baseline=level-10+(quiet ? 0:slope*(6+offset/400)-walk)
             var y=Array(repeating:baseline,count:1024)
             if !quiet {
                 let end=11+n%5
@@ -48,7 +49,7 @@ extension FleetDesktopTests {
         let correction=try checked(x)
         let data=try JSONEncoder().encode(x)
         precondition(correction.measurementLeadPS==62000 && correction.deltaSteps==4 &&
-                     correction.nodeSteps==[4,4,4,4,4] && correction.maximumMedianErrorMV==0 && data.count<=32768)
+                     correction.nodeSteps==[4,4,4,4,4] && correction.maximumMedianErrorMV<1e-8 && data.count<=32768)
         requireFailure {try Timing.estimate(Array(input.dropLast()))}
         requireFailure {try checked(entry(nil,measurements))}
         let wrong=Timing(controls:timing.controls,anchorMV:timing.anchorMV,leadPS:timing.leadPS+20,
@@ -57,6 +58,19 @@ extension FleetDesktopTests {
         var altered=measurements
         altered[4].internalSample=nil
         requireFailure {try checked(entry(timing,altered))}
+        if width==300 {
+            precondition(measurements[0].internalSample?.slewMVPerNS != nil)
+            for bad in [nil,Int.min,32000,63500,Int.max] {
+                altered=measurements
+                altered[0].internalSample?.peakLeadPS=bad
+                requireFailure {try checked(entry(timing,altered))}
+            }
+            for bad in [nil,Double(41),-200,Double.nan] {
+                altered=measurements
+                altered[0].internalSample?.slewMVPerNS=bad
+                requireFailure {try checked(entry(timing,altered))}
+            }
+        }
         var invalid=timing.controls
         invalid.swapAt(0,3)
         let stale=Timing(controls:invalid,anchorMV:timing.anchorMV,leadPS:timing.leadPS,

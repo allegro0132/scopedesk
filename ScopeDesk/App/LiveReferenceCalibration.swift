@@ -61,17 +61,33 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         var meanMV:Double {internalSample?.value ?? envelopeMV}
         var residual:Double {meanMV-tableMV}
         var valid:Bool {
-            let sign:Double=source.rising ? 1:-1
+            guard rampValid,abs(residual)<=30 else {return false}
             if let q=internalSample {
                 guard !source.rising,bandMHz != nil,q.valid(self) else {return false}
+                if q.slewMVPerNS != nil && q.peakMV>=Timing.cut {
+                    // The ramp may be above the crossing by an independently
+                    // measured dip. Both direct and compensated levels have
+                    // to be within 30 mV of the table, even in that case.
+                    return abs(q.directMV-tableMV)<=30
+                }
             }
+            return abs(envelopeMV-tableMV)<=30
+        }
+        var canMeasureWindow:Bool {
+            // Temporary, unchecked level until Window resolves the dip.
+            // Neither the fit nor the cache accepts a provisional point.
+            internalSample==nil && (valid || (!source.rising && bandMHz==300 && rampValid &&
+                (30...48).contains(envelopeMV-tableMV)))
+        }
+        private var rampValid:Bool {
+            let sign:Double=source.rising ? 1:-1
             return source.valid && LiveRefIO.calibrationBand(bandMHz) && (1..<Int(UInt32.max)).contains(ordinal) && reference>0 && reference<1<<61 &&
             (-24...24).contains(steps) && abs(tableMV-Double(steps)*2.5)<1 &&
-            abs(residual)<=30 && abs(envelopeMV-tableMV)<=30 && abs(evenMV-oddMV)<6 && abs(peerMV)<15 &&
+            abs(evenMV-oddMV)<6 && abs(peerMV)<15 &&
             abs(beforeMV)<160 && abs(afterMV)<160 && (envelopeMV-beforeMV)*sign>4 &&
             (afterMV-envelopeMV)*sign>4
         }
-        static func measure(_ frame:LiveRefFrame)throws->Self {
+        static func measure(_ frame:LiveRefFrame,forWindow:Bool=false)throws->Self {
             let s=frame.settings
             guard frame.hit,s.diagnostic,s.traverse,!s.batch,s.source.valid,s.correction==nil,
                   s.io.analogCorrection,!s.io.drives,s.io.dcSlot==nil,
@@ -87,7 +103,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
                 tableMV:frame.activeMV,beforeMV:y.prefix(k).reduce(0,+)/Double(k),
                 afterMV:y.suffix(k).reduce(0,+)/Double(k),evenMV:even/512,oddMV:odd/512,
                 peerMV:peer/1024,source:s.source,bandMHz:s.io.bandMHz)
-            guard result.valid else {throw invalid}
+            guard forWindow ? result.canMeasureWindow : result.valid else {throw invalid}
             return result
         }
     }
@@ -273,8 +289,32 @@ extension LiveRefAlignment {
     struct InternalSample:Codable,Equatable,Sendable {
         let leadPS:Int
         let peakMV,evenMV,oddMV:Double
-        var value:Double {(evenMV+oddMV)*0.5}
+        var slewMVPerNS:Double?=nil
+        var peakLeadPS:Int?=nil
+        var directMV:Double {(evenMV+oddMV)*0.5}
+        // Local first-order time-walk estimate for the internal 300 MHz
+        // falling stimulus. The coefficient is fixed before any sweep.
+        // The time adjustment is at most one sample, the voltage at most
+        // 4 mV. Nothing here changes the event time or recorded samples.
+        static func walkMV(_ s:Double)->Double {
+            let dtNS=min(0.15,max(-0.40,-0.35-0.0105*s))
+            return min(4,max(-4,dtNS*s))
+        }
+        var value:Double {directMV+(slewMVPerNS.map(Self.walkMV) ?? 0)}
         func valid(_ point:Point)->Bool {
+            if let s=slewMVPerNS {
+                let drop=point.envelopeMV-directMV
+                guard point.bandMHz==300,Timing.inRange(leadPS),abs(s)<=40,
+                      (-30...48).contains(point.envelopeMV-point.tableMV) else {return false}
+                if peakMV>=Timing.cut {
+                    // The trigger pipeline can move after a cold start.
+                    // Check the measured dip in this frame, not an absolute
+                    // delay learned with a previous driver binding.
+                    guard let peakLeadPS,(32000...96800).contains(peakLeadPS),
+                          (-800...3600).contains(leadPS-peakLeadPS),
+                          drop >= -6,drop<=peakMV+6 else {return false}
+                } else if s != 0 || peakLeadPS != nil {return false}
+            } else if peakLeadPS != nil {return false}
             guard Timing.inRange(leadPS),Timing.validPeak(peakMV),abs(evenMV-oddMV)<6 else {return false}
             if peakMV<Timing.cut {return evenMV==point.evenMV && oddMV==point.oddMV}
             // The interpolated value must be compatible with the
@@ -292,9 +332,10 @@ extension LiveRefAlignment {
     struct Window {
         let point:Point
         let offsetPS,peakMV:Double
+        let peakLeadPS:Int?
         private let y:[Double]
         init(_ point:Point,_ values:[Double],_ offsetPS:Double)throws {
-            guard point.valid,point.internalSample==nil,Timing.applies(point.source,point.bandMHz),
+            guard point.canMeasureWindow,Timing.applies(point.source,point.bandMHz),
                   values.count==1024,(0..<800).contains(offsetPS),values.allSatisfy({$0.isFinite && abs($0)<250})
             else {throw invalid}
             self.point=point
@@ -308,12 +349,17 @@ extension LiveRefAlignment {
             var peak=0.0
             // 32 to 96 ns ahead of REF. An unrelated impulse near the
             // other end of the 409.6 ns window is not a timing marker.
-            for j in 272...432 {peak=max(peak,center+(Double(j)-511.5)*slope-values[j])}
+            var index=272
+            for j in 272...432 {
+                let depth=center+(Double(j)-511.5)*slope-values[j]
+                if depth>peak {peak=depth;index=j}
+            }
             guard Timing.validPeak(peak) else {throw invalid}
             peakMV=peak
+            peakLeadPS=peak>=Timing.cut ? (512-index)*400+Int(offsetPS.rounded()):nil
         }
         init(_ frame:LiveRefFrame)throws {
-            let point=try Point.measure(frame)
+            let point=try Point.measure(frame,forWindow:true)
             guard let time=frame.timing,time.divisor==1 else {throw invalid}
             let j=frame.points/2-512
             try self.init(point,(j..<j+1024).map{frame.value($0,input:point.source.input)},time.nominalOffsetPS)
@@ -330,9 +376,31 @@ extension LiveRefAlignment {
             }
             func level(_ lane:Int)->Double {(value(z-1,lane)+value(z+1,lane))/2}
             var q=point
-            q.internalSample=InternalSample(leadPS:ps,peakMV:peakMV,
-                evenMV:peakMV<Timing.cut ? point.evenMV:level(0),
-                oddMV:peakMV<Timing.cut ? point.oddMV:level(1))
+            if point.bandMHz==300 {
+                let calm=peakMV<Timing.cut
+                // Centered difference on the same 800 ps per-lane grid.
+                // Evaluate both columns over the same aperture. Linear
+                // interpolation at a single point smooths one column much
+                // more than the other when the event falls on a sample.
+                func cubic(_ t:Double,_ lane:Int)->Double {
+                    let k=Int((t-Double(lane))/2)*2+lane
+                    let u=(t-Double(k))/2
+                    let left=y[k-2]-2*y[k]+y[k+2]
+                    let right=y[k]-2*y[k+2]+y[k+4]
+                    return value(t,lane)-u*(1-u)*((2-u)*left+(1+u)*right)/6
+                }
+                func average(_ lane:Int)->Double {
+                    (cubic(z-1,lane)+cubic(z,lane)+cubic(z+1,lane))/3
+                }
+                func diff(_ lane:Int)->Double {value(z+1,lane)-value(z-1,lane)}
+                q.internalSample=InternalSample(leadPS:ps,peakMV:peakMV,
+                    evenMV:calm ? point.evenMV:average(0),oddMV:calm ? point.oddMV:average(1),
+                    slewMVPerNS:calm ? 0:(diff(0)+diff(1))/1.6,peakLeadPS:peakLeadPS)
+            } else {
+                q.internalSample=InternalSample(leadPS:ps,peakMV:peakMV,
+                    evenMV:peakMV<Timing.cut ? point.evenMV:level(0),
+                    oddMV:peakMV<Timing.cut ? point.oddMV:level(1))
+            }
             return q
         }
     }
@@ -391,6 +459,7 @@ extension LiveRefAlignment {
                   controls.allSatisfy({$0.point.valid && $0.point.source==first.source &&
                       $0.point.bandMHz==first.bandMHz && $0.point.internalSample==nil && Self.validPeak($0.peakMV)}),
                   rows.allSatisfy({$0.valid && $0.internalSample?.leadPS==leadPS &&
+                      ($0.internalSample?.slewMVPerNS != nil)==(first.internalSample?.slewMVPerNS != nil) &&
                       $0.source==first.source && $0.bandMHz==first.bandMHz}) else {throw invalid}
             let all=controls.map{$0.point}+rows
             guard zip(all,all.dropFirst()).allSatisfy({$0.ordinal+1==$1.ordinal && $0.reference<$1.reference})

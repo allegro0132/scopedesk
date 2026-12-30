@@ -686,6 +686,33 @@ class TestLiveReference(unittest.TestCase):
                 d["points"][-1].update(source=source)
         return d
 
+    def test_slew_at_fractional_adc_pair(self):
+        from tools.verify_live_reference import _timed_window
+        for offset in (0., 40., 400., 750.):
+            y = [0.]*65536
+            k = 32768-154
+            for i in range(k-10, k+12):
+                y[i] = -35-2*(i-k)+(1 if i % 2 else -1)
+            stats = dict(pretriggerPoints=32768, tdcOffsetPS=offset, laneMeansMV=[0., 0.])
+            peak, pickup, position = _timed_window(y, stats, True)
+            even, odd, slew = pickup(61600)
+            self.assertGreater(peak, 8)
+            self.assertEqual(position, 61600-4400+int(offset))
+            self.assertAlmostEqual(even, -36-2*offset/400)
+            self.assertAlmostEqual(odd, even+2)
+            self.assertAlmostEqual(slew, -5.)
+            # Equal physical bandwidth. A curved dip midway through
+            # the grids must not induce a spurious odd/even mismatch.
+            for i in range(k-7, k+8):
+                y[i] = -55+3*(i-k)**2
+            _, curved, position = _timed_window(y, stats, True)
+            even, odd, slew = curved(61600)
+            self.assertAlmostEqual(even, odd)
+            self.assertAlmostEqual(even, -53+3*(offset/400)**2)
+            self.assertAlmostEqual(slew, 6*(offset/400)/.4)
+        _, calm, position = _timed_window([0.]*65536, stats, True)
+        self.assertEqual(calm(61600), (0., 0., 0.))
+
     def test_wide_timed_alignment(self):
         # Hardware-independent. Construct both the scalar cache evidence and
         # the raw interleaved words, including six quiet control acquisitions.

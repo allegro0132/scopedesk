@@ -121,6 +121,12 @@ def dc(rows, ch):
                 maximumCommonErrorMV=max(common), beforeMV=rms(raw), afterMV=rms(adjusted))
 
 
+def walk_mv(slew):
+    # Empirical time walk of the 300 MHz internal falling transient only.
+    dt = max(-.4, min(.15, -.35-.0105*slew))
+    return max(-4., min(4., dt*slew))
+
+
 def sample(row, step, source):
     sign = 1 if source["rising"] else -1
     same(row["source"], source, "step source")
@@ -129,19 +135,35 @@ def sample(row, step, source):
     require(all(map(number, nums)), "step readings")
     even, odd, start, end, level, peer = nums
     mean = (even+odd)/2
-    require(abs(level-step*2.5) < 1 and abs(mean-level) <= 30 and abs(even-odd) < 6 and
+    s = row.get("internalSample")
+    walk = type(s) is dict and "slewMVPerNS" in s
+    span = -30 <= mean-level <= 48 if walk else abs(mean-level) <= 30
+    require(abs(level-step*2.5) < 1 and span and abs(even-odd) < 6 and
             abs(peer) < 15 and max(abs(start), abs(end)) < 160 and
             min((mean-start)*sign, (end-mean)*sign) > 4, "step shape")
     if "internalSample" in row:
-        s = row["internalSample"]
         require(not source["rising"] and row.get("bandMHz") in (175, 300) and type(s) is dict and
-                set(s) == {"leadPS", "peakMV", "evenMV", "oddMV"} and integer(s["leadPS"], 48001, 79999)
+                set(s)-{"slewMVPerNS","peakLeadPS"} == {"leadPS", "peakMV", "evenMV", "oddMV"} and integer(s["leadPS"], 48001, 79999)
                 and s["leadPS"] % 20 == 0, "timing sample")
         a, b, peak = s["evenMV"], s["oddMV"], s["peakMV"]
         require(all(map(number, (a, b, peak))) and 0 <= peak <= 100 and abs(a-b) < 6 and
                 ((a == even and b == odd) if peak < 8 else mean-peak-6 <= (a+b)/2 <= mean+6),
                 "transient")
-        mean = (a+b)/2
+        direct = (a+b)/2
+        require(("peakLeadPS" in s) == (walk and peak >= 8), "peak position")
+        if walk:
+            slew = s["slewMVPerNS"]
+            if peak >= 8:
+                require(integer(s["peakLeadPS"], 32000, 96800) and
+                        -800 <= s["leadPS"]-s["peakLeadPS"] <= 3600, "peak proximity")
+            require(row.get("bandMHz") == 300 and
+                    number(slew) and abs(slew) <= 40 and (peak >= 8 or slew == 0) and
+                    abs(direct-level) <= 30, "time walk")
+            corrected = direct+walk_mv(slew)
+            require(peak < 8 or mean-peak-6 <= corrected <= mean+6, "walk position")
+            mean = corrected
+        else:
+            mean = direct
         require(abs(mean-level) <= 30, "timed level")
     return mean, mean-level
 
@@ -195,6 +217,7 @@ def timing_profile(edge, source, band):
     require(band in (175, 300) and not source["rising"] and type(t) is dict and
             set(t) == {"leadPS", "anchorMV", "controls", "coarse", "fine"}, "timing route")
     ps = t["leadPS"]
+    require(len({"slewMVPerNS" in p["internalSample"] for p in rows}) == 1, "mixed timing")
     require(integer(ps, 48001, 79999) and ps % 20 == 0 and
             all(p["internalSample"]["leadPS"] == ps for p in rows), "lead")
     stable = []

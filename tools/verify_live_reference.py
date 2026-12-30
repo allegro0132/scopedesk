@@ -879,14 +879,16 @@ def _alignment_waveform(d, rows, i, pt, command, channel, rising, band, version,
     mean = t["nearRefMV"]
     require(near(a, pt["evenMV"]) and near(b, pt["oddMV"]) and near(t["tripMV"], pt["tableMV"]) and
             all(near(t[k], pt[k]) for k in ("beforeMV", "afterMV")) and near(t["peerMeanMV"], pt["peerMV"]) and
-            abs(t["tripMV"]-level) < 1 and abs(t["differenceMV"]) <= 30 and
+            abs(t["tripMV"]-level) < 1 and
+            (-30 <= t["differenceMV"] <= 48 if "slewMVPerNS" in pt.get("internalSample", {}) else
+             abs(t["differenceMV"]) <= 30) and
             abs(a-b) < 6 and abs(t["peerMeanMV"]) < 15 and
             max(abs(t["beforeMV"]), abs(t["afterMV"])) < 160 and
             (mean-t["beforeMV"])*sign > 4 and (t["afterMV"]-mean)*sign > 4, "alignment waveform")
     return t, inputs
 
 
-def _timed_window(values, summary):
+def _timed_window(values, summary, walk=False):
     n, offset = summary["pretriggerPoints"], summary["tdcOffsetPS"]
     require(n == 32768 and len(values) == 65536 and 0 <= offset < 800, "timing window")
     y = values[n-512:n+512]
@@ -894,18 +896,34 @@ def _timed_window(values, summary):
     a, b = summary["laneMeansMV"]
     mean = (a+b)/2
     slope = math.fsum((i-511.5)*v for i, v in enumerate(y)) / (1024*(1024**2-1)/12)
-    peak = max(0., max(mean+(i-511.5)*slope-y[i] for i in range(272, 433)))
+    def depth(i):
+        return mean+(i-511.5)*slope-y[i]
+    index = max(range(272, 433), key=depth)
+    peak = max(0., depth(index))
+    peak_lead = (512-index)*400+math.floor(offset+.5) if peak >= 8 else None
     require(peak <= 100, "transient peak")
 
     def pick(ps):
         if peak < 8:
-            return a, b
+            return a, b, 0. if walk else None
         z = 512+(offset-ps)/400
         def lane(t, k):
             j = int((t-k)/2)*2+k
             return y[j]+(t-j)*(y[j+2]-y[j])/2
-        return tuple((lane(z-1, k)+lane(z+1, k))/2 for k in (0, 1))
-    return peak, pick
+        if walk:
+            rate = sum(lane(z+1, k)-lane(z-1, k) for k in (0, 1))/1.6
+            def average(k):
+                # Average the four-point Lagrange interpolant over
+                # three adjacent instants, equally for both ADC lanes.
+                def cubic(t):
+                    j = int((t-k)/2)*2+k
+                    u = (t-j)/2
+                    return (-u*(u-1)*(u-2)*y[j-2] + 3*(u+1)*(u-1)*(u-2)*y[j]
+                            - 3*(u+1)*u*(u-2)*y[j+2]+(u+1)*u*(u-1)*y[j+4])/6
+                return (cubic(z-1)+cubic(z)+cubic(z+1))/3
+            return average(0), average(1), rate
+        return tuple((lane(z-1, k)+lane(z+1, k))/2 for k in (0, 1))+(None,)
+    return peak, pick, peak_lead
 
 
 def _timed_alignment(d):
@@ -930,19 +948,26 @@ def _timed_alignment(d):
     fit = []
     for i, pt in enumerate(controls+d["points"]):
         summary, inputs = _alignment_waveform(d, rows, i, pt, pt["steps"], channel, rising, band, version, front)
-        peak, pick = _timed_window(inputs[channel], summary)
+        walk = "slewMVPerNS" in pt.get("internalSample", {})
+        peak, pick, peak_lead = _timed_window(inputs[channel], summary, walk)
         if i < len(controls):
             require(near(peak, timing["controls"][i]["peakMV"]), "control peak")
             continue
         sample = pt["internalSample"]
-        a, b = pick(timing["leadPS"])
+        a, b, rate = pick(timing["leadPS"])
+        if walk:
+            require(near(rate, sample["slewMVPerNS"]) and peak_lead == sample.get("peakLeadPS"), "ADC slew or peak position")
         require(near(peak, sample["peakMV"]) and near(a, sample["evenMV"]) and
                 near(b, sample["oddMV"]), "timed level")
         if len(fit) < len(native.FIT):
             fit.append((pick, summary["tripMV"]))
 
     def score(ps):
-        errors = [(sum(pick(ps))/2-mv-timing["anchorMV"]) for pick, mv in fit]
+        errors = []
+        for pick, mv in fit:
+            a, b, rate = pick(ps)
+            level = (a+b)/2+(native.walk_mv(rate) if rate is not None else 0)
+            errors.append(level-mv-timing["anchorMV"])
         return math.floor(sum(e*e for e in errors)/len(errors)*1e6+.5)
 
     coarse = [score(t) for t in range(48000, 80001, 200)]
@@ -951,8 +976,8 @@ def _timed_alignment(d):
     require(coarse == timing["coarse"] and fine == timing["fine"], "raw timing search")
     errors = {int(t*2.5): [] for t in native.NODES}
     for t, p in zip(native.SCAN, d["points"][-len(native.SCAN):]):
-        s = p["internalSample"]
-        errors[int(t*2.5)].append((s["evenMV"]+s["oddMV"])/2-2.5*t)
+        measured, _ = native.sample(p, p["steps"], source)
+        errors[int(t*2.5)].append(measured-2.5*t)
     shifts = {int(t*2.5): 2.5*k for t, k in zip(native.NODES, calculated["nodeSteps"])}
     return dict(port=d["module"]["port"], channel=channel, rising=rising, bandwidthMHz=band,
                 biasMV=calculated["biasMV"], shiftMV=calculated["deltaSteps"]*2.5, shiftsMV=shifts,

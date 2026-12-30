@@ -59,6 +59,34 @@ def sensor(ordinal, sequence, code=1):
 
 
 class NativeSelfCal(unittest.TestCase):
+    def test_internal_walk_is_bounded_and_local(self):
+        from tools.verify_native_selfcal import sample, walk_mv
+        source = dict(input=1, rising=False)
+        # The wide average sits above the nominal threshold. A separate
+        # excursion witnessed by both ADC columns explains the crossing.
+        q = dict(source=source, steps=0, tableMV=0., beforeMV=65., afterMV=-14., peerMV=0.,
+                 evenMV=35., oddMV=35., bandMHz=300,
+                 internalSample=dict(evenMV=-13., oddMV=-13., leadPS=61400,
+                                     peakMV=47., slewMVPerNS=-20., peakLeadPS=60500))
+        pos, bias = sample(q, 0, source)
+        self.assertAlmostEqual(pos, -10.2)
+        self.assertEqual(pos, bias)
+        for s in range(-40, 41):
+            self.assertLessEqual(abs(walk_mv(s)), min(4., abs(s)*.4))
+        for key, value in [("slewMVPerNS", None), ("slewMVPerNS", 40.01), ("slewMVPerNS", True),
+                           ("slewMVPerNS", float("nan")), ("leadPS", 64400), ("peakLeadPS", 62300), ("peakMV", 40.),
+                           ("oddMV", -7.), ("missing", None)]:
+            broken = deepcopy(q)
+            if key == "missing":
+                del broken["internalSample"]["slewMVPerNS"]
+            else:
+                broken["internalSample"][key] = value
+            self.assertRaises(ValueError, sample, broken, 0, source)
+        self.assertRaises(ValueError, sample, dict(q, bandMHz=175), 0, source)
+        self.assertRaises(ValueError, sample, dict(q, evenMV=49., oddMV=49.), 0, source)
+        del q["internalSample"]
+        self.assertRaises(ValueError, sample, q, 0, source)
+
     def test_training_limits(self):
         for b in (20, 175, 300):
             edge = example(b)["edges"][1]
