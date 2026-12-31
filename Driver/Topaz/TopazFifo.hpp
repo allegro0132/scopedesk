@@ -60,6 +60,20 @@ struct Record {
         }
         return base != pulse && pulse != missing;
     }
+    // Group of the first flash on each lane, one byte per lane. Equal bytes
+    // show that one transfer group holds the same instant on all lanes.
+    uint32_t flashGroups() const {
+        if (!matchesPattern()) return missing;
+        uint32_t groups = 0;
+        for (unsigned lane = 0; lane < 4; ++lane) {
+            const uint32_t a = raw[lane] & 1023, b = raw[lane + 4] & 1023;
+            const uint32_t idle = a == b ? a : raw[lane + 8] & 1023;
+            unsigned at = 0;
+            while (at < 11 && (raw[lane + 4 * at] & 1023) == idle) ++at;
+            groups |= at << (8 * lane);
+        }
+        return groups;
+    }
 
     void meta(uint64_t *out) const {
         static_assert(PXIeFifoScalars == 16 && count == 3 * 2 * PXIeFifoScalars);

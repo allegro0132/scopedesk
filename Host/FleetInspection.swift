@@ -42,6 +42,7 @@ enum FleetInspection {
             let lastTemperatureC:Int?
             let supportsClockCheck:Bool
             let supportsLiveClock:Bool
+            let supportsOneChannel:Bool
             let detail:String
             init(_ d:FleetDevice,probe:[String:Int]?) {
                 port=d.id.port
@@ -90,6 +91,7 @@ enum FleetInspection {
                 } else {lastTemperatureC=nil}
                 supportsClockCheck=d.supportsClockCheck
                 supportsLiveClock=d.supportsLiveClock
+                supportsOneChannel=d.supportsOneChannel
                 detail=d.detail
             }
         }

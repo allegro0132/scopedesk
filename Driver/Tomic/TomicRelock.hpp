@@ -19,10 +19,17 @@ struct Relock {
              timer.clockControl()!=externalSample)) return false;
         auto *proof=new tomic::TrimProof{};
         if (!proof) return false;
+        // A one-channel port uses its own factory row. The resident row must
+        // still agree with startup whenever the two-input mode comes back.
+        const uint32_t mode=dma::converterMode(timer,0);
+        const bool resident=mode==PXIeADCMode;
         const auto verify=[&]() {
-            if (!proof->resolve(*calibration)) return false;
+            if (!proof->resolve(*calibration,resident ? 4u:mode)) return false;
+            // Taken before ApplyTrim resolves its own copy of the row.
+            PXIeTomicTrim wanted[4];
+            for (unsigned i=0;i<4;++i) wanted[i]=resident ? trim->after[i]:proof->expected[i];
             for (unsigned i=0;i<4;++i)
-                if (tomic::TrimDelta::compare(proof->expected[i],trim->after[i])) return false;
+                if (tomic::TrimDelta::compare(proof->expected[i],wanted[i])) return false;
             fifo::Record pattern{};
             a.stage=1;
             const auto report=tomic::perform(pci,bar,timer,true,tomic::Step::align,&pattern);
@@ -35,6 +42,7 @@ struct Relock {
             a.pattern=pattern.writes;
             a.at=pattern.offset;a.value=pattern.last;a.error=uint32_t(pattern.error);
             if (!pattern.matchesPattern() || a.pattern!=4) return false;
+            a.lanes=pattern.flashGroups();
             a.stage=3;
             // A previous sealed acquisition may leave the FPGA stream
             // empty flag set. It still has to be stopped on both checks.
@@ -45,7 +53,7 @@ struct Relock {
             a.at=c.lastOffset;a.value=c.last;a.error=uint32_t(c.error);
             if (!proof->ok() || !__atomic_load_n(online,__ATOMIC_ACQUIRE)) return false;
             for (unsigned i=0;i<4;++i)
-                if (tomic::TrimDelta::compare(proof->after[i],trim->after[i])) return false;
+                if (tomic::TrimDelta::compare(proof->after[i],wanted[i])) return false;
             a.stage=4;
             return true;
         };

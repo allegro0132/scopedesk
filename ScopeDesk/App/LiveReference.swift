@@ -20,6 +20,7 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var clockPilot=false
     var stepPilot=false
     var clockInput:ClockCheck.Request?
+    var oneChannel:OneChannel?
     var dcSlot:UInt32?=nil
     // Missing on existing 20 MHz recordings. Never infer a wider filter
     // from the signal, the requested trigger source or a clock word.
@@ -30,7 +31,7 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var digital:Bool {coarse || source == .pfi0Fine}
     var inputPin:UInt32? {digital && bus != .listener ? (source == .pfi1 ? 1:0):nil}
     var needsIO2:Bool {source == .pfi0Fine || event.rawValue>7}
-    var localComparator:Bool {bus != .listener && source == .local && reject == .off && clockInput==nil}
+    var localComparator:Bool {bus != .listener && source == .local && reject == .off && clockInput==nil && oneChannel==nil}
     static func calibrationBand(_ band:UInt32?)->Bool {band==nil || band==175 || band==300}
     var analogCorrection:Bool {localComparator && Self.calibrationBand(bandMHz)}
     var wideSweep:Bool {bus==nil && bandMHz != nil && analogCorrection && dcSlot==nil && !drives && pin==0}
@@ -42,21 +43,27 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
             return pxieLiveStepPilotKey(bandMHz ?? 20)
         }
         if clockPilot {
-            guard bus == .source,clockOut,event == .off,pin==0,clockInput==nil,dcSlot==nil,
+            guard bus == .source,clockOut,event == .off,pin==0,clockInput==nil,oneChannel==nil,dcSlot==nil,
                   source == .local,reject == .off,bandMHz==nil else {return UInt32.max}
             return UInt32(PXIeLivePilotRoute)
         }
         if let bus {
-            guard event == .off,pin==0,!clockOut,clockInput==nil,dcSlot==nil,
+            guard event == .off,pin==0,!clockOut,clockInput==nil,oneChannel==nil,dcSlot==nil,
                   Self.calibrationBand(bandMHz) else {return UInt32.max}
             return pxieLiveBusKey(bus.rawValue,source.rawValue,reject.rawValue,bandMHz ?? 20)
         }
         let io=pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)
+        if let oneChannel {
+            return io==0 && dcSlot==nil && clockInput==nil && Self.calibrationBand(bandMHz) ?
+                oneChannel.key(bandMHz ?? 20):UInt32.max
+        }
         if let clockInput {return io==0 && dcSlot==nil && bandwidth==20 ? clockInput.key:UInt32.max}
         guard let dcSlot else {return pxieLiveIOWithBand(io,bandMHz ?? 20)}
         guard Self.calibrationBand(bandMHz) else {return UInt32.max}
         return io==0 ? pxieLiveDCWithBand(dcSlot,bandMHz ?? 20):UInt32.max
     }
+    // The part of the route that selects a comparator or a front panel pin.
+    var frontKey:UInt32 {clockInput != nil ? 0:oneChannel==nil ? key:pxieLiveOneFront(key)}
     var dcMoves:Int {dcSlot==nil || dcSlot==3 ? 0:2}
     var divider:Int=1
     var scalar:UInt64? {
@@ -70,7 +77,7 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
         let selected=source == .pfi0Fine ? (baseClock & ~0x340):(baseClock | (digital ? 0:0x100))
         return selected & ~(clockOut ? 4:0)
     }
-    var sampleNS:Double {clockInput.map {1e9/Double($0.rate)} ?? Double(divider)*0.4}
+    var sampleNS:Double {oneChannel != nil ? OneChannel.sampleNS:clockInput.map {1e9/Double($0.rate)} ?? Double(divider)*0.4}
     var eventBytes:Int {coarse ? 32:40}
     func label(_ input:Int)->String {
         if bus == .listener {return "PXI_Trig0"}
@@ -134,6 +141,9 @@ struct LiveRefSettings: Equatable, Sendable {
     }
     static let sizes=[4096,16384,65536]
     var visibleBefore:Int {points/4*(quarter==0 ? 2:quarter)}
+    // points and visibleBefore count the two-input layout. With all cores
+    // on one input the same transfer holds twice as many of its samples.
+    var density:Int {io.oneChannel==nil ? 1:2}
     var transferGroups:Int {points==4096 ? PXIeStreamWindowBytes/8:points/2+PXIeStreamOverlap/8}
     var leadTicks:Int {quarter==0 ? PXIeCrossPreTicks:(transferGroups+visibleBefore/2)/8*io.divider}
     var trailTicks:Int {quarter==0 ? PXIeCrossPostTicks:((2*transferGroups-visibleBefore/2)/8+8)*io.divider+1}
@@ -153,7 +163,7 @@ struct LiveRefSettings: Equatable, Sendable {
                   (io.bus != .listener || (rising && input==0 && !diagnostic && hold))),
               io.dcSlot==nil || (diagnostic && !dual && quarter==2 && points==65536 && !traverse &&
                                 hysteresis == .automatic && !hold && batch),
-              io.clockInput != nil ?
+              io.clockInput != nil || io.oneChannel != nil ?
                  (hold && !batch && !dual && !incompleteTest && !diagnostic && !traverse && quarter>0):
                  (io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.localComparator)) ||
                     (traverse && io.wideSweep && !batch && !hold && !dual && quarter==0 &&
@@ -202,8 +212,8 @@ struct LiveRefAxis {
     init(_ setup:LiveRefSettings,frame:LiveRefFrame?,zoom:Int,offsetPS:Double?=nil,leader:LiveRefAxis?=nil) {
         let source=frame?.settings ?? setup
         sampleNS=source.io.sampleNS
-        let total=Double(source.points)
-        let before=Double(source.visibleBefore)
+        let total=Double(source.points*source.density)
+        let before=Double(source.visibleBefore*source.density)
         let shift=offsetPS.flatMap { $0.isFinite && abs($0)<204800 ? $0: nil } ?? 0
         zero=(frame?.zero ?? before)-shift/(sampleNS*1000)
         width=total/Double(max(1,zoom))
@@ -341,7 +351,14 @@ struct LiveRefDecoder {
         tableSHA256=p.sha256
         let budget=try SenseReport.budget(p)
         let centers=UInt64(budget.centers[0])|(UInt64(budget.centers[1])<<16)
-        scales=try CenteredLevels.conversion(p,.zero,centers)
+        var scales=try CenteredLevels.conversion(p,.zero,centers)
+        if let one=settings.io.oneChannel {
+            guard scales.count==2,
+                  let scale=p.oneChannelScale(input:one.input,offsetDAC:scales[one.input].offsetDAC)
+            else {throw LiveRefFrame.invalid}
+            scales[one.input]=scale
+        }
+        self.scales=scales
         guard scales.count==2,scales[choice.input].offsetDAC==trigger.offsetDAC else {throw LiveRefFrame.invalid}
         self.settings=settings
         commands=budget.commands
@@ -355,8 +372,8 @@ struct LiveRefDecoder {
             entry+=Int(pxieTomicHeldWait(1000,0,0,UInt32(input),UInt32(change),0))
         }
         entryWaitUS=entry
-        if io.key != 0 && io.clockInput==nil {
-            guard let route=p.liveIO(code:io.key,key:choice.key) else {throw LiveRefFrame.invalid}
+        if io.frontKey != 0 {
+            guard let route=p.liveIO(code:io.frontKey,key:choice.key) else {throw LiveRefFrame.invalid}
             if let slot=io.dcSlot {
                 guard slot==route.dcSlot,(1...5).contains(slot),route.dcModel.isFinite,
                       abs(1000*route.dcModel-62.5*(Double(slot)-3))<2 else {throw LiveRefFrame.invalid}
@@ -675,18 +692,24 @@ struct LiveRefFrame: Sendable, Identifiable {
     var waitUS:Int {Int(header[4]&0xffffffff)}
     var elapsedUS:Int {Int(header[4]>>32)}
     var transfers:Int {Int(header[3]>>32)}
-    var points:Int {bytes.count/4}
+    // Samples of one input. The other input has none in one-channel mode.
+    var points:Int {bytes.count/4*settings.density}
+    var inputs:[Int] {settings.io.oneChannel.map {[$0.input]} ?? [0,1]}
     // ActiveMV and rearmMV always remain the two raw table predictions.
     var estimatedTripMV:Double {activeMV+(settings.correction?.bias(settings.steps) ?? 0)}
     // A deep-record detail window can be anywhere in the stopped ring.
     // Its hardware zero remains fixed even when outside the visible slice.
     var deepWindow:(first:Int,zero:Double)?=nil
     var deepZero:Double? {deepWindow?.zero}
-    var zero:Double {deepZero ?? (Double(settings.visibleBefore)+2*(timing?.groupFraction ?? 0))}
+    // Core A opens every group in both modes, so one instant has the same
+    // fraction of a group. The count per group is what doubles.
+    var zero:Double {
+        deepZero ?? (Double(settings.visibleBefore)+2*(timing?.groupFraction ?? 0))*Double(settings.density)
+    }
     // A linear estimate at the hardware timestamp. Never translate the
     // trace to force agreement with the nominal comparator setting.
     var measuredAtRef:Double? {
-        guard hit,settings.io.localComparator else {return nil}
+        guard hit,settings.io.localComparator || settings.io.oneChannel?.input==settings.input else {return nil}
         let i=Int(zero)
         guard i>=0,i+1<points else {return nil}
         let a=value(i,input:settings.input)
@@ -694,22 +717,26 @@ struct LiveRefFrame: Sendable, Identifiable {
     }
     func timeNS(_ index:Int)->Double {(Double(index)-zero)*settings.io.sampleNS}
     func value(_ index:Int,input:Int) -> Double {
-        guard input==0 || input==1,(0..<points).contains(index) else {return .nan}
-        let offset=8*(index/2)+(settings.io.divider==1 ? 4*input+2*(index%2):2*input+4*(index%2))
+        guard inputs.contains(input),(0..<points).contains(index) else {return .nan}
+        let offset=offset(index,input)
         let word=bytes.withUnsafeBytes {$0.loadUnaligned(fromByteOffset:offset,as:Int16.self)}
         return Double(Int16(littleEndian:word)>>6)*scales[input].mvPerCode+scales[input].zeroMV
     }
 
+    private func offset(_ i:Int,_ input:Int)->Int {
+        if settings.io.oneChannel != nil {return OneChannel.offset(i)}
+        return 8*(i/2)+(settings.io.divider==1 ? 4*input+2*(i%2):2*input+4*(i%2))
+    }
+
     /// Full-rate DMA orders words 01 / 23. Rolling and FIFO have different layouts.
     func millivolts(_ input:Int) -> [Double] {
-        guard (0...1).contains(input),hit else {return []}
+        guard inputs.contains(input),hit else {return []}
         let scale=scales[input]
         return bytes.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
             var values=[Double]()
             values.reserveCapacity(points)
             for i in 0..<points {
-                let offset=8*(i/2)+(settings.io.divider==1 ? 4*input+2*(i%2):2*input+4*(i%2))
-                let word=Int16(littleEndian:raw.loadUnaligned(fromByteOffset:offset,as:Int16.self))
+                let word=Int16(littleEndian:raw.loadUnaligned(fromByteOffset:offset(i,input),as:Int16.self))
                 values.append(Double(word>>6)*scale.mvPerCode+scale.zeroMV)
             }
             return values
@@ -748,6 +775,7 @@ struct LiveRefFrame: Sendable, Identifiable {
                   p["LiveRefClockActive"]==settings.io.clock,p["LiveRefClockAfter"]==settings.io.baseClock else {return false}
         }
         if let q=settings.io.clockInput,!q.verifiedCapture(p) {return false}
+        if let one=settings.io.oneChannel,!one.verifiedCapture(p,settings.io.key) {return false}
         let cleared=header[25]>>32==6
         if let rolling {
             guard rolling.epoch==epoch,rolling.matches(header[24],ordinal:ordinal),header[25]==0,

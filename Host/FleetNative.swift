@@ -125,6 +125,7 @@ extension Chassis {
                 result.supportsStepPilot=result.supportsLivePilot && p["LiveStepPilotProtocol"]==PXIeLiveStepPilotProtocol
                 result.supportsClockCheck=result.livePhaseStep==0 && p["ClockInputProtocol"]==2 && preset.field==PXIeRollingFront
                 result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==2
+                result.supportsOneChannel=refFront && result.livePhaseStep==0 && OneChannel.supported(p)
                 result.liveAvailable=live && result.livePhaseStep==0
                 result.manualRound=local
                 result.edgeAvailable=edge

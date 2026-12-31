@@ -190,6 +190,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsLiveIO2=false
     var supportsClockCheck=false
     var supportsLiveClock=false
+    var supportsOneChannel=false
     var supportsLiveBus=false
     var supportsLivePhase=false
     var livePhaseStep=0

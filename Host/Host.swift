@@ -190,6 +190,7 @@ enum PXIeHost {
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre25|pre50|pre75 clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
+        help += OneChannelCLI.help
         help += "\nPXIeHost live-pilot <source port ID service> <listener port ID service> prepare-disconnected|clk-out-open-disconnected|clk-out-common-10x|external-common-100mhz|external-common-100mhz-ch1-open|external-open-disconnected|bus-stability-disconnected|clock-align-disconnected [hold-60s|hold-300s|hold-900s]|home"
         help += "\nPXIeHost live-phase-home <port ID service>"
         help += "\nPXIeHost live-clock-pair-disconnected <source port ID service> <listener port ID service> <1..64 shared pulses>"
@@ -358,6 +359,8 @@ enum PXIeHost {
             try emit(interruptibleStream {try LiveRefCLI.deep(args,stop:$0)})
         case ("live-ref-stream",9...13):
             try emit(interruptibleStream {try RecordRingCLI.run(args,stop:$0)})
+        case (OneChannelCLI.command,12...13):
+            try emit(interruptibleStream {try OneChannelCLI.run(args,stop:$0)})
         case ("live-ref-fit-disconnected",6...7):
             try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})
         case ("live-ref-calibrate-disconnected",4...8):
