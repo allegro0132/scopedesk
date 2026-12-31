@@ -104,8 +104,28 @@ import Foundation
         func middle(_ record:DeepBuffer.Capture)->Int {Int(record.triggerSample)/2*2-DeepBuffer.detail/2}
         let empty=try FileManager.default.contentsOfDirectory(atPath:root.path)
         precondition(empty.isEmpty)
+        /// Each stage of the bar counts up once, in this order, for any size.
+        func rising(_ steps:[DeepBuffer.Progress],_ stages:[Int]) {
+            var seen=[Int](),last=0.0
+            for step in steps {
+                let now:(stage:Int,done:Double)
+                switch step {
+                case .reading(let n):now=(0,n)
+                case .checking(let n):now=(1,n)
+                case .armed,.timing:fatalError("A stored record cannot wait for its trigger")
+                }
+                if seen.last != now.stage {
+                    seen.append(now.stage)
+                    last=0
+                }
+                precondition(now.done>=last && now.done<=1)
+                last=now.done
+            }
+            precondition(seen==stages && last==1)
+        }
         func save(_ arm:LiveRefFrame)throws->DeepBuffer.Capture {
-            let memory=try DeepBuffer.collect(arm,table:table,epoch:41,cancelled:{false},progress:{_ in}) {token in
+            var steps=[DeepBuffer.Progress]()
+            let memory=try DeepBuffer.collect(arm,table:table,epoch:41,cancelled:{false},progress:{steps.append($0)}) {token in
                 var page=try file.read(PXIeDeepHeaderWords*8)
                 let h=FullAnalogAudit.words(page,0,16)
                 precondition(h[2]==token)
@@ -126,11 +146,15 @@ import Foundation
                 }
                 return (h,page)
             } commit:{_ in FullAnalogAudit.words(try file.read(128),0,16)}
+            rising(steps,[0,1])
+            precondition(steps.contains(.reading(1)))
             let before=try FileManager.default.contentsOfDirectory(atPath:root.path)
             precondition(memory.directory==nil && !before.contains(where:{$0.hasPrefix(".partial-")}))
             let inRAM=try memory.frame(first:middle(memory))
             let folder=try memory.save(in:root)
-            let archive=try DeepBuffer.reopen(folder,port:9,cancelled:{false},progress:{_ in})
+            steps=[]
+            let archive=try DeepBuffer.reopen(folder,port:9,cancelled:{false},progress:{steps.append($0)})
+            rising(steps,[1])
             let onDisk=try archive.frame(first:middle(archive))
             precondition(inRAM.bytes==onDisk.bytes && inRAM.zero==onDisk.zero)
             return archive

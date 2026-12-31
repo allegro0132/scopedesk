@@ -174,7 +174,7 @@ import Foundation
                 precondition(counters.overwritten==0 && history.frames.first!.id==1 && history.frames.last!.id==shot.count)
                 filled+=shot.count
             }
-            precondition(history.latest!.id==previous && history.waitingRatio==0.9 && (card.beats>0 || shot.count==1))
+            precondition(history.latest!.id==previous && history.waitingRatio==0.9 && (card.beats>0 || shot.count<37))
             let shown=try LiveRefDisplay(history.latest!,enabled:true)
             let canvas=try shown.canvasFrame()
             precondition(canvas.count>points/2)

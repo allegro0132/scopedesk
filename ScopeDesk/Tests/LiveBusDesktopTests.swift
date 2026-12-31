@@ -1042,6 +1042,32 @@ extension FleetDesktopTests {
         let (passive,_)=try checked {try LiveBusCLI.parse(wide,lead:leader,peer:peer)}
         precondition(passive.passiveReadout)
         try checked {try stoppedReaders(passive)}
+        // Both cards record the same free position. Its value is published
+        // beside the request.
+        for (word,at) in [("pre33.3",333),("pre0",0),("pre100",1000)] {
+            var place=wide
+            place[12]=word
+            let (free,_)=try checked {try LiveBusCLI.parse(place,lead:leader,peer:peer)}
+            for s in [free.source,free.listener] {
+                precondition(s.position==at && s.freePosition && s.visibleBefore==free.source.visibleBefore)
+                var props=["LiveBusProtocol":Int(PXIeLiveBusProtocol),"LiveRefBatch":1,"LiveRefInFlight":7,"LiveRefVerifiedThrough":6,
+                           "LiveBusRequest":Int(try s.request(7)),"LiveRefIO":Int(s.io.key),"LiveRefPermille":at]
+                precondition(LiveBusActivity(props)?.pretriggerPercent==Double(at)/10)
+                for bad in [-1,250,500,750,1001] {
+                    props["LiveRefPermille"]=bad
+                    precondition(LiveBusActivity(props)==nil)
+                }
+                var preset=s
+                preset.position=250
+                props["LiveBusRequest"]=Int(try preset.request(7))
+                precondition(LiveBusActivity(props)==nil)
+                props["LiveRefPermille"]=0
+                precondition(LiveBusActivity(props)?.pretriggerPercent==25)
+            }
+            var unplugged=cmd
+            unplugged[12]=word
+            requireFailure {try LiveBusCLI.parse(unplugged,lead:leader,peer:peer)}
+        }
         for test in [false,true] {
             for band in [20,175,300] {
                 for tail in [[],["pair"]]+InputHoldoff.allCases.dropFirst().map({$0.suffix+["pair"]}) {

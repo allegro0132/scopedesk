@@ -216,10 +216,104 @@ enum FleetDesktopTests {
         print("Group locks: peer process, stale requests, partial acquisition, legacy and symlink checks passed")
     }
 
+    /// What the bar of a deep capture says at each stage.
+    static func deepStages(_ arm:LiveRefSettings)throws->[(String,DeepBuffer.Progress)] {
+        func timing(_ mark:UInt64,_ elapsed:Double)throws->DeepBuffer.Timing {
+            guard let t=DeepBuffer.Timing(mark<<60|UInt64(elapsed*1e6),arm) else {throw SD200Plan.changed}
+            return t
+        }
+        let filling=try timing(3,0.25),waiting=try timing(5,0.25),recording=try timing(6,0.25)
+        let steps:[(String,DeepBuffer.Progress)]=[("armed",.armed),("filling",.timing(filling)),("waiting",.timing(waiting)),
+            ("recording",.timing(recording)),("reading",.reading(0.375)),("checking",.checking(1))]
+        precondition(steps.map(\.1.stage)==[.waiting,.filling,.waiting,.recording,.reading,.checking])
+        for (step,now) in [(steps[1].1,filling),(steps[3].1,recording)] {
+            precondition(now.duration>0.25 && step.fraction==now.seconds/now.duration)
+            let left=now.duration-now.seconds
+            precondition(step.remaining==String(format:left<10 ? "%.1f s":"%.0f s",left))
+        }
+        // An edge can come at any time. The bar only moves.
+        for step in [steps[0].1,steps[2].1] {precondition(step.fraction==nil && step.remaining.isEmpty)}
+        precondition(steps[4].1.fraction==0.375 && steps[4].1.remaining=="37%" && steps[5].1.remaining=="100%")
+        precondition(DeepBuffer.Progress.reading(1.5).fraction==1 && DeepBuffer.Progress.checking(-1).fraction==0)
+        return steps
+    }
+    /// Every stage in the space the inspector and the canvas row leave it.
+    static func renderStages(_ folder:URL,_ arm:LiveRefSettings) async throws {
+        let steps=try deepStages(arm)
+        let view=VStack(alignment:.leading,spacing:10) {
+            ForEach(steps,id:\.0) {name,step in
+                HStack(spacing:24) {
+                    DeskDeepProgress(step:step).frame(width:260)
+                    ForEach([420.0,250,120],id:\.self) {width in
+                        DeskDeepProgress(step:step,compact:true).frame(width:width,alignment:.trailing)
+                            .background(DeskColor.well)
+                    }
+                }
+            }
+            DeskDeepProgress(step:.armed,stopping:true).frame(width:260)
+        }.font(.system(size:12)).padding(20).background(DeskColor.background)
+            .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink).tint(DeskColor.accent)
+        let host=NSHostingView(rootView:view)
+        host.frame=NSRect(origin:.zero,size:host.fittingSize)
+        let window=NSWindow(contentRect:host.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        window.appearance=NSAppearance(named:.darkAqua)
+        window.contentView=host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds:300_000_000)
+        host.layoutSubtreeIfNeeded()
+        let bars=indicators(host)
+        precondition(bars.count==steps.count*4+1 && bars.allSatisfy {$0.bounds.width>=42})
+        precondition(bars.filter(\.isIndeterminate).count==2*4+1)
+        try save(host,"deep-progress",folder)
+        window.contentView=nil
+        window.close()
+    }
+    /// Open the record again below its own waveform. The bar has to show in
+    /// the row above the canvas, next to the settings of the record.
+    static func progressRow(_ host:NSView,_ receiver:DeskLiveReceiver,_ folder:URL) async throws {
+        func bars()->[NSProgressIndicator] {
+            host.layoutSubtreeIfNeeded()
+            return indicators(host).filter {
+                let area=$0.convert($0.bounds,to:host)
+                return area.minY>60 && area.maxY<110 && area.maxX<host.bounds.width-300
+            }
+        }
+        precondition(bars().isEmpty)
+        receiver.openDeep(URL(fileURLWithPath:ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_RECORD"]!))
+        var last=0.0,seen=0,saved=false
+        while receiver.running {
+            try await Task.sleep(nanoseconds:50_000_000)
+            guard let done=receiver.deepProgress?.fraction else {continue}
+            precondition(done>=last)
+            last=done
+            guard done>0,let bar=bars().first,!bar.isIndeterminate else {continue}
+            precondition(bars().count==1 && bar.bounds.width>=42)
+            seen+=1
+            if !saved,done>0.4 {
+                saved=true
+                try save(host,"deep-progress-\(Int(host.bounds.width))",folder)
+            }
+        }
+        try await Task.sleep(nanoseconds:100_000_000)
+        precondition(receiver.message==nil && seen>2 && saved && bars().isEmpty)
+        print("Deep progress: one bar above the waveform until the record is open, at",Int(host.bounds.width),"pt")
+    }
+    static func indicators(_ view:NSView)->[NSProgressIndicator] {
+        if let bar=view as? NSProgressIndicator {return bar.style == .bar ? [bar]:[]}
+        return view.subviews.flatMap(indicators)
+    }
+    static func save(_ host:NSView,_ name:String,_ folder:URL)throws {
+        guard let rep=host.bitmapImageRepForCachingDisplay(in:host.bounds) else {throw SD200Plan.changed}
+        host.cacheDisplay(in:host.bounds,to:rep)
+        guard let png=rep.representation(using:.png,properties:[:]),png.count>13000 else {throw SD200Plan.changed}
+        try png.write(to:folder.appendingPathComponent(name+".png"),options:.withoutOverwriting)
+    }
     static func render(_ console:DeskFleetConsole,name:String,size:NSSize,folder:URL) async throws {
         let desk=DeskModel()
         let content:AnyView
         var synced:(DeskLiveReceiver,RollingRate)?
+        var replay:DeskLiveReceiver?
         if ["bus","phase-open","phase-ready"].contains(name) {
             let receiver=DeskLiveReceiver(console.rows[0].id)
             receiver.listenerID=console.rows[1].id
@@ -262,6 +356,11 @@ enum FleetDesktopTests {
             desk.hardwareCanvas=true
             if name.hasPrefix("deep-") {receiver.selectPoints(DeepBuffer.points)}
             if name.hasPrefix("fill") {receiver.bufferPolicy = .fill}
+            // The slider, the caption and the marker away from the center.
+            if name=="deep-rates" || name=="fill" {
+                receiver.adjustAxes(position:name=="fill" ? 125:900)
+                precondition(receiver.recordPosition==(name=="fill" ? 125:900))
+            }
             if name=="filled" {
                 // A square wave with its edge at the trigger, forty times.
                 receiver.selectPoints(4096)
@@ -328,6 +427,7 @@ enum FleetDesktopTests {
                 receiver.selectPoints(receiver.points)
                 precondition(receiver.preview==nil && receiver.showing==nil && receiver.settings==original)
                 receiver.selectPoints(DeepBuffer.points)
+                replay=receiver
                 print("Deep replay: restored original reference, first, middle and last samples, independent Live state and zero hardware leases passed")
             }
             content=AnyView(DeskLiveRefDetails(rx:receiver,console:console,
@@ -369,13 +469,15 @@ enum FleetDesktopTests {
         } else {
             content=AnyView(DeskFleetPanel(desk:desk,console:console))
         }
-        let view=content.frame(width:size.width,height:size.height)
-            .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink).tint(DeskColor.accent)
+        func sized(_ size:NSSize)->some View {
+            content.frame(width:size.width,height:size.height)
+                .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink).tint(DeskColor.accent)
+        }
         let bounds=NSRect(origin:.zero,size:size)
         let window=NSWindow(contentRect:bounds,styleMask:[.borderless],backing:.buffered,defer:false)
         window.isReleasedWhenClosed=false
         window.appearance=NSAppearance(named:.darkAqua)
-        let host=NSHostingView(rootView:view)
+        let host=NSHostingView(rootView:sized(size))
         host.frame=bounds
         window.contentView=host
         host.layoutSubtreeIfNeeded()
@@ -411,10 +513,18 @@ enum FleetDesktopTests {
             let area=mode.convert(mode.bounds,to:host)
             precondition(area.minX>300 && area.maxX<size.width-100)
         }
-        guard let rep=host.bitmapImageRepForCachingDisplay(in:bounds) else {throw SD200Plan.changed}
-        host.cacheDisplay(in:bounds,to:rep)
-        guard let png=rep.representation(using:.png,properties:[:]),png.count>13000 else {throw SD200Plan.changed}
-        try png.write(to:folder.appendingPathComponent(name+".png"),options:.withoutOverwriting)
+        try save(host,name,folder)
+        if let replay {
+            // The usual window, and the narrowest one.
+            for size in [size,NSSize(width:1130,height:735)] {
+                host.rootView=sized(size)
+                host.setFrameSize(size)
+                window.setContentSize(size)
+                // The size selected for the next capture is not the one opened.
+                if size.width==1130 {replay.selectPoints(DeepBuffer.points/2)}
+                try await progressRow(host,replay,folder)
+            }
+        }
         window.contentView=nil
         window.close()
     }
@@ -432,6 +542,14 @@ enum FleetDesktopTests {
                         (10,"clk10"),(11,"1250000000.0"),(11,"2500000001"),(11,"0")] {
             var invalid=command;invalid[k]=arg
             requireFailure {try LiveRefCLI.settings(invalid,id:testID)}
+        }
+        var anywhere=command
+        anywhere[9]="pre12.5"
+        let (placed,_)=try LiveRefCLI.settings(anywhere,id:testID)
+        precondition(placed.position==125 && placed.freePosition && placed.visibleBefore==512 && placed.io.clockInput != nil)
+        for word in ["pre100.1","pre12.55","pre","pre050"] {
+            anywhere[9]=word
+            requireFailure {try LiveRefCLI.settings(anywhere,id:testID)}
         }
         for path in 0...2 {
             var word=PXIeLiveRefControl()
@@ -494,20 +612,43 @@ enum FleetDesktopTests {
                 precondition(plot.referenceBadge(at:edge,trigger:edge) { _ in true }.minY>plot.top)
             }
         }
-        let axesRx=DeskLiveReceiver(armRows[0].id)
-        let axes=HardwareTriggerAxes(channel:"Pair01",steps:axesRx.steps,limits:axesRx.levelRange,
-            quarter:axesRx.quarter,setSteps:{axesRx.adjustAxes(steps:$0)},setQuarter:{axesRx.adjustAxes(quarter:$0)})
-        precondition(axes.step(at:-999)==axes.limits.lowerBound && axes.step(at:999)==axes.limits.upperBound)
-        precondition(axes.step(at:.nan)==axes.steps)
-        axes.setSteps?(axes.step(at:-12.4))
-        precondition(axesRx.settings.levelMV == -12.5)
-        for (fraction,expected) in [(0.0,1),(0.374,1),(0.375,2),(0.624,2),(0.625,3),(1.0,3)] {
-            axes.setQuarter?(HardwareTriggerAxes.quarter(at:fraction))
-            precondition(axesRx.settings.visibleBefore==axesRx.points*expected/4)
+        // Any position, or the nearest one that an older driver has.
+        for free in [false,true] {
+            let axesRx=DeskLiveReceiver(armRows[0].id)
+            var row=armRows[0]
+            row.freePosition=free
+            axesRx.reflectFront(row)
+            precondition(axesRx.freePosition==free && axesRx.recordPosition==500)
+            let axes=HardwareTriggerAxes(channel:"Pair01",steps:axesRx.steps,limits:axesRx.levelRange,
+                position:axesRx.recordPosition,place:axesRx.triggerPlace,
+                setSteps:{axesRx.adjustAxes(steps:$0)},setPosition:{axesRx.adjustAxes(position:$0)})
+            precondition(axes.step(at:-999)==axes.limits.lowerBound && axes.step(at:999)==axes.limits.upperBound)
+            precondition(axes.step(at:.nan)==axes.steps)
+            axes.setSteps?(axes.step(at:-12.4))
+            precondition(axesRx.settings.levelMV == -12.5)
+            precondition(axes.position(at:-3)==0 && axes.position(at:9)==1000 && axes.position(at:.nan)==500)
+            for (fraction,nearest) in [(0.333,250),(0.0,250),(0.374,250),(0.375,500),(0.624,500),(0.625,750),(1.0,750),(0.7504,750)] {
+                axes.setPosition?(axes.position(at:fraction))
+                let s=axesRx.settings,wanted=free ? Int((fraction*1000).rounded()):nearest
+                precondition(axesRx.recordPosition==wanted && s.position==wanted && s.choice != nil && row.accepts(position:wanted,deep:false))
+                precondition(s.visibleBefore==min(axesRx.points-16,(axesRx.points/16*wanted+500)/1000*16))
+                precondition(axes.place(axes.position(at:fraction))==Double(s.visibleBefore)/Double(s.points))
+            }
+            axesRx.selectPoints(DeepBuffer.points)
+            axesRx.adjustAxes(position:123)
+            let deep=axesRx.deepRequest
+            precondition(deep.isDeepArm && deep.position==(free ? 123:500) && row.accepts(position:deep.position,deep:true))
+            precondition(axes.place(axesRx.recordPosition)==Double(deep.residentBefore)/Double(DeepBuffer.points))
+            axesRx.selectPoints(16384)
+            precondition(axesRx.settings.position==(free ? 123:750))
+            axesRx.adjustAxes(position:1001)
+            axesRx.adjustAxes(position:-1)
+            precondition(axesRx.settings.position==(free ? 123:750))
+            axesRx.selectPoints(1<<18)
+            axesRx.adjustAxes(position:0)
+            precondition(axes.place(0)==(free ? 1.0/64:0.5) && axes.place(1000)==(free ? 63.0/64:0.5))
         }
-        axesRx.selectPoints(DeepBuffer.points)
-        axesRx.adjustAxes(quarter:1)
-        precondition(axesRx.deepRequest.quarter==2 && axesRx.quarter==3)
+        precondition(!armRows[0].accepts(position:333,deep:false) && !armRows[0].accepts(position:250,deep:true))
         // A Live profile and an edge pair must not leak into the resident
         // one-shot request. Switching back must leave the Live profile intact.
         let chooser=DeskLiveReceiver(armRows[0].id)
@@ -517,7 +658,7 @@ enum FleetDesktopTests {
             precondition(chooser.recordPoints==count)
             if count>DeepBuffer.detail {
                 precondition(chooser.deepMode && chooser.deepRequest.isDeepArm &&
-                             chooser.deepRequest.residentPoints==count && chooser.deepRequest.quarter==2)
+                             chooser.deepRequest.residentPoints==count && chooser.deepRequest.position==500)
             } else {precondition(!chooser.deepMode && chooser.settings.points==count)}
         }
         chooser.selectPoints(131072)
@@ -526,7 +667,7 @@ enum FleetDesktopTests {
         precondition(!chooser.deepMode && chooser.settings.points==65536)
         let depthRx=DeskLiveReceiver(armRows[0].id)
         depthRx.io.divider=50
-        depthRx.quarter=3
+        depthRx.pretrigger=750
         depthRx.points=65536
         depthRx.dual=true
         depthRx.input=1
@@ -539,7 +680,7 @@ enum FleetDesktopTests {
         precondition(viewport.width==Double(DeepBuffer.detail) && viewport.sampleNS==20 && viewport.marker==0.5)
         // The rate is shared with short records. It never changes the depth.
         precondition(singleDeep.isDeepArm && singleDeep.io.divider==50 && singleDeep.residentPoints==DeepBuffer.points &&
-                     depthRx.deepRateHz==5e7 && abs(depthRx.deepSeconds-10.73741824)<1e-9 && singleDeep.quarter==2 &&
+                     depthRx.deepRateHz==5e7 && abs(depthRx.deepSeconds-10.73741824)<1e-9 && singleDeep.position==500 &&
                      singleDeep.input==1 && !singleDeep.rising && singleDeep.levelMV==150 &&
                      singleDeep.segments==1 && !singleDeep.io.drives)
         let legacyLive=DeskFleetConsole(inventory:{_ in armRows},prepare:{_ in fatalError("No hardware operation")})
@@ -562,6 +703,7 @@ enum FleetDesktopTests {
         precondition(b.deepMode && b.input==0)
         depthRx.startDeep(legacyLive)
         precondition(!depthRx.running && depthRx.deepProgress==nil && !armRows[0].deepBuffer)
+        _=try deepStages(depthRx.deepRequest)
         depthRx.selectPoints(depthRx.points)
         precondition(depthRx.settings==previousLive)
         // One policy for all settings. The capacity follows the points.
@@ -586,7 +728,7 @@ enum FleetDesktopTests {
         precondition(policyRx.recordMemory == .mib512)
         for policy in RecordRing.Policy.allCases {
             policyRx.bufferPolicy=policy
-            policyRx.dual.toggle();policyRx.quarter=policy == .fill ? 1:3
+            policyRx.dual.toggle();policyRx.pretrigger=policy == .fill ? 250:750
             policyRx.selectPoints(DeepBuffer.points)
             policyRx.selectPoints(16384)
             precondition(policyRx.bufferPolicy==policy && !policyRx.bufferFull)
@@ -748,9 +890,9 @@ enum FleetDesktopTests {
         primary.selectWidth(.wide)
         precondition(primary.hysteresis == .wide && primary.levelRange == -100...70 && primary.widthNotice==nil)
         primary.input=1
-        primary.quarter=3
+        primary.pretrigger=750
         precondition(primary.settings.source == .ch1Falling && primary.settings.choice?.hysteresis == .wide)
-        precondition(secondary.hysteresis == .automatic && secondary.rising && secondary.quarter==2)
+        precondition(secondary.hysteresis == .automatic && secondary.rising && secondary.settings.quarter==2)
         precondition(!solo.fleetDevices()[0].liveRefAvailable)
         let holding=Chassis([F.bridge(),device(9,fields:["LiveRefProtocol":PXIeLiveRefVersion,"LiveRefOrdinal":2,
                                    "LiveRefEpoch":0,"LiveRefRestored":1,"LiveRefReady":1])]).fleetDevices()[0]
@@ -942,6 +1084,7 @@ enum FleetDesktopTests {
                 d.deepBuffer=true
                 d.selectableDepth=true
                 d.deepRates=true
+                d.freePosition=true
                 d.recordRing=true
                 d.recordPolicy=true
                 d.recordMemory = .mib2048
@@ -950,6 +1093,9 @@ enum FleetDesktopTests {
             let depth=DeskFleetConsole(inventory:{_ in depthRows},prepare:{_ in fatalError("No hardware operation")})
             await depth.refresh()
             try await DeepViewTests.render(folder)
+            var slow=DeskLiveReceiver(depthRows[0].id).deepRequest
+            slow.io.divider=RollingRate.mb4.divisor
+            try await renderStages(folder,slow)
             for name in ["deep-buffer","deep-acquire","deep-rates","acquire","fill","filled"] {
                 try await render(depth,name:name,size:NSSize(width:1100,height:name=="filled" ? 940:680),folder:folder)
             }

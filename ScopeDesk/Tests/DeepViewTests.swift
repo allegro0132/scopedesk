@@ -12,9 +12,10 @@ import SwiftUI
         if channel==0 {return (k % period+period)%period<period/2 ? 200:-200}
         return n%997-498
     }
-    nonisolated static func record(_ trigger:Int,ordinal:Int,divider:Int=1)throws->DeepBuffer.Capture {
+    nonisolated static func record(_ trigger:Int,ordinal:Int,divider:Int=1,at:Int=500)throws->DeepBuffer.Capture {
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
-        var s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:16384,hold:true,batch:true,quarter:2)
+        var s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:16384,hold:true,batch:true)
+        s.position=at
         s.residentPoints=points
         s.io.divider=divider
         // Below 2.5 GS/s the two inputs alternate.
@@ -30,16 +31,16 @@ import SwiftUI
         let arm=LiveRefFrame(settings:s,ordinal:ordinal,scales:scales,activeMV:40,rearmMV:15,
             timing:AnalogTiming(digitalStart:100,reference:200_000),header:[UInt64](repeating:0,count:34),
             bytes:Data(),tableSHA256:String(repeating:"0",count:64))
-        let manifest=DeepBuffer.Manifest(format:"ScopeDesk.DeepBuffer."+(divider==1 ? "2":"3"),created:Date(timeIntervalSince1970:0),binding:id,
+        let manifest=DeepBuffer.Manifest(format:"ScopeDesk.DeepBuffer."+(at != 500 ? "4":divider==1 ? "2":"3"),created:Date(timeIntervalSince1970:0),binding:id,
             sampleRateHz:DeepBuffer.sampleRate(divider),pointsPerChannel:points,rawBytes:points*4,
             divider:divider==1 ? nil:divider,layout:DeepBuffer.layout(divider),
-            input:0,rising:true,levelSteps:16,hysteresis:s.hysteresis.rawValue,ordinal:ordinal,pretriggerPercent:50,
+            input:0,rising:true,levelSteps:16,hysteresis:s.hysteresis.rawValue,ordinal:ordinal,pretriggerPercent:Double(at)/10,
             triggerSample:Double(trigger),activeMV:40,rearmMV:15,calibrationSHA256:"",scales:scales,arm:arm.header,
             rolling:nil,physicalStartByte:0,pageCount:0,overlapChecks:0,witnessByte:0,maxMasterUS:0,sha256:"",blockSHA256:[])
         return .init(storage:.memory(samples:samples,log:Data(),manifest:Data(),evidence:Data()),
                      receipt:manifest,envelope:bins,tiles:tiles,arm:arm)
     }
-    static func check(_ desk:DeskModel,_ trigger:Int,divider:Int=1) {
+    static func check(_ desk:DeskModel,_ trigger:Int,divider:Int=1,place:Int=points/2) {
         let frame=desk.frame,window=desk.historyTrace!
         let step=window.span/frame.count,first=points-window.behind-window.span
         let names=divider==1 ? ScopeFrame.pairNames:ScopeFrame.streamPairLabels(divider)
@@ -59,7 +60,7 @@ import SwiftUI
         // Zero on the time axis, the captured edge and the marker agree.
         let zero=(0-frame.startS!)/frame.intervalS!
         precondition(abs(zero-desk.liveReferenceGuide!.edge)<0.01)
-        precondition(abs(desk.hardwareTriggerFraction(0.5)-zero/Double(frame.count-1))<1e-6)
+        precondition(abs(desk.hardwareTriggerFraction(Double(place)/Double(points))-zero/Double(frame.count-1))<1e-6)
     }
     static func run() async throws {
         let trigger=points/2+101
@@ -243,6 +244,50 @@ import SwiftUI
             try await load(slow,corrected:true)
             check(desk,trigger,divider:divider)
         }
+        // The trigger away from the middle, up to the last place at both
+        // ends. The zoom and the distance to the trigger stay.
+        for divider in [1,50] {
+            for at in [100,0,999,1000,333] {
+                let place=16*min(points/16-256,max(256,(points/16*at+500)/1000)),edge=place+(at<900 ? 57:-37)
+                let item=try record(edge,ordinal:4,divider:divider,at:at)
+                var wanted=desk.horizontalView
+                precondition(wanted.travel>0)
+                wanted.set(first:wanted.range.lowerBound-desk.deepOrigin!.place+place,count:wanted.range.count)
+                try await load(item)
+                precondition(desk.horizontalView==wanted && desk.deepOrigin!.place==place)
+                check(desk,edge,divider:divider,place:place)
+                for position in [0.0,0.1,0.5,1.0] {
+                    precondition(abs(desk.hardwareTriggerPosition(at:desk.hardwareTriggerFraction(position))-position)<1e-9)
+                }
+                desk.resetTime()
+                try await load(item)
+                precondition(desk.horizontalView==ScopeViewport(0..<points))
+                check(desk,edge,divider:divider,place:place)
+                desk.autoScale()
+                while try await desk.refreshDeep(item,corrected:false) {}
+                precondition(desk.horizontalView.range.count<=20*period)
+                check(desk,edge,divider:divider,place:place)
+                desk.resetTime()
+                try await load(item)
+                desk.showDeepTrigger()
+                try await load(item)
+                precondition(desk.frame.count==DeepBufferView.detailLimit && desk.horizontalView.range.contains(place))
+                check(desk,edge,divider:divider,place:place)
+                desk.toggleCursor()
+                let span=abs(desk.b-desk.a)+1
+                desk.zoomCursors()
+                try await load(item)
+                precondition(desk.frame.count==span)
+                check(desk,edge,divider:divider,place:place)
+                desk.toggleCursor()
+                // An edge that is close to the start of the record.
+                desk.zoomTime(4,anchor:0.5)
+                desk.showDeepTrigger()
+                try await load(item)
+                precondition(abs(desk.hardwareTriggerFraction(Double(place)/Double(points))-0.5)<0.03)
+                check(desk,edge,divider:divider,place:place)
+            }
+        }
         try await load(first)
         check(desk,trigger)
 
@@ -250,14 +295,15 @@ import SwiftUI
         let short=DeskModel()
         let page=try LiveRefDisplay(first.frame(first:0),enabled:false).canvasFrame()
         precondition(short.hardwareTriggerFraction(0.25)==0.25 && page.count==DeepBuffer.detail)
-        print("Deep canvas: 6 tile widths, 8 zooms, both ends, marker, cursors, rearm, three divided rates, math, correction, spectrum, AutoScale, restore and damage passed")
+        print("Deep canvas: 6 tile widths, 8 zooms, both ends, marker, cursors, rearm, three divided rates, math, correction, spectrum, AutoScale, five trigger positions, restore and damage passed")
     }
     static func render(_ folder:URL) async throws {
         let desk=DeskModel(),trigger=points/2+101
         let item=try record(trigger,ordinal:56)
         _=try await desk.refreshDeep(item,corrected:true)
         desk.inspector=0
-        let axes=HardwareTriggerAxes(channel:"Pair01",steps:16,limits:-160...160,quarter:2,setSteps:{_ in},setQuarter:{_ in})
+        let axes=HardwareTriggerAxes(channel:"Pair01",steps:16,limits:-160...160,position:500,place:{Double($0)/1000},
+                                     setSteps:{_ in},setPosition:{_ in})
         func save(_ name:String) throws {
             let size=NSSize(width:1000,height:520)
             let plot=TimePlot(desk:desk,hardware:axes).frame(width:size.width,height:size.height)

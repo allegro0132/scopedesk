@@ -1509,6 +1509,11 @@ struct DeskLiveRefDetails:View {
         }
     }
 
+    private var deepProgress:AnyView? {
+        guard rx.deepMode,let step=rx.deepProgress else {return nil}
+        return AnyView(DeskDeepProgress(step:step,stopping:rx.stopping,compact:true).font(.system(size:12)))
+    }
+
     private var hardwareAxes:HardwareTriggerAxes {
         let frame=analysis.frame
         let card=rx.id.port==2 ? "A":rx.id.port==3 ? "B":rx.id.label
@@ -1548,13 +1553,15 @@ struct DeskLiveRefDetails:View {
                 if showsCanvas {
                     workspace.signalWorkspace(receiving:rx.running && !frozen,hardwareAxes:hardwareAxes,
                                               analysisMenu:AnyView(triggerPointMenu),
-                                              sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil)
+                                              sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil,
+                                              progress:deepProgress)
                 } else {
                     // Without the canvas, its second row is missing, too.
                     VStack(spacing:8) {
                         HStack {
                             triggerPointMenu
                             Spacer()
+                            deepProgress
                         }.frame(height:25).padding(.horizontal,17)
                         scopes
                     }.padding(.vertical,8)
@@ -2692,13 +2699,8 @@ struct LiveRefScope:View {
     let waiting:Bool
     var progress:DeepBuffer.Progress?=nil
     private var emptyText:String {
-        switch progress {
-        case .timing(let now) where now.phase == .filling: return L("Recording the pretrigger")
-        case .timing(let now) where now.phase == .recording: return L("Triggered. Recording the rest.")
-        case .reading: return L("Reading onboard memory")
-        case .checking: return L("Verifying saved data")
-        default: return waiting ? L("Waiting for a hardware edge"):L("No trigger records yet")
-        }
+        if let stage=progress?.stage,stage != .waiting {return stage.caption}
+        return waiting ? L("Waiting for a hardware edge"):L("No trigger records yet")
     }
     var offsetPS:Double?=nil
     var mode:LiveBusTiming.Axis = .local

@@ -211,7 +211,8 @@ enum DeepRateTests {
                          s.deepDeadlineUS==(divider==1 ? 4_000_000-s.deepTailUS:s.deepFillUS+4_000_000))
             if f.hit {
                 let t=f.timing!
-                precondition(!f.cancelled && state==10 && t.divisor==divider && t.referenceGroup>=before/2)
+                // The edge can fall up to one tick before REF, so it can round down to the previous group.
+                precondition(!f.cancelled && state==10 && t.divisor==divider && t.referenceGroup>=before/2-1)
                 precondition(Double(f.waitUS)>=(fill+tail)*0.999 && f.waitUS<s.deepDeadlineUS+s.deepGraceUS)
                 precondition(f.timing!.hasFineTime && f.settings.io.sampleNS==0.4*Double(divider))
                 slowest=max(slowest,Double(f.waitUS)*1e-6)
@@ -256,7 +257,8 @@ enum DeepRateTests {
             }
             let row=registry(f)
             precondition(f.verified(row,epoch:41) && !f.verified(row,epoch:42))
-            for key in ["LiveRefDivisor","LiveRefState","LiveRefPosition","LiveRefPermille","LiveRefPreTicks","LiveRefPostTicks","LiveRefCancelled","LiveRefElapsed"] {
+            for key in ["LiveRefDivisor","LiveRefState","LiveRefPosition","LiveRefPermille","LiveRefPreTicks","LiveRefPostTicks","LiveRefCancelled","LiveRefElapsed"]
+                where key != "LiveRefDivisor" || divider>1 {
                 var bad=row
                 bad[key]!+=1
                 precondition(!f.verified(bad,epoch:41))

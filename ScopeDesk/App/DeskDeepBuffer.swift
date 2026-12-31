@@ -9,6 +9,100 @@ extension DeepBuffer {
     }
 }
 
+extension DeepBuffer.Progress {
+    enum Stage:Sendable {case waiting,filling,recording,reading,checking}
+    var stage:Stage {
+        switch self {
+        case .armed:return .waiting
+        case .timing(let now):
+            switch now.phase {
+            case .filling:return .filling
+            case .waiting:return .waiting
+            case .recording:return .recording
+            }
+        case .reading:return .reading
+        case .checking:return .checking
+        }
+    }
+    /// None while waiting: an edge can arrive at any moment.
+    var fraction:Double? {
+        switch self {
+        case .armed:return nil
+        case .timing(let now):
+            return stage == .waiting ? nil:now.duration>0 ? min(1,max(0,now.seconds/now.duration)):0
+        case .reading(let done),.checking(let done):return min(1,max(0,done))
+        }
+    }
+    /// Below 2.5 GS/s the record itself can take minutes.
+    var remaining:String {
+        if case .timing(let now)=self,stage != .waiting {
+            let left=max(0,now.duration-now.seconds)
+            return String(format:left<10 ? "%.1f s":"%.0f s",left)
+        }
+        return fraction.map {"\(Int($0*100))%"} ?? ""
+    }
+}
+
+extension DeepBuffer.Progress.Stage {
+    var caption:String {
+        switch self {
+        case .waiting:return L("Waiting for one edge · 4 s")
+        case .filling:return L("Recording the pretrigger")
+        case .recording:return L("Triggered. Recording the rest.")
+        case .reading:return L("Reading onboard memory")
+        case .checking:return L("Verifying saved data")
+        }
+    }
+}
+
+/// The stage of a deep capture with its bar. The Acquire tab shows it, and
+/// so does the row above the waveform, for every inspector tab and plot.
+struct DeskDeepProgress:View {
+    /// A short record passes a stage in milliseconds. Keep the last one that
+    /// lasted, so that a fast rearm does not flicker.
+    static let hold:UInt64=150_000_000
+    let step:DeepBuffer.Progress
+    var stopping=false
+    var compact=false
+    @State private var held:DeepBuffer.Progress.Stage?
+
+    var body:some View {
+        let stage=held ?? step.stage,live=stage==step.stage
+        let caption=stopping ? L("Stopping…"):stage.caption
+        let fraction=stopping || stage == .waiting ? nil:live ? step.fraction:1
+        let value=fraction==nil ? "":live ? step.remaining:""
+        Group {
+            if compact {
+                ViewThatFits(in:.horizontal) {
+                    row(caption,fraction,value,titled:true)
+                    row(caption,fraction,value,titled:false)
+                }
+            } else {row(caption,fraction,value,titled:true)}
+        }
+        .lineLimit(1).monospacedDigit().help(caption)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(Text(verbatim:caption)).accessibilityValue(Text(verbatim:value))
+        .accessibilityIdentifier("desk.buffer.progress")
+        .task(id:step.stage) {
+            if held != nil {
+                do {try await Task.sleep(nanoseconds:Self.hold)} catch {return}
+            }
+            held=step.stage
+        }
+    }
+    private func row(_ caption:String,_ fraction:Double?,_ value:String,titled:Bool)->some View {
+        HStack(spacing:6) {
+            if titled {Text(verbatim:caption).minimumScaleFactor(0.8).layoutPriority(1)}
+            Group {
+                if let fraction {ProgressView(value:fraction)} else {ProgressView()}
+            }
+            .progressViewStyle(.linear).controlSize(.small)
+            .frame(minWidth:42,idealWidth:120,maxWidth:compact ? 240:.infinity)
+            Text(verbatim:value).frame(width:42,alignment:.trailing)
+        }
+    }
+}
+
 /// Capture progress and storage of an onboard record. The main canvas and
 /// its overview show the samples.
 struct DeskDeepBufferStatus:View {
@@ -97,46 +191,14 @@ struct DeskDeepBufferStatus:View {
         if panel.runModal() == .OK,let url=panel.url {rx.openDeep(url)}
     }
     @ViewBuilder private var status:some View {
-        if rx.stopping {
-            Text(L("Stopping…"))
-        } else if let step=rx.deepProgress {
-            switch step {
-            case .timing(let now) where now.phase == .filling:
-                timing(L("Recording the pretrigger"),now)
-            case .timing(let now) where now.phase == .recording:
-                timing(L("Triggered. Recording the rest."),now)
-            case .armed,.timing:
-                Label(L("Waiting for one edge · 4 s"),systemImage:"waveform")
-            case .reading(let n):
-                progress(L("Reading onboard memory"),n)
-            case .checking(let n):
-                progress(L("Verifying saved data"),n)
-            }
+        if let step=rx.deepProgress {
+            DeskDeepProgress(step:step,stopping:rx.stopping)
         } else if let notice=rx.deepNotice {
             Text(verbatim:notice).foregroundStyle(DeskColor.amber).help(notice)
         } else {
             let count=rx.deepPoints.formatted(.number.grouping(.automatic))
             Text(L("{0} samples per input · {1}",count,compact(rx.deepSeconds,"s")))
                 .foregroundStyle(DeskColor.muted)
-        }
-    }
-    private func progress(_ caption:String,_ value:Int)->some View {
-        let total=rx.deepPoints*4
-        return progress(caption,Double(value)/Double(total),"\(value*100/total)%")
-    }
-    /// Below 2.5 GS/s the record itself can take minutes.
-    private func timing(_ caption:String,_ now:DeepBuffer.Timing)->some View {
-        let left=max(0,now.duration-now.seconds)
-        return progress(caption,now.duration>0 ? now.seconds/now.duration:0,String(format:left<10 ? "%.1f s":"%.0f s",left))
-    }
-    private func progress(_ caption:String,_ fraction:Double,_ value:String)->some View {
-        HStack(spacing:6) {
-            Text(verbatim:caption).layoutPriority(1)
-            ProgressView(value:min(1,max(0,fraction)))
-                .progressViewStyle(.linear).controlSize(.small)
-                .frame(minWidth:42,maxWidth:.infinity)
-                .accessibilityLabel(Text(verbatim:caption))
-            Text(verbatim:value).frame(width:42,alignment:.trailing)
         }
     }
 }

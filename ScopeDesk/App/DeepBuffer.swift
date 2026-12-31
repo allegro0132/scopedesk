@@ -37,7 +37,9 @@ enum DeepBuffer {
     static func lineRemainder(_ at:Int)->Int {(128-at%128)%128}
     static var invalid:ScopeError {ScopeError("Deep Buffer record, DMA sequence or checksum mismatch")}
     enum Progress:Sendable,Equatable {
-        case armed,timing(Timing),reading(Int),checking(Int)
+        // Reading and checking carry the completed fraction of this record.
+        // Its size can differ from the one selected for the next capture.
+        case armed,timing(Timing),reading(Double),checking(Double)
     }
     /// Where a divided record is while its one arm runs. Filling and
     /// recording can take minutes. For display only, never a result.
@@ -455,7 +457,7 @@ enum DeepBuffer {
             if split>0 {early.update(data:data.prefix(split))}
             if split<chunk {late.update(data:data.dropFirst(split))}
             if (at+chunk)%(bytes/8)==0 {hashes.append(hex(part.finalize()));part=SHA256()}
-            if (at+chunk)%(chunk*8)==0 {progress(.checking(at+chunk))}
+            if (at+chunk)%(chunk*8)==0 {progress(.checking(Double(at+chunk)/Double(bytes)))}
         }
         // Reject mirrored banks and shorter repeating apertures even if
         // every individual page was a well-formed, correctly aligned DMA.
@@ -547,7 +549,7 @@ enum DeepBuffer {
                 if split>0 {last.update(data:data.prefix(split))}
                 if split<data.count {first.update(data:data.dropFirst(split))}
             }
-            if i%32==0 {progress(.checking(audit.covered/2))}
+            if i%32==0 {progress(.checking(Double(audit.covered)/Double(bytes)/2))}
         }
         try audit.commit(info.commit)
         guard audit.maximumUS==m.maxMasterUS else {throw invalid}
@@ -558,7 +560,7 @@ enum DeepBuffer {
             return data
         },rotation:audit.rotation,expected:expected,leadingBytes:m.leadingBytes,divider:divider,
                                              cancelled:cancelled) {step in
-            if case .checking(let n)=step {progress(.checking((bytes+n)/2))}
+            if case .checking(let n)=step {progress(.checking((1+n)/2))}
         }
         guard hash==m.sha256,blocks==m.blockSHA256 else {throw invalid}
         if cancelled() {throw CancellationError()}
@@ -585,7 +587,7 @@ enum DeepBuffer {
                 try writer.write(data)
                 log.append(page.prefix(PXIeDeepHeaderWords*8))
             }
-            if i%32==0 || i==pages {progress(.reading(audit.covered))}
+            if i%32==0 || i==pages {progress(.reading(Double(audit.covered)/Double(bytes)))}
         }
         if cancelled() {throw CancellationError()}
         let proof=try commit(ticket(arm.ordinal,pages+1))

@@ -19,7 +19,7 @@ Live 硬件触发使用 4,096、16,384 或 65,536 点短记录时，由 FPGA 在
 | --- | --- |
 | 驱动 | 407 或以后，发布 `PXIeMultiRecordProtocol=1`。存满停止另需 `PXIeMultiRecordPolicyProtocol=1`，此时 `module-status` 的 `liveStopWhenFull` 为真 |
 | 初始化 | 带线自动初始化模式。旧的断线初始化流程沿用逐次武装。两项都满足时 `module-status` 的 `liveHardwareRearm` 为真 |
-| 模式 | 单段、25%、50% 或 75% 预触发、20 MHz、PXI_Clk10 |
+| 模式 | 单段、20 MHz、PXI_Clk10。触发位置为 25%、50% 或 75%，驱动 409 起为 0% 至 100% 的[任意位置](live-reference.md#fpga-记录长度和预触发) |
 | 触发源 | CH 0、CH 1、TRIG、PFI 0、PFI 1，含 PFI 0 的 TDC 细分和 HF、LF 抑制 |
 | 不适用 | 双段、释抑、双卡共用触发、CLK IN、PFI 或 CLK OUT 输出、[板载深存储](deep-buffer.md) |
 
@@ -35,7 +35,7 @@ Live 硬件触发使用 4,096、16,384 或 65,536 点短记录时，由 FPGA 在
 | 16,384 | 256 KiB | 8,192 | 19.7952 µs | 64 条 |
 | 65,536 | 1 MiB | 2,048 | 78.7776 µs | 16 条 |
 
-计数时长是预触发与后触发之和，决定同一次武装内两次触发的最短间隔下限。降速 D 倍时，计数时长约为 D 倍。段间切换时间另计，实测低于 6.7 µs。
+计数时长是预触发与后触发之和，不随触发位置变化，决定同一次武装内两次触发的最短间隔下限。降速 D 倍时，计数时长约为 D 倍。段间切换时间另计，实测低于 6.7 µs。
 
 驱动 407 只使用其中 512 MiB，容量为 2,048 条或 512 条，每次武装 3,968 条。驱动 408 用注册表项 `PXIeMultiRecordMemoryMiB` 发布所用大小。应用只在两组内存均为 1,024 MiB 时接受 2 GiB，并据此核对槽号和触发编号。没有该项时按 407 的大小处理。`module-status` 的 `liveBufferMiB` 显示当前值。
 
@@ -86,9 +86,10 @@ host=/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost
 "$host" live-ref-stream "$port" "$entry" "$service" pfi0 rising ttl 16384 10 pre25
 "$host" live-ref-stream "$port" "$entry" "$service" 0 rising 40 4096 60 pre50 fill
 "$host" live-ref-stream "$port" "$entry" "$service" 0 rising 40 65536 60 pre50 div50 fill:100
+"$host" live-ref-stream "$port" "$entry" "$service" 0 rising 40 16384 10 pre12.5
 ```
 
-点数后的必填数字是运行秒数，范围 1 至 600。使用 `fill` 时，它是最长等待时间，存满即提前结束。`divN` 把采样率设为 2.5 GS/s 除以 N，须写在策略之前。
+`pre<百分比>` 是触发点在记录中的位置，范围 `pre0` 至 `pre100`，步进 0.1。点数后的必填数字是运行秒数，范围 1 至 600。使用 `fill` 时，它是最长等待时间，存满即提前结束。`divN` 把采样率设为 2.5 GS/s 除以 N，须写在策略之前。
 
 | 字段 | 含义 |
 | --- | --- |

@@ -591,6 +591,20 @@ int main(int argc,char **argv) {
         }
         q.io=PXIeLivePilotRoute;
         assert(!q.valid());
+        // Of all arms that take a preset position, only passive waits take a free one.
+        const uint32_t key=pxieInputSetpoint(1000,16,0,1,PXIeStampAPI);
+        unsigned moved=0,fixed=0;
+        for (unsigned flags=0;flags<64;++flags) for (unsigned tiles:{1u,4u,16u}) for (uint32_t io:{0u,uint32_t(PXIeLivePilotRoute)}) {
+            lr::Choice preset{1,key,tiles,bool(flags&1),bool(flags&2),bool(flags&4),bool(flags&8),2,bool(flags&16),bool(flags&32)};
+            preset.io=io;
+            auto free=preset;
+            free.quarter=PXIeFreePosition;free.permille=333;
+            const bool passive=preset.hold && !preset.test && !preset.traverse && !preset.incomplete && !io;
+            assert(free.valid()==(preset.valid() && passive));
+            if (preset.valid()) ++(passive ? moved:fixed);
+        }
+        std::printf("Free positions: %u kinds of arm take them, %u keep the presets\n",moved,fixed);
+        assert(moved && fixed);
         place(q,500);
         q.io=0;
         for (unsigned source:{0u,1u,2u,3u}) {

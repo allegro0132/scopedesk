@@ -13,6 +13,8 @@ enum FleetInspection {
             // Several triggered records per software arm, read while armed.
             let liveHardwareRearm:Bool
             let liveStopWhenFull:Bool
+            // Trigger position in steps of 0.1% for short and deep records.
+            let liveFreePosition:Bool
             // Onboard memory for multi-record Live.
             let liveBufferMiB:Int?
             let deepBuffer,passiveSquare:Bool
@@ -53,6 +55,7 @@ enum FleetInspection {
                 liveHardwareTrigger=d.liveRefAvailable
                 liveHardwareRearm=d.recordRing
                 liveStopWhenFull=d.recordPolicy
+                liveFreePosition=d.freePosition
                 liveBufferMiB=d.recordRing ? d.recordMemory.rawValue:nil
                 deepBuffer=d.deepBuffer
                 passiveSquare=d.passiveSquare

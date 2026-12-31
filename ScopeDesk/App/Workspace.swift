@@ -690,11 +690,13 @@ struct DeskWorkspace: View {
         }.foregroundStyle(DeskColor.muted).font(.system(size: 11.5)).padding(.horizontal, 18).frame(height: 32)
     }
 
-    func signalWorkspace(receiving:Bool=false,hardwareAxes:HardwareTriggerAxes?=nil,hold:Binding<Bool>?=nil,analysisMenu:AnyView?=nil,sampleRateMenu:AnyView?=nil) -> some View {
+    func signalWorkspace(receiving:Bool=false,hardwareAxes:HardwareTriggerAxes?=nil,hold:Binding<Bool>?=nil,analysisMenu:AnyView?=nil,sampleRateMenu:AnyView?=nil,progress:AnyView?=nil) -> some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
                 sourceInfo(receiving:receiving,analysisMenu:analysisMenu,sampleRateMenu:sampleRateMenu)
-                Spacer(minLength: 8)
+                    .layoutPriority(progress == nil ? 0:1)
+                if let progress {progress.frame(maxWidth:.infinity,alignment:.trailing)}
+                else {Spacer(minLength: 8)}
                 if desk.pcmBus != nil, desk.frame.channels.contains(desk.primary) {
                     wordMenu
                 }
