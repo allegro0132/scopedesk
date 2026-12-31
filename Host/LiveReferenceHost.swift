@@ -321,12 +321,13 @@ enum LiveRefRun {
         }
     }
 
-    /// Continuous hardware trigger, with the FPGA's own rearm if possible.
-    static func stream(_ settings:LiveRefSettings,stop:StreamStop,generation:UUID,
+    /// Hardware trigger into a record buffer, with the FPGA's own rearm if
+    /// possible. The policy decides whether a full buffer ends the session.
+    static func stream(_ settings:LiveRefSettings,buffer:RecordRing.Buffer = .circular,stop:StreamStop,generation:UUID,
                        receive:(RecordRing.Update)throws->Bool) throws {
         try inspect(settings.id,generation:generation) {client,lease in
             guard !stop.requested,!lease.cancelled(settings.id) else {return}
-            do {try client.liveStream(settings,lease:lease,stop:stop,receive:receive)}
+            do {try client.liveStream(settings,buffer:buffer,lease:lease,stop:stop,receive:receive)}
             catch is CancellationError where stop.requested || lease.cancelled(settings.id) {}
         }
     }
@@ -402,12 +403,21 @@ enum LiveRefCLI {
     }
     static func deep(_ arguments:[String],stop:StreamStop)throws->DeepResult {
         let save=arguments.last=="--save"
-        let args=save ? Array(arguments.dropLast()):arguments
-        guard (7...8).contains(args.count),["0","1"].contains(args[4]),
-              args.count==7 || ["h1","h5","h10"].contains(args[7]) else {throw DeepBuffer.invalid}
+        var args=save ? Array(arguments.dropLast()):arguments
+        guard (7...10).contains(args.count),["0","1"].contains(args[4]) else {throw DeepBuffer.invalid}
+        // Optional and in this order: hysteresis, rate divider, points.
+        var points=DeepBuffer.points
+        if args.count>7,let n=Int(args[args.count-1]) {
+            guard DeepBuffer.sizes.contains(n) else {throw DeepBuffer.invalid}
+            points=n
+            args.removeLast()
+        }
+        let rate=args.count>7 && args[args.count-1].hasPrefix("div") ? [args.removeLast()]:[]
+        guard args.count==7 || (args.count==8 && ["h1","h5","h10"].contains(args[7])) else {throw DeepBuffer.invalid}
         let id=try pin(args)
-        let options=["live-ref-fast"]+Array(args[1...6])+["16384","1","pre50"]+Array(args.dropFirst(7))
-        let (s,_)=try settings(options,id:id)
+        let options=["live-ref-fast"]+Array(args[1...6])+["16384","1","pre50"]+Array(args.dropFirst(7))+rate
+        var (s,_)=try settings(options,id:id)
+        s.residentPoints=points
         let result=try LiveRefRun.deep(s,stop:stop,generation:FleetNative.coordinator.generation) {_ in}
         let folder=try save ? result?.save(in:SD200Plan.root().appendingPathComponent("Buffer",isDirectory:true)):nil
         return DeepResult(directory:folder?.path,receipt:result?.receipt,
@@ -677,7 +687,7 @@ enum LiveRefCLI {
         return try settings(args,id:pin(args))
     }
     static func settings(_ args:[String],id:FleetBinding)throws->(LiveRefSettings,Int) {
-        guard (9...17).contains(args.count) else {throw LiveRefFrame.invalid}
+        guard (9...18).contains(args.count) else {throw LiveRefFrame.invalid}
         let diagnostic=args[0].hasSuffix("-disconnected")
         let bench=args[0]=="live-ref-bench-disconnected",fast=args[0]=="live-ref-fast"
         let span=args[0]=="live-ref-span-disconnected"
@@ -701,6 +711,12 @@ enum LiveRefCLI {
                               diagnostic:diagnostic,hold:args[0]=="live-ref-hold" || fast || timed,
                               batch:bench || fast,traverse:span)
         var options=args.dropFirst(9)
+        // 2.5 GS/s divided by one of the hardware's integer ratios.
+        if let word=options.last,word.hasPrefix("div") {
+            guard fast,let d=UInt32(word.dropFirst(3)),pxieTriggerDivider(d) != 0,word=="div\(d)" else {throw LiveRefFrame.invalid}
+            io.divider=Int(d)
+            options=options.dropLast()
+        }
         if let last=options.last,let band=["band175":175,"band300":300][last] {
             guard fast || bench || (span && args.count==10 && points==65536 && cycles==1)
             else {throw LiveRefFrame.invalid}

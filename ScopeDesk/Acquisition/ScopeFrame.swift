@@ -291,8 +291,10 @@ struct ScopeFrame: Sendable {
             let info=metadata.details
             let joint=Self.jointStreamDivisor(for:channels) != nil
             let stride=Int(info["liveStride"] ?? "") ?? 1
-            let reduced=metadata.format=="live" && info["softwareReduction"]=="liveStride"
-                && info["preview"]=="true" && (2...512).contains(stride) && stride.nonzeroBitCount==1
+            // A wide view of Live history, or of one onboard record.
+            let onboard=metadata.format=="buffer" && info["onboardSamplesPerInput"] != nil
+            let reduced=info["softwareReduction"]=="liveStride" && stride.nonzeroBitCount==1 &&
+                (onboard ? (2...2048).contains(stride):metadata.format=="live" && info["preview"]=="true" && (2...512).contains(stride))
             guard independent==(joint && unit==Self.estimatedMV),
                   !joint || info["relativeDelayVerified"]=="false", info["layout"]=="candidate02_13", info["streamInputLayout"]=="02_13",
                   info["divisor"]==String(divisor), info["samplesPerGroup"]=="2",

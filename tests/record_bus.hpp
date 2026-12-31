@@ -8,6 +8,8 @@ struct RecordBus: LinkBus {
     unsigned referenceDivider=1;
     unsigned streamPeriodNS=1000,fractionalDivider=0,expectedSlots=2,expectedHoldoffTicks=0,holdoffWrites=0;
     unsigned expectedPre=160000,expectedPost=170001,sharedBytes=536870912;
+    // Upper words of the same two counts. Only slow deep records use them.
+    unsigned preHigh=0,postHigh=0;
     unsigned streamReset=0, biasWrites=0;
     unsigned armed=0, latches=0, starts=0, resets=0, adc=0, captures=0, stopCommands=0;
     unsigned injected=0, activePolls=0, response=10, unplug=0;
@@ -176,7 +178,9 @@ struct RecordBus: LinkBus {
                 reg(0x210a4)=armed ? 2 : (injected==21 ? 1 : 0);
             }
             break;
-        case 0x20424: case 0x21038: case 0x20294: case 0x2029c:
+        case 0x20294: assert(v==(crossMode ? preHigh:0)); break;
+        case 0x2029c: assert(v==(crossMode ? postHigh:0)); break;
+        case 0x20424: case 0x21038:
         case 0x201c8: case 0x202a4: assert(!v); break;
         case 0x201cc: assert(!armed && v==expectedHoldoffTicks); ++holdoffWrites; break;
         case 0x201d0: assert(!armed && v==257); break;

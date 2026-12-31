@@ -21,33 +21,21 @@ struct DeskDeepBufferStatus:View {
             HStack {
                 Text(L("Onboard memory")).fontWeight(.semibold)
                 Spacer()
-                Text(verbatim:DeepBuffer.capacity(rx.deepPoints)+" · 2.5 GS/s").monospacedDigit()
+                Text(verbatim:DeepBuffer.capacity(rx.deepPoints)+" · "+compact(rx.deepRateHz,"S/s")).monospacedDigit()
                 Button {chooseRecord()} label:{Image(systemName:"folder")}
                     .buttonStyle(.plain).foregroundStyle(DeskColor.accent).disabled(rx.running)
                     .help(L("Open saved deep record…")).accessibilityLabel(L("Open saved deep record…"))
                     .accessibilityIdentifier("desk.buffer.open")
             }
-            // Only the contents of this slot change while the receiver rearms.
-            Color.clear.frame(height:32)
-                .overlay(alignment:.leading) {
-                    if rx.stopping {Text(L("Stopping…"))}
-                    else if let step=rx.deepProgress {
-                        switch step {
-                        case .armed:
-                            Label(L("Waiting for one edge · 4 s"),systemImage:"waveform")
-                        case .reading(let n):
-                            progress(L("Reading onboard memory"),n)
-                        case .checking(let n):
-                            progress(L("Verifying saved data"),n)
-                        }
-                    } else if let notice=rx.deepNotice {
-                        Text(verbatim:notice).foregroundStyle(DeskColor.amber)
-                            .lineLimit(2).minimumScaleFactor(0.8).help(notice)
-                    }
-                }
+            status
+                .lineLimit(1).minimumScaleFactor(0.8).monospacedDigit()
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .frame(height:16)
             if let capture=rx.deepCapture {
                 HStack(spacing:5) {
-                    Label((rx.replayingDeep ? L("Replay"):L("In memory"))+" · "+DeepBuffer.capacity(capture.points),systemImage:"checkmark.circle.fill")
+                    let rate=compact(1e9/capture.arm.settings.io.sampleNS,"S/s")
+                    Label((rx.replayingDeep ? L("Replay"):L("In memory"))+" · \(DeepBuffer.capacity(capture.points)) · \(rate)",
+                          systemImage:"checkmark.circle.fill")
                         .foregroundStyle(DeskColor.accent)
                     Spacer(minLength:0)
                     if !rx.single && rx.deepHits>0 {
@@ -108,11 +96,47 @@ struct DeskDeepBufferStatus:View {
         panel.directoryURL=try? SD200Plan.root().appendingPathComponent("Buffer",isDirectory:true)
         if panel.runModal() == .OK,let url=panel.url {rx.openDeep(url)}
     }
+    @ViewBuilder private var status:some View {
+        if rx.stopping {
+            Text(L("Stopping…"))
+        } else if let step=rx.deepProgress {
+            switch step {
+            case .timing(let now) where now.phase == .filling:
+                timing(L("Recording the pretrigger"),now)
+            case .timing(let now) where now.phase == .recording:
+                timing(L("Triggered. Recording the rest."),now)
+            case .armed,.timing:
+                Label(L("Waiting for one edge · 4 s"),systemImage:"waveform")
+            case .reading(let n):
+                progress(L("Reading onboard memory"),n)
+            case .checking(let n):
+                progress(L("Verifying saved data"),n)
+            }
+        } else if let notice=rx.deepNotice {
+            Text(verbatim:notice).foregroundStyle(DeskColor.amber).help(notice)
+        } else {
+            let count=rx.deepPoints.formatted(.number.grouping(.automatic))
+            Text(L("{0} samples per input · {1}",count,compact(rx.deepSeconds,"s")))
+                .foregroundStyle(DeskColor.muted)
+        }
+    }
     private func progress(_ caption:String,_ value:Int)->some View {
-        VStack(spacing:4) {
-            HStack {Text(verbatim:caption);Spacer();Text(verbatim:"\(value*100/(rx.deepPoints*4))%").monospacedDigit().fixedSize()}
-                .lineLimit(1)
-            ProgressView(value:Double(value),total:Double((rx.deepPoints*4))).progressViewStyle(.linear)
+        let total=rx.deepPoints*4
+        return progress(caption,Double(value)/Double(total),"\(value*100/total)%")
+    }
+    /// Below 2.5 GS/s the record itself can take minutes.
+    private func timing(_ caption:String,_ now:DeepBuffer.Timing)->some View {
+        let left=max(0,now.duration-now.seconds)
+        return progress(caption,now.duration>0 ? now.seconds/now.duration:0,String(format:left<10 ? "%.1f s":"%.0f s",left))
+    }
+    private func progress(_ caption:String,_ fraction:Double,_ value:String)->some View {
+        HStack(spacing:6) {
+            Text(verbatim:caption).layoutPriority(1)
+            ProgressView(value:min(1,max(0,fraction)))
+                .progressViewStyle(.linear).controlSize(.small)
+                .frame(minWidth:42,maxWidth:.infinity)
+                .accessibilityLabel(Text(verbatim:caption))
+            Text(verbatim:value).frame(width:42,alignment:.trailing)
         }
     }
 }

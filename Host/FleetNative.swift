@@ -65,7 +65,13 @@ extension Chassis {
                 result.passiveTrigger=p["PassiveTriggerProtocol"]==1
                 result.passiveRate=result.passiveTrigger && p["PassiveRateProtocol"]==1
                 result.selectableDepth=p["DeepSelectable"]==1
-                result.recordRing=result.passiveTrigger && p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol)
+                result.deepRates=result.selectableDepth && result.passiveRate && p["DeepRateProtocol"]==PXIeDeepRateProtocol
+                let memory=RecordRing.Memory(p)
+                result.recordRing=result.passiveTrigger && memory != nil &&
+                    p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol)
+                if result.recordRing,let memory {result.recordMemory=memory}
+                result.recordPolicy=result.recordRing &&
+                    p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol)
                 result.deepBuffer=result.passiveTrigger && p["DeepBufferProtocol"]==PXIeDeepVersion &&
                     p["Bank0MiB"]==1024 && p["Bank1MiB"]==1024
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&

@@ -26,18 +26,42 @@ enum DeepBuffer {
         }
     }
     private static let legacyFormat="ScopeDesk.DeepBuffer.1",format="ScopeDesk.DeepBuffer.2"
+    // Records below 2.5 GS/s. Their two inputs are interleaved in another
+    // order, so an application that only knows version 2 must refuse them.
+    private static let dividedFormat="ScopeDesk.DeepBuffer.3"
     // STOP counts 64-byte ticks. DRAM commits a whole 128-byte line even
     // when the last tick is odd. The oldest sample follows the final line.
     static func lineRemainder(_ at:Int)->Int {(128-at%128)%128}
     static var invalid:ScopeError {ScopeError("Deep Buffer record, DMA sequence or checksum mismatch")}
     enum Progress:Sendable,Equatable {
-        case armed,reading(Int),checking(Int)
+        case armed,timing(Timing),reading(Int),checking(Int)
+    }
+    /// Where a divided record is while its one arm runs. Filling and
+    /// recording can take minutes. For display only, never a result.
+    struct Timing:Sendable,Equatable {
+        enum Phase:Sendable {case filling,waiting,recording}
+        let phase:Phase
+        let seconds,duration:Double
+        init?(_ word:UInt64,_ s:LiveRefSettings) {
+            let elapsed=Double(word&0xffffffff)*1e-6,since=Double(word>>32&0xfffffff)*1e-3
+            switch word>>60 {
+            case 3:phase = .filling
+            case 5:phase = .waiting
+            case 6:phase = .recording
+            default:return nil
+            }
+            let half=Double(s.deepHalfUS)*1e-6
+            duration=phase == .waiting ? Double(s.deepDeadlineUS)*1e-6-half:half
+            seconds=min(duration,max(0,elapsed-since))
+        }
     }
     struct Manifest:Codable,Sendable {
         let format:String
         let created:Date
         let binding:FleetBinding
         let sampleRateHz,pointsPerChannel,rawBytes:Int
+        // Only in version 3: 2.5 GS/s divided by this integer.
+        let divider:Int?
         let layout:String
         let input:Int,rising:Bool,levelSteps:Int,hysteresis:Int
         let ordinal:Int
@@ -182,7 +206,7 @@ enum DeepBuffer {
                 }
             }
             guard width<=detail,detail%width==0 else {throw invalid}
-            let load=try reader(),lock=NSLock()
+            let load=try reader(),lock=NSLock(),divided=arm.settings.io.divider>1
             let first=range.lowerBound/detail,last=(range.upperBound-1)/detail
             var output=[PXIeRollingTile](repeating:.init(),count:count)
             var failure:Error?
@@ -196,7 +220,7 @@ enum DeepBuffer {
                             try load(first+k).withUnsafeBytes {raw in
                                 let source=raw.baseAddress!.advanced(by:(start-base)*4).assumingMemoryBound(to:Int16.self)
                                 _=PXIeDeepEnvelope(source,target+(start-range.lowerBound)/width,
-                                                   UInt32((end-start)/width),UInt32(width))
+                                                   UInt32((end-start)/width),UInt32(width),divided)
                             }
                         }
                     } catch {lock.lock();failure=error;lock.unlock()}
@@ -213,6 +237,7 @@ enum DeepBuffer {
             var setup=LiveRefSettings(id:s.id,input:s.input,rising:s.rising,steps:s.steps,points:count,
                 hold:true,batch:true,correction:s.correction,quarter:2,hysteresis:s.hysteresis)
             setup.residentPoints=points
+            setup.io=s.io
             return LiveRefFrame(settings:setup,ordinal:arm.ordinal,scales:arm.scales,activeMV:arm.activeMV,
                 rearmMV:arm.rearmMV,timing:timing,header:arm.header,bytes:data,
                 tableSHA256:arm.tableSHA256,deepWindow:(first,triggerSample-Double(first)))
@@ -353,7 +378,7 @@ enum DeepBuffer {
             return (early.finalize(),late.finalize())
         }
     }
-    static func envelope(_ data:Data,into bins:inout [Bin],_ tiles:inout [PXIeRollingTile],width:Int)throws {
+    static func envelope(_ data:Data,into bins:inout [Bin],_ tiles:inout [PXIeRollingTile],width:Int,divider:Int=1)throws {
         let size=detail*4
         guard data.count%size==0,width>0,detail%width==0 else {throw invalid}
         var row=[PXIeRollingTile](repeating:.init(),count:detail/width)
@@ -361,7 +386,7 @@ enum DeepBuffer {
             let part=data[at..<(at+size)]
             let bits=part.withUnsafeBytes {raw in
                 PXIeDeepEnvelope(raw.baseAddress!.assumingMemoryBound(to:Int16.self),&row,
-                                 UInt32(detail/width),UInt32(width))
+                                 UInt32(detail/width),UInt32(width),divider>1)
             }
             guard bits&63==0 else {throw invalid}
             var all=row[0]
@@ -370,7 +395,7 @@ enum DeepBuffer {
             tiles.append(contentsOf:row)
         }
     }
-    static func verify(bytes:Int,read:(Int,Int)throws->Data,rotation:Int,expected:(SHA256.Digest,SHA256.Digest),leadingBytes:Int=0,
+    static func verify(bytes:Int,read:(Int,Int)throws->Data,rotation:Int,expected:(SHA256.Digest,SHA256.Digest),leadingBytes:Int=0,divider:Int=1,
                        cancelled:()->Bool,progress:(Progress)->Void)throws->(String,[String],[Bin],[PXIeRollingTile]) {
         guard [0,64].contains(leadingBytes) else {throw invalid}
         var full=SHA256(),early=SHA256(),late=SHA256(),part=SHA256()
@@ -387,8 +412,8 @@ enum DeepBuffer {
             if leadingBytes==0 {
                 if chunk<detail*4 {
                     tail.append(data)
-                    if tail.count==detail*4 {try envelope(tail,into:&result,&tiles,width:width);tail=Data()}
-                } else {try envelope(data,into:&result,&tiles,width:width)}
+                    if tail.count==detail*4 {try envelope(tail,into:&result,&tiles,width:width,divider:divider);tail=Data()}
+                } else {try envelope(data,into:&result,&tiles,width:width,divider:divider)}
             } else {
                 // Hash the original file below. Join partial preview bins
                 // across chunk boundaries and wrap the first tick to EOF.
@@ -417,7 +442,12 @@ enum DeepBuffer {
         return (hex(full.finalize()),hashes,result,tiles)
     }
 
-    static let layout="chronological int16 LE, signed 10-bit << 6, CH0[n,n+1] CH1[n,n+1]"
+    /// The order of the two inputs inside each eight-byte group.
+    static func layout(_ divider:Int)->String {
+        "chronological int16 LE, signed 10-bit << 6, "+(divider==1 ? "CH0[n,n+1] CH1[n,n+1]":"CH0[n] CH1[n] CH0[n+1] CH1[n+1]")
+    }
+    /// Nominal rate, rounded to a whole hertz.
+    static func sampleRate(_ divider:Int)->Int {(5_000_000_000+divider)/(2*divider)}
 
     /// Reopening never arms a device or substitutes today's calibration.
     /// Check the saved table, ordinal, timing and every receipt as at capture.
@@ -450,9 +480,10 @@ enum DeepBuffer {
         let log=try read("dma.u64le",limit:size)
         guard log.count==size,hex(SHA256.hash(data:log))==info.logSHA256,
               hex(SHA256.hash(data:metadata))==info.manifestSHA256 else {throw invalid}
-        let legacy=m.format==legacyFormat
-        guard (legacy && m.rolling==nil) || m.format==format,m.binding.valid,m.arm.count==34,
-              m.rawBytes==bytes,m.layout==layout,m.sampleRateHz==2500000000,(!legacy || geometry.points==points),
+        let legacy=m.format==legacyFormat,divider=m.divider ?? 1
+        guard m.format==dividedFormat ? (m.divider != nil && divider>1 && pxieTriggerDivider(UInt32(clamping:divider)) != 0):
+                (m.divider==nil && ((legacy && m.rolling==nil) || m.format==format)),m.binding.valid,m.arm.count==34,
+              m.rawBytes==bytes,m.layout==layout(divider),m.sampleRateHz==sampleRate(divider),(!legacy || geometry.points==points),
               m.pretriggerPercent==50,m.pageCount==pages,m.overlapChecks==pages-1,
               (1..<Int(UInt32.max)).contains(m.ordinal),(0...1).contains(m.input),
               (-100...100).contains(m.levelSteps),let width=InputHysteresis(rawValue:m.hysteresis),
@@ -464,6 +495,7 @@ enum DeepBuffer {
         var s=LiveRefSettings(id:m.binding,input:m.input,rising:m.rising,steps:m.levelSteps,
             points:16384,hold:true,batch:true,correction:info.correction,quarter:2,hysteresis:width)
         s.residentPoints=geometry.points
+        s.io.divider=divider
         guard s.isDeepArm else {throw invalid}
         let decoder=try LiveRefDecoder(s,profile:p,binding:m.binding.serviceID,rolling:m.rolling)
         let page=m.arm.withUnsafeBytes {Data($0)}
@@ -502,7 +534,7 @@ enum DeepBuffer {
             try file.seek(toOffset:UInt64(offset))
             guard let data=try file.read(upToCount:n) else {throw invalid}
             return data
-        },rotation:audit.rotation,expected:expected,leadingBytes:m.leadingBytes,
+        },rotation:audit.rotation,expected:expected,leadingBytes:m.leadingBytes,divider:divider,
                                              cancelled:cancelled) {step in
             if case .checking(let n)=step {progress(.checking((bytes+n)/2))}
         }
@@ -540,12 +572,13 @@ enum DeepBuffer {
         progress(.checking(0))
         let (hash,blocks,overview,tiles)=try verify(bytes:bytes,read:{at,n in
             writer.samples.subdata(in:at..<(at+n))
-        },rotation:audit.rotation,expected:expected,
+        },rotation:audit.rotation,expected:expected,divider:arm.settings.io.divider,
                                                cancelled:cancelled,progress:progress)
         let s=arm.settings
-        let manifest=Manifest(format:format,created:Date(),binding:id,
-            sampleRateHz:2500000000,pointsPerChannel:points,rawBytes:bytes,
-            layout:layout,
+        let divider=s.io.divider
+        let manifest=Manifest(format:divider==1 ? format:dividedFormat,created:Date(),binding:id,
+            sampleRateHz:sampleRate(divider),pointsPerChannel:points,rawBytes:bytes,
+            divider:divider==1 ? nil:divider,layout:layout(divider),
             input:s.input,rising:s.rising,levelSteps:s.steps,hysteresis:s.hysteresis.rawValue,
             ordinal:arm.ordinal,pretriggerPercent:50,triggerSample:audit.trigger,
             activeMV:arm.activeMV,rearmMV:arm.rearmMV,calibrationSHA256:arm.tableSHA256 ?? "",

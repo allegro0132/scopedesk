@@ -30,6 +30,17 @@ import Foundation
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         let s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:16384,hold:true,batch:true,quarter:2)
         let decoder=try LiveRefDecoder(s,front:config)
+        // Only the divided rates, without the 2 GiB record.
+        if CommandLine.arguments.dropFirst(3).first=="--rates" {
+            for points in [DeepBuffer.points,1<<18,1<<22] {
+                _=try file.read(34*8)
+                for _ in 0...(try DeepBuffer.Geometry(points).pages) {_=try file.read(PXIeDeepHeaderWords*8)}
+                _=try file.read(128)
+            }
+            try DeepRateTests.run(file,base:s,front:config,table:table,
+                                  root:URL(fileURLWithPath:CommandLine.arguments[2]))
+            return
+        }
         let sealed=try file.read(34*8),reply=FullAnalogAudit.words(sealed,0,16)
         let short=try decoder.deepArm(reply,sealed,ordinal:1,prior:0,stopRequested:false)
         precondition(short.rolling==nil)
@@ -185,6 +196,7 @@ import Foundation
             }
             try verify(reopened)
         }
+        try DeepRateTests.run(file,base:s,front:config,table:table,root:URL(fileURLWithPath:CommandLine.arguments[2]))
         if CommandLine.arguments.dropFirst(3).first=="--render" {
             let ui=Process()
             ui.executableURL=URL(fileURLWithPath:"/bin/bash")

@@ -478,11 +478,11 @@ struct DeskWorkspace: View {
             let count=sampleCountText(desk.historyTrace?.span ?? frame.count)
             if let analysisMenu {analysisMenu} else {Text(count).font(mono())}
             // Onboard records keep one rate. Only the display skips samples.
-            let stride=desk.deepOrigin == nil ? 1:Double(frame.metadata.details["liveStride"] ?? "") ?? 1
-            if let sampleRateMenu {sampleRateMenu} else if frame.nominalClock, let dt=frame.intervalS {
+            let interval=desk.acquiredIntervalS
+            if let sampleRateMenu {sampleRateMenu} else if frame.nominalClock, let dt=interval {
                 Text(L("Nominal · {0}",compact(1/dt,"S/s"))).font(mono()).foregroundStyle(DeskColor.amber)
             } else {
-                Text(frame.intervalS.map { compact(stride / $0, "S/s") } ?? L("Unknown clock")).font(mono())
+                Text(interval.map { compact(1 / $0, "S/s") } ?? L("Unknown clock")).font(mono())
             }
             if let width=frame.metadata.details["liveStride"] {
                 Text(L("1 in {0} samples",width)).foregroundStyle(DeskColor.accent)
@@ -732,6 +732,45 @@ struct DeskWorkspace: View {
     }
 }
 
+// Keep the three hit targets stationary as measurements refresh during Live.
+private struct MeasurementRangeControl: View {
+    private struct SegmentStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.opacity(configuration.isPressed ? 0.85 : 1)
+        }
+    }
+
+    @Binding var selection: DeskGate
+    let detail: Bool
+
+    var body: some View {
+        HStack(spacing:0) {
+            ForEach(DeskGate.allCases,id:\.self) { gate in
+                let selected = selection == gate
+                Button {
+                    if !selected { selection = gate }
+                } label: {
+                    Text(verbatim:detail && gate == .record ? L("Detail") : L(gate.rawValue))
+                        .font(.system(size:11,weight:.medium))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(selected ? DeskColor.background : DeskColor.ink)
+                        .frame(width:58,height:20)
+                        .background(selected ? DeskColor.accent : Color.clear,
+                                    in:RoundedRectangle(cornerRadius:5))
+                        .contentShape(Rectangle())
+                }
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .buttonStyle(SegmentStyle())
+        .fixedSize()
+        .background(DeskColor.raised,in:RoundedRectangle(cornerRadius:6))
+        .transaction { $0.animation = nil }
+        .accessibilityElement(children:.contain)
+        .accessibilityLabel(L("Measurement and export range"))
+    }
+}
+
 private struct MeasurementsTable: View {
     @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     @ObservedObject var desk: DeskModel
@@ -749,15 +788,9 @@ private struct MeasurementsTable: View {
                 }
                 Spacer()
                 Text(L("Measurement and export range")).foregroundStyle(DeskColor.muted).font(.caption)
-                Picker(L("Measurement and export range"), selection: Binding(get: { desk.gate }, set: desk.setGate)) {
-                    ForEach(DeskGate.allCases, id: \.self) { gate in
-                        if gate == .record && desk.liveReferenceGuide != nil &&
-                            desk.frame.metadata.details["onboardFirstSample"] != nil {
-                            Text(L("Detail")).tag(gate)
-                        } else {Text(L(gate.rawValue)).tag(gate)}
-                    }
-                }
-                .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 174)
+                MeasurementRangeControl(
+                    selection:Binding(get:{desk.gate},set:desk.setGate),
+                    detail:desk.liveReferenceGuide != nil && desk.frame.metadata.details["onboardFirstSample"] != nil)
             }.frame(height: 26)
             Grid(horizontalSpacing: 6, verticalSpacing: 6) {
                 GridRow {

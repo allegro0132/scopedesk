@@ -17,6 +17,22 @@ constexpr unsigned seekAt(unsigned i) {
 static_assert(seekAt(0)==0 && seekAt(PXIeDeepPages-1)+bytes==span &&
               bytes-seekAt(1)==maxOverlap);
 
+// Old three-word requests always mean the entire board at full rate. The
+// optional fourth word is a point count per input. Its upper half carries
+// the rate tag of ordinary Live and is absent at full rate, so every
+// request has exactly one spelling. It is never an address.
+constexpr uint64_t rateRoute(uint64_t extra) {return extra>>32<<32;}
+inline bool resize(liveRef::Choice &c,uint64_t extra) {
+    c.resident=true;
+    c.residentGroups=PXIeDeepGroups;
+    if (extra) {
+        const auto points=uint32_t(extra);
+        if (!points || points%2) return false;
+        c.residentGroups=points/2;
+    }
+    return c.valid() && (extra>>32!=0)==(c.divider!=1);
+}
+
 // One object belongs to the client that armed this exact attachment.
 // No mapped memory, IOVA, board lock or credit survives a method return.
 struct Reader {

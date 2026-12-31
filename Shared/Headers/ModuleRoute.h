@@ -117,6 +117,21 @@ static inline void PXIeLiveRefPublish(PXIeLiveRefTrailer *t,uint32_t ordinal) {
     __atomic_store_n(&t->ordinal,ordinal,__ATOMIC_RELEASE);
 }
 
+// A divided deep record can take minutes to fill and to finish. Its one call
+// blocks for all of that time, so the driver publishes the receiver state in
+// a header word that the final receipt clears. For display only. It is never
+// a result, a permission to read, or evidence of a trigger.
+// Bits 63-60 state, 59-32 start of this state in ms, 31-0 elapsed us, both
+// counted from the arm command.
+enum { PXIeDeepProgressWord=47 };
+static inline void PXIeDeepReport(uint64_t *contents,uint32_t state,uint32_t sinceUS,uint32_t elapsedUS) {
+    __atomic_store_n(contents+PXIeDeepProgressWord,((uint64_t)(state&15u)<<60)|
+        ((uint64_t)(sinceUS/1000u)<<32)|elapsedUS,__ATOMIC_RELEASE);
+}
+static inline uint64_t PXIeDeepReported(const void *contents) {
+    return __atomic_load_n((const uint64_t*)contents+PXIeDeepProgressWord,__ATOMIC_ACQUIRE);
+}
+
 static inline uint64_t PXIeLiveRefHold(uint32_t ordinal,uint32_t key,uint32_t tiles) {
     if (!ordinal || ordinal==UINT32_MAX || !key || key>65535 || (tiles!=1 && tiles!=4 && tiles!=16)) return 0;
     return ((uint64_t)(0x5460u|tiles)<<48)|((uint64_t)ordinal<<16)|key;

@@ -186,7 +186,7 @@ enum PXIeHost {
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
         help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms> [--levels]    Independent rolling RAM capture. Optional calibrated input levels from the last page."
         help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
-        help += "\nPXIeHost deep-buffer <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> [h1|h5|h10] [--save]    One dual-channel 2 GiB REF, 2.5 GS/s, 50% pretrigger. Ctrl-C requests STOP."
+        help += "\nPXIeHost deep-buffer <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> [h1|h5|h10] [div<N>] [points] [--save]    One dual-channel REF record in onboard memory, 50% pretrigger. 262144 to 536870912 points per channel in powers of two (default: all). The rate is 2.5 GS/s divided by N: 1, 15-20, 25, 36-38, 40, 50, 80, 125, 500 or 2500. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre25|pre50|pre75 clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
@@ -198,8 +198,8 @@ enum PXIeHost {
         help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> 4096|16384|65536 <1..1000 arms> pre25|pre50|pre75 [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300]"
         help += "\nUse live-bus-test-disconnected with both modules disconnected, CH 0 or 1, -40 mV rising or +40 mV falling, up to 64 arms. Use live-bus-dma-disconnected for the same test with a barrier before DMA. All reserve PXI_Trig0 exclusively."
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
-        help += "\nPXIeHost live-ref-stream <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..600 seconds> [pre25|pre50|pre75] [width] [reject-hf|reject-lf]    The FPGA rearms itself. Reports trigger, record and overwrite counts. Nothing is saved."
-        help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
+        help += "\nPXIeHost live-ref-stream <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..600 seconds> [pre25|pre50|pre75] [width] [reject-hf|reject-lf] [div<N>] [circular|fill|fill:<records>]    Multi-record acquisition, the FPGA rearms itself. circular overwrites the oldest record (default). fill stops when the onboard buffer is full: 2048 records at 4096 or 16384 points, 512 at 65536, or the given count. Reports trigger, record and overwrite counts. Nothing is saved."
+        help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Without outputs and at 20 MHz, live-ref-fast also takes a final div<N> for 2.5 GS/s divided by N. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready, reference-ready, acquisition-running, acquisition-active or reference-trigger. The last requires CH 0/1, TRIG or pfi0-tdc."
         help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1 [band175|band300]    Full internal offset transition with all cables disconnected. Wide filters require 65536 points and default hysteresis."
         help += "\nPXIeHost module-self-calibrate-disconnected <port> <0xentryID> <serviceID> [band175|band300]    All cables removed. Verify four ADC lanes and four comparator directions, with calibration bound to this service only."
@@ -354,9 +354,9 @@ enum PXIeHost {
             try interruptibleStream {try LiveRefRun.testSquare(id,stop:$0,generation:FleetNative.coordinator.generation,panel:false)}
             let scan=try Chassis.scanForDesk()
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
-        case ("deep-buffer",7...9):
+        case ("deep-buffer",7...11):
             try emit(interruptibleStream {try LiveRefCLI.deep(args,stop:$0)})
-        case ("live-ref-stream",9...13):
+        case ("live-ref-stream",9...15):
             try emit(interruptibleStream {try RecordRingCLI.run(args,stop:$0)})
         case ("live-ref-fit-disconnected",6...7):
             try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})
@@ -424,7 +424,7 @@ enum PXIeHost {
             try emit(LivePhaseRun.cli(args))
         case ("live-bus",13...18),("live-bus-test-disconnected",13...18),("live-bus-dma-disconnected",13...18):
             try emit(interruptibleStream {try LiveBusCLI.run(args,stop:$0)})
-        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-clock",12),("live-ref-fast",9...17),("live-ref-test-disconnected",9...10),
+        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-clock",12),("live-ref-fast",9...18),("live-ref-test-disconnected",9...10),
              ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...15):
             try emit(interruptibleStream {try LiveRefCLI.run(args,stop:$0)})
         case ("group-check",2):

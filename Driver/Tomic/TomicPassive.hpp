@@ -175,6 +175,9 @@ template<unsigned slots> struct SlotOutcome {
             !frontend.edge.io.code && !traverse && !incompleteTest && !tested());
     }
     bool longLive() const {return liveDepth.supports(slots) && liveReference && wait.window==2;}
+    // A deep record at a divided rate. Its pretrigger half fills before the
+    // trigger window opens, and its tail can outlast that window by minutes.
+    bool paced() const {return slots==1 && heldReference && liveDepth.paced();}
     bool fitsElapsed() const {
         if (!liveDepth.enabled()) return wait.fitsElapsed(slots,doneUS);
         // The old Buffer aperture takes 2.1 ms and is too long for a
@@ -188,6 +191,10 @@ template<unsigned slots> struct SlotOutcome {
     }
     bool idleStop() const {
         const auto &r=frontend.edge.control;
+        // STOP may also end the fill or the tail of a paced record. The
+        // last observed state is then the highest one seen.
+        if (paced() && cancelled) return (r.state==3 || r.state==5 || r.state==6) &&
+            !(r.seen&~0x68u) && !(r.seen>>(r.state+1));
         return r.state==5 && !(r.seen&~((longLive() && slots==2 && r.records==1)?0x68u:0x28u));
     }
     unsigned deadline() const {
@@ -195,17 +202,20 @@ template<unsigned slots> struct SlotOutcome {
         // high-impedance transition can itself look like a rising edge.
         if (heldReference && pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusListener)
             return PXIeLiveRefHoldUS-PXIeLiveBusReserveUS;
+        if (paced()) return liveDepth.windowUS();
         // Reserve enough of the original four seconds for an in-flight tail.
         if (heldReference && (liveDepth.divider>1 || liveDepth.resident))
-            return PXIeLiveRefHoldUS-(liveDepth.trail()*4u+624u)/625u;
+            return PXIeLiveRefHoldUS-liveDepth.tailUS();
         return heldReference ? unsigned(PXIeLiveRefHoldUS):wait.deadline();
     }
     unsigned grace() const {
+        if (paced()) return 20000u+liveDepth.tailUS()+liveDepth.driftUS();
         return heldReference ? 20000u+(PXIeLiveRefHoldUS-deadline())*(liveDepth.divider>1 || liveDepth.resident):10000u;
     }
     unsigned period(unsigned elapsedPolls=PXIeLiveRefQuickPolls) const {
         if (heldReference && parked)
-            return elapsedPolls<PXIeLiveRefQuickPolls ? PXIeLiveRefQuickUS:PXIeLiveRefSteadyUS;
+            return elapsedPolls<PXIeLiveRefQuickPolls ? unsigned(PXIeLiveRefQuickUS):
+                paced() ? unsigned(PXIeDeepPollUS):unsigned(PXIeLiveRefSteadyUS);
         return heldReference ? unsigned(PXIeLiveRefPeriodUS):wait.period();
     }
     uint32_t minimumWait(unsigned pauses) const {
@@ -213,7 +223,8 @@ template<unsigned slots> struct SlotOutcome {
         return quick*period(0)+(pauses-quick)*period();
     }
     unsigned pollsAllowed() const {
-        return heldReference ? PXIeLiveRefHoldUS/period()+2u+
+        // Slower polls keep the same total. The rest follow a long tail.
+        return heldReference ? PXIeLiveRefHoldUS/(paced() ? unsigned(PXIeLiveRefSteadyUS):period())+2u+
             (parked?unsigned(PXIeLiveRefQuickPolls):0u):limitPolls+(longLive()?1u:0u);
     }
     uint64_t cursorBound() const {
@@ -336,7 +347,7 @@ template<unsigned slots> struct SlotOutcome {
             e.clockBefore==e.io.baseClock && e.clockActive==e.io.clock() && e.clockAfter==e.clockBefore &&
             r.polls>0 && r.polls<=pollsAllowed() && doneUS>0 && doneUS>=armUS && doneUS<=r.elapsed &&
             (!heldReference || (longLive() && !tested())) && (!cancelled || (heldReference && expired &&
-             idleStop() && doneUS<deadline())) &&
+             idleStop() && doneUS<deadline()+(paced() && r.state==6 ? grace():0u))) &&
             armUS<deadlineUS && doneUS-armUS>=minimumWait(r.polls-1) && latchedStatus && !(latchedStatus&0x100) &&
             !d.drainError && !d.primed && d.resetPolls && (d.flags&dma::Stamp::resetOK)!=0 &&
             (d.flags&dma::Stamp::restored)!=0 && link::stampIdle(d.streamEnd) &&
@@ -462,7 +473,7 @@ template<unsigned slots> struct SlotOutcome {
                 if (origin.code || !index.parseLive(d.events,d.changed,e.bounds,wait.window,nullptr,heldReference,liveDepth,digital)) return false;
             } else return false;
         } else if (!index.parse(d.events,d.changed,e.bounds,origin,nullptr,wait.window)) return false;
-        const unsigned trail=liveDepth.enabled()?liveDepth.trail():origin.trail();
+        const uint64_t trail=liveDepth.enabled()?liveDepth.trail():origin.trail();
         if (index.at(slots-1)->reference-index.at(0)->start+trail>uint64_t(doneUS)*ticksPerUS+512) return false;
         if (wait.previous && (index.at(0)->start<=wait.previous ||
             index.at(0)->start-wait.previous<PXIeCrossPostTicks ||
@@ -514,6 +525,13 @@ struct ListenerStopWatch {
     }
 };
 
+// Only the held Live reference can interrupt a paced record. No other
+// receiver may arm one.
+template<class Reference,class=void> struct Interrupts {static constexpr bool value=false;};
+template<class Reference> struct Interrupts<Reference,decltype(void(Reference::interrupts))> {
+    static constexpr bool value=Reference::interrupts;
+};
+
 // The default receiver cannot export a trigger. Only the paired
 // dispatcher can instantiate a route with a second endpoint.
 struct LocalInput {
@@ -549,6 +567,33 @@ struct Transfer final: dma::EventBatch<slots> {
     Receiver b;
     SlotOutcome<slots> &out;
     bool entered=false,cleaned=false,safeExit=false;
+    // Latest time at which the current paced record had no trigger yet.
+    uint64_t quietAt=0;
+    uint32_t prepareExtraUS() const {
+        return out.paced() ? out.deadline()+out.grace()-PXIeLiveRefHoldUS:0u;
+    }
+    // STOP during a tail abandons the record. Within the last moments let
+    // it finish, so the stop never races the hardware's own completion.
+    bool stoppable(uint64_t now) const {
+        return b.r.state==3 || b.r.state==5 || (b.r.state==6 && quietAt &&
+            now+20000u+out.liveDepth.driftUS()<quietAt+out.liveDepth.tailUS());
+    }
+    // Sleep in short slices without touching the card. Return early when
+    // the host asks for STOP or disappears. The next poll decides.
+    bool rest(uint64_t until,uint32_t state,uint64_t since) {
+        auto &c=b.c;
+        for (;;) {
+            const auto now=c.timer.nowUS();
+            c.liveWaitUS=uint32_t(now-b.epoch);
+            if (!c.available()) return false;
+            if (now>=until) return true;
+            const auto left=until-now;
+            c.timer.delayUS(left<PXIeDeepSliceUS ? uint32_t(left):unsigned(PXIeDeepSliceUS));
+            if constexpr (Interrupts<Reference>::value) {
+                if (reference.interrupted(c.timer.nowUS(),state,since-out.armedAt,out.armedAt)) return true;
+            }
+        }
+    }
     Transfer(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,SlotOutcome<slots> &o):
         b(pci,bar,timer,o.frontend.edge,online),out(o) { deferred=true; }
 
@@ -570,21 +615,29 @@ struct Transfer final: dma::EventBatch<slots> {
         // readiness by a whole poll. A 6.4 ns tick is 4/625 us. Wait at
         // most 46 us per divider for short REF or one selected half-ring
         // for deep Buffer. Keep the original ARM clock and stop budget.
+        const bool paced=out.paced();
+        if (paced && !Interrupts<Reference>::value) return r.fail(Error::context);
         if (out.liveDepth.enabled()) {
-            const unsigned fill=(out.liveDepth.lead()*4u+624u)/625u;
+            const unsigned fill=out.liveDepth.fillUS();
             if (!out.liveReference || !fill || (out.liveDepth.resident ?
-                (!out.heldReference || !out.parked || slots!=1 || !out.liveDepth.valid() || fill>107375u):
+                (!out.heldReference || !out.parked || slots!=1 || !out.liveDepth.valid() || (!paced && fill>107375u)):
                 fill>46u*out.liveDepth.divider)) return r.fail(Error::context);
-            timer.delayUS(fill);
+            if (paced) {
+                c.liveWaitLimitUS=deadline+out.grace();
+                if (!rest(out.armedAt+fill,3,out.armedAt)) return false;
+                quietAt=timer.nowUS();
+            } else timer.delayUS(fill);
         }
         auto latch=[&]() {
             return b.serial.command(2) && c.put(0x20184,0x28) && c.get(0x201a0,r.state) &&
                 (r.state==10 || c.put(0x20184,8));
         };
-        bool extending=false;
+        bool extending=false,resting=false;
         for (unsigned i=0;i<out.pollsAllowed();++i) {
+            const auto polled=timer.nowUS();
             if (!latch()) return false;
-            if (r.state==14 && !out.latch.resolve(r.state,out.relatchEligible(),b.epoch,deadline,timer,latch))
+            if (r.state==14 && !out.latch.resolve(r.state,out.relatchEligible(),b.epoch,
+                    paced ? deadline+out.grace():deadline,timer,latch))
                 return r.fail(Error::state);
             if (r.state!=3 && r.state!=5 && r.state!=6 && r.state!=10) return r.fail(Error::state);
             if (!r.polls++) r.first=r.state;
@@ -592,19 +645,21 @@ struct Transfer final: dma::EventBatch<slots> {
             r.observe();
             if (!out.readyDelay && r.state!=3)
                 out.readyDelay=uint32_t(timer.nowUS()-out.armedAt);
+            if (paced && (r.state==3 || r.state==5)) quietAt=polled;
             if (!reference.sample(*this)) return r.fail(Error::mode);
             const auto elapsed=timer.nowUS()-b.epoch;
             if (elapsed>=deadline+out.grace()) return r.fail(Error::timeout);
             out.doneUS=uint32_t(elapsed);
             if (out.heldReference) {
                 c.liveWaitUS=out.doneUS;
-                if (elapsed>=deadline) out.cancelled=false;
+                // A tail that began inside the window may still be stopped.
+                if (elapsed>=deadline && !(paced && r.state==6)) out.cancelled=false;
             }
             // One extra poll for the tail of an already triggered record.
             // A partial event can never be reported as a quiet window.
             const bool extended=out.liveDepth.divider>1 || out.liveDepth.resident;
             const bool tail=out.longLive() && (!extending || extended) && r.state==6 &&
-                elapsed>=deadline && elapsed<(extended ? PXIeLiveRefHoldUS+10000u:deadline+out.grace()/2);
+                elapsed>=deadline && (paced || elapsed<(extended ? PXIeLiveRefHoldUS+10000u:deadline+out.grace()/2));
             if (tail) extending=true;
             if (r.state==10 || out.cancelled || out.busClosed || (elapsed>=deadline && !tail)) {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;
@@ -623,6 +678,12 @@ struct Transfer final: dma::EventBatch<slots> {
                 if (r.records>=slots || r.raw>=out.cursorBound() || r.raw%8) return r.fail(Error::count);
                 out.expired=true;
                 return false;
+            }
+            // The end of the tail is known to within one poll. Sleep until
+            // then, so a long tail costs no polls and stays interruptible.
+            if (paced && r.state==6 && !resting) {
+                resting=true;
+                if (!rest(quietAt+out.liveDepth.tailUS(),6,quietAt)) return false;
             }
             if (!watch.pause(timer,out.period(i),out.armedAt,out.minimumWait(i+1))) return r.fail(Error::timeout);
         }

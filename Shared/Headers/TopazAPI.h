@@ -483,6 +483,11 @@ enum {
     PXIeDeepMinGroups = 1u<<17, PXIeDeepGroups = 1u<<28, PXIeDeepHalfTicks = PXIeDeepGroups/16,
     PXIeDeepPages = (PXIeDeepGroups*8u-PXIeStreamOverlap+PXIeBulkBlockBytes-1)/PXIeBulkBlockBytes,
     PXIeDeepHeaderWords = 48,
+    // Divided deep records. The optional fourth request word carries the
+    // Live rate tag and divider above the point count. The receiver is
+    // polled every 8 ms, which leaves room for the polls after a long tail.
+    PXIeDeepRateProtocol = 1, PXIeDeepRateTag = 0x52460000u,
+    PXIeDeepPollUS = 8000, PXIeDeepSliceUS = 5000,
     PXIeClockInput = 0x3ef12, PXIeClockInputTag = 0x434c4b00u,
     PXIeBoardTemperature = 0x3ef13, PXIeTemperatureTag = 0x54454d50u,
     PXIePanelOutput = 0x3ef14, PXIePanelOutputTag = 0x4f555400u,

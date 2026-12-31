@@ -17,7 +17,7 @@ template<unsigned N> static void compare(const uint64_t *events,Depth d) {
         Request a,b;
         assert(!r.template contained<index.span>() && !index.request(j,0,a) && !index.request(j,1,b));
         assert(r.template liveWindows<index.span>(a,b));
-        printf("%u %u %llu %llu\n",d.lead(),d.trail(),(unsigned long long)r.first,
+        printf("%llu %llu %llu %llu\n",d.lead(),d.trail(),(unsigned long long)r.first,
                (unsigned long long)r.referenceGroup());
         for (auto *item:{&a,&b}) {
             for (unsigned n=0;n<item->parts;++n) {

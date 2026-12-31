@@ -270,7 +270,7 @@ struct SlotRing {
     constexpr bool enabled() const {return span || slots || total;}
     constexpr bool valid() const {
         return !enabled() || (span>=PXIeRecordStride && !(span&(span-1)) && slots>=2 &&
-            uint64_t(span)*slots==PXIeRecordRingAperture && total && total<=PXIeRecordRingRun);
+            uint64_t(span)*slots==uint64_t(PXIeRecordRingMiB)<<20 && total && total<=PXIeRecordRingRun);
     }
     // NI k1176. Record n survives until the writer has completed n + slots
     // records. At that count the writer already fills the slot again,
@@ -280,7 +280,8 @@ struct SlotRing {
     }
     constexpr uint32_t slot(uint64_t record) const {return uint32_t(record%slots);}
 };
-static_assert(PXIeRecordRingAperture==2u*PXIeCrossStride && PXIeRecordRingShortSpan==PXIeRecordStride);
+// The same 2 GiB as a deep record, with the same two length registers.
+static_assert(uint64_t(PXIeRecordRingMiB)<<20==uint64_t(PXIeDeepGroups)*8 && PXIeRecordRingShortSpan==PXIeRecordStride);
 
 template<class PCI,class Timer,bool live=false,bool blocks=false,Layout layout=Layout::standard,unsigned periodNS=1000,
          bool restoreAnalog=false,unsigned slots=segments,bool jointListener=false,bool extendedSteps=false,
@@ -348,6 +349,8 @@ struct Capture {
     // Credit only the time actually observed during a bounded, master-off
     // Live REF hardware wait. This never extends cleanup or DMA time.
     uint32_t liveWaitUS=0;
+    // Raised only for a divided deep record, to its own wait and tail.
+    uint32_t liveWaitLimitUS=PXIeLiveRefHoldUS+20000u;
     // Only D15 credits the measured, synchronous setup, once before ARM.
     // The independent clock in Run::timely still starts at the arm command.
     uint32_t frontSetupUS=0;
@@ -365,7 +368,7 @@ struct Capture {
         if (timed && !cleaning && timer.nowUS()-transferStart>=12000) return r.fail(Error::timeout);
         uint32_t budget=cleaning ? cleanupUS:maxCaptureUS;
         if constexpr (shared && restoreAnalog && slots<=2 && !jointListener) {
-            if (!cleaning && liveWaitUS<=PXIeLiveRefHoldUS+20000u) budget+=liveWaitUS;
+            if (!cleaning && liveWaitUS<=liveWaitLimitUS) budget+=liveWaitUS;
         }
         if constexpr (turns && periodNS==12) {
             if (!cleaning) budget+=frontSetupUS;
@@ -587,10 +590,12 @@ struct Capture {
         if (!put(0x20424,0) || !put(0x20420,0x30000000|rateWord())) return false;
         if (clockPair) r.clockSteps|=2;
         // The isolated k803 timing probe transfers no waveform.
-        const unsigned lead=clockPulse ? 1u:liveDepth.enabled()?liveDepth.lead():(origin.code ? origin.lead():pre);
-        const unsigned trail=clockPulse ? 66u:liveDepth.enabled()?liveDepth.trail():(origin.code ? origin.trail():post);
-        if (!put(0x2042c,1) || !put(0x20290,lead) || !put(0x20294,0) ||
-            !put(0x20298,trail) || !put(0x2029c,0) ||
+        // Both counts are 64-bit register pairs in base clock ticks. Only
+        // the deepest records at the slowest rates use the upper words.
+        const uint64_t lead=clockPulse ? 1u:liveDepth.enabled()?liveDepth.lead():(origin.code ? origin.lead():pre);
+        const uint64_t trail=clockPulse ? 66u:liveDepth.enabled()?liveDepth.trail():(origin.code ? origin.trail():post);
+        if (!put(0x2042c,1) || !put(0x20290,uint32_t(lead)) || !put(0x20294,uint32_t(lead>>32)) ||
+            !put(0x20298,uint32_t(trail)) || !put(0x2029c,uint32_t(trail>>32)) ||
             !put(0x201cc,holdoff.ticks()) || !put(0x201c8,0) || !put(0x201d0,thirdInterval)) return false;
         // k7698 with settings + 0x3c0 = 0. Select the same Tomic source
         // command used in startup, before BME, so k2285 takes the router path.

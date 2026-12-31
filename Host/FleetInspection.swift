@@ -12,6 +12,9 @@ enum FleetInspection {
             let liveHardwareTrigger:Bool
             // Several triggered records per software arm, read while armed.
             let liveHardwareRearm:Bool
+            let liveStopWhenFull:Bool
+            // Onboard memory for multi-record Live.
+            let liveBufferMiB:Int?
             let deepBuffer,passiveSquare:Bool
             // Last terminal receipt and in-progress request are distinct.
             // A nil ordinal means the bound driver did not publish it.
@@ -49,6 +52,8 @@ enum FleetInspection {
                 serviceID=d.id.serviceID
                 liveHardwareTrigger=d.liveRefAvailable
                 liveHardwareRearm=d.recordRing
+                liveStopWhenFull=d.recordPolicy
+                liveBufferMiB=d.recordRing ? d.recordMemory.rawValue:nil
                 deepBuffer=d.deepBuffer
                 passiveSquare=d.passiveSquare
                 liveReferenceHandoffPending=d.liveRefPending

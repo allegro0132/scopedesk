@@ -219,6 +219,7 @@ enum FleetDesktopTests {
     static func render(_ console:DeskFleetConsole,name:String,size:NSSize,folder:URL) async throws {
         let desk=DeskModel()
         let content:AnyView
+        var synced:(DeskLiveReceiver,RollingRate)?
         if ["bus","phase-open","phase-ready"].contains(name) {
             let receiver=DeskLiveReceiver(console.rows[0].id)
             receiver.listenerID=console.rows[1].id
@@ -251,11 +252,44 @@ enum FleetDesktopTests {
             if pane == .clock {receiver.clockSource = .sample}
             let details=DeskLiveRefDetails(rx:receiver,console:console)
             content=pane.map {AnyView(details.hardwarePanel($0))} ?? AnyView(details)
-        } else if ["deep-buffer","deep-replay","deep-acquire","acquire"].contains(name) {
+        } else if ["deep-buffer","deep-replay","deep-acquire","deep-rates","acquire","fill","filled"].contains(name) {
             let port=name=="deep-replay" ? Int(ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_PORT"] ?? "9")!:9
-            let receiver=DeskLiveReceiver(console.rows.first(where:{$0.id.port==port})!.id)
+            let device=console.rows.first(where:{$0.id.port==port})!
+            let receiver=DeskLiveReceiver(device.id)
+            // As on every refresh of the module list.
+            receiver.reflectFront(device)
+            precondition(receiver.bufferCapacity==device.recordMemory.slots(16384) && receiver.bufferCapacity==8192)
             desk.hardwareCanvas=true
-            if name != "acquire" {receiver.selectPoints(DeepBuffer.points)}
+            if name.hasPrefix("deep-") {receiver.selectPoints(DeepBuffer.points)}
+            if name.hasPrefix("fill") {receiver.bufferPolicy = .fill}
+            if name=="filled" {
+                // A square wave with its edge at the trigger, forty times.
+                receiver.selectPoints(4096)
+                let s=receiver.settings
+                let scales=(0...1).map {CenteredLevels.Scale(input:$0,columns:[],offsetDAC:0,mvPerCode:0.5,zeroMV:0)}
+                var list=LiveRefHistory(capacity:40,policy:.fill)
+                for n in 1...40 {
+                    precondition(!list.full)
+                    var header=[UInt64](repeating:0,count:s.headerWords)
+                    header[14]=list.latest?.reference ?? 0
+                    header[15]=UInt64(n)*100_000+1000
+                    let words=(0..<s.points/2).flatMap {group in
+                        let level=Int16((group/256)%2==0 ? 350+n:-350-n)
+                        return [level<<6,level<<6,Int16(n)<<6,Int16(-n)<<6]
+                    }
+                    let timing=AnalogTiming(digitalStart:UInt64(n)*100_000,reference:UInt64(n)*100_000+1000)
+                    try list.append(LiveRefFrame(settings:s,ordinal:n,scales:scales,activeMV:s.levelMV,rearmMV:s.levelMV-25,
+                        timing:timing,header:header,bytes:words.withUnsafeBytes {Data($0)},
+                        tableSHA256:String(repeating:"0",count:64)),seconds:Double(n))
+                }
+                receiver.history=list
+                precondition(receiver.bufferFull && receiver.status==L("Buffer full"))
+                receiver.position=list.frames[7].id
+                try await awaitState {receiver.canExport && receiver.preview?.frame.id==list.frames[7].id}
+            }
+            // The shared rate setting reaches an onboard record, too.
+            desk.triggerFullRate = !["deep-rates","fill","filled"].contains(name)
+            if name=="deep-rates" {desk.liveRate = .mb4;synced=(receiver,.mb4)}
             // Changing the trigger mode keeps the tab.
             if name.hasSuffix("acquire") {desk.triggerTab=0}
             receiver.steps=60
@@ -364,7 +398,11 @@ enum FleetDesktopTests {
             try await Task.sleep(nanoseconds:300_000_000)
             host.layoutSubtreeIfNeeded()
         }
-        if name.hasSuffix("acquire") || name.hasPrefix("deep-") {
+        if let synced {
+            let (receiver,rate)=synced
+            precondition(receiver.deepRequest.io.divider==rate.divisor && receiver.deepRequest.isDeepArm)
+        }
+        if name.hasPrefix("fill") || name.hasSuffix("acquire") || name.hasPrefix("deep-") {
             func controls(_ view:NSView)->[NSSegmentedControl] {
                 (view as? NSSegmentedControl).map {[$0]} ?? view.subviews.flatMap(controls)
             }
@@ -498,8 +536,10 @@ enum FleetDesktopTests {
         depthRx.selectPoints(DeepBuffer.points)
         let singleDeep=depthRx.deepRequest
         let viewport=LiveRefAxis(depthRx.deepViewport,frame:nil,zoom:1)
-        precondition(viewport.width==Double(DeepBuffer.detail) && viewport.sampleNS==0.4 && viewport.marker==0.5)
-        precondition(singleDeep.isDeepArm && singleDeep.io.divider==1 && singleDeep.quarter==2 &&
+        precondition(viewport.width==Double(DeepBuffer.detail) && viewport.sampleNS==20 && viewport.marker==0.5)
+        // The rate is shared with short records. It never changes the depth.
+        precondition(singleDeep.isDeepArm && singleDeep.io.divider==50 && singleDeep.residentPoints==DeepBuffer.points &&
+                     depthRx.deepRateHz==5e7 && abs(depthRx.deepSeconds-10.73741824)<1e-9 && singleDeep.quarter==2 &&
                      singleDeep.input==1 && !singleDeep.rising && singleDeep.levelMV==150 &&
                      singleDeep.segments==1 && !singleDeep.io.drives)
         let legacyLive=DeskFleetConsole(inventory:{_ in armRows},prepare:{_ in fatalError("No hardware operation")})
@@ -524,6 +564,38 @@ enum FleetDesktopTests {
         precondition(!depthRx.running && depthRx.deepProgress==nil && !armRows[0].deepBuffer)
         depthRx.selectPoints(depthRx.points)
         precondition(depthRx.settings==previousLive)
+        // One policy for all settings. The capacity follows the points.
+        let policyRx=DeskLiveReceiver(armRows[0].id)
+        precondition(policyRx.bufferPolicy == .circular && policyRx.recordMemory == .mib512)
+        for memory in RecordRing.Memory.allCases.reversed() {
+            var row=armRows[0]
+            row.recordMemory=memory
+            policyRx.reflectFront(row)
+            for policy in RecordRing.Policy.allCases {
+                policyRx.bufferPolicy=policy
+                for (points,count) in [(4096,2048),(16384,2048),(65536,512)] {
+                    policyRx.selectPoints(points)
+                    precondition(policyRx.bufferCapacity==count*memory.rawValue/512 && policyRx.settings.points==points)
+                }
+            }
+        }
+        // Another card never changes this receiver.
+        var otherRow=armRows[1]
+        otherRow.recordMemory = .mib2048
+        policyRx.reflectFront(otherRow)
+        precondition(policyRx.recordMemory == .mib512)
+        for policy in RecordRing.Policy.allCases {
+            policyRx.bufferPolicy=policy
+            policyRx.dual.toggle();policyRx.quarter=policy == .fill ? 1:3
+            policyRx.selectPoints(DeepBuffer.points)
+            policyRx.selectPoints(16384)
+            precondition(policyRx.bufferPolicy==policy && !policyRx.bufferFull)
+        }
+        policyRx.dual=false
+        policyRx.history=LiveRefHistory(capacity:policyRx.bufferCapacity,policy:.fill)
+        precondition(!policyRx.bufferFull && policyRx.history.capacity==2048)
+        policyRx.listenerID=armRows[1].id
+        precondition(policyRx.bufferCapacity==LiveRefHistory.paired)
         for pin in [2,3,4,5] {
             depthRx.selectConnector(pin)
             let live=depthRx.settings
@@ -868,13 +940,18 @@ enum FleetDesktopTests {
                 d.passiveTrigger=true
                 d.passiveRate=true
                 d.deepBuffer=true
+                d.selectableDepth=true
+                d.deepRates=true
+                d.recordRing=true
+                d.recordPolicy=true
+                d.recordMemory = .mib2048
                 return d
             }
             let depth=DeskFleetConsole(inventory:{_ in depthRows},prepare:{_ in fatalError("No hardware operation")})
             await depth.refresh()
             try await DeepViewTests.render(folder)
-            for name in ["deep-buffer","deep-acquire","acquire"] {
-                try await render(depth,name:name,size:NSSize(width:1100,height:680),folder:folder)
+            for name in ["deep-buffer","deep-acquire","deep-rates","acquire","fill","filled"] {
+                try await render(depth,name:name,size:NSSize(width:1100,height:name=="filled" ? 940:680),folder:folder)
             }
             if ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_RECORD"] != nil {
                 try await render(depth,name:"deep-replay",size:NSSize(width:1440,height:900),folder:folder)

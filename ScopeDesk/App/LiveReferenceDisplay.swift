@@ -77,12 +77,21 @@ struct LiveRefDisplay:Sendable {
     static func canvasSource(_ frame:LiveRefFrame)->String {
         "PXIe-5160 · "+frame.settings.id.label
     }
+    static func canvasChannels(_ frame:LiveRefFrame)->[String] {
+        let d=frame.settings.io.divider
+        return d==1 ? ScopeFrame.pairNames:ScopeFrame.streamPairLabels(d)
+    }
     static func canvasDetails(_ frame:LiveRefFrame,trigger:Double)->[String:String] {
-        let id=frame.settings.id
-        return ["card":id.port==2 ? "A":id.port==3 ? "B":id.label,"triggerSample":String(trigger),
+        let id=frame.settings.id,d=frame.settings.io.divider
+        var details=["card":id.port==2 ? "A":id.port==3 ? "B":id.label,"triggerSample":String(trigger),
                 "triggerRecord":frame.label,
                 "timebaseVerified":"false","voltageVerified":"false",
                 "physicalChannelsVerified":"false","calibrated":"false"]
+        if d != 1 {
+            ScopeFrame.describeStreamPairs(d,in:&details)
+            details["timingMode"]="nominal"
+        }
+        return details
     }
 
     /// Preserve the fractional hardware reference after trimming the FIR edges.
@@ -90,8 +99,7 @@ struct LiveRefDisplay:Sendable {
         let range=selection ?? common
         guard !range.isEmpty,range.clamped(to:common)==range else {throw LiveRefFrame.invalid}
         let first=range.lowerBound,end=range.upperBound
-        let d=frame.settings.io.divider
-        let channels=d==1 ? ScopeFrame.pairNames:ScopeFrame.streamPairLabels(d)
+        let channels=Self.canvasChannels(frame)
         let values=Dictionary(uniqueKeysWithValues:zip(channels,tracks.map {Array($0.mv[first..<end])}))
         // Index a slice of an onboard record from the start of that record.
         let base=frame.deepWindow.map {$0.first+first} ?? 0
@@ -99,10 +107,6 @@ struct LiveRefDisplay:Sendable {
         if let window=frame.deepWindow {
             details["onboardSamplesPerInput"]=String(frame.settings.residentPoints)
             details["onboardFirstSample"]=String(window.first+first)
-        }
-        if d != 1 {
-            ScopeFrame.describeStreamPairs(d,in:&details)
-            details["timingMode"]="nominal"
         }
         return try ScopeFrame(channels:channels,values:values,unit:ScopeFrame.estimatedMV,
             startS:frame.timeNS(first)*1e-9,intervalS:frame.settings.io.sampleNS*1e-9,
@@ -197,7 +201,7 @@ struct LiveRefDisplay:Sendable {
 /// becomes a valid correspondence after the bus receipts matched.
 struct LiveBusHistory:Sendable {
     let plan:LiveBusPlan
-    private(set) var source=LiveRefHistory(),listener=LiveRefHistory()
+    private(set) var source,listener:LiveRefHistory
     private(set) var last:LiveBusFrame?
     private(set) var comparisons=0
     private(set) var readouts=0,overlapping=0
@@ -232,8 +236,11 @@ struct LiveBusHistory:Sendable {
     private(set) var maximumError=0
     let clock:LiveBusTiming.ClockReference?
     init(_ plan:LiveBusPlan) {self.init(plan,calibration:nil)}
-    init(_ plan:LiveBusPlan,calibration:LiveBusTiming.Calibration?,clock:LiveBusTiming.ClockReference?=nil) {
+    init(_ plan:LiveBusPlan,calibration:LiveBusTiming.Calibration?,clock:LiveBusTiming.ClockReference?=nil,
+         policy:RecordRing.Policy = .circular) {
         self.plan=plan;self.calibration=calibration;self.clock=clock
+        source=LiveRefHistory(policy:policy)
+        listener=LiveRefHistory(policy:policy)
     }
 
     mutating func append(_ frame:LiveBusFrame,seconds:Double)throws {

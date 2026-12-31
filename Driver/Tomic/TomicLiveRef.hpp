@@ -3,16 +3,39 @@
 #include "../DMA/DMAWindowObjects.hpp"
 #include "../../Shared/Headers/ModuleRoute.h"
 #include "../../Shared/Headers/RollingRing.h"
+#include "../../Shared/Headers/RecordRing.h"
 
 namespace topaz::analog::liveRef {
 struct BusInput;
 struct HeldInput {
-    static constexpr bool paired=false;
+    static constexpr bool paired=false,interrupts=true;
     const PXIeLiveRefControl *control=nullptr;
+    // Paced deep records only. One arm can last minutes, so a host that
+    // stops beating counts as STOP. The status word is for display.
+    const PXIeRecordRingControl *host=nullptr;
+    uint64_t *status=nullptr;
+    uint32_t pulse=0,seen=0;
+    uint64_t beatAt=0,since=0;
     template<class Run> bool acquire(Run &t) {
-        return control && t.out.longLive() && t.out.heldReference && t.observe();
+        return control && t.out.longLive() && t.out.heldReference &&
+            t.out.paced()==(host!=nullptr) && (host!=nullptr)==(status!=nullptr) && t.observe();
+    }
+    bool interrupted(uint64_t now,uint32_t state,uint64_t from,uint64_t armedAt) {
+        const auto beat=PXIeRecordRingPulse(host);
+        if (!beatAt || beat!=pulse) {pulse=beat;beatAt=now;}
+        PXIeDeepReport(status,state,uint32_t(from),uint32_t(now-armedAt));
+        return PXIeLiveRefCancelled(control) || now-beatAt>=PXIeRecordRingHeartbeatUS;
     }
     template<class Run> bool sample(Run &t) {
+        if (t.out.paced()) {
+            const auto now=t.b.c.timer.nowUS();
+            if (t.b.r.state!=seen) {
+                seen=t.b.r.state;
+                since=(seen==6 ? t.quietAt:now)-t.out.armedAt;
+            }
+            t.out.cancelled=interrupted(now,seen,since,t.out.armedAt) && t.stoppable(now);
+            return true;
+        }
         // Never discard a pending tail or an event to honour a stop.
         t.out.cancelled=t.b.r.state==5 && PXIeLiveRefCancelled(control);
         return true;
@@ -481,6 +504,7 @@ struct BusInput {
             PXIeLiveBusPublish(stamp,ordinal);
         }
         if (test) return DisconnectedStep{}.sample(t);
+        // A shared trigger is never a deep record, so no heartbeat applies.
         if (!HeldInput{control}.sample(t)) return false;
         if (!b.e.io.backplane() && b.r.state==5 && !t.out.cancelled &&
             PXIeLiveBusClosed(control)==ordinal) {
@@ -618,13 +642,15 @@ template<unsigned N> struct Series {
     template<class PCI,class Timer,class Backend>
     void acquire(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,const calibration::Result *cal,
                  const analog::Sweep *prior,Backend &backend,const PXIeLiveRefControl *control=nullptr,
-                 sense::HeldFront *front=nullptr,PXIeLiveBusStamp *stamp=nullptr) {
-        if ((choice.hold || choice.batch)!=(control!=nullptr) || choice.batch!=(front!=nullptr)) return;
+                 sense::HeldFront *front=nullptr,PXIeLiveBusStamp *stamp=nullptr,
+                 const PXIeRecordRingControl *host=nullptr,uint64_t *status=nullptr) {
+        if ((choice.hold || choice.batch)!=(control!=nullptr) || choice.batch!=(front!=nullptr) ||
+            choice.depth().paced()!=(host!=nullptr)) return;
         if (pxieLiveBusRole(choice.io)) {
             if (!stamp || !front || !control) return;
             arm<BusInput>(pci,bar,timer,online,cal,prior,backend,front,
                           BusInput{control,stamp,choice.ordinal,choice.test});
-        } else if (choice.hold) arm<HeldInput>(pci,bar,timer,online,cal,prior,backend,front,HeldInput{control});
+        } else if (choice.hold) arm<HeldInput>(pci,bar,timer,online,cal,prior,backend,front,HeldInput{control,host,status});
         else if (choice.test) arm<DisconnectedStep>(pci,bar,timer,online,cal,prior,backend,front);
         else arm<passive::LocalInput>(pci,bar,timer,online,cal,prior,backend,front);
         if (front && (!front->active || !front->matchesView(result.frontend.edge))) stage=2;

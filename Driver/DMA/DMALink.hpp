@@ -251,6 +251,14 @@ struct Quiet {
 // Preparation is timed separately from bus mastering. A specialization
 // may cover the fixed settling delays of a longer pre-DMA acquisition.
 template<class Flow> inline constexpr uint32_t prepareLimitUS=500000;
+// A flow whose wait depends on the requested record may add to it. This
+// covers only the time before bus mastering, like the constant above.
+template<class Flow,class=void> struct PrepareExtra {
+    static uint64_t us(const Flow *) {return 0;}
+};
+template<class Flow> struct PrepareExtra<Flow,decltype(void(static_cast<const Flow *>(nullptr)->prepareExtraUS()))> {
+    static uint64_t us(const Flow *flow) {return flow ? flow->prepareExtraUS():0;}
+};
 template<class PCI, class Timer, class Backend, class Flow = Quiet>
 class Test {
     friend Flow;
@@ -420,7 +428,7 @@ class Test {
             if (!mode(ioMaster)) return r.fail(Fault::width);
             flow->gate(true);
         }
-        if (!backend.online() || timer.nowUS()-start>=prepareLimitUS<Flow>) return r.fail(Fault::offline);
+        if (!backend.online() || timer.nowUS()-start>=prepareLimitUS<Flow>+PrepareExtra<Flow>::us(flow)) return r.fail(Fault::offline);
         return true;
     }
 

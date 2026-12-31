@@ -4,6 +4,7 @@ import Foundation
 /// the next onboard slot while closed records leave by DMA. Every record
 /// that reaches the host has its own receipt, and a gap in the trigger
 /// numbers must be explained exactly by the count of overwritten records.
+/// The buffer policy only decides what happens once every slot is used.
 enum RecordRing {
     static var invalid:ScopeError {ScopeError("Multi-record receipt, timing or counter mismatch")}
 
@@ -14,6 +15,63 @@ enum RecordRing {
             (1...3).contains(s.quarter) && s.io.bus==nil && s.io.clockInput==nil &&
             s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot && s.io.bandwidth==20 &&
             PXIeRecordRingCapacity(UInt32(s.points)) != 0 && s.choice != nil
+    }
+
+    /// Onboard memory that the driver divides into record slots.
+    enum Memory:Int,CaseIterable,Sendable {
+        /// Driver build 407. It does not publish the size.
+        case mib512=512
+        /// Both banks of the card.
+        case mib2048=2048
+        /// Nil if this card or driver has a size that is not known here.
+        init?(_ p:[String:Int]) {
+            guard let size=p["MultiRecordMemoryMiB"] else {self = .mib512;return}
+            guard size==Self.mib2048.rawValue,p["Bank0MiB"]==1024,p["Bank1MiB"]==1024 else {return nil}
+            self = .mib2048
+        }
+        /// Records that it holds, each with its own slot.
+        func slots(_ points:Int)->Int {
+            UInt32(exactly:points).map {Int(PXIeRecordRingSlotsOf($0,UInt32(rawValue)))} ?? 0
+        }
+        /// Records of one circular ARM.
+        var run:Int {Int(PXIeRecordRingRunOf(UInt32(rawValue)))}
+    }
+
+    /// What happens when the record buffer is full.
+    enum Policy:UInt32,CaseIterable,Codable,Sendable {
+        /// Keep acquiring. The oldest record is overwritten.
+        case circular=0
+        /// Stop by itself. No record is ever overwritten.
+        case fill=1
+    }
+
+    /// The policy, and for `fill` an optional record count below the number
+    /// of slots. A single shot is a buffer that is full after one record.
+    struct Buffer:Equatable,Sendable {
+        let policy:Policy
+        var limit=0
+        var memory=Memory.mib2048
+        static let circular=Buffer(policy:.circular)
+        static let full=Buffer(policy:.fill)
+        static let single=Buffer(policy:.fill,limit:1)
+
+        /// Records requested per ARM, by the same rule as in the driver.
+        func total(_ points:Int)->Int? {
+            guard let points=UInt32(exactly:points),let limit=UInt32(exactly:limit) else {return nil}
+            let n=PXIeRecordRingTotalOf(points,UInt32(memory.rawValue),policy.rawValue,limit)
+            return n==0 ? nil:Int(n)
+        }
+        /// Records that stay available after the acquisition.
+        func capacity(_ points:Int)->Int {
+            let slots=memory.slots(points)
+            return policy == .fill && limit>0 ? min(limit,slots):slots
+        }
+        /// The same request again after a fault, without what already arrived.
+        func remaining(_ received:Int,points:Int)->Buffer? {
+            guard policy == .fill else {return self}
+            let left=capacity(points)-received
+            return left>0 ? Buffer(policy:.fill,limit:left,memory:memory):nil
+        }
     }
 
     /// Facts about one received record that a single-record arm does not have.
@@ -54,7 +112,7 @@ enum RecordRing {
     }
 
     struct Summary:Equatable,Sendable {
-        enum End:Int,Sendable {case none,cancelled,abandoned,exhausted,failed}
+        enum End:Int,Sendable {case none,cancelled,abandoned,exhausted,failed,full}
         let fault,step,at,value,arms:Int
         let end:End
         let triggers,published,overwritten,discarded:Int
@@ -82,9 +140,10 @@ enum RecordRing {
                   end == .failed || (committed && arms>0 && triggers==published+overwritten+discarded) else {throw RecordRing.invalid}
         }
         /// The registry must show the same closed request after the call.
-        func verified(_ p:[String:Int],ordinal:Int)->Bool {
+        func verified(_ p:[String:Int],ordinal:Int,buffer:Buffer = .circular)->Bool {
             p["MultiRecordInFlight"]==0 && p["MultiRecordOrdinal"]==ordinal && p["MultiRecordRestored"]==1 &&
-                p["MultiRecordFault"]==fault && p["MultiRecordPublished"]==published && p["MultiRecordTriggers"]==triggers &&
+                p["MultiRecordFault"]==fault && (p["MultiRecordPolicy"] ?? 0)==Int(buffer.policy.rawValue) &&
+                p["MultiRecordPublished"]==published && p["MultiRecordTriggers"]==triggers &&
                 p["MultiRecordCommitted"]==(committed ? 1:0) && p["LiveRefInFlight"]==0 && (p["LiveRefRetained"] ?? 0)==0 &&
                 p["PCICommand"]==0 && (!committed || (p["LiveRefOrdinal"]==ordinal && p["LiveRefVerifiedThrough"]==ordinal &&
                     p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 && p["LiveRefReference"]==Int(lastReference)))
@@ -116,24 +175,28 @@ enum RecordRing {
         let live:LiveRefDecoder
         let ordinal:Int
         let ticket:UInt64
-        let capacity,slots,span:Int
+        let buffer:Buffer
+        let capacity,slots,span,total:Int
         let base:Counters
         private let prior:UInt64
         private(set) var sequence=0
         private(set) var lastReference:UInt64
         private var overwritten=0,run = -1,opened=false,publishedUS:UInt64=0
 
-        init(_ decoder:LiveRefDecoder,ordinal:Int,prior:UInt64,base:Counters=Counters()) throws {
+        init(_ decoder:LiveRefDecoder,ordinal:Int,prior:UInt64,buffer:Buffer = .circular,base:Counters=Counters()) throws {
             let points=UInt32(decoder.settings.points)
-            guard RecordRing.supports(decoder.settings),ordinal>0,prior<1<<61 else {throw RecordRing.invalid}
+            guard RecordRing.supports(decoder.settings),ordinal>0,prior<1<<61,
+                  let total=buffer.total(decoder.settings.points) else {throw RecordRing.invalid}
             live=decoder
             self.ordinal=ordinal
             self.prior=prior
             self.base=base
+            self.buffer=buffer
+            self.total=total
             ticket=try decoder.settings.request(ordinal)
             capacity=Int(PXIeRecordRingCapacity(points))
             span=Int(PXIeRecordRingSpan(points))
-            slots=Int(PXIeRecordRingAperture)/span
+            slots=buffer.memory.slots(decoder.settings.points)
             lastReference=prior
         }
 
@@ -145,7 +208,10 @@ enum RecordRing {
                   h.trailTicks==s.trailTicks,h.eventWords==(io.coarse ? 4:5),
                   h.lowDAC==live.lowDAC,h.highDAC==live.highDAC,h.offsetDAC.0==live.scales[0].offsetDAC,
                   h.offsetDAC.1==live.scales[1].offsetDAC,h.minCode==live.tdc.lowerBound,h.maxCode==live.tdc.upperBound,
-                  h.priorReference==prior else {throw RecordRing.invalid}
+                  h.priorReference==prior,h.policy==buffer.policy.rawValue,
+                  // Build 407 always circulates and reports no total.
+                  buffer.memory == .mib512 ? (h.total==0 && buffer.policy == .circular):h.total==total
+            else {throw RecordRing.invalid}
             opened=true
         }
 
@@ -166,8 +232,9 @@ enum RecordRing {
             let words=[x.event.0,x.event.1,x.event.2,x.event.3,x.event.4]
             let mask:UInt64=1<<61-1,d=UInt64(s.io.divider)
             guard opened,x.commit==sequence+1,x.sequence==sequence,x.trigger==UInt64(sequence)+x.overwritten,
-                  let lost=Int(exactly:x.overwritten),lost>=overwritten,x.record<PXIeRecordRingRun,
-                  x.trigger==UInt64(x.run)*UInt64(PXIeRecordRingRun)+UInt64(x.record),
+                  let lost=Int(exactly:x.overwritten),lost>=overwritten,x.record<total,
+                  buffer.policy == .circular || (lost==0 && x.run==0),
+                  x.trigger==UInt64(x.run)*UInt64(buffer.memory.run)+UInt64(x.record),
                   Int(x.run)==run || Int(x.run)>run,x.slot==x.record%UInt32(slots),x.bytes==s.points*4,
                   (x.flags&UInt32(PXIeRecordRingFirst) != 0)==(Int(x.run) != run),
                   words[0]>>61==2,words[1]>>61==3,words[2]>>61==7,words[4]>>61==4,
@@ -248,13 +315,19 @@ enum RecordRing {
         func finish(_ reply:[UInt64]) throws -> (Summary,Counters) {
             let end=try Summary(reply,registry:live.settings.id.registryID,ticket:ticket)
             guard end.published==sequence,end.overwritten>=overwritten,end.triggers>=sequence+overwritten,
-                  end.lastReference>=lastReference else {throw RecordRing.invalid}
+                  end.lastReference>=lastReference,
+                  // Only a buffer that holds every requested record is full,
+                  // and nothing in it was replaced by a later trigger.
+                  buffer.policy == .fill ? (end.overwritten==0 && end.arms<=1 && end.triggers<=total):end.end != .full,
+                  end.end != .full || (sequence==total && end.discarded==0) else {throw RecordRing.invalid}
             return (end,base.adding(end))
         }
     }
 
     /// Runs beside the blocking driver call. The driver releases a CPU slot
     /// only after the consumed count, and stops if the heartbeat ends.
+    /// `receive` gets every record that the driver delivers, also those that
+    /// follow a stop. It returns false to stop, and is not asked again.
     static func drain(_ decoder:Decoder,ring:UnsafeRawPointer,control:UnsafeMutablePointer<PXIeLiveRefControl>,
                       call:@escaping ()throws->[UInt64],
                       receive:([LiveRefFrame],Counters)throws->Bool) throws -> (summary:Summary,counters:Counters,again:Bool) {
@@ -264,6 +337,7 @@ enum RecordRing {
               PXIeRecordRingPhase(header)==PXIeRecordRingIdle.rawValue else {throw invalid}
         var opened=false,again=true,quiet=0,counters=decoder.base
         var shown=ProcessInfo.processInfo.systemUptime
+        PXIeRecordRingChoose(host,decoder.buffer.policy.rawValue,UInt32(decoder.buffer.limit))
         PXIeRecordRingBeat(host)
         let job=LiveRefCall(call)
         do {
@@ -285,18 +359,20 @@ enum RecordRing {
                 }
                 quiet=fresh.isEmpty ? quiet+1:0
                 let now=ProcessInfo.processInfo.systemUptime
-                if again,!fresh.isEmpty || now-shown>=0.1 {
+                if !fresh.isEmpty || (again && now-shown>=0.1) {
                     var status=PXIeRecordRingStatus()
                     if PXIeRecordRingSnapshot(header,&status) != 0,opened,let next=decoder.status(status) {counters=next}
                     shown=now
-                    again=try receive(fresh,counters)
-                    if !again {PXIeLiveRefCancel(control)}
+                    if try !receive(fresh,counters),again {
+                        again=false
+                        PXIeLiveRefCancel(control)
+                    }
                 }
                 if joined,Int(PXIeRecordRingProduced(header))==decoder.sequence {break}
             }
             let (summary,final)=try decoder.finish(job.finish())
-            if again {again=try receive([],final)}
-            return (summary,final,again && summary.end != .cancelled)
+            if try !receive([],final) {again=false}
+            return (summary,final,again && summary.end != .cancelled && summary.end != .full)
         } catch {
             // Never release a slot after a rejected receipt. Wait for the
             // driver to stop the card before the mappings can go away.

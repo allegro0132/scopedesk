@@ -172,8 +172,14 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var passiveRate=false
     var deepBuffer=false
     var selectableDepth=false
+    // Deep records also run at every Live rate below 2.5 GS/s.
+    var deepRates=false
     // The FPGA rearms its own trigger and streams records meanwhile.
     var recordRing=false
+    // It can also stop by itself when every onboard slot holds a record.
+    var recordPolicy=false
+    // Onboard memory for those records.
+    var recordMemory=RecordRing.Memory.mib512
     var passiveSquare=false
     var liveRefPending=false
     var cableSense:CableSenseEvidence?

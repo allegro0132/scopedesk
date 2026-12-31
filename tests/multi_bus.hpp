@@ -157,7 +157,7 @@ struct MultiBus {
         if (software) assert(requested==1 && cmd==2 && !stampOpen());
         else {
             assert(requested==expectedRun && reg(0x21014)==span && reg(0x21010)==span*slots &&
-                   uint64_t(span)*slots==PXIeRecordRingAperture && cmd==6 && stampOpen() &&
+                   uint64_t(span)*slots==2ull<<30 && cmd==6 && stampOpen() &&
                    engine[2].running && reg(0x26810)>=requested*(digital ? 32u:40u) &&
                    reg(0x20290)==lead && reg(0x20298)==trail &&
                    reg(0x20a58)==receiver && reg(0x20b1c)==0x6000f);

@@ -99,7 +99,9 @@ struct RefBus:Bus {
         }
         if (c.resident) {
             resident=true;
-            board.expectedPre=board.expectedPost=c.residentGroups/16;
+            const uint64_t side=uint64_t(c.residentGroups/16)*c.divider;
+            board.expectedPre=board.expectedPost=uint32_t(side);
+            board.preHigh=board.postHigh=uint32_t(side>>32);
             board.sharedBytes=c.residentGroups*8u;
         }
         diagnostic=c.test;
@@ -488,6 +490,7 @@ static int comparatorPlans() {
 }
 
 #include "deep_buffer.hpp"
+#include "deep_rates.hpp"
 #include "live_pair.hpp"
 #include "live_io.hpp"
 
@@ -514,10 +517,12 @@ int main(int argc,char **argv) {
         s.encode(v,456);write(v);
         for (auto &frame:s.frame) write(frame.raw);
         deepTests(cal,s,&fixture);
+        deepRateFixture(cal,s,fixture);
         assert(fixture);
         return 0;
     }
     deepTests(cal,s);
+    deepRateTests(cal,s);
     {
         lr::Choice q{1,pxieInputSetpoint(1000,0,0,1,PXIeStampAPI),4,false,true,true,false,2};
         lr::Journal rates{};

@@ -13,8 +13,11 @@
 // its slot (NI k1176). This is checked before and after each read.
 //
 // The front end, the DMA window and bus mastering are set up once per
-// request and returned once. Software arms again only after the last record
-// of a run. No host address, register value, seek or credit is accepted.
+// request and returned once. The host selects one of two buffer policies:
+//   Circular: software arms again after the last record of a run.
+//   Fill: one run with at most one record per slot. The FPGA stops by
+//   itself, nothing is overwritten, and every record is delivered.
+// No host address, register value, seek or credit is accepted.
 namespace topaz::analog::multi {
 namespace link=dma::link;
 namespace payload=dma::payload;
@@ -24,7 +27,9 @@ using record::SlotRing;
 constexpr uint64_t valueMask=(uint64_t(1)<<61)-1;
 constexpr unsigned maxRun=PXIeRecordRingRun;
 constexpr unsigned witnessBytes=PXIeWaveBytes;
-static_assert((maxRun*5+1)*8<=159999 && (maxRun*5+1)*8<=PXIeBulkHeadBytes);
+// The timestamp grant stays below the grant of one long waveform read.
+static_assert((maxRun*5+1)*8<=PXIeBulkWindowBytes && PXIeBulkWindowBytes<=PXIeBulkHeadBytes);
+static_assert((uint64_t(PXIeRecordRingMiB)<<20)/PXIeRecordRingShortSpan<=maxRun);
 static_assert(PXIeStreamWindowBytes>witnessBytes);
 
 struct Geometry {
@@ -42,7 +47,7 @@ struct Geometry {
         capacity=PXIeRecordRingCapacity(points);
         const uint32_t span=PXIeRecordRingSpan(points);
         if (!capacity || !span || total>maxRun) return false;
-        board={span,PXIeRecordRingAperture/span,total};
+        board={span,PXIeRecordRingSlots(points),total};
         // Room for the frame and one whole transfer on both sides of it,
         // even if a wrap inside the slot needs two overlapping reads.
         return board.valid() && 3u*frameBytes()+2048u<=span && visibleBytes()==points*4 &&
@@ -150,7 +155,7 @@ enum class Fault : uint32_t {
     stop,drain,halt,quiet,erase,revert,neutral,release,restore,unmap
 };
 enum class Step : uint32_t {start,buffers,open,arm,stream,stop,close,final};
-enum class End : uint32_t {none,cancelled,abandoned,exhausted,failed};
+enum class End : uint32_t {none,cancelled,abandoned,exhausted,failed,full};
 
 struct Report {
     enum Proof : uint32_t {
@@ -158,7 +163,7 @@ struct Report {
         routes=128,frontend=256,decodeOff=512,unmapped=1024
     };
     static constexpr uint32_t proof=(unmapped<<1)-1;
-    bool attempted=false,finished=false,retained=false,committed=false;
+    bool attempted=false,finished=false,retained=false,committed=false,filling=false;
     sense::Report front{};
     Geometry geometry{};
     Fault fault=Fault::none;
@@ -193,7 +198,13 @@ class Session {
     PXIeRecordRingHeader *header;
     // Counters of the current ARM.
     uint32_t total=0,next=0,done=0,parsed=0,prefix=0,granted=0,runFirst=0;
+    // Fill only. Set by STOP: deliver up to here before the card is stopped.
+    uint32_t wanted=0;
+    bool stopping=false;
     uint64_t armedAt=0,latchedAt=0,stuckAt=0,lateAt=0,base=0,previous=0;
+    // First sight of the last requested record. The FPGA takes no trigger
+    // after it, so this time does not count as armed.
+    uint64_t completeAt=0;
     uint32_t sequence=0,runs=0,pulse=0;
     uint64_t pulseAt=0,closedAt=0;
     bool windowed=false,gated=false,mastered=false,entered=false,configured=false,readout=false,fresh=false;
@@ -279,7 +290,7 @@ class Session {
         renew();
         total=g.board.total;
         next=done=parsed=prefix=0;
-        stuckAt=lateAt=0;
+        stuckAt=lateAt=completeAt=0;
         fresh=false;
         runFirst=sequence;
         granted=(total*words+1)*8;
@@ -315,6 +326,7 @@ class Session {
             if (n>=done && n<=total && n<=limit) {
                 done=uint32_t(n);
                 latchedAt=now;
+                if (done==total && !completeAt) completeAt=now;
                 break;
             }
             if (done || now-armedAt>1000) return fail(Fault::count,uint32_t(n));
@@ -567,7 +579,7 @@ class Session {
     void report() {
         out.totals.polledUS=c.timer.nowUS();
         PXIeRecordRingStatus s=out.totals;
-        if (out.step==Step::stream) s.armedUS+=out.totals.polledUS-armedAt;
+        if (out.step==Step::stream) s.armedUS+=(completeAt ? completeAt:out.totals.polledUS)-armedAt;
         PXIeRecordRingReport(header,&s);
     }
     // Returns true at the end of a run or when the host is finished.
@@ -576,7 +588,18 @@ class Session {
             renew();
             if (!online()) return fail(Fault::offline);
             const auto now=c.timer.nowUS();
-            if (PXIeLiveRefCancelled(control)) {out.end=End::cancelled; return true;}
+            if (PXIeLiveRefCancelled(control)) {
+                if (!out.filling) {out.end=End::cancelled; return true;}
+                // Every record that was complete when STOP arrived is still
+                // on the card. Deliver those first, with the engine running.
+                if (!stopping) {
+                    if (!fresh && !observe()) return false;
+                    fresh=true;
+                    stopping=true;
+                    wanted=done;
+                }
+                if (next>=wanted) {out.end=next==total ? End::full:End::cancelled; return true;}
+            }
             const auto beat=PXIeRecordRingPulse(host);
             if (beat!=pulse) {pulse=beat; pulseAt=now;}
             if (now-pulseAt>=PXIeRecordRingHeartbeatUS) {out.end=End::abandoned; return true;}
@@ -586,7 +609,10 @@ class Session {
             if (!fresh && !observe()) return false;
             fresh=false;
             report();
-            if (next==total) return true;
+            if (next==total) {
+                if (out.filling) out.end=End::full;
+                return true;
+            }
             const uint32_t indexed=out.timeline.complete(),ready=done<indexed ? done:indexed;
             if (next<ready) {
                 lateAt=0;
@@ -611,9 +637,8 @@ class Session {
         uint32_t state=0;
         uint64_t raw=0,n=0,bytes=0;
         if (!c.stop(state,false)) return fail(Fault::stop,state);
-        const auto now=c.timer.nowUS();
-        closedAt=now;
-        out.totals.armedUS+=now-armedAt;
+        closedAt=completeAt ? completeAt:c.timer.nowUS();
+        out.totals.armedUS+=closedAt-armedAt;
         if (!c.counts(raw,n) || n<done || n>total) return fail(Fault::count,uint32_t(n));
         if (!c.get(0x201f8,out.status) || !record::inputMatches(out.status,0)) return fail(Fault::status,out.status);
         done=uint32_t(n);
@@ -716,12 +741,18 @@ public:
         header(reinterpret_cast<PXIeRecordRingHeader*>(memory)) {}
 
     void run(const calibration::Result *cal,const Sweep *sweep,const liveRef::Choice &choice,
-             const liveRef::Journal &book,uint64_t rollingStop,uint64_t registry,uint32_t records=maxRun) {
+             const liveRef::Journal &book,uint64_t rollingStop,uint64_t registry,uint32_t run=maxRun) {
         if (out.attempted) return;
         out.attempted=out.finished=true;
         auto &e=b.e;
         const auto began=c.timer.nowUS();
-        if (!ring || !control || !c.online || !cal || !cal->ok() || !out.geometry.make(choice,records) ||
+        const uint32_t policy=control ? __atomic_load_n(&host->policy,__ATOMIC_ACQUIRE):0;
+        const uint32_t limit=control ? __atomic_load_n(&host->limit,__ATOMIC_RELAXED):0;
+        out.filling=policy==PXIeRecordRingFill;
+        const uint32_t records=PXIeRecordRingTotal(choice.depth().groups()*2,policy,limit);
+        // Tests shorten a circular run. The FPGA count of Fill is the limit.
+        if (!ring || !control || !c.online || !cal || !cal->ok() || !records ||
+            !out.geometry.make(choice,out.filling ? records:run) ||
             !r.begin() || PXIeRecordRingConsumed(host) || PXIeLiveRefCancelled(control)) {
             fail(Fault::context);
             return;
@@ -754,9 +785,12 @@ public:
         h.boardSlots=g.board.slots;
         h.boardSpan=g.board.span;
         h.divider=g.depth.divider;
-        h.leadTicks=g.depth.lead();
-        h.trailTicks=g.depth.trail();
+        // Compact records only. The longest needs 7185 ticks per divider step.
+        h.leadTicks=uint32_t(g.depth.lead());
+        h.trailTicks=uint32_t(g.depth.trail());
         h.eventWords=out.timeline.digital ? 4:5;
+        h.policy=policy;
+        h.total=g.board.total;
         h.lowDAC=p.low[e.channel];
         h.highDAC=p.high[e.channel];
         for (unsigned i=0;i<2;++i) h.offsetDAC[i]=p.bias[i][center];

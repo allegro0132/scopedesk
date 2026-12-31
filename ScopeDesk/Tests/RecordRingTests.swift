@@ -8,6 +8,9 @@ import Foundation
         let ordinal:Int,prior:UInt64
         let reply:[UInt64],header:Data,log:Data
         let count,stride:Int
+        let buffer:RecordRing.Buffer
+        // A buffer that fills stops by itself, after its last record.
+        var fills:Bool {buffer.policy == .fill && count==buffer.capacity(decoder.settings.points)}
         func receipt(_ i:Int)->Data {log.subdata(in:log.startIndex+i*stride..<log.startIndex+i*stride+256)}
         func samples(_ i:Int)->Data {log.subdata(in:log.startIndex+i*stride+256..<log.startIndex+(i+1)*stride)}
     }
@@ -21,13 +24,16 @@ import Foundation
         let ring=UnsafeMutableRawPointer.allocate(byteCount:Int(PXIeRecordRingBytes),alignment:16384)
         let page=UnsafeMutableRawPointer.allocate(byteCount:16384,alignment:16384)
         let shot:Shot
+        let asked:RecordRing.Buffer
         var edit:((Int,inout PXIeRecordRingReceipt)->Void)?
         var header:((inout PXIeRecordRingHeader)->Void)?
         var reply:((inout [UInt64])->Void)?
         var fails=false
+        // Records on the card when the host stops a buffer that fills.
+        var backlog=0
         private(set) var cancelledAt:Int?,maximumHeld=0,beats:UInt32=0
-        init(_ s:Shot) {
-            shot=s
+        init(_ s:Shot,_ buffer:RecordRing.Buffer) {
+            shot=s;asked=buffer
             ring.initializeMemory(as:UInt8.self,repeating:0,count:Int(PXIeRecordRingBytes))
             page.initializeMemory(as:UInt8.self,repeating:0,count:16384)
         }
@@ -53,12 +59,19 @@ import Foundation
         func run() throws ->[UInt64] {
             let h=ring.assumingMemoryBound(to:PXIeRecordRingHeader.self),host=PXIeRecordRingControlAt(control)!
             let capacity=Int(PXIeRecordRingCapacity(UInt32(shot.decoder.settings.points)))
+            precondition(host.pointee.policy==asked.policy.rawValue && host.pointee.limit==UInt32(asked.limit))
             beats=PXIeRecordRingPulse(host)
             open()
             var n=0
             var status=PXIeRecordRingStatus()
-            while n<shot.count {
-                if PXIeLiveRefCancelled(control) != 0 {break}
+            var kept=shot.count
+            while n<kept {
+                if PXIeLiveRefCancelled(control) != 0 {
+                    guard shot.buffer.policy == .fill else {break}
+                    // Like the driver: what is complete still arrives.
+                    if kept==shot.count {kept=min(kept,n+backlog)}
+                }
+                if n>=kept {break}
                 let held=n-Int(PXIeRecordRingConsumed(host))
                 precondition((0...capacity).contains(held))
                 maximumHeld=max(maximumHeld,held)
@@ -79,6 +92,7 @@ import Foundation
                 cancelledAt=n
                 // The model stops earlier than the recorded run did.
                 v[7]=UInt64(n);v[8]=status.overwritten;v[6]=UInt64(n)+v[8]+2;v[9]=2
+                v[5]=v[5] & ~0xffffffff | UInt64(RecordRing.Summary.End.cancelled.rawValue)
             }
             reply?(&v)
             PXIeRecordRingSetPhase(h,PXIeRecordRingClosed.rawValue)
@@ -95,7 +109,7 @@ import Foundation
         let base=TomicProfile(table,card:"A",registryID:table.registryID)!
         let profile=base.qualified(TomicFrontPreset(rangeMV:1000,bandMHz:20)!)!
         let shots=try (0..<Int(words(1)[0])).map { _->Shot in
-            let v=words(10)
+            let v=words(12)
             var s=LiveRefSettings(id:id,input:Int(v[4]),rising:v[5]==1,steps:Int(v[3]),points:Int(v[0])*4096,
                                   hold:true,batch:true,quarter:Int(v[1]))
             s.io.divider=Int(v[2])
@@ -104,18 +118,20 @@ import Foundation
             let reply=words(Int(PXIeRecordRingWords)),head=take(Int(PXIeRecordRingReceiptOffset))
             let stride=256+s.points*4,count=Int(v[9])
             return Shot(decoder:try LiveRefDecoder(s,profile:profile,binding:id.serviceID),ordinal:Int(v[7]),prior:v[8],
-                        reply:reply,header:head,log:take(stride*count),count:count,stride:stride)
+                        reply:reply,header:head,log:take(stride*count),count:count,stride:stride,
+                        buffer:.init(policy:RecordRing.Policy(rawValue:UInt32(v[10]))!,limit:Int(v[11])))
         }
         precondition(at==file.count)
         return shots
     }
 
-    static func replay(_ shot:Shot,base:RecordRing.Counters=RecordRing.Counters(),stopAfter:Int=Int.max,
+    static func replay(_ shot:Shot,as buffer:RecordRing.Buffer?=nil,base:RecordRing.Counters=RecordRing.Counters(),stopAfter:Int=Int.max,
                        prepare:(Card)->Void={_ in},each:(LiveRefFrame,Int)->Void={_,_ in})throws->(Card,RecordRing.Summary,RecordRing.Counters,Bool) {
-        let card=Card(shot)
+        let buffer=buffer ?? shot.buffer
+        let card=Card(shot,buffer)
         prepare(card)
         var n=0,last=RecordRing.Counters()
-        let decoder=try RecordRing.Decoder(shot.decoder,ordinal:shot.ordinal,prior:shot.prior,base:base)
+        let decoder=try RecordRing.Decoder(shot.decoder,ordinal:shot.ordinal,prior:shot.prior,buffer:buffer,base:base)
         let end=try RecordRing.drain(decoder,ring:UnsafeRawPointer(card.ring),control:card.control,call:{try card.run()}) {frames,c in
             for f in frames {each(f,n);n+=1}
             precondition(c.received>=last.received && c.triggers>=last.triggers)
@@ -129,9 +145,10 @@ import Foundation
     static func main() throws {
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         let shots=try load(CommandLine.arguments[1],id)
-        var records=0,skipped=0,held=0,spans=0,ends=0
+        var records=0,skipped=0,held=0,spans=0,ends=0,filled=0
         for shot in shots {
-            var history=LiveRefHistory(),clock=0.0,previous=0,runs=Set<Int>()
+            let kept=shot.buffer.capacity(shot.decoder.settings.points)
+            var history=LiveRefHistory(capacity:kept,policy:shot.buffer.policy),clock=0.0,previous=0,runs=Set<Int>()
             let points=shot.decoder.settings.points
             let (card,end,counters,again)=try replay(shot,each:{frame,i in
                 let e=frame.event!
@@ -146,19 +163,29 @@ import Foundation
                 var c=RecordRing.Counters();c.received=i+1;c.triggers=e.number;c.armedUS=9;c.gapUS=1
                 try! history.append([frame],c,seconds:clock)
             })
-            precondition(end.fault==0 && end.end == .cancelled && !again && counters.received==shot.count)
+            precondition(end.fault==0 && end.end==(shot.fills ? .full:.cancelled) && !again && counters.received==shot.count)
             precondition(counters.triggers==counters.received+counters.overwritten+counters.discarded)
-            precondition(history.hits==shot.count && history.frames.count==min(shot.count,LiveRefHistory.capacity))
-            precondition(history.latest!.id==previous && history.waitingRatio==0.9 && card.beats>0)
+            precondition(history.hits==shot.count && history.frames.count==min(shot.count,kept) && history.full==shot.fills)
+            // The list holds exactly the most recent records, in order.
+            for (i,f) in history.frames.enumerated() {
+                precondition(f.bytes==shot.samples(shot.count-history.frames.count+i))
+            }
+            if shot.buffer.policy == .fill {
+                precondition(counters.overwritten==0 && history.frames.first!.id==1 && history.frames.last!.id==shot.count)
+                filled+=shot.count
+            }
+            precondition(history.latest!.id==previous && history.waitingRatio==0.9 && (card.beats>0 || shot.count==1))
             let shown=try LiveRefDisplay(history.latest!,enabled:true)
             let canvas=try shown.canvasFrame()
             precondition(canvas.count>points/2)
             // Earlier records of the same arm may supply a phase estimate.
             let last=history.latest!,pair=history.training(for:last)
-            precondition(pair.count==2)
-            let recent=last.event!.observedUS-pair[0].event!.observedUS<=1_000_000 && pair[0].event!.run==last.event!.run
-            precondition(LiveRefDisplay.compatible(pair,last)==recent)
-            precondition(!LiveRefDisplay.compatible(pair.reversed(),last) && !LiveRefDisplay.compatible([pair[1]],last))
+            precondition(pair.count==(shot.count>2 ? 2:0))
+            if pair.count==2 {
+                let recent=last.event!.observedUS-pair[0].event!.observedUS<=1_000_000 && pair[0].event!.run==last.event!.run
+                precondition(LiveRefDisplay.compatible(pair,last)==recent)
+                precondition(!LiveRefDisplay.compatible(pair.reversed(),last) && !LiveRefDisplay.compatible([pair[1]],last))
+            }
             // A repeated number and a frame of the software path are refused.
             rejects {try history.append([history.latest!],counters,seconds:clock)}
             var plain=history.latest!;plain.event=nil
@@ -178,6 +205,84 @@ import Foundation
         let (card,end,total,again)=try replay(first,base:before,stopAfter:40,each:{f,i in precondition(f.id==1001+i)})
         precondition(!again && card.cancelledAt != nil && end.published>=40 && total.received==900+end.published)
         precondition(total.triggers==1000+end.triggers && total.discarded==2)
+
+        // Stop when full, on the same engine. A stop by the host keeps what
+        // the card had completed. A single shot is full after one record.
+        let whole=shots[6],one=shots[7],early=shots[8]
+        precondition(whole.fills && whole.count==512 && whole.buffer.limit==512 && one.fills && one.count==1 && !early.fills && early.buffer == .full)
+        for backlog in [0,1,90] {
+            var arrived=0
+            let (card,end,total,again)=try replay(whole,stopAfter:40,prepare:{$0.backlog=backlog},each:{f,i in
+                precondition(f.id==i+1 && f.event!.missed==0)
+                arrived+=1
+            })
+            precondition(!again && end.end == .cancelled && arrived==end.published && total.received==arrived)
+            precondition(card.cancelledAt==arrived && arrived>=40+backlog)
+        }
+        // The policy that ran must be the one that was asked for.
+        rejects {_=try replay(whole,as:.circular)}
+        rejects {_=try replay(whole,as:.full)}
+        rejects {_=try replay(whole,as:.init(policy:.fill,limit:511))}
+        rejects {_=try replay(shots[0],as:.full)}
+        rejects {_=try replay(whole,prepare:{$0.header={$0.policy=0}})}
+        rejects {_=try replay(whole,prepare:{$0.header={$0.total=0}})}
+        rejects {_=try replay(whole,prepare:{$0.header={$0.policy=0;$0.total=0}})}
+        rejects {_=try replay(whole,prepare:{$0.edit={i,x in if i==9 {x.overwritten=1;x.trigger+=1}}})}
+        rejects {_=try replay(whole,prepare:{$0.edit={i,x in if i==9 {x.run=1;x.record=0;x.trigger=12288;x.slot=0}}})}
+        for change in [{$0[5]=$0[5] & ~0xffffffff | 1;$0[9]=1;$0[6]+=1},{$0[5]+=1<<32},{$0[8]=1;$0[6]+=1},
+                       {$0[7]-=1;$0[9]=1}] as [(inout [UInt64])->Void] {
+            rejects {_=try replay(whole,prepare:{$0.reply=change})}
+        }
+        rejects {_=try replay(shots[2],prepare:{$0.reply={$0[5]=$0[5] & ~0xffffffff | 5}})}
+        typealias B=RecordRing.Buffer
+        typealias M=RecordRing.Memory
+        // Build 407 divides a quarter of the memory and leaves both policy
+        // words at zero. Neither driver passes for the other.
+        let small=B(policy:.circular,memory:.mib512)
+        let build407:(inout PXIeRecordRingHeader)->Void={$0.boardSlots=512;$0.policy=0;$0.total=0}
+        precondition(shots[2].decoder.settings.points==65536 && shots[2].count<512)
+        _=try replay(shots[2],as:small,prepare:{$0.header=build407})
+        rejects {_=try replay(shots[2],as:small)}
+        rejects {_=try replay(shots[2],prepare:{$0.header=build407})}
+        rejects {_=try replay(shots[2],prepare:{$0.header={$0.total=0}})}
+        rejects {_=try replay(shots[2],as:small,prepare:{$0.header={build407(&$0);$0.total=3968}})}
+        rejects {_=try replay(whole,as:.init(policy:.fill,limit:512,memory:.mib512),prepare:{$0.header={$0.boardSlots=512}})}
+        for points in [4096,16384,65536] {
+            for memory in M.allCases {
+                let n=(points==65536 ? 1:4)*memory.rawValue
+                let full=B(policy:.fill,memory:memory),circular=B(policy:.circular,memory:memory)
+                precondition(memory.slots(points)==n && full.total(points)==n && full.capacity(points)==n)
+                precondition(circular.total(points)==(memory == .mib512 ? 3968:12288) && circular.capacity(points)==n)
+                precondition(B(policy:.fill,limit:n,memory:memory).total(points)==n && B(policy:.fill,limit:n+1,memory:memory).total(points)==nil)
+                precondition(B(policy:.circular,limit:1,memory:memory).total(points)==nil && B(policy:.fill,limit:-1,memory:memory).total(points)==nil)
+                precondition(full.remaining(5,points:points)==B(policy:.fill,limit:n-5,memory:memory) && full.remaining(n,points:points)==nil)
+                precondition(circular.remaining(99999,points:points)==circular)
+            }
+            precondition(B.single.total(points)==1 && B.single.remaining(1,points:points)==nil)
+        }
+        precondition(B.full.memory == .mib2048 && B.full.total(8192)==nil && M.mib2048.slots(8192)==0)
+        let banks=["Bank0MiB":1024,"Bank1MiB":1024]
+        precondition(M([:]) == .mib512 && M(banks) == .mib512)
+        precondition(M(banks.merging(["MultiRecordMemoryMiB":2048]) {$1}) == .mib2048)
+        precondition(M(["MultiRecordMemoryMiB":2048])==nil && M(banks.merging(["MultiRecordMemoryMiB":4096]) {$1})==nil)
+        precondition(M(["Bank0MiB":1024,"Bank1MiB":0,"MultiRecordMemoryMiB":2048])==nil)
+
+        // Snapshots stay as they were while the list moves on.
+        let sample=try LiveRefSamples.frames(shots[0],replay:{shot,each in _=try replay(shot,each:each)})
+        for capacity in [1,2,63,64,65,150] {
+            var list=LiveRefRecords(capacity:capacity),plain=[LiveRefFrame](),old=[(LiveRefRecords,[Int])]()
+            for (i,f) in sample.enumerated() {
+                if i%5==0 {list.append(f)} else {list.append(contentsOf:[f])}
+                plain.append(f)
+                if plain.count>capacity {plain.removeFirst()}
+                precondition(list.count==plain.count && list.first!.id==plain.first!.id && list.last!.id==f.id)
+                if i%37==0 {old.append((list,plain.map(\.id)))}
+            }
+            precondition(list.map(\.id)==plain.map(\.id) && old.allSatisfy({$0.0.map(\.id)==$0.1}))
+            var burst=LiveRefRecords(capacity:capacity)
+            burst.append(contentsOf:sample)
+            precondition(burst.map(\.id)==plain.map(\.id))
+        }
 
         // Every receipt field that the frame depends on.
         typealias R=PXIeRecordRingReceipt
@@ -241,12 +346,26 @@ import Foundation
                  "LiveRefVerifiedThrough":first.ordinal,"LiveRefReady":1,"LiveRefRestored":1,"LiveRefReference":Int(first.reply[12])]
         let good=try RecordRing.Summary(first.reply,registry:456,ticket:first.reply[2])
         precondition(good.verified(row,ordinal:first.ordinal))
+        precondition(!good.verified(row,ordinal:first.ordinal,buffer:.full))
+        row["MultiRecordPolicy"]=1
+        precondition(good.verified(row,ordinal:first.ordinal,buffer:.full) && !good.verified(row,ordinal:first.ordinal))
+        row["MultiRecordPolicy"]=nil
         for key in row.keys {
             let old=row[key]
             row[key]=77;precondition(!good.verified(row,ordinal:first.ordinal))
             row[key]=nil;precondition(good.verified(row,ordinal:first.ordinal)==(key=="LiveRefRetained"))
             row[key]=old
         }
-        print("Record ring: \(records) records of \(shots.count) driver runs replayed, \(skipped) lost triggers explained, up to \(held) held, \(ends) damaged replies refused")
+        print("Record ring: \(records) records of \(shots.count) driver runs replayed, \(skipped) lost triggers explained, up to \(held) held, \(ends) damaged replies refused, \(filled) records kept by buffers that stop when full")
+    }
+}
+
+private enum LiveRefSamples {
+    static func frames(_ shot:RecordRingTests.Shot,
+                       replay:(RecordRingTests.Shot,@escaping (LiveRefFrame,Int)->Void)throws->Void)throws->[LiveRefFrame] {
+        final class Box {var frames=[LiveRefFrame]()}
+        let box=Box()
+        try replay(shot) {f,_ in box.frames.append(f)}
+        return box.frames
     }
 }

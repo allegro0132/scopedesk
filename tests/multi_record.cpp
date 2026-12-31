@@ -35,8 +35,17 @@ struct Run {
     uint64_t lastTrigger=UINT64_MAX,lastOverwritten=0;
     uint32_t firsts=0,witnesses=0,wraps=0,maximumBacklog=0;
     unsigned waveFail=0,stampFail=0,waveCorrupt=0;
-    uint32_t total=PXIeRecordRingRun;
+    // Records on the card at the moment of STOP.
+    uint32_t doneAtStop=UINT32_MAX;
+    uint32_t total=PXIeRecordRingRun,policy=PXIeRecordRingCircular,limit=0;
     static constexpr uint64_t registry=456;
+    // Fill up to `records`, or up to the onboard capacity.
+    void fill(uint32_t records=0) {
+        policy=PXIeRecordRingFill;
+        limit=records;
+        stopAfter=UINT32_MAX;
+        total=records ? records:bus.slots;
+    }
     PXIeLiveRefControl *control() {return reinterpret_cast<PXIeLiveRefControl*>(page);}
     PXIeRecordRingControl *counters() {return PXIeRecordRingControlAt(page);}
     uint8_t *ring() {return reinterpret_cast<uint8_t*>(memory.data());}
@@ -96,24 +105,30 @@ struct Run {
         const auto *h=header();
         if (h->signature!=PXIeRecordRingSignature) return;
         if (beats) PXIeRecordRingBeat(counters());
-        if (now>=stopAtUS) PXIeLiveRefCancel(control());
+        if (now>=stopAtUS) stop();
         if (now>=stallFrom && now<stallTo) return;
         const auto ready=PXIeRecordRingProduced(h);
         assert(ready-taken<=h->capacity);
         while (taken!=ready) take(taken++);
         PXIeRecordRingAcknowledge(counters(),badAck && taken ? taken+h->capacity+1:taken);
-        if (taken>=stopAfter) PXIeLiveRefCancel(control());
+        if (taken>=stopAfter) stop();
+    }
+    void stop() {
+        if (!PXIeLiveRefCancelled(control())) doneAtStop=bus.done;
+        PXIeLiveRefCancel(control());
     }
     void run(const AnalogCal &cal,lr::Journal book={},uint64_t rolling=0) {
         bus.host=[this]() {host();};
         bus.expectedRun=total;
+        PXIeRecordRingChoose(counters(),policy,limit);
         MultiBus::Backend waves(bus),stamps(bus);
         waves.failAt=waveFail;
         stamps.failAt=stampFail;
         waves.corrupt=waveCorrupt;
         multi::Session<MultiBus,MultiBus,MultiBus::Backend,MultiBus::Backend>
             session(&bus,7,bus,&bus.live,*out,waves,stamps,ring(),control());
-        session.run(&cal,nullptr,choice,book,rolling,registry,total);
+        // Only a circular run can be shortened from outside.
+        session.run(&cal,nullptr,choice,book,rolling,registry,policy==PXIeRecordRingFill ? uint32_t(PXIeRecordRingRun):total);
         bus.host=nullptr;
         if (header()->signature!=PXIeRecordRingSignature) explain();
         assert(header()->signature==PXIeRecordRingSignature);
@@ -137,6 +152,17 @@ struct Run {
         PXIeRecordRingStatus copy{};
         assert(PXIeRecordRingSnapshot(header(),&copy) && copy.published==t.published && copy.triggers==t.triggers);
         assert(!taken || firsts);
+        assert(header()->policy==policy && header()->total==total);
+        if (policy==PXIeRecordRingFill) {
+            // Nothing is lost up to the last delivered record, and the
+            // card never takes more triggers than it can keep.
+            assert(!t.overwritten && t.runs==1 && t.triggers<=total && firsts<=1 &&
+                   (!taken || lastTrigger==taken-1) && (end!=End::full || (t.published==total && !t.discarded)));
+            // STOP delivers what was complete by then, and does not go on
+            // to wait for the rest. The driver notices it within 2 ms.
+            if (doneAtStop!=UINT32_MAX && end!=End::abandoned)
+                assert(taken>=doneAtStop && taken<=doneAtStop+2+2000/bus.periodUS);
+        }
     }
     void failed(Reason f,bool restored=true) {
         if (out->fault!=f || out->restored()!=restored) explain();
@@ -183,7 +209,7 @@ static void timelines() {
 }
 
 // The same positions as the existing single-record planner while the
-// record fits its 512 MiB slot, and split reads only inside one slot.
+// record fits the 512 MiB slot there, and split reads only inside one slot.
 static void plans() {
     std::mt19937_64 random(3);
     unsigned splits=0;
@@ -201,7 +227,7 @@ static void plans() {
         multi::Plan p;
         const auto issue=p.build(g,row,false,start-d.trail(),{80,180});
         if (issue!=multi::Plan::Issue::none)
-            fprintf(stderr,"plan %u tiles %u quarter %u divider %u dt %llu lead %u\n",unsigned(issue),tiles,quarter,divider,dt,d.lead());
+            fprintf(stderr,"plan %u tiles %u quarter %u divider %u dt %llu lead %llu\n",unsigned(issue),tiles,quarter,divider,dt,d.lead());
         assert(issue==multi::Plan::Issue::none);
         uint64_t fields[8]{};
         for (auto w:row) fields[w>>61]=w&multi::valueMask;
@@ -248,13 +274,28 @@ static void plans() {
 }
 
 static void retention() {
-    topaz::record::SlotRing r{PXIeRecordRingShortSpan,2048,3968};
+    topaz::record::SlotRing r{PXIeRecordRingShortSpan,8192,12288};
     assert(r.valid());
-    assert(!r.retains(0,0) && r.retains(0,1) && r.retains(0,2047) && !r.retains(0,2048) && !r.retains(5,5));
+    assert(!r.retains(0,0) && r.retains(0,1) && r.retains(0,8191) && !r.retains(0,8192) && !r.retains(5,5));
     // The last record of a run leaves the oldest slot untouched.
-    assert(r.retains(3968-2048,3968) && !r.retains(3967-2048,3968));
-    r.total=2048;
-    assert(r.retains(0,2048));
+    assert(r.retains(12288-8192,12288) && !r.retains(12287-8192,12288));
+    r.total=8192;
+    assert(r.retains(0,8192));
+    // Only the whole 2 GiB, and no run beyond one timestamp grant.
+    for (topaz::record::SlotRing bad:{topaz::record::SlotRing{PXIeRecordRingShortSpan,2048,3968},
+                                      {PXIeRecordRingShortSpan,16384,3968},{PXIeRecordRingLongSpan,8192,3968},
+                                      {PXIeRecordRingShortSpan,8192,12289},{PXIeRecordRingShortSpan,8192,0}}) assert(!bad.valid());
+    assert((topaz::record::SlotRing{PXIeRecordRingLongSpan,2048,12288}).valid());
+    // The host also knows the quarter of the memory used by build 407.
+    for (auto [points,early,slots]:{std::array<uint32_t,3>{4096,2048,8192},{16384,2048,8192},{65536,512,2048},{8192,0,0}}) {
+        assert(PXIeRecordRingSlotsOf(points,512)==early && PXIeRecordRingSlotsOf(points,2048)==slots &&
+               PXIeRecordRingSlots(points)==slots && !PXIeRecordRingSlotsOf(points,1024) && !PXIeRecordRingSlotsOf(points,4096));
+        assert(PXIeRecordRingTotalOf(points,512,PXIeRecordRingCircular,0)==(early ? 3968u:0u) &&
+               PXIeRecordRingTotalOf(points,2048,PXIeRecordRingCircular,0)==(early ? 12288u:0u) &&
+               PXIeRecordRingTotalOf(points,512,PXIeRecordRingFill,0)==early &&
+               !PXIeRecordRingTotalOf(points,512,PXIeRecordRingFill,early+1) &&
+               !PXIeRecordRingTotalOf(points,1024,PXIeRecordRingCircular,0));
+    }
 }
 
 // Comparator, TRIG and PFI rows as used by the front-panel Live tests.
@@ -280,16 +321,17 @@ static void fixture(AnalogCal cal,const char *path) {
     uint64_t v[16]{};
     cal.encode(v,Run::registry);
     write(v);write(cal.image);
-    struct Shot {Setup s;unsigned period,records,hostUS;uint64_t prior;};
+    struct Shot {Setup s;unsigned period,records,hostUS;uint64_t prior;bool fills=false;uint32_t limit=0;};
     Setup a,b,c,d,e;
     b.tiles=4;b.quarter=1;b.input=1;b.rising=0;b.divider=16;
     c.tiles=16;c.quarter=3;c.level=8;
     d.io=pxieLiveIOKey(PXIeFrontPFI1,0,0,0,0);d.divider=50;
     e.tiles=4;
     // Plain, wrapped slots, a prior reference, a pin trigger, records lost
-    // on the card behind a slow host, and several software arms.
+    // on the card behind a slow host, and two software arms. Then the
+    // same engine stops by itself: when full, after one, and early.
     const Shot shots[]={{a,300,200,400,0},{b,5200,60,400,0},{c,2000,24,400,MultiBus::tickOrigin-9000000},
-        {d,900,40,400,0},{e,40,200,60000,0},{a,10,2100,60000,0}};
+        {d,900,40,400,0},{e,40,200,60000,0},{a,10,9000,400,0},{c,90,0,9000,0,true,512},{b,700,0,400,0,true,1},{a,20,70,400,0,true}};
     write(uint64_t(std::size(shots)));
     uint32_t ordinal=7;
     for (const auto &x:shots) {
@@ -299,7 +341,8 @@ static void fixture(AnalogCal cal,const char *path) {
         book.lastReference=x.prior;
         r.bus.periodUS=x.period;
         r.hostEveryUS=x.hostUS;
-        r.stopAfter=x.records;
+        if (x.fills) r.fill(x.limit);
+        if (x.records) r.stopAfter=x.records;
         std::vector<uint8_t> samples;
         r.log=[&](const PXIeRecordRingReceipt &q,const uint8_t *data) {
             const auto *raw=reinterpret_cast<const uint8_t*>(&q);
@@ -307,12 +350,12 @@ static void fixture(AnalogCal cal,const char *path) {
             samples.insert(samples.end(),data,data+q.bytes);
         };
         r.run(cal,book);
-        r.finished();
+        r.finished(x.fills && !x.records ? End::full:End::cancelled);
         const bool committed=multi::commit(book,r.choice,*r.out);
         assert(committed && r.totals().published==r.taken && r.taken);
         uint64_t reply[PXIeRecordRingWords]{};
         multi::encode(*r.out,Run::registry,r.choice.token(),reply);
-        const uint64_t about[]={x.s.tiles,x.s.quarter,x.s.divider,x.s.level,x.s.input,x.s.rising,x.s.io,ordinal,x.prior,r.taken};
+        const uint64_t about[]={x.s.tiles,x.s.quarter,x.s.divider,x.s.level,x.s.input,x.s.rising,x.s.io,ordinal,x.prior,r.taken,r.policy,r.limit};
         write(about);write(reply);
         file.write(reinterpret_cast<const char*>(r.ring()),PXIeRecordRingReceiptOffset);
         file.write(reinterpret_cast<const char*>(samples.data()),std::streamsize(samples.size()));
@@ -342,7 +385,7 @@ static bool compare() {
         unsigned total=0,first=0,count=0,low=0,high=0;
         if (kind!='p' || std::scanf("%u %u %u %u %u %u %u",&c.tiles,&c.quarter,&total,&first,&count,&low,&high)!=7 ||
             !g.make(c,total) || first>=total || count>total-first) return false;
-        printf("%u %u %u %u %u %u\n",g.board.span,g.board.slots,total,g.depth.lead(),g.depth.trail(),g.frameBytes());
+        printf("%u %u %u %llu %llu %u\n",g.board.span,g.board.slots,total,g.depth.lead(),g.depth.trail(),g.frameBytes());
         auto line=std::make_unique<multi::Timeline>();
         line->begin(count,false);
         for (unsigned i=0;i<5*count;++i) {
@@ -436,28 +479,28 @@ int main(int argc,char **argv) {
         Setup s;
         Run r(s);
         r.bus.periodUS=1;
-        r.stopAfter=2500;
+        r.stopAfter=9000;
         r.run(cal);
         r.finished();
         const auto &t=r.totals();
-        assert(t.overwritten>500 && t.runs>=2 && r.maximumBacklog>1000);
+        assert(t.overwritten>500 && t.runs>=2 && r.maximumBacklog>4096);
         printf("Multi-record: %llu triggers in %llu ms, %llu published, %llu overwritten and counted\n",
                t.triggers,t.armedUS/1000,t.published,t.overwritten);
     }
     {
-        // The host stops reading for 150 ms. The board absorbs 2048
-        // records before the first one is lost.
+        // The host stops reading. The board absorbs 8192 records before
+        // the first one is lost, four times as many as in build 407.
         Setup s;
         Run r(s);
         r.bus.periodUS=150;
-        r.stallFrom=300000;r.stallTo=450000;
+        r.stallFrom=300000;r.stallTo=1200000;
         r.stopAfter=3000;
         r.run(cal);
         r.finished();
-        assert(!r.totals().overwritten && r.maximumBacklog>500);
+        assert(!r.totals().overwritten && r.maximumBacklog>4096);
         Run longer(s);
         longer.bus.periodUS=150;
-        longer.stallFrom=300000;longer.stallTo=1000000;
+        longer.stallFrom=300000;longer.stallTo=2300000;
         longer.stopAfter=3000;
         longer.run(cal);
         longer.finished();
@@ -534,6 +577,103 @@ int main(int argc,char **argv) {
         d.finished();
     }
 
+    {
+        // Stop when full. Triggers come much faster than the reader, and
+        // the host pauses. Still every slot is delivered exactly once.
+        unsigned kept=0;
+        for (unsigned tiles:{1u,4u,16u}) for (unsigned divider:{1u,25u}) {
+            Setup s;
+            s.tiles=tiles;s.divider=divider;s.quarter=1+tiles%3;s.input=divider&1;
+            Run r(s);
+            r.fill();
+            r.bus.periodUS=tiles==16 ? 90:12;
+            r.stallFrom=0;r.stallTo=250000;
+            r.run(cal);
+            r.finished(End::full);
+            assert(r.total==(tiles==16 ? 2048u:8192u) && r.maximumBacklog>40 && r.bus.arm==1 &&
+                   uint64_t(r.bus.slots)*r.bus.span==2ull<<30);
+            // The FPGA is no longer armed while the rest is read.
+            const auto &all=r.bus.past.at(1);
+            const uint64_t busy=(all.back().end-all.front().start)*4/625,armed=r.totals().armedUS;
+            assert(armed+20>=busy && armed<busy+3000);
+            kept+=r.taken;
+        }
+        // The same request with a smaller count. One record is a single shot.
+        for (uint32_t n:{1u,2u,7u,3969u}) {
+            Setup s;
+            s.io=n==7 ? pxieLiveIOKey(PXIeFrontPFI1,0,0,0,0):0;
+            Run r(s);
+            r.fill(n);
+            r.bus.periodUS=n==1 ? 700000:30;
+            r.run(cal);
+            r.finished(End::full);
+            assert(r.taken==n);
+        }
+        // STOP with a long backlog. What was complete is delivered first,
+        // later triggers are only counted.
+        for (uint64_t at:{uint64_t(2000),uint64_t(9000),uint64_t(20000)}) {
+            Setup s;
+            Run r(s);
+            r.fill();
+            r.bus.periodUS=11;
+            uint32_t complete=0;
+            r.hostEveryUS=300;
+            r.stopAtUS=100000+at;
+            r.log=[&](const PXIeRecordRingReceipt &,const uint8_t *) {
+                if (!complete && PXIeLiveRefCancelled(r.control())) complete=r.bus.done;
+            };
+            r.run(cal);
+            r.finished(r.taken==r.total ? End::full:End::cancelled);
+            assert(complete);
+        }
+        // STOP while waiting ends at once, however few records there are.
+        for (unsigned at:{100u,22000u}) {
+            Setup s;
+            Run r(s);
+            r.fill();
+            r.bus.periodUS=5000;
+            r.stopAtUS=100000+at;
+            r.run(cal);
+            r.finished();
+            assert(r.taken==r.doneAtStop && r.taken<100);
+        }
+        // STOP and a new record within one short sleep. That record was
+        // complete at the time of STOP, so it belongs to the buffer.
+        for (unsigned i=0;i<40;++i) {
+            Setup s;
+            Run r(s);
+            r.fill();
+            r.bus.periodUS=310;
+            r.hostEveryUS=1;
+            r.stopAtUS=100000+i*137;
+            r.run(cal);
+            r.finished();
+        }
+        // Without a host the rest cannot be delivered. It is counted.
+        Setup s;
+        Run lost(s);
+        lost.fill();
+        lost.bus.periodUS=40;
+        lost.stallFrom=0;lost.stallTo=UINT64_MAX;lost.beats=false;
+        lost.run(cal);
+        lost.finished(End::abandoned);
+        assert(lost.totals().discarded && lost.totals().published==PXIeRecordRingCapacity(4096));
+        // Only complete, valid combinations reach the card.
+        const std::pair<uint32_t,uint32_t> wrong[]={{PXIeRecordRingFill,8193},{PXIeRecordRingFill,UINT32_MAX},
+            {PXIeRecordRingCircular,5},{2,0},{UINT32_MAX,1}};
+        for (auto [policy,limit]:wrong) {
+            Run r(s);
+            r.policy=policy;r.limit=limit;
+            PXIeRecordRingChoose(r.counters(),policy,limit);
+            MultiBus::Backend waves(r.bus),stamps(r.bus);
+            multi::Session<MultiBus,MultiBus,MultiBus::Backend,MultiBus::Backend>
+                session(&r.bus,7,r.bus,&r.bus.live,*r.out,waves,stamps,r.ring(),r.control());
+            session.run(&cal,nullptr,r.choice,{},0,Run::registry);
+            assert(r.out->fault==Reason::context && !r.bus.arm && !r.bus.cmd && r.header()->signature!=PXIeRecordRingSignature);
+        }
+        printf("Multi-record: stop when full kept %u records in 6 runs, limits 1 to 3969, STOP with a backlog passed\n",kept);
+    }
+
     // Some faults surface in the step that happens to run at that moment.
     struct Case {MultiBus::Bad bad;Reason fault;bool restored;Reason other=Reason::none;};
     const Case faults[]={
@@ -552,10 +692,12 @@ int main(int argc,char **argv) {
         {MultiBus::deadRead,Reason::none,false},{MultiBus::offline,Reason::none,false},
     };
     unsigned checked=0;
+    for (bool fills:{false,true})
     for (const auto &f:faults) for (uint64_t at:{uint64_t(0),uint64_t(3000000),uint64_t(20000000)}) {
         Setup s;
         s.tiles=at ? 1:4;
         Run r(s);
+        if (fills) r.fill(300);
         r.bus.bad=f.bad;
         r.bus.faultAt=at;
         r.bus.periodUS=300;

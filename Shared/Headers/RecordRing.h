@@ -18,15 +18,26 @@ enum {
     PXIeRecordRingDataOffset = PXIeRecordRingReceiptOffset+PXIeRecordRingReceipts*256,
     PXIeRecordRingDataBytes = 4*1024*1024,
     PXIeRecordRingBytes = PXIeRecordRingDataOffset+PXIeRecordRingDataBytes,
-    // The fixed 512 MiB record aperture, divided into equal slots. Each
-    // slot holds one compact record with a whole transfer on both sides.
-    PXIeRecordRingAperture = 1<<29,
+    // Both banks of the card, 2 GiB, divided into equal slots. Each slot
+    // holds one compact record with a whole transfer on both sides.
+    PXIeRecordRingMiB = 2048,
     PXIeRecordRingShortSpan = 1<<18, PXIeRecordRingLongSpan = 1<<20,
-    // All timestamps of one ARM fit a single credit grant. NI-SCOPE uses
-    // the same single grant for up to 159,999 bytes.
-    PXIeRecordRingRun = 3968,
+    // Records of one circular ARM. All of their timestamps fit a single
+    // credit grant that is no larger than one long waveform read.
+    PXIeRecordRingRun = 12288,
+    // Driver build 407 used a quarter of the memory. It does not publish a
+    // size, a policy or a total.
+    PXIeRecordRingEarlyMiB = 512, PXIeRecordRingEarlyRun = 3968,
     PXIeRecordRingWitness = 64,
     PXIeRecordRingHeartbeatUS = 5000000,
+    // What happens when every onboard slot holds a record. Both policies
+    // use the same engine, slots, receipts and reader.
+    //   Circular: keep acquiring and reuse the oldest slot.
+    //   Fill: the FPGA is asked for no more records than there are slots,
+    //   so it stops by itself and no record is ever overwritten.
+    PXIeRecordRingCircular = 0, PXIeRecordRingFill = 1,
+    // Published by drivers that accept a policy. Others only circulate.
+    PXIeRecordRingPolicyProtocol = 1,
     // In the otherwise unused part of the Live control page.
     PXIeRecordRingControlOffset = 256,
     // Summary words returned when the request ends.
@@ -63,6 +74,9 @@ typedef struct {
     uint32_t revision, fault;
     uint32_t faultAt, faultValue;
     PXIeRecordRingStatus status;
+    // The accepted policy and the records requested per ARM. Driver build
+    // 407 leaves both at zero.
+    uint32_t policy, total;
 } PXIeRecordRingHeader;
 
 enum { PXIeRecordRingFirst = 1, PXIeRecordRingWitnessed = 2, PXIeRecordRingWrapped = 4 };
@@ -82,13 +96,36 @@ typedef struct {
     uint32_t commit, reserved2;
 } PXIeRecordRingReceipt;
 
-typedef struct { uint32_t consumed, heartbeat; } PXIeRecordRingControl;
+// Policy and limit are written once before the request. The limit applies to
+// Fill only: a record count up to the number of slots, or zero for all.
+typedef struct { uint32_t consumed, heartbeat, policy, limit; } PXIeRecordRingControl;
 
 static inline uint32_t PXIeRecordRingCapacity(uint32_t points) {
     return points==4096 ? 256:points==16384 ? 64:points==65536 ? 16:0;
 }
 static inline uint32_t PXIeRecordRingSpan(uint32_t points) {
     return points==4096 || points==16384 ? PXIeRecordRingShortSpan:points==65536 ? PXIeRecordRingLongSpan:0;
+}
+// Records of one circular ARM with this much memory. Zero for any other size.
+static inline uint32_t PXIeRecordRingRunOf(uint32_t mib) {
+    return mib==PXIeRecordRingMiB ? PXIeRecordRingRun:mib==PXIeRecordRingEarlyMiB ? PXIeRecordRingEarlyRun:0;
+}
+static inline uint32_t PXIeRecordRingSlotsOf(uint32_t points,uint32_t mib) {
+    const uint32_t span=PXIeRecordRingSpan(points);
+    return span && PXIeRecordRingRunOf(mib) ? (mib<<20)/span:0;
+}
+// Records requested per ARM. Zero rejects the combination.
+static inline uint32_t PXIeRecordRingTotalOf(uint32_t points,uint32_t mib,uint32_t policy,uint32_t limit) {
+    const uint32_t slots=PXIeRecordRingSlotsOf(points,mib);
+    if (policy==PXIeRecordRingCircular) return slots && !limit ? PXIeRecordRingRunOf(mib):0;
+    return policy==PXIeRecordRingFill && limit<=slots ? (limit ? limit:slots):0;
+}
+// The driver itself only knows the whole memory.
+static inline uint32_t PXIeRecordRingSlots(uint32_t points) {
+    return PXIeRecordRingSlotsOf(points,PXIeRecordRingMiB);
+}
+static inline uint32_t PXIeRecordRingTotal(uint32_t points,uint32_t policy,uint32_t limit) {
+    return PXIeRecordRingTotalOf(points,PXIeRecordRingMiB,policy,limit);
 }
 static inline PXIeRecordRingControl *PXIeRecordRingControlAt(void *controlPage) {
     return (PXIeRecordRingControl*)((uint8_t*)controlPage+PXIeRecordRingControlOffset);
@@ -116,6 +153,10 @@ static inline uint32_t PXIeRecordRingConsumed(const PXIeRecordRingControl *c) {
 }
 static inline void PXIeRecordRingAcknowledge(PXIeRecordRingControl *c,uint32_t count) {
     __atomic_store_n(&c->consumed,count,__ATOMIC_RELEASE);
+}
+static inline void PXIeRecordRingChoose(PXIeRecordRingControl *c,uint32_t policy,uint32_t limit) {
+    __atomic_store_n(&c->limit,limit,__ATOMIC_RELAXED);
+    __atomic_store_n(&c->policy,policy,__ATOMIC_RELEASE);
 }
 static inline uint32_t PXIeRecordRingPulse(const PXIeRecordRingControl *c) {
     return __atomic_load_n(&c->heartbeat,__ATOMIC_RELAXED);

@@ -240,6 +240,16 @@ extension FleetDesktopTests {
         try history.append(slipped,seconds:41)
         let t=LiveBusTiming(slipped.source,slipped.listener,baseline:history.first,calibration:profile)
         precondition(t?.deltaTicks==2 && t?.commonPS==nil && t?.relativePS==nil && history.tickChanges==2)
+        // Both cards share one policy. The pair stops with its records in place.
+        var fill=LiveBusHistory(plan,calibration:nil,policy:.fill),last=frame
+        try fill.append(frame,seconds:1)
+        for n in 2...LiveRefHistory.paired {
+            precondition(!fill.source.full && !fill.listener.full)
+            let next=try BusMock.pair(plan,n,after:last.anchor,drift:0)
+            try fill.append(next,seconds:Double(n));last=next
+        }
+        precondition(fill.source.full && fill.listener.full && fill.source.frames.first?.reference==frame.source.reference)
+        precondition(!history.source.full && history.source.policy == .circular)
         print("Receiver timing · signed TDC, 3 tick offsets, 5 zooms, calibration lifetime, rollover, CSV and stale channels passed")
     }
     static func sharedPhasePilot(_ leader:FleetBinding,_ peer:FleetBinding)throws {

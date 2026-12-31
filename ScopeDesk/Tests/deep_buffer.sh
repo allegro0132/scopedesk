@@ -6,6 +6,6 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
     tests/live_ref.cpp -o "$product/source"
 "$product/source" --deep "$product/receipts.bin"
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" "${sd200[@]}" ScopeDesk/Acquisition/*.swift \
-    ScopeDesk/Tests/DeepBufferTests.swift -o "$product/check"
+    ScopeDesk/Tests/{DeepBufferTests,DeepRateTests}.swift -o "$product/check"
 # Pass --render to exercise the complete UI replay and navigation, too.
 "$product/check" "$product/receipts.bin" "$product" "$@"

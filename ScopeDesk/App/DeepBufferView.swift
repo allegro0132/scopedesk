@@ -73,6 +73,8 @@ struct DeepBufferView:Sendable {
 
     init(_ record:DeepBuffer.Capture,view:ScopeViewport,corrected:Bool,reusing prior:Detail?=nil)throws {
         let origin=Origin(record),points=record.points,n=view.range.count
+        // As for short records, the interleaving fit applies to 2.5 GS/s only.
+        let corrected=corrected && record.arm.settings.io.divider==1
         guard view.bounds==0..<points else {throw LiveRefFrame.invalid}
         var range=origin.samples(view)
         let width=Self.width(n)
@@ -119,7 +121,7 @@ struct DeepBufferView:Sendable {
 
     private static func reduced(_ record:DeepBuffer.Capture,_ range:Range<Int>,_ width:Int,
                                 _ tiles:[PXIeRollingTile])throws->ScopeFrame {
-        let arm=record.arm,names=ScopeFrame.pairNames
+        let arm=record.arm,names=LiveRefDisplay.canvasChannels(arm)
         guard arm.scales.count==2 else {throw LiveRefFrame.invalid}
         var values=[String:[Double]]()
         for (i,name) in names.enumerated() {
@@ -142,7 +144,7 @@ struct DeepBufferView:Sendable {
     static func overview(_ record:DeepBuffer.Capture)throws->DeskFeed.History {
         let tiles=try record.summary(0..<record.points,width:record.points/4096)
         var traces=[String:PeakIndex]()
-        for (i,name) in ScopeFrame.pairNames.enumerated() {
+        for (i,name) in LiveRefDisplay.canvasChannels(record.arm).enumerated() {
             let gain=record.arm.scales[i].mvPerCode,zero=record.arm.scales[i].zeroMV
             traces[name]=PeakIndex(tiles.flatMap { tile in
                 [i==0 ? tile.lo0:tile.lo1,i==0 ? tile.hi0:tile.hi1].map {Double($0)*gain+zero}

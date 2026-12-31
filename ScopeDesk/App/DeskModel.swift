@@ -588,6 +588,11 @@ final class DeskModel: ObservableObject {
         guard deepOrigin != nil,let window=historyTrace,window.span<=DeepBufferView.detailLimit else {return nil}
         return deepDetail?.display
     }
+    /// Of the acquisition. A wide view of an onboard record skips samples.
+    var acquiredIntervalS:Double? {
+        guard deepOrigin != nil,let width=Double(frame.metadata.details["liveStride"] ?? "") else {return frame.intervalS}
+        return frame.intervalS.map {$0/width}
+    }
     /// False while a DDC result covers the record.
     var canShowDeepTrigger:Bool {deepOrigin != nil || (deepReplaced != nil && inputs.isEmpty)}
 

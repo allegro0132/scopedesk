@@ -64,6 +64,12 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
         guard let d=UInt32(exactly:divider),pxieTriggerDivider(d) != 0 else {return nil}
         return UInt64(0x52460000|d)<<32 | UInt64(key)
     }
+    /// The default inputs and outputs, at any rate.
+    var ratedOnly:Bool {
+        var same=self
+        same.divider=1
+        return same==LiveRefIO()
+    }
     var levelScale:Int {source == .trig ? 10:1}
     var baseClock:Int {clockInput?.source.mux ?? 0x10df}
     var clock:Int {
@@ -102,7 +108,23 @@ struct LiveRefSettings: Equatable, Sendable {
     var isDeepArm:Bool {
         (PXIeDeepMinGroups*2...PXIeDeepGroups*2).contains(residentPoints) &&
         residentPoints.nonzeroBitCount==1 && points==16384 && quarter==2 && hold && batch && !dual && !diagnostic && !traverse &&
-        io==LiveRefIO() && choice != nil
+        io.ratedOnly && choice != nil
+    }
+    // Deep records keep their point count at every rate, so the time on
+    // both sides of REF grows with the divider. Eight groups per 6.4 ns
+    // tick before division. Same integer rules as the driver.
+    var deepHalfTicks:UInt64 {UInt64(residentPoints/32)*UInt64(io.divider)}
+    var deepHalfUS:Int {Int((deepHalfTicks*4+624)/625)}
+    /// The pretrigger half fills first, then the trigger window opens for its
+    /// full length. At 2.5 GS/s both share the original four seconds.
+    var deepPaced:Bool {io.divider>1}
+    var deepDriftUS:Int {deepPaced ? deepHalfUS/1024+1:0}
+    var deepDeadlineUS:Int {deepPaced ? deepHalfUS+PXIeLiveRefHoldUS:PXIeLiveRefHoldUS-deepHalfUS}
+    var deepGraceUS:Int {20000+deepHalfUS+deepDriftUS}
+    /// The optional fourth request word. A full board at full rate has none.
+    var deepRoute:UInt64? {
+        guard deepPaced else {return residentPoints==PXIeDeepGroups*2 ? nil:UInt64(residentPoints)}
+        return (UInt64(PXIeDeepRateTag)|UInt64(io.divider))<<32 | UInt64(residentPoints)
     }
     let id:FleetBinding
     let input:Int
@@ -487,13 +509,16 @@ struct LiveRefDecoder {
         let ticket=try settings.request(ordinal)
         let deadline=settings.deadline
         let hold=settings.hold
-        let post=resident ? settings.residentPoints/32:settings.trailTicks
-        let reserve=settings.io.divider==1 && !resident ? 0:(post*4+624)/625
-        let armUS=hold ? PXIeLiveRefHoldUS-reserve-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:0):deadline.us
-        let period=hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
-        let grace=hold ? 20000+reserve:10000
+        let paced=resident && settings.deepPaced
+        let post=resident ? settings.deepHalfTicks:UInt64(settings.trailTicks)
+        let reserve=settings.io.divider==1 && !resident ? 0:Int((post*4+624)/625)
+        let armUS=resident ? settings.deepDeadlineUS:hold ? PXIeLiveRefHoldUS-reserve-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:0):deadline.us
+        let period=paced ? PXIeDeepPollUS:hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
+        let grace=resident ? settings.deepGraceUS:hold ? 20000+reserve:10000
         let quick=(hold && settings.batch) ? PXIeLiveRefQuickPolls:0
-        let maxPolls=hold ? (armUS+reserve)/period+2+quick:(diagnostic && !settings.batch ? 81:82)
+        // Slower polls of a divided deep record keep the same total.
+        let maxPolls=paced ? PXIeLiveRefHoldUS/PXIeLiveRefSteadyUS+2+quick:
+            hold ? (armUS+reserve)/period+2+quick:(diagnostic && !settings.batch ? 81:82)
         let cancelled=hold && v[21]==1
         let closedByPeer=hold && settings.io.bus == .source && v[21]==2
         let hit=lo(3)>0,done=lo(4),duration=hi(4),polls=lo(12),seen=hi(8)
@@ -553,7 +578,8 @@ struct LiveRefDecoder {
                   lo(22)+30000<=done,
                   (8192...57344).contains(hi(22)),settings.rising ? hi(22)+500<center:center+500<hi(22) else {throw bad}
         } else if cancelled {
-            guard !hit,stopRequested,done<armUS,v[22]==0 else {throw bad}
+            // A tail that began inside the window can be stopped after it.
+            guard !hit,stopRequested,done<armUS+(paced && lo(7)==6 ? grace:0),v[22]==0 else {throw bad}
         } else if closedByPeer {
             guard !hit,(PXIeLiveBusMinimumUS..<armUS).contains(done),v[22]==0 else {throw bad}
         } else if v[21] != 0 || v[22] != 0 || (settings.io.bus == .source && !hit) {throw bad}
@@ -578,13 +604,14 @@ struct LiveRefDecoder {
                 guard let segment=Self.segment(v[16...20],digital:io.coarse) else {throw bad}
                 let point:AnalogTiming
                 if resident {
-                    let half=UInt64(settings.residentPoints/32)
+                    let half=settings.deepHalfTicks,d=UInt64(settings.io.divider)
+                    let window=UInt64(paced ? armUS:PXIeLiveRefHoldUS)*157+512
                     guard let start=UInt64(segment.start),let ref=UInt64(segment.reference),
                           let stop=UInt64(segment.stopCount),let fine=segment.tdc.flatMap({UInt64($0)}),
-                          start>0,ref>start,ref-start>=half,ref-start<=UInt64(PXIeLiveRefHoldUS)*157+512,
+                          start>0,ref>start,ref-start>=half,ref-start<=window,
                           prior==0 || (start>prior && start-prior>=UInt64(PXIeCrossPostTicks)),
-                          segment.sync==segment.reference,(ref-start+half...ref-start+half+8).contains(stop),
-                          let t=AnalogTiming(start:start,reference:ref,fine:fine,bounds:tdc,divisor:1,triggered:true),
+                          segment.sync==segment.reference,((ref-start+half)/d...(ref-start+half)/d+8).contains(stop),
+                          let t=AnalogTiming(start:start,reference:ref,fine:fine,bounds:tdc,divisor:settings.io.divider,triggered:true),
                           v[32]==stop*64,v[33]==UInt64(t.referenceGroup),
                           abs(t.referenceGroup-Int(stop)*8+settings.residentPoints/4)<=65 else {throw bad}
                     point=t
@@ -596,14 +623,18 @@ struct LiveRefDecoder {
                     point=try compactTiming(segment,prior:prior,reads:hi(3))
                 }
                 guard let start=UInt64(segment.start),point.referenceTicks==v[15],
-                      v[15]-start+UInt64(post)<=UInt64(done)*(diagnostic && !settings.batch ? 200:157)+512,
+                      v[15]-start+post<=UInt64(done)*(diagnostic && !settings.batch ? 200:157)+512,
                       v[21]<=(v[15]-start)*64 else {throw bad}
                 time=point
             }
         } else {
             let bound=UInt64(hold ? PXIeLiveRefStrideLimit*PXIeCrossStride:deadline.cursorBound)
             guard hi(3)==0,cancelled || closedByPeer || (armUS..<(armUS+grace)).contains(done),
-                  hi(6)==0x7d7f,lo(7)==5,seen & ~(lo(30)==1 ? 0x68:0x28)==0,seen&32 != 0,
+                  hi(6)==0x7d7f,
+                  // STOP can also end the fill or the tail of a divided deep
+                  // record. The final state is then the highest one seen.
+                  paced && cancelled ? ([3,5,6].contains(lo(7)) && seen & ~0x68==0 && seen>>lo(7)==1):
+                    (lo(7)==5 && seen & ~(lo(30)==1 ? 0x68:0x28)==0 && seen&32 != 0),
                   seen.nonzeroBitCount<=polls,lo(30)<settings.segments,
                   !settings.incompleteTest || lo(30)==1,!settings.dual || v[32...39].allSatisfy({$0==0}),
                   lo(11)==0,hi(12)==0,v[15...20].allSatisfy({$0==0}),hi(23)==3,
@@ -767,8 +798,8 @@ struct LiveRefFrame: Sendable, Identifiable {
               p["LiveRefSecondBiasUS"]==(settings.dual ? Int(header[39]>>32):0),
               p["LiveRefSecondProgress"]==(settings.dual ? Int(header[38]):0) else {return false}
         return p["LiveRefProtocol"]==PXIeLiveRefVersion && p["LiveRefEpoch"]==epoch &&
-        p["LiveRefPosition"]==settings.quarter*25 && p["LiveRefPreTicks"]==(resident ? settings.residentPoints/32:settings.leadTicks) &&
-        p["LiveRefPostTicks"]==(resident ? settings.residentPoints/32:settings.trailTicks) &&
+        p["LiveRefPosition"]==settings.quarter*25 && p["LiveRefPreTicks"]==(resident ? Int(settings.deepHalfTicks):settings.leadTicks) &&
+        p["LiveRefPostTicks"]==(resident ? Int(settings.deepHalfTicks):settings.trailTicks) &&
         p["LiveRefInFlight"]==0 && p["LiveRefFrontReleased"]==1 &&
         p["LiveRefBatch"]==(settings.batch ? 1:0) && p["LiveRefAbandoned"]==0 &&
         p["LiveRefBatchFirst"]==(cycle?.firstOrdinal ?? ordinal) &&
@@ -781,7 +812,7 @@ struct LiveRefFrame: Sendable, Identifiable {
         p["LiveRefReady"]==1 && p["LiveRefOrdinal"]==ordinal &&
         p["LiveRefKey"]==Int(header[2]&0xffff) && p["LiveRefTest"]==(settings.diagnostic ? 1:0) &&
         p["LiveRefHold"]==(settings.hold ? 1:0) && p["LiveRefCancelled"]==(cancelled ? 1:0) &&
-        p["LiveRefState"]==(hit ? 10:5) && p["LiveRefReference"]==Int(lastReference) &&
+        p["LiveRefState"]==(hit ? 10:resident && settings.deepPaced && cancelled ? Int(header[7]&0xffffffff):5) && p["LiveRefReference"]==Int(lastReference) &&
         p["LiveRefElapsed"]==waitUS && p["LiveRefTransfers"]==transfers &&
         p["LiveRefTimestampBytes"]==(hit ? settings.io.eventBytes*settings.segments:0) && p["LiveRefStage"]==8 &&
         p["LiveRefFailure"]==0 && p["LiveRefRetained"]==0 && p["LiveRefRestored"]==1 &&
@@ -800,11 +831,57 @@ struct TriggerBufferPlan:Equatable,Sendable {
     }
 }
 
+/// Received records in arrival order, up to a fixed count. The storage is
+/// split into parts: while the display holds a snapshot, the next append
+/// copies one part and not the whole list.
+struct LiveRefRecords:RandomAccessCollection,Sendable {
+    static let part=64
+    let capacity:Int
+    private var parts=[[LiveRefFrame]]()
+    private var skip=0
+    private(set) var count=0
+    init(capacity:Int) {
+        precondition(capacity>0)
+        self.capacity=capacity
+    }
+    var startIndex:Int {0}
+    var endIndex:Int {count}
+    subscript(_ i:Int)->LiveRefFrame {
+        precondition(i>=0 && i<count)
+        return parts[(skip+i)/Self.part][(skip+i)%Self.part]
+    }
+    /// The oldest record leaves once the list is full.
+    mutating func append(_ frame:LiveRefFrame) {
+        if parts.last.map({$0.count==Self.part}) ?? true {
+            var next=[LiveRefFrame]()
+            next.reserveCapacity(Self.part)
+            parts.append(next)
+        }
+        parts[parts.count-1].append(frame)
+        guard count==capacity else {count+=1;return}
+        skip+=1
+        if skip==Self.part {parts.removeFirst();skip=0}
+    }
+    mutating func append(contentsOf frames:[LiveRefFrame]) {
+        for frame in frames.suffix(capacity) {append(frame)}
+    }
+}
+
 /// Keep complete events. An idle wait updates counters only. The producer
 /// and the display exchange bounded snapshots, never a view onto a DMA page.
 struct LiveRefHistory:Sendable {
-    static let capacity=32
-    private(set) var frames=[LiveRefFrame]()
+    /// Two cards that share a trigger keep fewer records.
+    static let paired=32
+    var capacity:Int {frames.capacity}
+    private(set) var frames:LiveRefRecords
+    /// What happens at `capacity`. The host only shows this policy.
+    let policy:RecordRing.Policy
+    init(capacity:Int=Self.paired,policy:RecordRing.Policy = .circular) {
+        frames=LiveRefRecords(capacity:capacity)
+        self.policy=policy
+    }
+    /// Every requested record is here, and nothing was replaced.
+    var full:Bool {policy == .fill && hits>=capacity}
     private(set) var latest:LiveRefFrame?
     private(set) var hits=0
     private(set) var partials=0
@@ -837,7 +914,6 @@ struct LiveRefHistory:Sendable {
             guard frame.settings.dual==(frame.firstFrame != nil) else {throw LiveRefFrame.invalid}
             if let first=frame.firstFrame {frames.append(first)}
             frames.append(frame)
-            if frames.count>Self.capacity {frames.removeFirst(frames.count-Self.capacity)}
             hits+=frame.settings.segments
         } else if frame.partial {partials+=1}
         else if !frame.cancelled {waits+=1}
@@ -859,10 +935,7 @@ struct LiveRefHistory:Sendable {
         }
         hits+=records.count
         attempts=max(attempts,counters.arms)
-        if records.count<Self.capacity {
-            frames.append(contentsOf:records)
-            if frames.count>Self.capacity {frames.removeFirst(frames.count-Self.capacity)}
-        } else {frames=Array(records.suffix(Self.capacity))}
+        frames.append(contentsOf:records)
         stream=counters
         self.seconds=seconds
     }

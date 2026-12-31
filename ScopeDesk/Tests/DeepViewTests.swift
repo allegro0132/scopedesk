@@ -12,40 +12,47 @@ import SwiftUI
         if channel==0 {return (k % period+period)%period<period/2 ? 200:-200}
         return n%997-498
     }
-    nonisolated static func record(_ trigger:Int,ordinal:Int)throws->DeepBuffer.Capture {
+    nonisolated static func record(_ trigger:Int,ordinal:Int,divider:Int=1)throws->DeepBuffer.Capture {
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         var s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:16384,hold:true,batch:true,quarter:2)
         s.residentPoints=points
+        s.io.divider=divider
+        // Below 2.5 GS/s the two inputs alternate.
+        func place(_ n:Int,_ ch:Int)->Int {n/2*4+(divider==1 ? ch*2+n%2:n%2*2+ch)}
         var words=[Int16](repeating:0,count:points*2)
         for n in 0..<points {
-            for ch in 0...1 {words[n/2*4+ch*2+n%2]=Int16(code(ch,n,trigger)<<6)}
+            for ch in 0...1 {words[place(n,ch)]=Int16(code(ch,n,trigger)<<6)}
         }
         let samples=words.withUnsafeBytes {Data($0)}
         var bins=[DeepBuffer.Bin](),tiles=[PXIeRollingTile]()
-        try DeepBuffer.envelope(samples,into:&bins,&tiles,width:DeepBuffer.tileWidth(points))
+        try DeepBuffer.envelope(samples,into:&bins,&tiles,width:DeepBuffer.tileWidth(points),divider:divider)
         let scales=(0...1).map {CenteredLevels.Scale(input:$0,columns:[],offsetDAC:0,mvPerCode:0.5,zeroMV:Double($0)*3)}
         let arm=LiveRefFrame(settings:s,ordinal:ordinal,scales:scales,activeMV:40,rearmMV:15,
             timing:AnalogTiming(digitalStart:100,reference:200_000),header:[UInt64](repeating:0,count:34),
             bytes:Data(),tableSHA256:String(repeating:"0",count:64))
-        let manifest=DeepBuffer.Manifest(format:"ScopeDesk.DeepBuffer.2",created:Date(timeIntervalSince1970:0),binding:id,
-            sampleRateHz:2_500_000_000,pointsPerChannel:points,rawBytes:points*4,layout:DeepBuffer.layout,
+        let manifest=DeepBuffer.Manifest(format:"ScopeDesk.DeepBuffer."+(divider==1 ? "2":"3"),created:Date(timeIntervalSince1970:0),binding:id,
+            sampleRateHz:DeepBuffer.sampleRate(divider),pointsPerChannel:points,rawBytes:points*4,
+            divider:divider==1 ? nil:divider,layout:DeepBuffer.layout(divider),
             input:0,rising:true,levelSteps:16,hysteresis:s.hysteresis.rawValue,ordinal:ordinal,pretriggerPercent:50,
             triggerSample:Double(trigger),activeMV:40,rearmMV:15,calibrationSHA256:"",scales:scales,arm:arm.header,
             rolling:nil,physicalStartByte:0,pageCount:0,overlapChecks:0,witnessByte:0,maxMasterUS:0,sha256:"",blockSHA256:[])
         return .init(storage:.memory(samples:samples,log:Data(),manifest:Data(),evidence:Data()),
                      receipt:manifest,envelope:bins,tiles:tiles,arm:arm)
     }
-    static func check(_ desk:DeskModel,_ trigger:Int) {
+    static func check(_ desk:DeskModel,_ trigger:Int,divider:Int=1) {
         let frame=desk.frame,window=desk.historyTrace!
         let step=window.span/frame.count,first=points-window.behind-window.span
-        precondition(frame.first*step==first && desk.viewport==ScopeViewport(0..<frame.count))
+        let names=divider==1 ? ScopeFrame.pairNames:ScopeFrame.streamPairLabels(divider)
+        precondition(frame.first*step==first && desk.viewport==ScopeViewport(0..<frame.count) && frame.channels==names)
+        precondition(abs(desk.acquiredIntervalS!*2.5e9/Double(divider)-1)<1e-9 &&
+                     abs(frame.intervalS!/desk.acquiredIntervalS!-Double(step))<1e-6)
         for ch in 0...1 {
-            let values=frame.values[ScopeFrame.pairNames[ch]]!,zero=Double(ch)*3
+            let values=frame.values[names[ch]]!,zero=Double(ch)*3
             for i in Swift.stride(from:0,to:frame.count,by:max(1,frame.count/5000)) {
                 precondition(values[i]==Double(code(ch,first+i*step,trigger))*0.5+zero)
             }
             let codes=(first..<(first+window.span)).map {code(ch,$0,trigger)}
-            let stats=desk.page.metrics[ScopeFrame.pairNames[ch]]!
+            let stats=desk.page.metrics[names[ch]]!
             precondition(stats.minimum==Double(codes.min()!)*0.5+zero && stats.maximum==Double(codes.max()!)*0.5+zero)
             precondition(abs(stats.mean-Double(codes.reduce(0,+))/Double(codes.count)*0.5-zero)<1e-6)
         }
@@ -214,11 +221,36 @@ import SwiftUI
         let retried=try await desk.refreshDeep(damaged,corrected:false)
         precondition(!retried)
 
+        // The next record has another rate and the same number of points.
+        // Zoom and trigger position count samples, so both stay in place.
+        for divider in [50,2500,17] {
+            let slow=try record(trigger,ordinal:3,divider:divider),keep=desk.horizontalView
+            for width in [2,256,4096] {
+                let tiles=try slow.summary(0..<(width*8),width:width),full=try first.summary(0..<(width*8),width:width)
+                precondition(zip(tiles,full).allSatisfy {a,b in
+                    a.lo0==b.lo0 && a.hi0==b.hi0 && a.lo1==b.lo1 && a.hi1==b.hi1 && a.first0==b.first0 && a.first1==b.first1 &&
+                    a.sum0==b.sum0 && a.sum1==b.sum1 && a.squares0==b.squares0 && a.squares1==b.squares1
+                })
+            }
+            try await load(slow,corrected:true)
+            precondition(desk.horizontalView==keep && desk.deepFit?.enabled != true)
+            check(desk,trigger,divider:divider)
+            desk.resetTime()
+            try await load(slow,corrected:true)
+            precondition(desk.memoryOverview?.levels(ScopeFrame.streamPairLabels(divider)[1]) != nil)
+            check(desk,trigger,divider:divider)
+            desk.showDeepTrigger()
+            try await load(slow,corrected:true)
+            check(desk,trigger,divider:divider)
+        }
+        try await load(first)
+        check(desk,trigger)
+
         // A short record: the next position is relative to the captured edge.
         let short=DeskModel()
         let page=try LiveRefDisplay(first.frame(first:0),enabled:false).canvasFrame()
         precondition(short.hardwareTriggerFraction(0.25)==0.25 && page.count==DeepBuffer.detail)
-        print("Deep canvas: 6 tile widths, 8 zooms, both ends, marker, cursors, rearm, math, correction, spectrum, AutoScale, restore and damage passed")
+        print("Deep canvas: 6 tile widths, 8 zooms, both ends, marker, cursors, rearm, three divided rates, math, correction, spectrum, AutoScale, restore and damage passed")
     }
     static func render(_ folder:URL) async throws {
         let desk=DeskModel(),trigger=points/2+101

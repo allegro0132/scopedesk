@@ -227,6 +227,7 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIePassiveTriggerProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeDeepSelectable", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeDeepBufferProtocol", attachment.entry ? PXIeDeepVersion : 0) ||
+            !put(props, "PXIeDeepRateProtocol", attachment.entry ? PXIeDeepRateProtocol : 0) ||
             !put(props, "PXIePassiveRateProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassivePFIProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeIdleTemperatureProtocol", attachment.entry ? 1 : 0) ||
@@ -234,6 +235,8 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIeLiveRefProtocol", attachment.entry ? PXIeLiveRefVersion : 0) ||
             !put(props, "PXIeLiveRefInFlight", 0) ||
             !put(props, "PXIeMultiRecordProtocol", attachment.entry ? PXIeRecordRingProtocol : 0) ||
+            !put(props, "PXIeMultiRecordPolicyProtocol", attachment.entry ? PXIeRecordRingPolicyProtocol : 0) ||
+            !put(props, "PXIeMultiRecordMemoryMiB", attachment.entry ? PXIeRecordRingMiB : 0) ||
             !put(props, "PXIeFleetSlots", devices.count) ||
 #endif
 #ifdef PXIE_PIN_CHASSIS

@@ -3838,9 +3838,23 @@ extension TopazClient {
         try lease.beginTransfer(module)
         progress(.armed)
         let size=try DeepBuffer.Geometry(settings.residentPoints)
-        guard size.points==DeepBuffer.points || p["DeepSelectable"]==1 else {throw SD200Plan.changed}
-        let reply=try call(conn,card,PXIeDeepArm,count:16,sequence:ticket,
-                           route:size.points==DeepBuffer.points ? nil:UInt64(size.points))
+        guard size.points==DeepBuffer.points || p["DeepSelectable"]==1,
+              !settings.deepPaced || p["DeepRateProtocol"]==PXIeDeepRateProtocol else {throw SD200Plan.changed}
+        let reply:[UInt64]
+        if settings.deepPaced {
+            // One call can take minutes. The driver treats a host that stops
+            // beating as STOP, and reports the receiver state meanwhile.
+            guard let host=PXIeRecordRingControlAt(ptr) else {throw SD200Plan.changed}
+            PXIeRecordRingBeat(host)
+            let job=LiveRefCall {try self.call(conn,card,PXIeDeepArm,count:16,sequence:ticket,route:settings.deepRoute)}
+            while !job.joined(waitUS:100_000) {
+                PXIeRecordRingBeat(host)
+                if let now=DeepBuffer.Timing(PXIeDeepReported(address),settings) {progress(.timing(now))}
+            }
+            reply=try job.finish()
+        } else {
+            reply=try call(conn,card,PXIeDeepArm,count:16,sequence:ticket,route:settings.deepRoute)
+        }
         let arm=try decoder.deepArm(reply,Data(bytes:address,count:34*8),
                                     ordinal:ordinal,prior:prior,stopRequested:stopped())
         func check(_ complete:Bool)throws {
@@ -3866,31 +3880,44 @@ extension TopazClient {
         }
     }
 
-    /// Continuous Live with a hardware trigger. The FPGA rearms itself if the
-    /// driver offers it for these settings. A clean stop with a failed check
-    /// is retried a few times, then every event gets its own software arm.
-    func liveStream(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
-                    receive:(RecordRing.Update)throws->Bool) throws {
+    /// Multi-record Live with a hardware trigger. The FPGA rearms itself if
+    /// the driver offers it for these settings. A clean stop with a failed
+    /// check is retried a few times, then every event gets its own software
+    /// arm. Either way the buffer policy decides when the session ends.
+    func liveStream(_ settings:LiveRefSettings,buffer:RecordRing.Buffer = .circular,lease:FleetCoordinator.Lease,
+                    stop:StreamStop,receive:(RecordRing.Update)throws->Bool) throws {
+        guard buffer.total(settings.points) != nil else {throw SD200Plan.changed}
         var first=true,totals=RecordRing.Counters(),restarts=RecordRing.Restarts()
         while RecordRing.supports(settings),!stop.requested,!lease.cancelled(settings.id) {
             let before=totals.received
-            guard let end=try liveRecords(settings,lease:lease,stop:stop,first:&first,base:totals,
+            guard let rest=buffer.remaining(before,points:settings.points) else {return}
+            guard let end=try liveRecords(settings,buffer:rest,lease:lease,stop:stop,first:&first,base:totals,
                                           receive:{try receive(.records($0,$1))}) else {break}
             totals=end.counters
             guard end.again,!stop.requested,!lease.cancelled(settings.id) else {return}
             totals.restarts+=1
             if !restarts.permits(received:totals.received-before,at:ProcessInfo.processInfo.systemUptime) {
+                // Software arms start a new record list. Never drop a buffer
+                // that is meant to keep everything it has captured.
+                guard buffer.policy == .circular || totals.received==0 else {
+                    throw ScopeError("The trigger engine stopped after \(totals.received) records and could not be restarted (\(end.summary.code)). The captured records were kept")
+                }
                 guard try receive(.softwareRearm(end.summary.code)) else {return}
                 break
             }
         }
         guard !stop.requested,!lease.cancelled(settings.id) else {return}
-        try liveRefSession(settings,lease:lease,stop:stop,first:&first,calibration:nil) {try receive(.frame($0))}
+        var held=0
+        let capacity=buffer.capacity(settings.points)
+        try liveRefSession(settings,lease:lease,stop:stop,first:&first,calibration:nil) {frame in
+            if frame.hit {held+=settings.segments}
+            return try receive(.frame(frame)) && (buffer.policy == .circular || held<capacity)
+        }
     }
 
     /// One multi-record request on its own connection. Returns nil without
     /// contacting the card if this driver or module does not offer it.
-    private func liveRecords(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
+    private func liveRecords(_ settings:LiveRefSettings,buffer:RecordRing.Buffer,lease:FleetCoordinator.Lease,stop:StreamStop,
                              first:inout Bool,base:RecordRing.Counters,
                              receive:([LiveRefFrame],RecordRing.Counters)throws->Bool) throws
         -> (summary:RecordRing.Summary,counters:RecordRing.Counters,again:Bool)? {
@@ -3898,8 +3925,10 @@ extension TopazClient {
               lease.devices==[module] else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe
-        guard p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol),p["PassiveTriggerProtocol"]==1 else {return nil}
-        guard SD200Target.passiveReady(p),settings.matchesFront(p),
+        guard p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol),p["PassiveTriggerProtocol"]==1,
+              buffer.policy == .circular || p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol),
+              let memory=RecordRing.Memory(p) else {return nil}
+        guard SD200Target.passiveReady(p),settings.matchesFront(p),memory==buffer.memory,
               settings.io.divider==1 || p["PassiveRateProtocol"]==1,
               !settings.io.needsIO2 || p["LiveIOProtocol"]==2,
               (p["MultiRecordInFlight"] ?? 0)==0,(p["LiveRefInFlight"] ?? 0)==0,
@@ -3919,7 +3948,7 @@ extension TopazClient {
             else {throw LiveRefAlignment.invalid}
         }
         let decoder=try RecordRing.Decoder(LiveRefDecoder(settings,profile:profile,binding:module.serviceID),
-                                           ordinal:ordinal+1,prior:prior,base:base)
+                                           ordinal:ordinal+1,prior:prior,buffer:buffer,base:base)
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw SD200Plan.changed}
@@ -3943,7 +3972,7 @@ extension TopazClient {
                           route:settings.io.scalar)
         },receive:receive)
         let after=try Chassis.scan().fleetEndpoint(module).probe
-        guard end.summary.verified(after,ordinal:ordinal+1),FleetNative.failure(after)==nil,
+        guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
               try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
         return end
     }

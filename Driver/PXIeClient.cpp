@@ -1325,7 +1325,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (args->structureOutput || args->structureOutputMaximumSize!=(diagnostic?sizeof(topaz::tomic::CoreData):0u) ||
         args->scalarOutputCount!=16 || (args->scalarInputCount==4 && !extra) ||
         !s->liveRef.select(args->scalarInput[2],diagnostic || selector==PXIeLiveRefSelfTest,request,
-                          (diagnostic || selector==PXIeDeepArm) ? 0:extra) ||
+                          diagnostic ? 0:selector==PXIeDeepArm ? topaz::analog::deep::rateRoute(extra):extra) ||
         (diagnostic && (point.token()!=extra || !point.accepts(request))) ||
         (request.clockSource() && s->livePhase.active()) ||
         ((request.io==PXIeLivePilotRoute || pxieLiveStepPilot(request.io)) && (!s->livePhase.active() || s->livePhase.role!=PXIeLiveBusSource ||
@@ -1335,14 +1335,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         return kIOReturnBadArgument;
     const bool automatic=!s->analog;
     if (client->deep) return kIOReturnBusy;
-    request.resident=selector==PXIeDeepArm;
-    // Old three-word requests always mean the entire board. The optional
-    // fourth word is a validated point count per input, never an address.
-    if (request.resident && extra) {
-        if (extra>uint64_t(PXIeDeepGroups)*2 || extra%2) return kIOReturnBadArgument;
-        request.residentGroups=unsigned(extra/2);
-    }
-    if (request.resident && (!request.valid() || !automatic || !request.passiveInput() ||
+    if (selector==PXIeDeepArm && (!topaz::analog::deep::resize(request,extra) || !automatic || !request.passiveInput() ||
         PXIeLiveRefCancelled(client->refStop))) return kIOReturnBadArgument;
     if (request.divider!=1 && (!automatic || !request.passiveInput())) return kIOReturnBadArgument;
     if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,automatic) ||
@@ -1437,8 +1430,11 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             if (validTarget(pci,port.bar,s)) {
                 auto create=[&](){return new topaz::dma::MapBackend(pci,&s->online);};
                 auto acquire=[&](auto &backend) {
+                    const bool paced=request.depth().paced();
                     sweep->acquire(pci,port.bar,port,&s->online,s->calibration,s->analog,backend,
-                                    client->refStop,request.batch ? &front:nullptr,&page.bus);
+                                    client->refStop,request.batch ? &front:nullptr,&page.bus,
+                                    paced ? PXIeRecordRingControlAt(client->refStop):nullptr,
+                                    paced ? page.contents:nullptr);
                 };
                 auto &bus=sweep->result.timing.bus;
                 if (request.clockSource()) {
@@ -1793,6 +1789,10 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
         !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
         PXIeLiveRefCancelled(client->refStop) || PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
         return kIOReturnBadArgument;
+    // The session reads both words again and checks them itself.
+    const auto *wish=PXIeRecordRingControlAt(client->refStop);
+    if (!PXIeRecordRingTotal(geometry.points,__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE),
+                             __atomic_load_n(&wish->limit,__ATOMIC_RELAXED))) return kIOReturnBadArgument;
     if (client->deep || s->livePhase.active()) return kIOReturnBusy;
     // The same conditions as a passive batch. No front setting is changed
     // apart from the trigger route, and that one is returned at the end.
@@ -1865,6 +1865,8 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
             put(m,"PXIeMultiRecordCommitted",committed) &&
             put(m,"PXIeMultiRecordPoints",r.geometry.points) &&
             put(m,"PXIeMultiRecordSlots",r.geometry.board.slots) &&
+            put(m,"PXIeMultiRecordPolicy",r.filling ? PXIeRecordRingFill:PXIeRecordRingCircular) &&
+            put(m,"PXIeMultiRecordRequested",r.geometry.board.total) &&
             put(m,"PXIeMultiRecordArms",t.runs) &&
             put(m,"PXIeMultiRecordTriggers",registryCounter(t.triggers)) &&
             put(m,"PXIeMultiRecordPublished",registryCounter(t.published)) &&

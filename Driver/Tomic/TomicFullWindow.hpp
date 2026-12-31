@@ -133,7 +133,7 @@ struct Record {
             return PlanIssue::turns;
         static_assert(!heldReference || (!steps && (span==2*slot || span==slot)));
         if (heldReference && (inputWindow!=2 || requested.code || !depth.supports(2*slot/span))) return PlanIssue::origin;
-        const unsigned duration=heldReference ? PXIeLiveRefHoldUS :
+        const unsigned duration=heldReference ? depth.windowUS() :
             inputWindow==1 ? PXIeInputMediumUS:PXIeInputLongUS;
         const uint64_t ticks=inputWindow ? uint64_t(duration)*157+512:limit/64;
         if (dt>ticks) return PlanIssue::turns;

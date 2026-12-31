@@ -74,7 +74,7 @@ static void deepTests(const AnalogCal &cal,const analog::Sweep &s,std::ofstream 
         if (i==0) bad.io=pxieLiveIOKey(1,0,0,0,0);
         if (i==1) bad.quarter=1;
         if (i==2) bad.tiles=16;
-        if (i==3) bad.divider=50;
+        if (i==3) bad.divider=51;
         if (i==4) bad.dual=true;
         if (i==5) bad.test=true;
         if (i==6) bad.batch=false;

@@ -10,11 +10,13 @@ import json
 import subprocess
 import sys
 
-from trace_segmented import HI, LO, MEMORY, Mode, positions
+from trace_segmented import HI, LO, MEMORY as PAIR_MEMORY, Mode, positions
 from trace_live_depth import live_controller
 from trace_capture import Board
 
-RUN = 3968
+# The driver divides both banks. The two-record sequence uses a quarter.
+MEMORY = 1 << 31
+RUN = 12288
 SPANS = {4096: 1 << 18, 16384: 1 << 18, 65536: 1 << 20}
 SEEK = (0x2101c, 0x21020, 0x21018)
 
@@ -81,12 +83,13 @@ def case(executable, n, quarter, normal):
     mode = Mode(1, length//8+visible, length//4-visible)
     lead, trail = mode.pre//8, mode.post//8+9
     q, ops = board(RUN, span, mode)
-    # Against the two-record sequence only the settings differ. The count
-    # and slot size have no other effect on the arm sequence.
+    # Against the two-record sequence only the settings differ. The count,
+    # slot size and memory have no other effect on the arm sequence.
     assert len(ops) == len(normal) == 319
     assert [(a, b) for a, b in zip(normal, ops) if a != b] == [
         (("W", 0x20290, 160000), ("W", 0x20290, lead)), (("W", 0x20298, 170001), ("W", 0x20298, trail)),
-        (("W", 0x21014, MEMORY//2), ("W", 0x21014, span)), (("W", 0x202a0, 2), ("W", 0x202a0, RUN))]
+        (("W", 0x21014, PAIR_MEMORY//2), ("W", 0x21014, span)), (("W", 0x21010, PAIR_MEMORY), ("W", 0x21010, MEMORY)),
+        (("W", 0x202a0, 2), ("W", 0x202a0, RUN))]
 
     count, turn = visible//8, span//64
     ticks = [(lead+1, 15, LO), (turn, 0, HI), (137*turn+count-2, 0, LO), (3*turn+count-length//64+2, 1, HI),

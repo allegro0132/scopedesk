@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only check of ScopeDesk Deep Buffer v1 and v2 files. No hardware access."""
+"""Read-only check of ScopeDesk Deep Buffer v1 to v3 files. No hardware access."""
 import argparse
 import base64
 import hashlib
@@ -15,7 +15,11 @@ WINDOW = 491776
 MASK = (1 << 32) - 1
 TAG = (1 << 61) - 1
 HEADER = struct.Struct("<48Q")
-V1, V2 = "ScopeDesk.DeepBuffer.1", "ScopeDesk.DeepBuffer.2"
+V1, V2, V3 = ("ScopeDesk.DeepBuffer.%d" % n for n in (1, 2, 3))
+# Integer ratios of 2.5 GS/s that the module can record. v3 has a ratio
+# above one. The older formats have none and are always at full rate.
+DIVIDERS = {15, 16, 17, 18, 19, 20, 25, 36, 37, 38, 40, 50, 80, 125, 500, 2500}
+LAYOUT = "chronological int16 LE, signed 10-bit << 6, "
 
 
 def require(ok, label):
@@ -28,6 +32,15 @@ def legacy_shift(meta):
     return (-meta["physicalStartByte"]) % 128 if meta.get("format") == V1 else 0
 
 
+def rate_divider(meta):
+    d = meta.get("divider", 1)
+    require(type(d) is int and (d in DIVIDERS if meta["format"] == V3 else "divider" not in meta), "sample rate ratio")
+    require(meta["sampleRateHz"] == (5000000000 + d) // (2 * d), "sample rate")
+    require(meta["layout"] == LAYOUT + ("CH0[n,n+1] CH1[n,n+1]" if d == 1 else "CH0[n] CH1[n] CH0[n+1] CH1[n+1]"),
+            "sample order")
+    return d
+
+
 def check_handoff(meta, epoch):
     raw, records = meta["arm"][24:26]
     prior = meta.get("rolling")
@@ -35,7 +48,7 @@ def check_handoff(meta, epoch):
     if raw < 152 * ring:
         require(prior is None, "unexpected rolling handoff")
         return
-    require(meta["format"] == V2 and records == 0 and raw % 64 == 0 and prior and
+    require(meta["format"] in (V2, V3) and records == 0 and raw % 64 == 0 and prior and
             prior["stop"] == raw and prior["ordinal"] == meta["ordinal"] and
             prior["epoch"] == epoch and 1 <= epoch <= 65535, "unverified rolling handoff")
     method, frames = prior["method"], prior["frames"]
@@ -70,9 +83,9 @@ def inspect_record(path):
     for index, section in [(3, numeric[388:7816]), (5, numeric[8040:])]:
         require(len(set(section)) > 1 and sum(section) % 65536 == table["actual"][index],
                 "calibration section checksum")
-    require(meta["format"] in (V1, V2) and (meta["sampleRateHz"], meta["rawBytes"],
-             meta["pointsPerChannel"], meta["pretriggerPercent"]) ==
-            (2500000000, SIZE, POINTS, 50), "wrong acquisition profile")
+    require(meta["format"] in (V1, V2, V3) and (meta["rawBytes"], meta["pointsPerChannel"],
+             meta["pretriggerPercent"]) == (SIZE, POINTS, 50), "wrong acquisition profile")
+    divider = rate_divider(meta)
     a = meta["arm"]
     require(len(a) == 34 and a[0] == 0x144425031 and a[3] == SIZE // 8 and
             a[1] == meta["binding"]["registryID"] and a[2] >> 48 == 0x59a4 and
@@ -92,22 +105,26 @@ def inspect_record(path):
                 math.isfinite(scale["zeroMV"]) and 0 < scale["mvPerCode"] < math.inf,
                 f"channel {ch} calibration")
     require((a[7], a[11], a[13], a[23], a[29], a[30]) ==
-            ((1 << 32) | 10, 40, 0, (4 << 32) | 1, 0, 1), "incomplete hardware stop")
+            ((1 << 32) | 10, 40, 0, (4 << 32) | divider, 0, 1), "incomplete hardware stop")
     tags = {word >> 61: word & TAG for word in a[16:21]}
     require(a[16] >> 61 == 2 and a[20] >> 61 == 4 and set(tags) == {2, 3, 4, 5, 7} and
             a[14] < tags[2] < a[15] == tags[3] == tags[7], "tag order or identity")
     dt = tags[3] - tags[2]
     stop = tags[4]
-    require((POINTS // 32) <= dt <= 4000000 * 157 + 512 and
-            0 <= stop - dt - (POINTS // 32) <= 8 and a[32] == stop * 64, "stopped length")
+    # Eight groups per 6.4 ns tick before division, on each side of REF. The
+    # trigger window of a divided record opens after its pretrigger half.
+    half = POINTS // 32 * divider
+    window = 4000000 + (-(-half * 4 // 625) if divider > 1 else 0)
+    require(half <= dt <= window * 157 + 512 and
+            0 <= stop - (dt + half) // divider <= 8 and a[32] == stop * 64, "stopped length")
     # Independent integer calculation, including the actual fine timing code.
     low, high = a[6] & 65535, (a[6] >> 16) & 65535
     require(60 <= low < high <= 200, "TDC range")
     phase = (tags[5] >> 8) & 15
     code = min(high, max(low, tags[5] & 255))
     ticks = ((dt * 16 + phase) * (high - low) - code + low)
-    center, remainder = divmod(ticks, 2 * (high - low))
-    reported = 2 * (center - (stop * 8 - SIZE // 8)) + remainder / (high - low)
+    center, remainder = divmod(ticks, 2 * divider * (high - low))
+    reported = 2 * (center - (stop * 8 - SIZE // 8)) + remainder / (divider * (high - low))
     end_byte = ((stop + 1) // 2) * 128
     stored = a[32] if meta["format"] == V1 else end_byte
     require(stored % SIZE == meta["physicalStartByte"], "ring rotation")
@@ -179,13 +196,13 @@ def inspect_record(path):
             blocks.append(part.hexdigest())
     require(len(set(blocks)) == 8 and blocks == meta["blockSHA256"] and
             digest.hexdigest() == meta["sha256"], "data checksum or duplicate banks")
-    return meta, dict(raw_bytes=SIZE, samples_per_channel=POINTS, sample_rate_hz=2500000000,
+    return meta, dict(raw_bytes=SIZE, samples_per_channel=POINTS, sample_rate_hz=2.5e9 / divider if divider > 1 else 2500000000,
                       transfer_count=PAGES + 1, overlap_checks=PAGES - 1, covered_bytes=end,
                       block_bytes=SIZE // 8, distinct_blocks=len(set(blocks)), sha256=digest.hexdigest(),
                       **({"distinct_256_MiB_blocks": len(set(blocks))} if SIZE == 1 << 31 else {}),
                       distinct_64KiB_chunks=len(unique_pages), zero_64KiB_chunks=zero_pages,
                       trigger_sample=trigger, pretrigger_percent=trigger * 100 / POINTS,
-                      duration_ms=POINTS / 2.5e6, physical_start_byte=meta["physicalStartByte"],
+                      duration_ms=POINTS * divider / 2.5e6, physical_start_byte=meta["physicalStartByte"],
                       chronological_start_byte=end_byte % SIZE, legacy_shift_bytes=legacy_shift(meta),
                       checked_adc_words=SIZE // 2, max_master_us=peak, calibration_sha256=table["sha256"])
 
@@ -194,12 +211,16 @@ def check_square(path, meta):
     """Verify a 1 kHz PFI square via a 10x probe. The other input must be quiet."""
     require(meta["input"] == 0 and meta["rising"], "expected rising CH0")
     POINTS = meta["pointsPerChannel"]
+    divider = rate_divider(meta)
+    period = 2500000 / divider
+    step = max(1, 2048 // divider, POINTS >> 22)
+    require(step * 4 <= period, "too few samples per period")
     shift = legacy_shift(meta) // 4
     origin = round(meta["triggerSample"] - shift)
     with (path / "samples.i16le").open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
         def value(i, ch=0):
             i = (i + shift) % POINTS
-            v, = struct.unpack_from("<h", m, 8 * (i // 2) + 4 * ch + 2 * (i & 1))
+            v, = struct.unpack_from("<h", m, 8 * (i // 2) + (4 * ch + 2 * (i & 1) if divider == 1 else 2 * ch + 4 * (i & 1)))
             require(v & 63 == 0, "sample alignment")
             scale = meta["scales"][ch]
             return (v >> 6) * scale["mvPerCode"] + scale["zeroMV"]
@@ -209,7 +230,7 @@ def check_square(path, meta):
         state = None
         # Check both endpoints even when only a fraction of a line is
         # displaced at the wrap. Refine observed edges at full resolution.
-        for i in itertools.chain(range(0, POINTS, 2048), [POINTS - 1]):
+        for i in itertools.chain(range(0, POINTS, step), [POINTS - 1]):
             for ch in (0, 1):
                 v = value(i, ch)
                 lo[ch], hi[ch] = min(v, lo[ch]), max(v, hi[ch])
@@ -222,21 +243,22 @@ def check_square(path, meta):
                         (edges if high else falls).append(j)
                         changes.append(j)
                     state = high
-        periods = POINTS / 2500000
-        require(periods >= 2, "use at least 8,388,608 points per channel for a 1 kHz period check")
+        periods = POINTS / period
+        require(periods >= 2, "too short for a 1 kHz period check, at 2.5 GS/s use at least 8,388,608 points per channel")
         require(abs(len(edges) - periods) <= 1.75, f"unexpected 1 kHz edge count {len(edges)}")
         require(abs(len(falls) - periods) <= 1.75, f"unexpected falling edge count {len(falls)}")
         gaps = [b - a for a, b in zip(edges, edges[1:])]
         low_gaps = [b - a for a, b in zip(falls, falls[1:])]
-        require(max(abs(n - 2500000) for n in gaps + low_gaps) < 5000, "missing or repeated time interval")
+        require(max(abs(n - period) for n in gaps + low_gaps) < 0.002 * period + 2, "missing or repeated time interval")
         halves = [b - a for a, b in zip(changes, changes[1:])]
-        require(max(abs(n - 1250000) for n in halves) < 12500, "unexpected high or low duration")
+        require(max(abs(n - period / 2) for n in halves) < 0.005 * period + 2, "unexpected high or low duration")
         # Use complete periods only. The first and last pulses may be partial.
         first_high = int(changes[0] != edges[0])
         highs = halves[first_high::2][:len(gaps)]
         require(len(highs) == len(gaps), "incomplete pulse pairs")
         nearest = min(edges, key=lambda i: abs(i - origin))
-        require(abs(nearest - origin) < 1024, "edge too far from hardware reference")
+        near = max(4, 1024 // divider)
+        require(abs(nearest - origin) < near, "edge too far from hardware reference")
         crossing = {}
         if "activeMV" in meta:
             level = meta["activeMV"]
@@ -246,15 +268,15 @@ def check_square(path, meta):
                 if left < level <= right:
                     sample = i - 1 + (level-left) / (right-left)
                     crossing = dict(active_level_mV=round(level, 3),
-                                    crossing_minus_ref_ns=round((sample-target)*0.4, 3))
+                                    crossing_minus_ref_ns=round((sample-target)*0.4*divider, 3))
                     break
         vpp = [round(b - a, 3) for a, b in zip(lo, hi)]
         require(250 < vpp[0] < 470 and vpp[1] < 100, f"check inputs, sampled mVpp {vpp}")
         return dict(sampled_input_mVpp=vpp, rising_edges=len(edges), falling_edges=len(falls),
                     duty_percent=100 * sum(highs) / sum(gaps),
-                    frequency_hz=2.5e9/statistics.mean(gaps), min_period_samples=min(gaps),
+                    frequency_hz=2.5e9/divider/statistics.mean(gaps), min_period_samples=min(gaps),
                     max_period_samples=max(gaps), nearest_160mV_edge_minus_trigger_samples=nearest-origin,
-                    before_trigger_mV=round(value(origin-1024), 3), after_trigger_mV=round(value(origin+1024), 3),
+                    before_trigger_mV=round(value(origin-near), 3), after_trigger_mV=round(value(origin+near), 3),
                     **crossing)
 
 
