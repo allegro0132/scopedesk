@@ -172,6 +172,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var passiveRate=false
     var deepBuffer=false
     var selectableDepth=false
+    // The FPGA rearms its own trigger and streams records meanwhile.
+    var recordRing=false
     var passiveSquare=false
     var liveRefPending=false
     var cableSense:CableSenseEvidence?

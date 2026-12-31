@@ -114,31 +114,6 @@ final class LiveRefCalibrationRun {
     }
 }
 
-/// The blocking scalar method owns the front end. A second host thread
-/// drains immutable copies. Always join the method before unmapping.
-private final class LiveRefCall:@unchecked Sendable {
-    private let done=DispatchGroup()
-    private var result:Result<[UInt64],Error>?
-    init(_ call:@escaping ()throws->[UInt64]) {
-        done.enter()
-        let thread=Thread { [self] in
-            result=Result {try call()}
-            done.leave()
-        }
-        thread.name="ScopeDesk.Live.trigger"
-        thread.qualityOfService = .userInitiated
-        thread.start()
-    }
-    func joined(waitUS:Int=0)->Bool {
-        done.wait(timeout:.now()+(.microseconds(waitUS))) == .success
-    }
-    func finish()throws->[UInt64] {
-        done.wait()
-        guard let result else {throw LiveRefFrame.invalid}
-        return try result.get()
-    }
-}
-
 enum LiveRefDrain {
     static func run(decoder:LiveRefDecoder,control:UnsafeMutablePointer<PXIeLiveRefControl>,
                     address:UnsafeRawPointer,first:Int,prior:UInt64,stop:StreamStop,
@@ -346,6 +321,15 @@ enum LiveRefRun {
         }
     }
 
+    /// Continuous hardware trigger, with the FPGA's own rearm if possible.
+    static func stream(_ settings:LiveRefSettings,stop:StreamStop,generation:UUID,
+                       receive:(RecordRing.Update)throws->Bool) throws {
+        try inspect(settings.id,generation:generation) {client,lease in
+            guard !stop.requested,!lease.cancelled(settings.id) else {return}
+            do {try client.liveStream(settings,lease:lease,stop:stop,receive:receive)}
+            catch is CancellationError where stop.requested || lease.cancelled(settings.id) {}
+        }
+    }
     static func run(_ settings:LiveRefSettings,stop:StreamStop,generation:UUID,
                     calibration:LiveRefCalibrationRun?=nil,
                     board:NativeBoardCalibration?=nil,

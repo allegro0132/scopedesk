@@ -3866,6 +3866,88 @@ extension TopazClient {
         }
     }
 
+    /// Continuous Live with a hardware trigger. The FPGA rearms itself if the
+    /// driver offers it for these settings. A clean stop with a failed check
+    /// is retried a few times, then every event gets its own software arm.
+    func liveStream(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
+                    receive:(RecordRing.Update)throws->Bool) throws {
+        var first=true,totals=RecordRing.Counters(),restarts=RecordRing.Restarts()
+        while RecordRing.supports(settings),!stop.requested,!lease.cancelled(settings.id) {
+            let before=totals.received
+            guard let end=try liveRecords(settings,lease:lease,stop:stop,first:&first,base:totals,
+                                          receive:{try receive(.records($0,$1))}) else {break}
+            totals=end.counters
+            guard end.again,!stop.requested,!lease.cancelled(settings.id) else {return}
+            totals.restarts+=1
+            if !restarts.permits(received:totals.received-before,at:ProcessInfo.processInfo.systemUptime) {
+                guard try receive(.softwareRearm(end.summary.code)) else {return}
+                break
+            }
+        }
+        guard !stop.requested,!lease.cancelled(settings.id) else {return}
+        try liveRefSession(settings,lease:lease,stop:stop,first:&first,calibration:nil) {try receive(.frame($0))}
+    }
+
+    /// One multi-record request on its own connection. Returns nil without
+    /// contacting the card if this driver or module does not offer it.
+    private func liveRecords(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
+                             first:inout Bool,base:RecordRing.Counters,
+                             receive:([LiveRefFrame],RecordRing.Counters)throws->Bool) throws
+        -> (summary:RecordRing.Summary,counters:RecordRing.Counters,again:Bool)? {
+        guard let module,module==settings.id,name=="A",lease.operation == .liveReference,
+              lease.devices==[module] else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false)
+        let p=card.probe
+        guard p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol),p["PassiveTriggerProtocol"]==1 else {return nil}
+        guard SD200Target.passiveReady(p),settings.matchesFront(p),
+              settings.io.divider==1 || p["PassiveRateProtocol"]==1,
+              !settings.io.needsIO2 || p["LiveIOProtocol"]==2,
+              (p["MultiRecordInFlight"] ?? 0)==0,(p["LiveRefInFlight"] ?? 0)==0,
+              scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+              try Chassis.driverBinding(module.registryID)==module.serviceID,
+              let prior=UInt64(exactly:p["LiveRefReference"] ?? 0) else {throw SD200Plan.changed}
+        let ordinal=p["LiveRefOrdinal"] ?? 0
+        guard (0..<Int(UInt32.max)-1).contains(ordinal),
+              ordinal==0 ? prior==0:(p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 && p["LiveRefRetained"]==0 &&
+                p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
+        let (table,trim)=try passiveCalibration(card,binding:module.serviceID)
+        guard let profile=StreamPreviewScale.passiveProfile(table,trim:trim,binding:module.serviceID,row:p)
+        else {throw StreamFrontPlan.invalid}
+        if let correction=settings.correction {
+            guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,bandMHz:settings.io.bandMHz,
+                                             steps:settings.steps)==correction
+            else {throw LiveRefAlignment.invalid}
+        }
+        let decoder=try RecordRing.Decoder(LiveRefDecoder(settings,profile:profile,binding:module.serviceID),
+                                           ordinal:ordinal+1,prior:prior,base:base)
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw SD200Plan.changed}
+        // The driver ties the ring to both mappings of a passive receiver.
+        let data=try RingMapping(conn,payload:true,depth:true,full:true,refData:true)
+        defer {data.close()}
+        let control=try RingMapping(conn,payload:false,refControl:true)
+        defer {control.close()}
+        let ring=try RingMapping(conn,payload:true,records:true)
+        defer {ring.close()}
+        guard let memory=UnsafeRawPointer(bitPattern:UInt(ring.address)),
+              let word=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address)),
+              ring.address%64==0,try target(Chassis.scan(),cold:false)==card else {throw SD200Plan.changed}
+        lease.onStop(module) {stop.request()}
+        try stop.attach(word)
+        defer {stop.detach()}
+        guard !stop.requested,!lease.cancelled(module) else {throw CancellationError()}
+        if first {try lease.beginTransfer(module);first=false}
+        let end=try RecordRing.drain(decoder,ring:memory,control:word,call:{
+            try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
+                          route:settings.io.scalar)
+        },receive:receive)
+        let after=try Chassis.scan().fleetEndpoint(module).probe
+        guard end.summary.verified(after,ordinal:ordinal+1),FleetNative.failure(after)==nil,
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        return end
+    }
+
     /// Keep ownership across STOP/rearm cycles. The selector is synchronous,
     /// so cancellation prevents a new arm without tearing down an active map.
     func liveReference(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,

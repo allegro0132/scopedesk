@@ -222,7 +222,6 @@ enum FleetDesktopTests {
         if ["bus","phase-open","phase-ready"].contains(name) {
             let receiver=DeskLiveReceiver(console.rows[0].id)
             receiver.listenerID=console.rows[1].id
-            if name.hasPrefix("phase-") {receiver.pane = .clock}
             receiver.input=1
             receiver.rising=false
             receiver.steps=16
@@ -233,13 +232,13 @@ enum FleetDesktopTests {
             receiver.publish(paired)
             try await awaitState {receiver.canExport}
             precondition(receiver.presentation?.listener?.frame.settings.id==console.rows[1].id)
-            content=AnyView(DeskLiveRefDetails(rx:receiver,console:console))
-        } else if name.hasPrefix("section-"),let device=console.rows.first,
-           let pane=DeskLiveReceiver.Pane(rawValue:String(name.dropFirst(8))) {
+            let details=DeskLiveRefDetails(rx:receiver,console:console)
+            content=name.hasPrefix("phase-") ? AnyView(details.hardwarePanel(.clock)):AnyView(details)
+        } else if name.hasPrefix("section-"),let device=console.rows.first {
+            let pane=DeskLiveReceiver.Pane(rawValue:String(name.dropFirst(8)))
             let receiver=DeskLiveReceiver(device.id)
-            receiver.pane=pane
             receiver.reflectFront(device)
-            if pane == .trigger {
+            if name=="section-trigger" {
                 receiver.selectConnector(2)
                 receiver.steps=40
                 receiver.io.reject = .high
@@ -250,7 +249,8 @@ enum FleetDesktopTests {
                 receiver.setEvent(.reference)
             }
             if pane == .clock {receiver.clockSource = .sample}
-            content=AnyView(DeskLiveRefDetails(rx:receiver,console:console))
+            let details=DeskLiveRefDetails(rx:receiver,console:console)
+            content=pane.map {AnyView(details.hardwarePanel($0))} ?? AnyView(details)
         } else if name=="deep-buffer" || name=="deep-replay" {
             let port=name=="deep-replay" ? Int(ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_PORT"] ?? "9")!:9
             let receiver=DeskLiveReceiver(console.rows.first(where:{$0.id.port==port})!.id)
@@ -408,6 +408,19 @@ enum FleetDesktopTests {
                                      device(5,fields:["LiveRefProtocol":PXIeLiveRefVersion])])
         let armRows=arms.fleetDevices()
         precondition(armRows.count==2 && armRows.allSatisfy {$0.liveRefAvailable && !$0.liveRefPending})
+        for width:CGFloat in [154,320,1000] {
+            let plot=PlotGeometry(CGSize(width:width+76,height:220))
+            for fraction in [0.0,0.25,0.4999,0.5,0.5001,0.75,1.0] {
+                let edge=plot.x(fraction)
+                for handle in [edge,edge-58,edge+58,plot.x(0.5)] where (plot.left...plot.rect.maxX).contains(handle) {
+                    let badge=plot.referenceBadge(at:edge,trigger:handle) { _ in false }
+                    precondition(badge.minX>=plot.left && badge.maxX<=plot.rect.maxX)
+                    precondition(!badge.intersects(CGRect(x:handle-20,y:0,width:40,height:21)))
+                    if width>=320 && handle==edge {precondition(badge.minY==0)}
+                }
+                precondition(plot.referenceBadge(at:edge,trigger:edge) { _ in true }.minY>plot.top)
+            }
+        }
         let axesRx=DeskLiveReceiver(armRows[0].id)
         let axes=HardwareTriggerAxes(channel:"Pair01",steps:axesRx.steps,limits:axesRx.levelRange,
             quarter:axesRx.quarter,setSteps:{axesRx.adjustAxes(steps:$0)},setQuarter:{axesRx.adjustAxes(quarter:$0)})
@@ -837,6 +850,7 @@ enum FleetDesktopTests {
             let centered=try await sharedConsole(testID,centered:true)
             try await render(sharedPanel,name:"phase-open",size:NSSize(width:1060,height:716),folder:folder)
             try await render(centered,name:"phase-ready",size:NSSize(width:1060,height:716),folder:folder)
+            try await render(controls,name:"section-trigger",size:NSSize(width:980,height:599),folder:folder)
             for pane in DeskLiveReceiver.Pane.allCases {
                 try await render(controls,name:"section-"+pane.rawValue,size:NSSize(width:980,height:599),folder:folder)
             }

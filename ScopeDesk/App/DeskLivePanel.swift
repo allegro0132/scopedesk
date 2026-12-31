@@ -45,6 +45,7 @@ struct DeskNavigation: View {
     var hardware: (() -> Void)? = nil
     var live: (() -> Void)? = nil
     var navigationLocked=false
+    var hardwareOptions:AnyView?=nil
 
     private func tab(_ name: String, _ icon: String, _ id: String, _ selected: Bool,
                      _ action: @escaping () -> Void) -> some View {
@@ -90,7 +91,7 @@ struct DeskNavigation: View {
                         Label("PFI 1 · "+source,systemImage:"waveform.path").foregroundStyle(DeskColor.amber)
                     }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal,5)
                 } else {
-                    DeskSquareOutput(desk:desk).disabled(navigationLocked)
+                    DeskSquareOutput(desk:desk,hardwareOptions:hardwareOptions).disabled(navigationLocked)
                 }
             }
             #endif

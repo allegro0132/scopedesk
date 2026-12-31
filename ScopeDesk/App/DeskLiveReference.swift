@@ -32,19 +32,17 @@ struct DeskLiveReferenceButton:View {
 /// One worker for each selected physical service. Switching the visible
 /// traces does not transfer setup, evidence or ownership to another slot.
 @MainActor final class DeskLiveReceiver:ObservableObject,Identifiable {
-    enum Pane:String,CaseIterable {
-        case trigger, outputs, clock, calibration, display
+    enum Pane:String,CaseIterable,Identifiable {
+        var id:String {rawValue}
+        case outputs, clock, calibration
         var title:String {
             switch self {
-            case .trigger:return L("Trigger")
             case .outputs:return L("Outputs")
             case .clock:return L("Clock")
             case .calibration:return L("Cal")
-            case .display:return L("Display")
             }
         }
     }
-    @Published var pane:Pane = .trigger
     let id:FleetBinding
     @Published var input=0 {didSet {changeSource()}}
     @Published var io=LiveRefIO()
@@ -103,6 +101,7 @@ struct DeskLiveReferenceButton:View {
     private var externalTrigger:(input:Int,rising:Bool,steps:Int,width:InputHysteresis)?
     @Published private var residentDepth:Int? {
         didSet {
+            deepNotice=nil
             guard (oldValue != nil) != deepMode else {return}
             // An external Live source has different level units or is
             // digital. Do not transfer its settings to or from a local input.
@@ -127,6 +126,7 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var replayingDeep=false
     @Published private(set) var deepCapture:DeepBuffer.Capture?
     @Published private(set) var deepProgress:DeepBuffer.Progress?
+    @Published private(set) var deepNotice:String?
     @Published private(set) var deepFirst=0
     private var deepFrame:LiveRefFrame?
     private var deepSelection:Task<Void,Never>?
@@ -180,6 +180,7 @@ struct DeskLiveReferenceButton:View {
         deepHz=0
         stopping=false
         message=nil
+        deepNotice=nil
         deepProgress = directory==nil ? .armed:.checking(0)
         Task {
             do {
@@ -212,11 +213,11 @@ struct DeskLiveReferenceButton:View {
                         deepHits+=1
                         deepHz=Double(deepHits)/max(0.000001,ProcessInfo.processInfo.systemUptime-began)
                     } else if once && !cancel.requested {
-                        message=L("No trigger in 4 s. Check the source, edge and level.")
+                        deepNotice=L("No trigger in 4 s. Check the source, edge and level.")
                     }
                 } while !once && !cancel.requested && !stopping
             } catch is CancellationError {
-                message=directory==nil ? L("Capture stopped."):nil
+                deepNotice=directory==nil ? L("Capture stopped."):nil
             } catch {message=error.scopeDescription}
             await console?.endReference(id,stop:cancel)
             deepProgress=nil
@@ -801,6 +802,25 @@ struct DeskLiveReferenceButton:View {
                             defer {relay.finish()}
                             var fresh=LiveRefHistory()
                             let began=ProcessInfo.processInfo.systemUptime
+                            if !once && clock==nil && !arm.io.drives {
+                                var origin=began
+                                try LiveRefRun.stream(arm,stop:cancel,generation:generation) {update in
+                                    let now=ProcessInfo.processInfo.systemUptime
+                                    switch update {
+                                    case .records(let frames,let counters):
+                                        try fresh.append(frames,counters,seconds:now-origin)
+                                    case .frame(let frame):
+                                        try fresh.append(frame,seconds:now-origin)
+                                    case .softwareRearm(let code):
+                                        fresh=LiveRefHistory()
+                                        fresh.softwareRearm=code
+                                        origin=now
+                                    }
+                                    relay.yield(fresh)
+                                    return !change.requested
+                                }
+                                return
+                            }
                             try LiveRefRun.run(arm,stop:cancel,generation:generation) {frame in
                                 try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
                                 relay.yield(fresh)
@@ -1386,6 +1406,7 @@ struct DeskLiveRefDetails:View {
         self.controlsEnabled=controlsEnabled
         self.softwareTrigger=softwareTrigger
     }
+    @State private var hardwarePane:DeskLiveReceiver.Pane?
     @State private var confirmingAlignment=false
     @State private var exactRequest:LiveRefSettings?
     @State private var pairCursor=LiveRefCursor()
@@ -1426,7 +1447,8 @@ struct DeskLiveRefDetails:View {
     @ViewBuilder private var navigation:some View {
         if let owner {
             DeskNavigation(desk:owner,hardware:{owner.hardwareCanvas=false;owner.openHardwareSettings()},
-                live:{analysis.showAcquisition()},navigationLocked:console.usingHardware || !controlsEnabled)
+                live:{analysis.showAcquisition()},navigationLocked:console.usingHardware || !controlsEnabled,
+                hardwareOptions:AnyView(hardwareMenu))
         }
     }
 
@@ -1455,7 +1477,12 @@ struct DeskLiveRefDetails:View {
                         feedName:"Live",hardwareButton:AnyView(navigation))
                 }.frame(height:60)
             } else {
-                HStack {navigation;Spacer();toolbarActions.fixedSize()}.padding(.horizontal).frame(height:60)
+                HStack {
+                    navigation
+                    Spacer()
+                    if rateAvailable {triggerRateMenu}
+                    toolbarActions.fixedSize()
+                }.padding(.horizontal).frame(height:60)
             }
             DeskDivider()
             HStack(spacing:0) {
@@ -1483,6 +1510,7 @@ struct DeskLiveRefDetails:View {
             analysis.inspector=1
             syncRate()
         }
+        .sheet(item:$hardwarePane) { pane in hardwarePanel(pane) }
         .onChange(of:rateAvailable) {_ in syncRate()}
         .onChange(of:owner?.liveRate) {_ in syncRate()}
         .onChange(of:rx.deepMode) {_ in syncRate();frozen=canvasReady}
@@ -1534,28 +1562,28 @@ struct DeskLiveRefDetails:View {
         VStack(alignment:.leading,spacing:10) {
                 triggerSourcePicker
                 if rx.deepMode {DeskDeepBufferStatus(rx:rx)} else {triggerStatus}
-                if !simpleTrigger {
-                    hardwareHeader
-                    Picker(L("Hardware controls"),selection:Binding(get:{pane},set:{rx.pane=$0})) {
-                        ForEach(panes,id:\.rawValue) {item in Text(verbatim:item.title).tag(item)}
-                    }
-                    .pickerStyle(.segmented).controlSize(.small).labelsHidden()
-                    .accessibilityIdentifier("desk.liveRef.pane")
-                    .padding(.horizontal,12).padding(.bottom,12)
-                } else if row?.adcCheckNotice != nil || row?.state != .ready || rx.balanceUnconfirmed {
-                    hardwareHeader
-                }
                 Divider()
-                Group {
-                        if let issue=rx.message ?? blocked {
-                            Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
-                                .fixedSize(horizontal:false,vertical:true)
-                        }
-                        paneControls
-                        if simpleTrigger {
-                            DisclosureGroup(L("Display")) {display}
-                        }
-                }.id(pane)
+                if let check=row?.adcCheckNotice {
+                    outputWarning(check.text)
+                } else if rx.balanceUnconfirmed {
+                    outputWarning(ADCCheckNotice.unconfirmed.text)
+                } else if let issue=rx.message ?? blocked {
+                    Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
+                        .fixedSize(horizontal:false,vertical:true)
+                }
+                setup.disabled(rx.running || row?.adcCheckNotice != nil)
+                if !rx.deepMode {
+                    Text(rx.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
+                         hardwareRearm ? L("The FPGA rearms itself after each edge. Records are read while it waits for the next one.") :
+                                   L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
+                        .foregroundStyle(DeskColor.muted).font(.caption)
+                    if let code=rx.history.softwareRearm {
+                        Text(L("Hardware rearm stopped ({0}). Each edge now has its own arm, with a gap in between.",code))
+                            .foregroundStyle(DeskColor.amber).font(.caption).textSelection(.enabled)
+                            .fixedSize(horizontal:false,vertical:true)
+                    }
+                }
+                DisclosureGroup(L("Display")) {display}
                 if !rx.deepMode && (rx.preview != nil || !rx.history.frames.isEmpty) {
                     Divider()
                     playback
@@ -1576,75 +1604,54 @@ struct DeskLiveRefDetails:View {
                                    rx.io.clockOut ? "CLK OUT":nil].compactMap{$0}.joined(separator:"  •  "))
                         .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
                 }
-                if pane != .trigger && !rx.running {
-                    let source=rx.io.source == .pfi0Fine ? "PFI 0 · TDC":rx.io.label(rx.input)
-                    let level=rx.io.digital ? "TTL":SenseChoice.text(mv:rx.settings.levelMV)+" mV"
-                    HStack {
-                        Text(verbatim:source+(rx.rising ? " ↑ ":" ↓ ")+level)
-                        Spacer()
-                        Text(verbatim:(rx.dual ? "2 × ":"")+String(rx.points))
-                    }.font(mono(11)).foregroundStyle(DeskColor.muted)
-                        .padding(.horizontal,15).padding(.top,10)
-                }
-
         }
     }
 
-    private var simpleTrigger:Bool {rx.deepMode || row?.passiveTrigger==true}
+    // Device capabilities affect menu actions only, never the trigger layout.
     private var panes:[DeskLiveReceiver.Pane] {
-        if simpleTrigger {return [.trigger]}
-        var items:[DeskLiveReceiver.Pane]=[.trigger,.outputs]
+        guard !rx.deepMode,let device=row,!device.passiveTrigger else {return []}
+        var items:[DeskLiveReceiver.Pane]=[.outputs]
         if row?.supportsClockCheck==true || rx.checkingClock || rx.runningClock != nil ||
             (row?.supportsLivePilot==true && (rx.listenerID != nil || row?.livePhaseStep != 0)) || rx.pilotMode != nil {
             items.append(.clock)
         }
-        if row?.supportsInternalCal==true || (rx.io.bandMHz==nil && rx.io.analogCorrection) || rx.balanceStep != nil ||
+        if device.supportsInternalCal || device.supportsADCBalance || (rx.io.bandMHz==nil && rx.io.analogCorrection) || rx.balanceStep != nil ||
             rx.boardStep != nil || rx.calibrationStep != nil || rx.checkingTemperature {
             items.append(.calibration)
         }
-        items.append(.display)
         return items
     }
-    private var pane:DeskLiveReceiver.Pane {panes.contains(rx.pane) ? rx.pane:.trigger}
-    private var hardwareHeader:some View {
-        VStack(alignment:.leading,spacing:6) {
-            HStack {
-                Text(verbatim:"\(rx.id.label) · PXIe-5160").font(mono(13,.semibold))
-                Spacer()
-                if let q=rx.runningClock {
-                    Text(verbatim:String(format:"%.6g GS/s",Double(q.rate)/1e9)).font(mono(11))
-                } else if rateAvailable && analysis.serial<=1 {
-                    triggerRateMenu
-                } else {
-                    Text(verbatim:rx.deepMode ? "2.5 GS/s":compact(1e9/rx.io.sampleNS,"S/s")).font(mono(11)).foregroundStyle(DeskColor.muted)
-                }
-            }
-            if let check=row?.adcCheckNotice {
-                outputWarning(check.text)
-            } else if rx.balanceStep != nil {
-                outputWarning(L("Internal ADC check · do not connect inputs"))
-            } else if rx.balanceUnconfirmed {
-                outputWarning(ADCCheckNotice.unconfirmed.text)
-            } else if row?.state != .ready && !rx.running {
-                outputWarning(L("Input settings unconfirmed"))
-            } else {
-                let source=rx.runningClock == nil ? "PXI_Clk10":"CLK IN"
-                Text(verbatim:source+" · 1 Vpp · \(rx.io.bandwidth) MHz · DC · 1 MΩ")
-                    .font(mono(11)).foregroundStyle(DeskColor.muted)
-                    .lineLimit(1).minimumScaleFactor(0.85)
-            }
-        }.padding(.horizontal,15).padding(.vertical,12)
+    @ViewBuilder private var hardwareMenu:some View {
+        ForEach(panes) { item in
+            Button(item.title+"…") {hardwarePane=item}
+                .disabled(rx.running || row?.adcCheckNotice != nil || row?.liveRefAvailable != true)
+                .accessibilityIdentifier("desk.liveRef.menu."+item.rawValue)
+        }
     }
 
-    @ViewBuilder private var paneControls:some View {
-        switch pane {
-        case .trigger:
-            setup.disabled(rx.running || row?.adcCheckNotice != nil)
-            if !rx.deepMode {
-                Text(rx.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
-                               L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
-                    .foregroundStyle(DeskColor.muted).font(.caption)
+    func hardwarePanel(_ pane:DeskLiveReceiver.Pane)->some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text(verbatim:rx.id.label+" · "+pane.title).font(.headline)
+                Spacer()
+                if rx.running {
+                    Button(L("Stop")) {rx.halt()}.disabled(rx.stopping)
+                }
+                Button(L("Done")) {hardwarePane=nil}.keyboardShortcut(.cancelAction)
             }
+            Divider()
+            ScrollView {
+                VStack(alignment:.leading,spacing:10) {
+                    if let message=rx.message {outputWarning(message)}
+                    if rx.balanceStep != nil {outputWarning(L("Internal ADC check · do not connect inputs"))}
+                    hardwareControls(pane)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }
+        }.padding(18).frame(width:420,height:480)
+    }
+
+    @ViewBuilder private func hardwareControls(_ pane:DeskLiveReceiver.Pane)->some View {
+        switch pane {
         case .outputs:
             frontConnectors.disabled(rx.running || row?.adcCheckNotice != nil)
         case .clock:
@@ -1659,8 +1666,6 @@ struct DeskLiveRefDetails:View {
                 Text(L("Trigger calibration")).font(.headline)
                 alignment.disabled(rx.running || row?.adcCheckNotice != nil)
             }
-        case .display:
-            display
         }
     }
     private func outputWarning(_ text:String)->some View {
@@ -1688,10 +1693,6 @@ struct DeskLiveRefDetails:View {
                 }
             }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.listener")
             if rx.listenerID != nil {
-                if row?.supportsLivePilot==true {
-                    Button(L("Shared clock calibration")) {rx.pane = .clock}
-                        .accessibilityIdentifier("desk.liveRef.phase")
-                }
                 Text(L("Reserve PXI_Trig0 for this pair. Check that no other instrument drives it."))
                     .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
             }
@@ -1740,27 +1741,36 @@ struct DeskLiveRefDetails:View {
                 Text(rx.outputUncertain ? L("Output release unconfirmed"):
                      !rx.running && blocked != nil ? L("Unavailable"):rx.status).fontWeight(.semibold)
                 Spacer(minLength:0)
-                if rx.history.seconds>0 {
+                if rx.busHistory==nil && frozen {
+                    Text(L("Frozen Live history · waiting for hardware capture")).foregroundStyle(DeskColor.muted)
+                } else if rx.history.seconds>0 {
                     Text(verbatim:String(format:"%.2f evt/s",Double(rx.history.hits)/rx.history.seconds))
                         .help(L("Received events per second, including gaps."))
                 }
             }
             HStack {
-                Text(L("{0} triggers",rx.history.hits))
-                Text(L("{0} waits",rx.history.waits)).foregroundStyle(DeskColor.muted)
+                if let stream=rx.history.stream {
+                    Text(L("{0} triggers",stream.triggers))
+                    Text(L("{0} records",rx.history.hits)).foregroundStyle(DeskColor.muted)
+                    if stream.overwritten>0 {
+                        Text(L("{0} overwritten",stream.overwritten)).foregroundStyle(DeskColor.amber)
+                            .help(L("Triggers came faster than their records could be read, and the onboard buffer was reused. Fewer points or a lower trigger rate avoids this."))
+                    }
+                } else {
+                    Text(L("{0} triggers",rx.history.hits))
+                    Text(L("{0} waits",rx.history.waits)).foregroundStyle(DeskColor.muted)
+                }
                 if rx.history.partials>0 {
                     Text(L("{0} incomplete",rx.history.partials)).foregroundStyle(DeskColor.amber)
                         .help(L("One edge arrived before timeout or Stop. No data was read for that pair."))
                 }
             }
-            if rx.busHistory==nil && analysis.serial>1 {
-                if frozen {
-                    Text(L("Frozen Live history · waiting for hardware capture")).foregroundStyle(DeskColor.muted)
-                } else if !rx.running && displayed != rx.presentation?.revision {
-                    Text(L("Last hardware capture")).foregroundStyle(DeskColor.muted)
-                }
-            }
-        }.font(.caption.monospacedDigit())
+        }
+        .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
+        .frame(height:36,alignment:.leading)
+    }
+    private var hardwareRearm:Bool {
+        row?.recordRing==true && RecordRing.supports(rx.settings) && rx.history.softwareRearm==nil
     }
     private var differentTrigger:Bool {
         guard rx.deepMode,let saved=rx.deepCapture?.arm.settings else {return false}
@@ -1960,7 +1970,6 @@ struct DeskLiveRefDetails:View {
             Text(L("150 kHz nominal. Only the trigger path is filtered."))
                 .font(.caption).foregroundStyle(DeskColor.muted)
         }
-        if rx.io.analogCorrection,rx.correction != nil {correctionSwitch}
         width
     }
     private func eventName(_ event:LiveRefIO.Event)->String {
@@ -2310,7 +2319,6 @@ struct DeskLiveRefDetails:View {
     }
     private var display:some View {
         VStack(alignment:.leading,spacing:8) {
-            if !simpleTrigger {Text(L("Display")).font(.headline)}
             if rx.busHistory != nil {
             Picker(L("Time zoom"),selection:$rx.zoom) {
                 ForEach([1,4,16,64,256],id:\.self) {n in Text(verbatim:"\(n)×").tag(n)}
@@ -2517,7 +2525,10 @@ struct DeskLiveRefDetails:View {
                     Text(L("Waiting {0}%",String(format:"%.1f",100*fraction)))
                         .help(L("Share of elapsed time in hardware waits, for completed arms only."))
                 }
-                if let last=rx.history.frames.last?.cycle {
+                if let event=f.event {
+                    Text(L("Readout {0} ms",String(format:"%.2f",Double(event.latencyUS)*0.001)))
+                        .help(L("Time to read and verify both inputs for the most recent event."))
+                } else if let last=rx.history.frames.last?.cycle {
                     Text(L("Readout {0} ms",String(format:"%.2f",Double(last.readoutUS)*0.001)))
                         .help(L("Time to read and verify both inputs for the most recent event."))
                 } else {

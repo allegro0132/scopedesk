@@ -1452,6 +1452,7 @@ struct DeskBoardDiagnostics:View {
 
 struct DeskSquareOutput:View {
     @ObservedObject var desk:DeskModel
+    var hardwareOptions:AnyView?=nil
     @State private var pending:String?
 
     private func routed(_ name:String)->Bool {
@@ -1468,6 +1469,7 @@ struct DeskSquareOutput:View {
             Divider()
             #endif
             DeskSelfTest(desk:desk)
+            hardwareOptions
             Menu(L("PFI 1 square wave")) {
                 Text(verbatim:"1 kHz · 50%")
                 ForEach(["A","B"],id:\.self) { name in

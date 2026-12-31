@@ -476,6 +476,9 @@ enum {
     // One stopped, two-input 2 GiB record. The only continuation ticket
     // is the published arm ordinal plus the next sequential page number.
     PXIeDeepArm = 0x3ef1b, PXIeDeepNext = 0x3ef1c, PXIeDeepCommit = 0x3ef1d,
+    // Many hardware records per software ARM, streamed while armed. See
+    // RecordRing.h. Uses the ticket and both mappings of a passive batch.
+    PXIeMultiRecord = 0x3ef1e,
     PXIeDeepSignature = 0x44425031u, PXIeDeepVersion = 1,
     PXIeDeepMinGroups = 1u<<17, PXIeDeepGroups = 1u<<28, PXIeDeepHalfTicks = PXIeDeepGroups/16,
     PXIeDeepPages = (PXIeDeepGroups*8u-PXIeStreamOverlap+PXIeBulkBlockBytes-1)/PXIeBulkBlockBytes,
@@ -504,6 +507,7 @@ enum {
     PXIeLiveRefLongBytes = 65536*4+PXIeStreamOverlap,
     PXIeLiveRefControlMemory = 0x5160f00au,
     PXIeLiveRefDataMemory = 0x5160f00bu,
+    PXIeRecordRingMemory = 0x5160f00cu,
     PXIeLiveRefHoldUS = 4000000, PXIeLiveRefPeriodUS = 6250,
     PXIeLiveRefStrideLimit = 152,
     PXIeLiveRefTile = 2048, PXIeLiveRefLimit = 16,

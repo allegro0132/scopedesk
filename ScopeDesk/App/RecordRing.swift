@@ -1,0 +1,333 @@
+import Foundation
+
+/// Hardware multi-record Live. The FPGA rearms its own trigger and fills
+/// the next onboard slot while closed records leave by DMA. Every record
+/// that reaches the host has its own receipt, and a gap in the trigger
+/// numbers must be explained exactly by the count of overwritten records.
+enum RecordRing {
+    static var invalid:ScopeError {ScopeError("Multi-record receipt, timing or counter mismatch")}
+
+    /// The same limits as the driver's plan. Anything else keeps the
+    /// original path, which arms once per record or pair.
+    static func supports(_ s:LiveRefSettings)->Bool {
+        s.batch && s.hold && !s.diagnostic && !s.traverse && !s.incompleteTest && !s.dual && s.holdoff == .off &&
+            (1...3).contains(s.quarter) && s.io.bus==nil && s.io.clockInput==nil &&
+            s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot && s.io.bandwidth==20 &&
+            PXIeRecordRingCapacity(UInt32(s.points)) != 0 && s.choice != nil
+    }
+
+    /// Facts about one received record that a single-record arm does not have.
+    struct Event:Equatable,Sendable {
+        let number,missed:Int
+        let run,record:Int
+        let armedUS,observedUS,readUS,publishedUS:UInt64
+        let dmaUS,transfers,backlog:Int
+        var latencyUS:UInt64 {publishedUS-observedUS}
+    }
+
+    /// Totals of a session. Every hardware trigger is in one of the groups.
+    struct Counters:Equatable,Sendable {
+        var triggers=0,received=0,overwritten=0,discarded=0
+        var armedUS:UInt64=0,gapUS:UInt64=0
+        var arms=0,backlog=0,restarts=0
+        /// Share of the time in which the FPGA could accept a trigger.
+        var armedRatio:Double? {
+            let total=armedUS+gapUS
+            return armedUS>0 ? Double(armedUS)/Double(total):nil
+        }
+        fileprivate func adding(_ s:PXIeRecordRingStatus)->Counters? {
+            guard let a=Int(exactly:s.triggers),let b=Int(exactly:s.published),let c=Int(exactly:s.overwritten),
+                  let d=Int(exactly:s.discarded),a<Int(UInt32.max)*2,b<=a,c<=a,d<=a else {return nil}
+            var next=self
+            next.triggers+=a;next.received+=b;next.overwritten+=c;next.discarded+=d
+            next.armedUS+=s.armedUS;next.gapUS+=s.gapUS
+            next.arms+=Int(s.runs);next.backlog=Int(s.backlog)
+            return next
+        }
+        fileprivate func adding(_ s:Summary)->Counters {
+            var next=self
+            next.triggers+=s.triggers;next.received+=s.published;next.overwritten+=s.overwritten
+            next.discarded+=s.discarded;next.armedUS+=s.armedUS;next.gapUS+=s.gapUS
+            next.arms+=s.arms;next.backlog=0
+            return next
+        }
+    }
+
+    struct Summary:Equatable,Sendable {
+        enum End:Int,Sendable {case none,cancelled,abandoned,exhausted,failed}
+        let fault,step,at,value,arms:Int
+        let end:End
+        let triggers,published,overwritten,discarded:Int
+        let armedUS,gapUS,lastReference:UInt64
+        // The driver only answers after a verified return to idle. The
+        // second flag says whether this ordinal is now used.
+        let committed:Bool
+        let transfers,witnesses,maximumDMAUS,maximumBacklog:Int
+        var code:String {String(format:"R%d.%d @%05X %08X",fault,step,at,value)}
+
+        init(_ v:[UInt64],registry:UInt64,ticket:UInt64) throws {
+            func lo(_ i:Int)->Int {Int(v[i]&0xffffffff)}
+            func hi(_ i:Int)->Int {Int(v[i]>>32)}
+            guard v.count==PXIeRecordRingWords,lo(0)==PXIeRecordRingSignature,hi(0)==PXIeRecordRingProtocol,
+                  v[1]==registry,v[2]==ticket,let end=End(rawValue:lo(5)),end != .none,
+                  (6...9).allSatisfy({v[$0]<1<<40}),v[12]<1<<61,hi(13)&1==1,hi(13)<4 else {throw RecordRing.invalid}
+            fault=lo(3);step=hi(3);at=lo(4);value=hi(4)
+            self.end=end;arms=hi(5)
+            triggers=Int(v[6]);published=Int(v[7]);overwritten=Int(v[8]);discarded=Int(v[9])
+            armedUS=v[10];gapUS=v[11];lastReference=v[12]
+            committed=hi(13)&2 != 0
+            transfers=lo(14);witnesses=hi(14);maximumDMAUS=lo(15);maximumBacklog=hi(15)
+            // A failed run may stop between two counters. A normal one may not.
+            guard (end == .failed)==(fault != 0),
+                  end == .failed || (committed && arms>0 && triggers==published+overwritten+discarded) else {throw RecordRing.invalid}
+        }
+        /// The registry must show the same closed request after the call.
+        func verified(_ p:[String:Int],ordinal:Int)->Bool {
+            p["MultiRecordInFlight"]==0 && p["MultiRecordOrdinal"]==ordinal && p["MultiRecordRestored"]==1 &&
+                p["MultiRecordFault"]==fault && p["MultiRecordPublished"]==published && p["MultiRecordTriggers"]==triggers &&
+                p["MultiRecordCommitted"]==(committed ? 1:0) && p["LiveRefInFlight"]==0 && (p["LiveRefRetained"] ?? 0)==0 &&
+                p["PCICommand"]==0 && (!committed || (p["LiveRefOrdinal"]==ordinal && p["LiveRefVerifiedThrough"]==ordinal &&
+                    p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 && p["LiveRefReference"]==Int(lastReference)))
+        }
+    }
+
+    /// Limits software restarts after a stopped, fully restored request.
+    /// Without any record in between, give up after the second attempt.
+    struct Restarts {
+        private var recent=[TimeInterval](),empty=0
+        mutating func permits(received:Int,at now:TimeInterval)->Bool {
+            recent.removeAll {now-$0>60}
+            recent.append(now)
+            empty=received==0 ? empty+1:0
+            return empty<2 && recent.count<=3
+        }
+    }
+
+    enum Update {
+        case records([LiveRefFrame],Counters)
+        // The original path, one software arm per event or pair.
+        case frame(LiveRefFrame)
+        case softwareRearm(String)
+    }
+
+    /// Checks one request. It recomputes the slot plan from the timestamps
+    /// and the locked settings instead of trusting the driver's geometry.
+    struct Decoder {
+        let live:LiveRefDecoder
+        let ordinal:Int
+        let ticket:UInt64
+        let capacity,slots,span:Int
+        let base:Counters
+        private let prior:UInt64
+        private(set) var sequence=0
+        private(set) var lastReference:UInt64
+        private var overwritten=0,run = -1,opened=false,publishedUS:UInt64=0
+
+        init(_ decoder:LiveRefDecoder,ordinal:Int,prior:UInt64,base:Counters=Counters()) throws {
+            let points=UInt32(decoder.settings.points)
+            guard RecordRing.supports(decoder.settings),ordinal>0,prior<1<<61 else {throw RecordRing.invalid}
+            live=decoder
+            self.ordinal=ordinal
+            self.prior=prior
+            self.base=base
+            ticket=try decoder.settings.request(ordinal)
+            capacity=Int(PXIeRecordRingCapacity(points))
+            span=Int(PXIeRecordRingSpan(points))
+            slots=Int(PXIeRecordRingAperture)/span
+            lastReference=prior
+        }
+
+        mutating func open(_ h:PXIeRecordRingHeader) throws {
+            let s=live.settings,io=s.io
+            guard !opened,h.signature==PXIeRecordRingSignature,h.version==PXIeRecordRingProtocol,
+                  h.registry==s.id.registryID,h.ticket==ticket,h.points==s.points,h.capacity==capacity,
+                  h.boardSlots==slots,h.boardSpan==span,h.divider==io.divider,h.leadTicks==s.leadTicks,
+                  h.trailTicks==s.trailTicks,h.eventWords==(io.coarse ? 4:5),
+                  h.lowDAC==live.lowDAC,h.highDAC==live.highDAC,h.offsetDAC.0==live.scales[0].offsetDAC,
+                  h.offsetDAC.1==live.scales[1].offsetDAC,h.minCode==live.tdc.lowerBound,h.maxCode==live.tdc.upperBound,
+                  h.priorReference==prior else {throw RecordRing.invalid}
+            opened=true
+        }
+
+        private func parts(_ begin:Int,_ size:Int,_ written:Int)->Int? {
+            guard begin>=0,size>0,size<span,begin%128==0,size%128==0,begin+size<=written,written-begin<=span else {return nil}
+            let at=begin%span,head=span-at
+            if size<=head {return 1}
+            // Both physical reads must stay inside the retained interval.
+            guard begin>=size-head,written-begin+(size-head)<=span,written-begin-head>=size else {return nil}
+            return 2
+        }
+
+        /// Reads the next unacknowledged receipt and copies its samples.
+        mutating func next(_ ring:UnsafeRawPointer) throws -> LiveRefFrame {
+            let bad=RecordRing.invalid,s=live.settings,slot=UInt32(sequence%capacity)
+            let place=PXIeRecordRingReceiptAt(ring,slot)!
+            let x=place.pointee
+            let words=[x.event.0,x.event.1,x.event.2,x.event.3,x.event.4]
+            let mask:UInt64=1<<61-1,d=UInt64(s.io.divider)
+            guard opened,x.commit==sequence+1,x.sequence==sequence,x.trigger==UInt64(sequence)+x.overwritten,
+                  let lost=Int(exactly:x.overwritten),lost>=overwritten,x.record<PXIeRecordRingRun,
+                  x.trigger==UInt64(x.run)*UInt64(PXIeRecordRingRun)+UInt64(x.record),
+                  Int(x.run)==run || Int(x.run)>run,x.slot==x.record%UInt32(slots),x.bytes==s.points*4,
+                  (x.flags&UInt32(PXIeRecordRingFirst) != 0)==(Int(x.run) != run),
+                  words[0]>>61==2,words[1]>>61==3,words[2]>>61==7,words[4]>>61==4,
+                  s.io.coarse ? words[3]==0:words[3]>>61==5,
+                  publishedUS<=x.publishedUS,x.armedUS<=x.observedUS,x.observedUS<=x.readUS,x.readUS<=x.publishedUS
+            else {throw bad}
+            let start=words[0]&mask,ref=words[1]&mask,stop=words[4]&mask
+            guard start>0,ref==words[2]&mask,ref>start,ref-start>=UInt64(s.leadTicks),
+                  lastReference==0 || (start>lastReference && start-lastReference>=UInt64(s.trailTicks)) else {throw bad}
+            let timing:AnalogTiming
+            if s.io.coarse {
+                // A record can wait for its trigger much longer than one
+                // bounded software arm. The counter itself has 61 bits.
+                guard let t=AnalogTiming(digitalStart:start,reference:ref,divisor:s.io.divider,limit:1<<49) else {throw bad}
+                timing=t
+            } else {
+                guard ref-start<1<<49,
+                      let t=AnalogTiming(start:start,reference:ref,fine:words[3]&mask,bounds:live.tdc,
+                                         divisor:s.io.divider,triggered:true) else {throw bad}
+                timing=t
+            }
+            // The hardware counts written 64-byte blocks in 32 bits.
+            let expected=(ref-start+UInt64(s.trailTicks))/d
+            let late=stop<=UInt64(UInt32.max) ? UInt64(UInt32(truncatingIfNeeded:stop) &- UInt32(truncatingIfNeeded:expected)):
+                (stop>=expected ? stop-expected:.max)
+            guard late<=8,timing.referenceGroup>=s.visibleBefore/2 else {throw bad}
+            let first=timing.referenceGroup-s.visibleBefore/2,begin=first/16*128,size=s.transferGroups*8
+            let written=Int(expected+late)*64
+            guard let reads=parts(begin,size,written),x.skipGroups==first%16,
+                  (x.flags&UInt32(PXIeRecordRingWrapped) != 0)==(reads==2) else {throw bad}
+            var transfers=reads
+            if x.flags&UInt32(PXIeRecordRingWitnessed) != 0 {
+                let offset=s.points==4096 ? 128:(s.visibleBefore/2-Int(PXIeRecordPoints)/2)*8
+                guard let extra=parts(begin+offset,Int(PXIeWaveBytes),written) else {throw bad}
+                transfers+=extra
+            } else if Int(x.run) != run || sequence%Int(PXIeRecordRingWitness)==0 {throw bad}
+            guard x.transfers==transfers else {throw bad}
+            var busy:UInt64=0
+            for (i,dma) in [x.dma.0,x.dma.1].enumerated() {
+                if i>=reads {guard dma.issuedUS==0,dma.doneUS==0,dma.bytes==0 else {throw bad};continue}
+                guard dma.index==i,dma.bytes==size,dma.issuedUS>=x.armedUS,dma.doneUS>=dma.issuedUS,
+                      dma.doneUS<=x.readUS else {throw bad}
+                busy+=dma.doneUS-dma.issuedUS
+            }
+            guard UInt64(x.dmaUS)==busy else {throw bad}
+            var header=[UInt64](repeating:0,count:Int(PXIeLiveRefWords))
+            header[0]=UInt64(PXIeRecordRingSignature)|UInt64(PXIeRecordRingProtocol)<<32
+            header[1]=s.id.registryID
+            header[2]=ticket
+            header[3]=UInt64(s.points/2)|UInt64(transfers)<<32
+            header[14]=lastReference
+            header[15]=ref
+            for i in 0..<5 {header[16+i]=words[i]}
+            let event=Event(number:base.triggers+Int(x.trigger)+1,missed:lost-overwritten,run:Int(x.run),record:Int(x.record),
+                            armedUS:x.armedUS,observedUS:x.observedUS,readUS:x.readUS,publishedUS:x.publishedUS,
+                            dmaUS:Int(x.dmaUS),transfers:transfers,backlog:Int(x.backlog))
+            let bytes=Data(bytes:PXIeRecordRingDataAt(ring,UInt32(s.points),slot)!,count:s.points*4)
+            // The slot is still ours. An unchanged commit word shows that
+            // the producer did not reuse it before the acknowledgement.
+            guard place.pointee.commit==UInt32(sequence+1) else {throw bad}
+            sequence+=1
+            overwritten=lost
+            run=Int(x.run)
+            lastReference=ref
+            publishedUS=x.publishedUS
+            var frame=LiveRefFrame(settings:s,ordinal:ordinal,scales:live.scales,activeMV:live.activeMV,rearmMV:live.rearmMV,
+                                   timing:timing,header:header,bytes:bytes)
+            frame.tableSHA256=live.tableSHA256
+            frame.event=event
+            return frame
+        }
+
+        func status(_ s:PXIeRecordRingStatus)->Counters? {
+            // The host can be behind the driver, never ahead of it.
+            guard s.published>=UInt64(sequence) else {return nil}
+            return base.adding(s)
+        }
+        func finish(_ reply:[UInt64]) throws -> (Summary,Counters) {
+            let end=try Summary(reply,registry:live.settings.id.registryID,ticket:ticket)
+            guard end.published==sequence,end.overwritten>=overwritten,end.triggers>=sequence+overwritten,
+                  end.lastReference>=lastReference else {throw RecordRing.invalid}
+            return (end,base.adding(end))
+        }
+    }
+
+    /// Runs beside the blocking driver call. The driver releases a CPU slot
+    /// only after the consumed count, and stops if the heartbeat ends.
+    static func drain(_ decoder:Decoder,ring:UnsafeRawPointer,control:UnsafeMutablePointer<PXIeLiveRefControl>,
+                      call:@escaping ()throws->[UInt64],
+                      receive:([LiveRefFrame],Counters)throws->Bool) throws -> (summary:Summary,counters:Counters,again:Bool) {
+        var decoder=decoder
+        let header=ring.assumingMemoryBound(to:PXIeRecordRingHeader.self)
+        guard let host=PXIeRecordRingControlAt(control),PXIeRecordRingConsumed(host)==0,
+              PXIeRecordRingPhase(header)==PXIeRecordRingIdle.rawValue else {throw invalid}
+        var opened=false,again=true,quiet=0,counters=decoder.base
+        var shown=ProcessInfo.processInfo.systemUptime
+        PXIeRecordRingBeat(host)
+        let job=LiveRefCall(call)
+        do {
+            while true {
+                // At 4,096 points the CPU ring holds 256 records. Two
+                // milliseconds stay far below the time to fill any ring.
+                let joined=job.joined(waitUS:quiet<16 ? 350:2000)
+                PXIeRecordRingBeat(host)
+                if !opened,PXIeRecordRingPhase(header) != PXIeRecordRingIdle.rawValue {
+                    try decoder.open(header.pointee)
+                    opened=true
+                }
+                var fresh=[LiveRefFrame]()
+                let ready=opened ? Int(PXIeRecordRingProduced(header)):0
+                guard ready>=decoder.sequence,ready-decoder.sequence<=decoder.capacity else {throw invalid}
+                while decoder.sequence<ready {
+                    fresh.append(try decoder.next(ring))
+                    PXIeRecordRingAcknowledge(host,UInt32(decoder.sequence))
+                }
+                quiet=fresh.isEmpty ? quiet+1:0
+                let now=ProcessInfo.processInfo.systemUptime
+                if again,!fresh.isEmpty || now-shown>=0.1 {
+                    var status=PXIeRecordRingStatus()
+                    if PXIeRecordRingSnapshot(header,&status) != 0,opened,let next=decoder.status(status) {counters=next}
+                    shown=now
+                    again=try receive(fresh,counters)
+                    if !again {PXIeLiveRefCancel(control)}
+                }
+                if joined,Int(PXIeRecordRingProduced(header))==decoder.sequence {break}
+            }
+            let (summary,final)=try decoder.finish(job.finish())
+            if again {again=try receive([],final)}
+            return (summary,final,again && summary.end != .cancelled)
+        } catch {
+            // Never release a slot after a rejected receipt. Wait for the
+            // driver to stop the card before the mappings can go away.
+            PXIeLiveRefCancel(control)
+            _=try? job.finish()
+            throw error
+        }
+    }
+}
+
+/// The blocking scalar method owns the front end. A second host thread
+/// drains immutable copies. Always join the method before unmapping.
+final class LiveRefCall:@unchecked Sendable {
+    private let done=DispatchGroup()
+    private var result:Result<[UInt64],Error>?
+    init(_ call:@escaping ()throws->[UInt64]) {
+        done.enter()
+        let thread=Thread { [self] in
+            result=Result {try call()}
+            done.leave()
+        }
+        thread.name="ScopeDesk.Live.trigger"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+    func joined(waitUS:Int=0)->Bool {
+        done.wait(timeout:.now()+(.microseconds(waitUS))) == .success
+    }
+    func finish()throws->[UInt64] {
+        done.wait()
+        guard let result else {throw LiveRefFrame.invalid}
+        return try result.get()
+    }
+}

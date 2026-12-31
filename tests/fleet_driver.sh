@@ -36,6 +36,9 @@ xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror tests/live_depth
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
     -Itests/driverkit_dma tests/dma_objects.cpp -o "$out/dma-objects"
 "$out/dma-objects"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    tests/multi_record.cpp -o "$out/multi-record"
+"$out/multi-record"
 xcrun --sdk macosx swiftc -typecheck -module-cache-path "$out/modules" tools/identify_chassis.swift
 cat > "$out/TopazTarget.h" <<'HEADER'
 #pragma once

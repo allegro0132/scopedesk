@@ -27,9 +27,8 @@ struct DeskDeepBufferStatus:View {
                     .help(L("Open saved deep record…")).accessibilityLabel(L("Open saved deep record…"))
                     .accessibilityIdentifier("desk.buffer.open")
             }
-            // Reserve the native progress view's height throughout each rearm cycle.
-            progress(L("Reading onboard memory"),0)
-                .hidden()
+            // Only the contents of this slot change while the receiver rearms.
+            Color.clear.frame(height:32)
                 .overlay(alignment:.leading) {
                     if rx.stopping {Text(L("Stopping…"))}
                     else if let step=rx.deepProgress {
@@ -41,19 +40,23 @@ struct DeskDeepBufferStatus:View {
                         case .checking(let n):
                             progress(L("Verifying saved data"),n)
                         }
+                    } else if let notice=rx.deepNotice {
+                        Text(verbatim:notice).foregroundStyle(DeskColor.amber)
+                            .lineLimit(2).minimumScaleFactor(0.8).help(notice)
                     }
                 }
             if let capture=rx.deepCapture {
-                HStack {
+                HStack(spacing:5) {
                     Label((rx.replayingDeep ? L("Replay"):L("In memory"))+" · "+DeepBuffer.capacity(capture.points),systemImage:"checkmark.circle.fill")
                         .foregroundStyle(DeskColor.accent)
-                    Spacer()
-                    Text(verbatim:"#\(capture.receipt.ordinal)").monospacedDigit()
+                    Spacer(minLength:0)
+                    if !rx.single && rx.deepHits>0 {
+                        Text(verbatim:"#"+String(rx.deepHits)+" · "+compact(rx.deepHz,"Hz"))
+                            .foregroundStyle(DeskColor.muted)
+                    }
+                    Text(verbatim:"#\(capture.receipt.ordinal)").fixedSize()
                 }
-                if !rx.single && rx.deepHits>0 {
-                    Text(verbatim:"#"+String(rx.deepHits)+" · "+compact(rx.deepHz,"Hz"))
-                        .monospacedDigit().foregroundStyle(DeskColor.muted)
-                }
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).frame(height:16)
                 let m=capture.receipt
                 Text(verbatim:"CH \(m.input) \(m.rising ? "↑":"↓")  \(SenseChoice.text(mv:Double(m.levelSteps)*2.5)) mV · "+m.created.formatted(date:.numeric,time:.shortened))
                     .foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.8)

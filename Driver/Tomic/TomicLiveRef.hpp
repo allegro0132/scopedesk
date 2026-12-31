@@ -300,7 +300,7 @@ struct Journal {
         return true;
     }
     bool permits(uint64_t op) const {
-        return !pending || (op>=PXIeDeepArm && op<=PXIeDeepCommit) || op==PXIeLiveRef || op==PXIeLiveRefSelfTest || op==PXIeClockInput || op==PXIeBoardTemperature ||
+        return !pending || (op>=PXIeDeepArm && op<=PXIeDeepCommit) || op==PXIeMultiRecord || op==PXIeLiveRef || op==PXIeLiveRefSelfTest || op==PXIeClockInput || op==PXIeBoardTemperature ||
             op==PXIePanelOutput || op==PXIeADCMap || op==PXIeLivePhase || op==PXIeSyncPulse ||
             op==PXIeTopazQuery || op==PXIeTopazRecheck || op==PXIeAnalogQuery ||
             op==PXIeAnalogPage || op==PXIeTrimQuery || op==PXIeCalibrationQuery ||

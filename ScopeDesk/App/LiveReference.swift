@@ -648,8 +648,10 @@ struct LiveRefFrame: Sendable, Identifiable {
     var tableSHA256:String?=nil
     var dcModelMV:Double?=nil
     var rolling:LiveRefRollingStop?=nil
-    var id:Int {settings.dual ? ordinal*2+segment:ordinal}
-    var label:String {settings.dual && hit ? "\(ordinal).\(segment+1)":"\(ordinal)"}
+    // One of many records of a single ARM. The number counts triggers.
+    var event:RecordRing.Event?=nil
+    var id:Int {event?.number ?? (settings.dual ? ordinal*2+segment:ordinal)}
+    var label:String {event.map {"\($0.number)"} ?? (settings.dual && hit ? "\(ordinal).\(segment+1)":"\(ordinal)")}
     var firstFrame:LiveRefFrame? {
         guard let pair,segment==1 else {return nil}
         return LiveRefFrame(settings:settings,ordinal:ordinal,scales:scales,activeMV:activeMV,rearmMV:rearmMV,
@@ -811,7 +813,12 @@ struct LiveRefHistory:Sendable {
     private(set) var seconds=0.0
     private(set) var waitingSeconds=0.0
     private(set) var lastGapUS:UInt64?
+    // Set only while the FPGA rearms itself. The text explains why a
+    // session went back to one software arm per event.
+    private(set) var stream:RecordRing.Counters?
+    var softwareRearm:String?
     var waitingRatio:Double? {
+        if let stream {return stream.armedRatio}
         guard seconds>0,waitingSeconds<=seconds else {return nil}
         return waitingSeconds/seconds
     }
@@ -837,6 +844,26 @@ struct LiveRefHistory:Sendable {
         latest=frame
         attempts+=1
         waitingSeconds+=Double(frame.waitUS-Int(frame.header[28]&0xffffffff))*1e-6
+        self.seconds=seconds
+    }
+
+    /// Records of a hardware-rearmed session. Trigger numbers may skip
+    /// records that were overwritten on the card, but never repeat.
+    mutating func append(_ records:[LiveRefFrame],_ counters:RecordRing.Counters,seconds:Double) throws {
+        guard seconds.isFinite,seconds>=self.seconds,latest==nil || stream != nil else {throw LiveRefFrame.invalid}
+        for frame in records {
+            guard frame.hit,let event=frame.event,latest.map({
+                $0.settings==frame.settings && $0.reference<frame.reference && ($0.event?.number ?? .max)<event.number
+            }) ?? true else {throw LiveRefFrame.invalid}
+            latest=frame
+        }
+        hits+=records.count
+        attempts=max(attempts,counters.arms)
+        if records.count<Self.capacity {
+            frames.append(contentsOf:records)
+            if frames.count>Self.capacity {frames.removeFirst(frames.count-Self.capacity)}
+        } else {frames=Array(records.suffix(Self.capacity))}
+        stream=counters
         self.seconds=seconds
     }
 }

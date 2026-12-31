@@ -385,5 +385,10 @@
   "Waiting for a hardware edge": "等待硬件边沿",
   "No trigger records yet": "暂无触发记录",
   "{0} triggers": "触发 {0} 次",
-  "{0} waits": "空等 {0} 次"
+  "{0} waits": "空等 {0} 次",
+  "The FPGA rearms itself after each edge. Records are read while it waits for the next one.": "FPGA 在每次触发后自行重新武装，等待下一次触发的同时读回已完成的记录。",
+  "Hardware rearm stopped ({0}). Each edge now has its own arm, with a gap in between.": "硬件自动重新武装已停止（{0}）。现在每次触发单独武装，两次之间有采集间隙。",
+  "{0} overwritten": "覆盖 {0} 次",
+  "Triggers came faster than their records could be read, and the onboard buffer was reused. Fewer points or a lower trigger rate avoids this.": "触发速度超过读回速度，板载缓冲区已被循环覆盖。减少点数或降低触发率可避免丢失。",
+  "{0} records": "记录 {0} 条"
 }

@@ -104,6 +104,17 @@ struct LiveRefDisplay:Sendable {
     /// is computed on the driver clock, never against the display clock.
     static func compatible(_ prior:[LiveRefFrame],_ current:LiveRefFrame)->Bool {
         let s=current.settings
+        if let event=current.event {
+            // One software arm covers all of these records. The front end
+            // was not touched between them, even if some were overwritten.
+            guard prior.count==2,current.hit,let first=prior[0].event,event.observedUS>=first.observedUS,
+                  event.observedUS-first.observedUS<=1_000_000,current.tableSHA256 != nil else {return false}
+            return zip(prior,prior.dropFirst()+[current]).allSatisfy {a,b in
+                a.hit && a.settings==s && a.ordinal==current.ordinal && a.event?.run==event.run && a.scales==current.scales &&
+                a.tableSHA256==current.tableSHA256 && a.bytes.count==current.bytes.count &&
+                a.reference<b.reference && (a.event?.number ?? .max)<(b.event?.number ?? 0)
+            }
+        }
         guard prior.count==2,s.id.valid,s.batch,s.hold,!s.diagnostic,s.io.clockInput==nil,
               (0..<s.segments).contains(current.segment),[4096,16384,65536].contains(s.points),
               let hash=current.tableSHA256,hash.utf8.count==64,

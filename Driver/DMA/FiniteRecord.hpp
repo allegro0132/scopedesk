@@ -1,6 +1,7 @@
 #pragma once
 #include "../../Shared/Headers/StreamFlow.h"
 #include "../../Shared/Headers/BulkFlow.h"
+#include "../../Shared/Headers/RecordRing.h"
 #include "DMALink.hpp"
 #include "../Tomic/TomicOrigin.hpp"
 
@@ -260,6 +261,27 @@ struct Result {
 
 enum class Layout { standard, shared, ring, circular, multiTurn, bulkTurns };
 
+// Several triggered records per software ARM. The FPGA counts records and
+// rearms itself. Record n is written to slot n % slots, so the onboard
+// aperture is a circular buffer of whole records. The two memory words do
+// not depend on the requested count, exactly as in the NI-SCOPE sequence.
+struct SlotRing {
+    uint32_t span=0,slots=0,total=0;
+    constexpr bool enabled() const {return span || slots || total;}
+    constexpr bool valid() const {
+        return !enabled() || (span>=PXIeRecordStride && !(span&(span-1)) && slots>=2 &&
+            uint64_t(span)*slots==PXIeRecordRingAperture && total && total<=PXIeRecordRingRun);
+    }
+    // NI k1176. Record n survives until the writer has completed n + slots
+    // records. At that count the writer already fills the slot again,
+    // unless it was the last requested record.
+    constexpr bool retains(uint64_t record,uint64_t completed) const {
+        return record<completed && (completed<record+slots || (completed==record+slots && completed==total));
+    }
+    constexpr uint32_t slot(uint64_t record) const {return uint32_t(record%slots);}
+};
+static_assert(PXIeRecordRingAperture==2u*PXIeCrossStride && PXIeRecordRingShortSpan==PXIeRecordStride);
+
 template<class PCI,class Timer,bool live=false,bool blocks=false,Layout layout=Layout::standard,unsigned periodNS=1000,
          bool restoreAnalog=false,unsigned slots=segments,bool jointListener=false,bool extendedSteps=false,
          unsigned rollingDivider=0>
@@ -318,6 +340,8 @@ struct Capture {
     // Rolling and divided hardware references share dual-input timing. Keep
     // the NI two-input timing bit independent of the nominal divider.
     bool clockPair=false;
+    // Set once, before setup, by the multi-record controller only.
+    SlotRing board{};
     uint32_t selectedRate=rate;
     uint32_t rateWord() const {return selectedRate|(clockPair ? 0x02000000u:0u);}
     uint64_t transferStart=0;
@@ -505,6 +529,15 @@ struct Capture {
         r.emitted|=1u<<i;
         return put(inputs[input],0x4000);
     }
+    // Program the slot size and the aperture, then commit both. Runs only
+    // with an idle controller. A multi-record rearm repeats this section.
+    bool layoutMemory(uint32_t bytes,uint32_t aperture) {
+        if (!put(0x21038,0) || !put(0x21014,bytes) || !put(0x21010,aperture) || !put(0x2102c,1) ||
+            !waitFor(0x2102c,1,0,r.controller,r.configPolls,Error::layout,true)) return false;
+        // k7650 -> k10166, zero P2P mode only. Both reset strobes precede
+        // the existing disable write. This runs with bus mastering off.
+        return put(0x31054,1) && put(0x31000,1) && put(0x2104c,0x40000000);
+    }
     template<bool clockPulse=false>
     bool setup(bool edgeInput=false,Origin origin={},Holdoff holdoff={},unsigned window=0,LiveDepth liveDepth={}) {
         if constexpr (clockPulse) {
@@ -515,6 +548,9 @@ struct Capture {
         if (!liveDepth.valid() || (liveDepth.resident && window!=2) || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
             (slots==2 && window!=2) || !shared || !edgeInput ||
             !restoreAnalog || jointListener || origin.code || (holdoff.code && slots!=2) || window==1)))
+            return r.fail(Error::context);
+        if (!board.valid() || (board.enabled() && (slots!=1 || !shared || !restoreAnalog || jointListener ||
+            !edgeInput || window!=2 || !liveDepth.enabled() || liveDepth.resident || origin.code || holdoff.code)))
             return r.fail(Error::context);
         if (!holdoff.valid(slots,window) || ((window || holdoff.code) && (!shared || !edgeInput || !restoreAnalog || jointListener)))
             return r.fail(Error::context);
@@ -575,12 +611,8 @@ struct Capture {
             !waitFor(0x21030,1,1,r.memoryStatus,r.configPolls,Error::memory,true) ||
             !waitFor(0x21030,2,2,r.memoryStatus,r.configPolls,Error::memory,true) ||
             r.memoryStatus!=0xd3) return r.fail(Error::memory);
-        const uint32_t bytes=liveDepth.resident ? liveDepth.residentGroups*8u:slotSpan;
-        if (!put(0x21038,0) || !put(0x21014,bytes) || !put(0x21010,slots*bytes) || !put(0x2102c,1) ||
-            !waitFor(0x2102c,1,0,r.controller,r.configPolls,Error::layout,true)) return false;
-        // k7650 -> k10166, zero P2P mode only. Both reset strobes precede
-        // the existing disable write. This runs before enabling bus master.
-        if (!put(0x31054,1) || !put(0x31000,1) || !put(0x2104c,0x40000000)) return false;
+        const uint32_t bytes=board.enabled() ? board.span:liveDepth.resident ? liveDepth.residentGroups*8u:slotSpan;
+        if (!layoutMemory(bytes,board.enabled() ? board.slots*board.span:slots*bytes)) return false;
         r.flags|=memory;
         return true;
     }
@@ -622,7 +654,7 @@ struct Capture {
         if (!waitFor(0x20420,1u<<27,0,r.ratio,r.configPolls,Error::decimation,true)) return false;
         if (r.ratio!=rateWord()) return r.fail(Error::decimation);
         if (clockPair) r.clockSteps|=8;
-        if (!put(0x21098,16) || !put(0x202a0,slots) || !put(0x202a4,0)) return false;
+        if (!put(0x21098,16) || !put(0x202a0,board.enabled() ? board.total:slots) || !put(0x202a4,0)) return false;
         // A sealed input set may retain its complete count and zero
         // open bytes. A previous streaming stop must
         // have zero records and either its own byte cursor or zero.

@@ -129,6 +129,9 @@ struct PXIeProbe_IVars {
     // On a failed stop or unsafe unmap, keep both DriverKit handles alive
     // until the system tears down the DEXT and its PCI mapping context.
     topaz::dma::MapBackend *quarantine = nullptr;
+    // The second engine of a multi-record run. Only ever set together with
+    // the pointer above, which is the one that blocks further use.
+    topaz::dma::MapBackend *quarantineStamps = nullptr;
 #endif
 #endif
 #ifdef PXIE_SURVEY

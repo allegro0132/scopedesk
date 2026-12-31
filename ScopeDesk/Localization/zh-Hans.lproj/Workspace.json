@@ -286,6 +286,7 @@
   "Levels use all samples. Timing, spectrum and waveform export use regularly spaced raw samples. Zoom in to avoid aliasing.": "电平统计使用全部样点。时序、频谱和波形导出使用等间隔抽取的原始样点。请放大查看，避免混叠。",
   "Measuring signal…": "正在分析信号…",
   "Detected · {0} · {1}": "检测到 {0} · {1}",
+  "Next start {0}": "下次启动 {0}",
   "Next Live start · {0} per input": "下次启动 Live · 每通道 {0}",
   "Highest supported rate selected.": "已选择支持的最高采样率。",
   "Set trigger and vertical scale once. Keep the time axis unchanged. Live rate changes apply on the next start.": "一次设置触发和垂直量程，保持时间轴不变。采样率在下次启动 Live 时生效。",

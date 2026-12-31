@@ -1,0 +1,148 @@
+#pragma once
+#include "TopazAPI.h"
+#include "RollingRing.h"
+
+// Hardware multi-record Live. One software ARM requests many triggered
+// records. The FPGA moves to the next onboard slot by itself, while closed
+// slots and their timestamps leave by DMA. Two rings are involved:
+//   onboard: slot = record % boardSlots, written by the acquisition engine
+//   CPU:     slot = sequence % capacity, written by the driver, read only
+//            for the host, and released by the host's consumed count.
+// Nothing here is a device address, a register value or a DMA descriptor.
+enum {
+    PXIeRecordRingProtocol = 1,
+    PXIeRecordRingSignature = 0x4d524543u,
+    // One header page, 256 receipts, and 4 MiB of sample data.
+    PXIeRecordRingReceiptOffset = 16384,
+    PXIeRecordRingReceipts = 256,
+    PXIeRecordRingDataOffset = PXIeRecordRingReceiptOffset+PXIeRecordRingReceipts*256,
+    PXIeRecordRingDataBytes = 4*1024*1024,
+    PXIeRecordRingBytes = PXIeRecordRingDataOffset+PXIeRecordRingDataBytes,
+    // The fixed 512 MiB record aperture, divided into equal slots. Each
+    // slot holds one compact record with a whole transfer on both sides.
+    PXIeRecordRingAperture = 1<<29,
+    PXIeRecordRingShortSpan = 1<<18, PXIeRecordRingLongSpan = 1<<20,
+    // All timestamps of one ARM fit a single credit grant. NI-SCOPE uses
+    // the same single grant for up to 159,999 bytes.
+    PXIeRecordRingRun = 3968,
+    PXIeRecordRingWitness = 64,
+    PXIeRecordRingHeartbeatUS = 5000000,
+    // In the otherwise unused part of the Live control page.
+    PXIeRecordRingControlOffset = 256,
+    // Summary words returned when the request ends.
+    PXIeRecordRingWords = 16
+};
+typedef enum {
+    PXIeRecordRingIdle = 0, PXIeRecordRingArming = 1, PXIeRecordRingRunning = 2,
+    PXIeRecordRingClosed = 3, PXIeRecordRingFailed = 4
+} PXIeRecordRingState;
+
+// Counters of the whole request, including all of its software ARMs.
+typedef struct {
+    // Records completed by the FPGA, copied to the CPU ring, and lost.
+    uint64_t triggers, published, overwritten;
+    // Records completed before STOP that the host no longer asked for.
+    uint64_t discarded;
+    // Accumulated time with the trigger engine armed, and between two ARMs.
+    uint64_t armedUS, gapUS;
+    uint64_t polledUS;
+    uint32_t runs, backlog;
+    uint32_t state, seen;
+} PXIeRecordRingStatus;
+
+typedef struct {
+    uint32_t signature, version;
+    uint64_t registry, ticket;
+    uint32_t points, capacity, boardSlots, boardSpan;
+    uint32_t divider, leadTicks, trailTicks, eventWords;
+    uint32_t lowDAC, highDAC, offsetDAC[2];
+    uint32_t minCode, maxCode;
+    uint64_t beganUS, priorReference;
+    uint32_t phase, produced;
+    // Odd while the driver updates status. Never a lock on the producer.
+    uint32_t revision, fault;
+    uint32_t faultAt, faultValue;
+    PXIeRecordRingStatus status;
+} PXIeRecordRingHeader;
+
+enum { PXIeRecordRingFirst = 1, PXIeRecordRingWitnessed = 2, PXIeRecordRingWrapped = 4 };
+typedef struct {
+    // Monotonic across the request. A step above one is a lost record.
+    uint64_t trigger, overwritten;
+    // Unmodified timestamp words: START, REF, SYNC, TDC and STOP. A digital
+    // trigger has no TDC word.
+    uint64_t event[5];
+    uint64_t armedUS, observedUS, readUS, publishedUS;
+    uint32_t sequence, run, record, slot;
+    uint32_t skipGroups, transfers, dmaUS, flags;
+    uint32_t backlog, bytes;
+    PXIeRollingDMA dma[2];
+    uint32_t reserved[6];
+    // The same ordinal at the end of the receipt, written last.
+    uint32_t commit, reserved2;
+} PXIeRecordRingReceipt;
+
+typedef struct { uint32_t consumed, heartbeat; } PXIeRecordRingControl;
+
+static inline uint32_t PXIeRecordRingCapacity(uint32_t points) {
+    return points==4096 ? 256:points==16384 ? 64:points==65536 ? 16:0;
+}
+static inline uint32_t PXIeRecordRingSpan(uint32_t points) {
+    return points==4096 || points==16384 ? PXIeRecordRingShortSpan:points==65536 ? PXIeRecordRingLongSpan:0;
+}
+static inline PXIeRecordRingControl *PXIeRecordRingControlAt(void *controlPage) {
+    return (PXIeRecordRingControl*)((uint8_t*)controlPage+PXIeRecordRingControlOffset);
+}
+static inline const PXIeRecordRingReceipt *PXIeRecordRingReceiptAt(const void *ring,uint32_t slot) {
+    return (const PXIeRecordRingReceipt*)((const uint8_t*)ring+PXIeRecordRingReceiptOffset)+slot;
+}
+static inline const uint8_t *PXIeRecordRingDataAt(const void *ring,uint32_t points,uint32_t slot) {
+    return (const uint8_t*)ring+PXIeRecordRingDataOffset+(uint64_t)slot*points*4;
+}
+static inline uint32_t PXIeRecordRingProduced(const PXIeRecordRingHeader *h) {
+    return __atomic_load_n(&h->produced,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeRecordRingPublish(PXIeRecordRingHeader *h,uint32_t count) {
+    __atomic_store_n(&h->produced,count,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeRecordRingPhase(const PXIeRecordRingHeader *h) {
+    return __atomic_load_n(&h->phase,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeRecordRingSetPhase(PXIeRecordRingHeader *h,uint32_t phase) {
+    __atomic_store_n(&h->phase,phase,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeRecordRingConsumed(const PXIeRecordRingControl *c) {
+    return __atomic_load_n(&c->consumed,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeRecordRingAcknowledge(PXIeRecordRingControl *c,uint32_t count) {
+    __atomic_store_n(&c->consumed,count,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeRecordRingPulse(const PXIeRecordRingControl *c) {
+    return __atomic_load_n(&c->heartbeat,__ATOMIC_RELAXED);
+}
+static inline void PXIeRecordRingBeat(PXIeRecordRingControl *c) {
+    __atomic_add_fetch(&c->heartbeat,1u,__ATOMIC_RELAXED);
+}
+static inline void PXIeRecordRingReport(PXIeRecordRingHeader *h,const PXIeRecordRingStatus *s) {
+    const uint32_t next=h->revision+1;
+    __atomic_store_n(&h->revision,next,__ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    h->status=*s;
+    __atomic_store_n(&h->revision,next+1,__ATOMIC_RELEASE);
+}
+// Returns zero if the driver was updating the counters. Try again later.
+static inline int PXIeRecordRingSnapshot(const PXIeRecordRingHeader *h,PXIeRecordRingStatus *out) {
+    const uint32_t before=__atomic_load_n(&h->revision,__ATOMIC_ACQUIRE);
+    if (before&1u) return 0;
+    *out=h->status;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return __atomic_load_n(&h->revision,__ATOMIC_RELAXED)==before;
+}
+#ifdef __cplusplus
+static_assert(sizeof(PXIeRecordRingReceipt)==256 && sizeof(PXIeRecordRingHeader)<=PXIeRecordRingReceiptOffset &&
+              __builtin_offsetof(PXIeRecordRingReceipt,commit)==248 && PXIeRecordRingBytes==261*16384 &&
+              PXIeRecordRingControlOffset>=sizeof(PXIeLiveRefControl));
+#else
+_Static_assert(sizeof(PXIeRecordRingReceipt)==256 && sizeof(PXIeRecordRingHeader)<=PXIeRecordRingReceiptOffset &&
+               PXIeRecordRingBytes==261*16384,"record ring layout");
+#endif

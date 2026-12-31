@@ -198,6 +198,7 @@ enum PXIeHost {
         help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> 4096|16384|65536 <1..1000 arms> pre25|pre50|pre75 [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300]"
         help += "\nUse live-bus-test-disconnected with both modules disconnected, CH 0 or 1, -40 mV rising or +40 mV falling, up to 64 arms. Use live-bus-dma-disconnected for the same test with a barrier before DMA. All reserve PXI_Trig0 exclusively."
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
+        help += "\nPXIeHost live-ref-stream <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..600 seconds> [pre25|pre50|pre75] [width] [reject-hf|reject-lf]    The FPGA rearms itself. Reports trigger, record and overwrite counts. Nothing is saved."
         help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready, reference-ready, acquisition-running, acquisition-active or reference-trigger. The last requires CH 0/1, TRIG or pfi0-tdc."
         help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1 [band175|band300]    Full internal offset transition with all cables disconnected. Wide filters require 65536 points and default hysteresis."
@@ -355,6 +356,8 @@ enum PXIeHost {
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
         case ("deep-buffer",7...9):
             try emit(interruptibleStream {try LiveRefCLI.deep(args,stop:$0)})
+        case ("live-ref-stream",9...13):
+            try emit(interruptibleStream {try RecordRingCLI.run(args,stop:$0)})
         case ("live-ref-fit-disconnected",6...7):
             try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})
         case ("live-ref-calibrate-disconnected",4...8):

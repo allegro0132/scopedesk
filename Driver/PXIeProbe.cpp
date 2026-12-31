@@ -233,6 +233,7 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIePassiveLiveProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeLiveRefProtocol", attachment.entry ? PXIeLiveRefVersion : 0) ||
             !put(props, "PXIeLiveRefInFlight", 0) ||
+            !put(props, "PXIeMultiRecordProtocol", attachment.entry ? PXIeRecordRingProtocol : 0) ||
             !put(props, "PXIeFleetSlots", devices.count) ||
 #endif
 #ifdef PXIE_PIN_CHASSIS

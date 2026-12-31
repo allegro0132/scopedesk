@@ -12,9 +12,10 @@ struct AnalogTiming: Equatable, Encodable {
 
     // A four-tag PFI packet carries no TDC word. It can share the
     // waveform coordinates but cannot take part in a fine interval.
-    init?(digitalStart start:UInt64,reference:UInt64,divisor:Int=1) {
+    init?(digitalStart start:UInt64,reference:UInt64,divisor:Int=1,
+          limit:UInt64=UInt64(PXIeLiveRefHoldUS)*157+512) {
         guard let d=UInt32(exactly:divisor),pxieTriggerDivider(d) != 0,start>0,reference>start,reference<1<<61,
-              reference-start<=UInt64(PXIeLiveRefHoldUS)*157+512 else {return nil}
+              limit<=1<<49,reference-start<=limit else {return nil}
         referenceTicks=reference
         let groups=Int(reference-start)*8
         referenceGroup=groups/divisor

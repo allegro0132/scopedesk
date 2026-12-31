@@ -30,6 +30,7 @@
 #include "Tomic/TomicRelock.hpp"
 #include "Tomic/TomicBufferTrace.hpp"
 #include "Tomic/TomicDeep.hpp"
+#include "Tomic/TomicMultiRecord.hpp"
 #endif
 constexpr uint64_t clientAPI = PXIeStampAPI;
 #elif defined(PXIE_DMA_WIDE)
@@ -82,6 +83,8 @@ struct PXIeClient_IVars {
     topaz::analog::deep::Reader *deep=nullptr;
     topaz::analog::fullRate::BufferTrace *bufferTrace=nullptr;
     PXIeLiveRefControl *refStop=nullptr;
+    IOBufferMemoryDescriptor *recordMemory=nullptr;
+    uint8_t *recordRing=nullptr;
 #endif
     topaz::analog::fullRate::Page *fullPage=nullptr;
     topaz::analog::fullRate::PairPage *pairPage=nullptr;
@@ -151,6 +154,7 @@ void PXIeClient::free()
         delete ivars->toneBurst;
         delete ivars->deep;
         if (ivars->refMemory) ivars->refMemory->release();
+        if (ivars->recordMemory) ivars->recordMemory->release();
 #endif
         delete ivars->full;
         delete ivars->receiver;
@@ -1769,6 +1773,151 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     }
     return abandoned ? kIOReturnTimeout:kIOReturnSuccess;
 }
+
+// Hardware multi-record Live. This call returns when the host cancels, stops
+// renewing its heartbeat, or a check fails. Until then the FPGA arms itself
+// for each record and completed ones leave through the CPU ring.
+static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,uint64_t selector,
+                                    IOUserClientMethodArguments *args) {
+    namespace ref=topaz::analog::liveRef;
+    namespace multi=topaz::analog::multi;
+    using Backend=topaz::dma::MapBackend;
+    auto *s=probe->ivars;
+    MethodLock lock(s,selector);
+    if (!lock.flag) return kIOReturnBusy;
+    ref::Choice choice{};
+    multi::Geometry geometry{};
+    const uint64_t route=args->scalarInputCount==4 ? args->scalarInput[3]:0;
+    if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=PXIeRecordRingWords ||
+        (args->scalarInputCount==4 && !route) || !s->liveRef.select(args->scalarInput[2],false,choice,route) ||
+        !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
+        PXIeLiveRefCancelled(client->refStop) || PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
+        return kIOReturnBadArgument;
+    if (client->deep || s->livePhase.active()) return kIOReturnBusy;
+    // The same conditions as a passive batch. No front setting is changed
+    // apart from the trigger route, and that one is returned at the end.
+    if (s->analog || !s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,true) ||
+        s->fullPhase!=fast::Phase::fresh || s->comparator || s->jointGate || s->tick || s->launch || s->sense ||
+        !client->fullMemory || !client->refPage || client->fullPage || client->pairPage || client->full ||
+        client->jointMemory || client->controlMemory || client->ringMemory || s->quarantine || s->quarantineStamps)
+        return kIOReturnNotReady;
+    PXIeTomicPlan plan{};
+    if (!choice.plan(s->calibration->image,sizeof s->calibration->image,plan)) return kIOReturnBadArgument;
+    auto pci=s->pci;
+    Port port{pci,0,{}};
+    if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom) return kIOReturnError;
+    client->refPage->clear();
+    auto *report=new multi::Report{};
+    auto *waves=new Backend(pci,&s->online);
+    auto *stamps=new Backend(pci,&s->online);
+    auto release=[&]() {delete stamps; delete waves; delete report;};
+    if (!report || !waves || !stamps) {
+        release();
+        return kIOReturnNoMemory;
+    }
+    bool announced=false;
+    // Announce the request only. Any other Live field would describe an arm
+    // that a refused request never made.
+    if (auto m=OSDictionary::withCapacity(3)) {
+        announced=put(m,"PXIeLiveRefInFlight",choice.ordinal) && put(m,"PXIeMultiRecordIO",choice.io) &&
+            put(m,"PXIeMultiRecordInFlight",choice.ordinal) && probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    if (!announced || !__atomic_load_n(&s->online,__ATOMIC_ACQUIRE) || pci->Open(probe)!=kIOReturnSuccess) {
+        release();
+        if (auto m=OSDictionary::withCapacity(2)) {
+            if (put(m,"PXIeLiveRefInFlight",0) && put(m,"PXIeMultiRecordInFlight",0)) (void)probe->SetProperties(m);
+            m->release();
+        }
+        return kIOReturnNotReady;
+    }
+    auto &r=*report;
+    const bool present=validTarget(pci,port.bar,s);
+    if (present) {
+        auto *session=new multi::Session<IOPCIDevice,Port,Backend,Backend>(
+            pci,port.bar,port,&s->online,r,*waves,*stamps,client->recordRing,client->refStop);
+        if (session) session->run(s->calibration,nullptr,choice,s->liveRef,s->recordings.rollingStop,s->attachment.entry);
+        delete session;
+    }
+    pci->Close(probe);
+    // Both mappings stay alive if either engine could not be proved idle.
+    if (r.retained) {
+        s->quarantine=waves;
+        s->quarantineStamps=stamps;
+        waves=stamps=nullptr;
+    }
+    auto journal=s->liveRef;
+    const bool clean=present && r.restored() && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
+    const bool committed=clean && multi::commit(journal,choice,r);
+    bool published=false;
+    if (auto m=OSDictionary::withCapacity(56)) {
+        const auto &t=r.totals;
+        const auto &io=r.front.edge.io;
+        published=put(m,"PXIeLiveRefInFlight",0) && put(m,"PXIeMultiRecordInFlight",0) &&
+            put(m,"PXIeMultiRecordOrdinal",choice.ordinal) &&
+            put(m,"PXIeMultiRecordFault",uint32_t(r.fault)) &&
+            put(m,"PXIeMultiRecordStep",uint32_t(r.failedStep)) &&
+            put(m,"PXIeMultiRecordAt",r.faultAt) && put(m,"PXIeMultiRecordValue",r.faultValue) &&
+            put(m,"PXIeMultiRecordDetail",r.detail) &&
+            put(m,"PXIeMultiRecordEnd",uint32_t(r.end)) &&
+            put(m,"PXIeMultiRecordProof",r.flags) &&
+            put(m,"PXIeMultiRecordRestored",clean) &&
+            put(m,"PXIeMultiRecordCommitted",committed) &&
+            put(m,"PXIeMultiRecordPoints",r.geometry.points) &&
+            put(m,"PXIeMultiRecordSlots",r.geometry.board.slots) &&
+            put(m,"PXIeMultiRecordArms",t.runs) &&
+            put(m,"PXIeMultiRecordTriggers",registryCounter(t.triggers)) &&
+            put(m,"PXIeMultiRecordPublished",registryCounter(t.published)) &&
+            put(m,"PXIeMultiRecordOverwritten",registryCounter(t.overwritten)) &&
+            put(m,"PXIeMultiRecordDiscarded",registryCounter(t.discarded)) &&
+            put(m,"PXIeMultiRecordArmedUS",registryCounter(t.armedUS)) &&
+            put(m,"PXIeMultiRecordGapUS",registryCounter(t.gapUS)) &&
+            put(m,"PXIeMultiRecordTransfers",r.transfers) &&
+            put(m,"PXIeMultiRecordWitnesses",r.witnesses) &&
+            put(m,"PXIeMultiRecordWraps",r.wraps) &&
+            put(m,"PXIeMultiRecordDMAUS",r.maximumDMA) &&
+            put(m,"PXIeMultiRecordBacklog",r.maximumBacklog) &&
+            put(m,"PXIeMultiRecordSeekWaits",r.seekWaits) &&
+            (clean || (put(m,"PXIeLiveRefRetained",s->quarantine!=nullptr) && put(m,"PXIeLiveRefReady",0) &&
+                       put(m,"PXIeLiveRefRestored",0) && put(m,"PXIeLiveRefFailure",1))) &&
+            // Report a closed arm to the readers of the Live journal only
+            // if the counter really moved and every setting was returned.
+            (!committed || (
+                put(m,"PXIeLiveRefRetained",0) && put(m,"PXIeLiveRefIO",choice.io) &&
+                put(m,"PXIeLiveRefBatch",1u) && put(m,"PXIeLiveRefOrdinal",choice.ordinal) &&
+                put(m,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
+                put(m,"PXIeLiveRefBatchFirst",choice.ordinal) &&
+                put(m,"PXIeLiveRefLeaseFirst",choice.ordinal) &&
+                put(m,"PXIeLiveRefEpoch",s->recordings.closed) &&
+                put(m,"PXIeLiveRefKey",choice.key) &&
+                put(m,"PXIeLiveRefTest",0) && put(m,"PXIeLiveRefHold",1) &&
+                put(m,"PXIeLiveRefAbandoned",0) && put(m,"PXIeLiveRefReady",1) &&
+                put(m,"PXIeLiveRefFailure",0) && put(m,"PXIeLiveRefRestored",1) &&
+                put(m,"PXIeLiveRefFrontReleased",1) &&
+                put(m,"PXIeLiveRefPinsReleased",io.pinsReleased()) &&
+                put(m,"PXIeLiveRefReference",journal.lastReference) &&
+                put(m,"PXIeLiveBusRequest",0) && put(m,"PXIeLiveBusReadMode",0) &&
+                put(m,"PXIeLiveBusHit",0) && put(m,"PXIeLiveBusListener",0) &&
+                put(m,"PXIeLiveBusReadyUS",0) && put(m,"PXIeLiveClockKey",0))) &&
+            probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    kern_return_t status=kIOReturnSuccess;
+    if (!clean || !published) {
+        // The card was not proved idle. Require a new load before any use.
+        s->verified=s->compatible=false;
+        status=kIOReturnError;
+    } else {
+        // A stopped run with a fault is still a complete answer: the words
+        // say which check failed and whether the ordinal was used.
+        uint64_t words[PXIeRecordRingWords]{};
+        multi::encode(r,s->attachment.entry,choice.token(),words);
+        for (unsigned i=0;i<PXIeRecordRingWords;++i) args->scalarOutput[i]=words[i];
+        if (committed) s->liveRef=journal;
+    }
+    release();
+    return status;
+}
 #endif
 
 // The comparator bridge uses its own private CPU tickets and requires
@@ -2696,10 +2845,12 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     const bool depth=type==PXIeDepthMemory || full;
 #ifdef PXIE_FLEET
     const bool refControl=type==PXIeLiveRefControlMemory;
+    const bool recordRing=type==PXIeRecordRingMemory;
 #else
     const bool refControl=false;
+    const bool recordRing=false;
 #endif
-    if (!depth && !preview && !rolling && !joint && !startGate && !refControl && type!=PXIeBarrierMemory) return kIOReturnUnsupported;
+    if (!depth && !preview && !rolling && !joint && !startGate && !refControl && !recordRing && type!=PXIeBarrierMemory) return kIOReturnUnsupported;
     const auto probe=ivars->probe;
     if (!probe || !__atomic_load_n(&probe->ivars->online,__ATOMIC_ACQUIRE)) return kIOReturnNotReady;
     auto state=probe->ivars;
@@ -2707,7 +2858,7 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     if (!lock.flag || state->sense || state->tick || state->comparator) return kIOReturnBusy;
     const bool a=devices.a.enabled && state->attachment.isA();
     const bool b=devices.b.enabled && state->attachment.isB();
-    const bool localMemory=(rolling || full || joint || refControl) && moduleAllowed(state->attachment);
+    const bool localMemory=(rolling || full || joint || refControl || recordRing) && moduleAllowed(state->attachment);
 #ifdef PXIE_FLEET
     if (refData && !localMemory) return kIOReturnNotPermitted;
     if (refControl) {
@@ -2735,6 +2886,32 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         }
         ivars->refMemory->retain();
         *memory=ivars->refMemory;
+        return kIOReturnSuccess;
+    }
+    if (recordRing) {
+        // Completed records for the CPU, read only for the host and never a
+        // DMA target. Only the owner of both passive Live mappings adds it.
+        if (!localMemory || !ivars->refMemory || !ivars->refPage || !ivars->fullMemory || ivars->deep) return kIOReturnBusy;
+        if (!ivars->recordMemory) {
+            if (state->quarantine || state->analog || !state->verified || !state->compatible ||
+                !state->inputLease.fresh() || state->fullPhase!=fast::Phase::fresh) return kIOReturnNotReady;
+            IOBufferMemoryDescriptor *d=nullptr;
+            auto rc=IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut,PXIeRecordRingBytes,0,&d);
+            IOAddressSegment range{};
+            if (rc==kIOReturnSuccess && !d) return kIOReturnNoMemory;
+            if (rc==kIOReturnSuccess) rc=d->SetLength(PXIeRecordRingBytes);
+            if (rc==kIOReturnSuccess) rc=d->GetAddressRange(&range);
+            if (rc!=kIOReturnSuccess || !range.address || range.address%64 || range.length!=PXIeRecordRingBytes) {
+                if (d) d->release();
+                return rc==kIOReturnSuccess ? kIOReturnBadArgument:rc;
+            }
+            bzero(reinterpret_cast<void*>(range.address),PXIeRecordRingBytes);
+            ivars->recordRing=reinterpret_cast<uint8_t*>(range.address);
+            ivars->recordMemory=d;
+        }
+        ivars->recordMemory->retain();
+        *options=kIOUserClientMemoryReadOnly;
+        *memory=ivars->recordMemory;
         return kIOReturnSuccess;
     }
     if (ivars->refMemory && !refData) return kIOReturnBusy;
@@ -2887,7 +3064,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         (selector>=PXIeRingFour && selector<=PXIeRingLast);
 #ifdef PXIE_FLEET
     const bool deepRead=selector==PXIeDeepNext || selector==PXIeDeepCommit;
-    const bool refCall=deepRead || selector==PXIeDeepArm || selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeADCMap;
+    const bool refCall=deepRead || selector==PXIeMultiRecord || selector==PXIeDeepArm || selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeADCMap;
     sequenced|=refCall || selector==PXIeSyncPulse || selector==PXIeLivePhase || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput ||
         selector==PXIeADCTone || selector==PXIeADCToneBurst || selector==PXIeADCTonePage;
 #endif
@@ -3053,6 +3230,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     };
 #ifdef PXIE_FLEET
     if (deepRead) return readDeep(ivars,probe,selector,args);
+    if (selector==PXIeMultiRecord) return receiveRecords(ivars,probe,selector,args);
     if (refCall) return receiveLiveRef(ivars,probe,selector,args);
     if (selector==PXIeClockInput) return checkClockInput(ivars,probe,args);
     if (selector==PXIeLivePhase) return adjustLivePhase(ivars,probe,args);

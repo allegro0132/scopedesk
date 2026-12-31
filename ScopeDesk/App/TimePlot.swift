@@ -15,6 +15,23 @@ struct PlotGeometry {
     func y(_ fraction: Double) -> CGFloat { top + height * fraction }
     func fraction(_ point: CGPoint) -> Double { min(1, max(0, (point.x - left) / width)) }
 
+    // The captured edge and the next trigger handle can share the same pixel.
+    func referenceBadge(at edge:CGFloat, trigger:CGFloat?, occupied:(CGFloat)->Bool) -> CGRect {
+        let direction:CGFloat = edge > rect.midX ? -1 : 1
+        let half:CGFloat = 36
+        let handle = trigger.map { $0 < left ? left+16 : $0 > rect.maxX ? rect.maxX-16 : $0 }
+        for side in [direction, -direction] {
+            let center = edge + side * (half+22)
+            guard center-half >= left, center+half <= rect.maxX else {continue}
+            if let handle, abs(center-handle) < half+21 {continue}
+            if !occupied(center) {
+                return CGRect(x:center-half,y:0,width:2*half,height:15)
+            }
+        }
+        let center = min(rect.maxX-half,max(left+half,edge+direction*(half+10)))
+        return CGRect(x:center-half,y:top+6,width:2*half,height:15)
+    }
+
     func grid(_ context: inout GraphicsContext, rows: Int = 8, columns: Int = 10) {
         var major = Path(), minor = Path()
         for k in 0...columns {
@@ -808,15 +825,14 @@ struct TimePlot: View {
             tip.closeSubpath()
             context.fill(tip,with:.color(DeskColor.accent))
             if g.width>=154 && g.height>=70 {
-                // Prefer the header if its labels don't occupy that space.
-                let mx=fraction>0.5 ? u-44:u+44
-                let nearCursor=desk.cursors && [desk.a,desk.b].contains { abs(x($0)-mx)<40 }
-                let nearEvent=desk.match.map { abs(x($0.index)-mx)<40 } ?? false
-                let nearRef=desk.activeReference != nil && g.x(1)-mx<120
-                let badge=CGRect(x:mx-33,y:nearCursor || nearEvent || nearRef ? g.top+3:0,width:66,height:15)
+                let badge=g.referenceBadge(at:u,trigger:showAxes ? positionX(view,g):nil) { center in
+                    let nearCursor=desk.cursors && [desk.a,desk.b].contains { abs(x($0)-center)<46 }
+                    let nearEvent=desk.match.map { abs(x($0.index)-center)<46 } ?? false
+                    return nearCursor || nearEvent || (desk.activeReference != nil && g.x(1)-center<120)
+                }
                 context.fill(Path(roundedRect:badge,cornerRadius:3),with:.color(DeskColor.well.opacity(0.90)))
                 let tag=desk.liveReferenceGuide==nil ? "TDC ":"REF "
-                g.label(tag+guide.input+(guide.rising ? " ↑":" ↓"),mx,badge.midY,&context,
+                g.label(tag+guide.input+(guide.rising ? " ↑":" ↓"),badge.midX,badge.midY,&context,
                         color:DeskColor.accent,size:10,weight:.bold)
             }
         }
