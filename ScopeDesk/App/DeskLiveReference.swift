@@ -2791,12 +2791,18 @@ struct LiveRefScope:View {
             }
         }
         let reference=axis.marker*w
+        func extent(_ label:String)->Double {
+            context.resolve(Text(verbatim:label).font(mono(10))).measure(in:size).width
+        }
+        let zero=extent("0 ns")/2+8
         for i in 0...10 {
             let column=w*Double(i)/10
             line(CGPoint(x:column,y:0),CGPoint(x:column,y:h),DeskColor.line)
-            if i%2==0 && abs(column-reference)>max(48,w*0.075) {
-                let ns=axis.timeNS(Double(i)/10)
-                let label=String(format:width>=1000 ? "%+.1f":"%+.2f",ns)
+            guard i%2==0 else {continue}
+            let label=String(format:width>=1000 ? "%+.1f":"%+.2f",axis.timeNS(Double(i)/10))
+            // The trigger can be anywhere. Its label has priority.
+            let long=extent(label),left=i==0 ? 0:i==10 ? column-long:column-long/2
+            if left>reference+zero || left+long<reference-zero {
                 text(label,CGPoint(x:column,y:h+15),i==0 ? .leading:i==10 ? .trailing:.center)
             }
         }

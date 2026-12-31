@@ -18,7 +18,7 @@ enum DeskSignalActions {
             try await checkPlan(l)
             try await checkBus(l)
             for shared in [false,true] {
-                try await check(shared:shared)
+                try await check(l,shared:shared)
             }
             print("Signal paths ·",l,"· six tabs, both cards, three clock views, both timer sources and two source changes")
         }
@@ -248,7 +248,7 @@ enum DeskSignalActions {
         print("Plan buttons ·",language,"· keep, show, replace, discard, 150 s pair and 16 records on A")
     }
 
-    static func check(shared:Bool) async throws {
+    static func check(_ language:ScopeLanguage,shared:Bool) async throws {
         typealias F=DeskBusFixture
         let desk=DeskModel(streamLibrary:nil)
         let state=F.status(F.prepared(front:true))
@@ -282,6 +282,17 @@ enum DeskSignalActions {
                 return a.midY==b.midY ? a.midX<b.midX:a.midY>b.midY
             }
         }
+        // Every segment is as wide as the longest label. A row that needs more
+        // than the sheet is squeezed here, but overflows and clips when presented.
+        func checkFit() throws {
+            for control in controls() {
+                let area=control.convert(control.bounds,to:nil),needed=control.intrinsicContentSize.width
+                guard area.width>=needed-0.5,area.minX>=21.5,area.maxX<=bounds.width-21.5 else {
+                    throw ScopeError("\(language) signal picker needs \(needed) pt, has \(area.minX)...\(area.maxX) in a \(bounds.width) pt sheet")
+                }
+            }
+        }
+        try checkFit()
         func pick(_ index:Int,_ value:Int,count:Int) async throws {
             let items=controls()
             guard items.indices.contains(index),items[index].segmentCount==count,
@@ -294,6 +305,7 @@ enum DeskSignalActions {
             guard control.sendAction(action,to:target) else {throw ScopeError("Segment rejected")}
             try await Task.sleep(nanoseconds:80_000_000)
             host.layoutSubtreeIfNeeded()
+            try checkFit()
             let now=controls()
             guard now.indices.contains(index),now[index].selectedSegment==value,
                   !desk.armed,!desk.sdDisconnected,desk.sdTransfer==nil,
