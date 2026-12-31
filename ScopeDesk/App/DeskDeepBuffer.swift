@@ -27,17 +27,22 @@ struct DeskDeepBufferStatus:View {
                     .help(L("Open saved deep record…")).accessibilityLabel(L("Open saved deep record…"))
                     .accessibilityIdentifier("desk.buffer.open")
             }
-            if rx.stopping {Text(L("Stopping…"))}
-            else if let step=rx.deepProgress {
-                switch step {
-                case .armed:
-                    Label(L("Waiting for one edge · 4 s"),systemImage:"waveform")
-                case .reading(let n):
-                    progress(L("Reading onboard memory"),n)
-                case .checking(let n):
-                    progress(L("Verifying saved data"),n)
+            // Reserve the native progress view's height throughout each rearm cycle.
+            progress(L("Reading onboard memory"),0)
+                .hidden()
+                .overlay(alignment:.leading) {
+                    if rx.stopping {Text(L("Stopping…"))}
+                    else if let step=rx.deepProgress {
+                        switch step {
+                        case .armed:
+                            Label(L("Waiting for one edge · 4 s"),systemImage:"waveform")
+                        case .reading(let n):
+                            progress(L("Reading onboard memory"),n)
+                        case .checking(let n):
+                            progress(L("Verifying saved data"),n)
+                        }
+                    }
                 }
-            }
             if let capture=rx.deepCapture {
                 HStack {
                     Label((rx.replayingDeep ? L("Replay"):L("In memory"))+" · "+DeepBuffer.capacity(capture.points),systemImage:"checkmark.circle.fill")
@@ -114,7 +119,8 @@ struct DeskDeepBufferStatus:View {
     }
     private func progress(_ caption:String,_ value:Int)->some View {
         VStack(spacing:4) {
-            HStack {Text(verbatim:caption);Spacer();Text(verbatim:"\(value*100/(rx.deepPoints*4))%").monospacedDigit()}
+            HStack {Text(verbatim:caption);Spacer();Text(verbatim:"\(value*100/(rx.deepPoints*4))%").monospacedDigit().fixedSize()}
+                .lineLimit(1)
             ProgressView(value:Double(value),total:Double((rx.deepPoints*4))).progressViewStyle(.linear)
         }
     }
