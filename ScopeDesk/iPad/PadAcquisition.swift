@@ -65,14 +65,14 @@ struct PadAcquisition: View {
                         }.labelsHidden().frame(minHeight:44)
                     }
                     HStack {
-                        Text(finite ? L("Samples per input"):L("Memory per card"))
+                        Text(finite ? L("Samples per input"):L("Live history cache"))
                         Spacer()
                         if finite {
                             Picker(L("Samples per input"),selection:$count) {
                                 ForEach(DeskBufferRequest.lengths,id:\.self) {n in Text(n,format:.number).tag(n)}
                             }.labelsHidden().frame(minHeight:44)
                         } else {
-                            Picker(L("Memory per card"),selection:$owner.liveCapacity) {
+                            Picker(L("Live history cache"),selection:$owner.liveCapacity) {
                                 ForEach(owner.liveRate.windowSizes.filter {$0<=128},id:\.self) {n in Text(verbatim:"\(n) MiB").tag(n)}
                             }.labelsHidden().frame(minHeight:44)
                         }

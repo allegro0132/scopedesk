@@ -101,10 +101,15 @@ struct DeskLiveReferenceButton:View {
         } else {return}
         selectedPoints=count
     }
+    func usesDeepBuffer(_ buffer:Bool)->Bool {
+        if running {return deepMode}
+        if let selectedPoints {return DeepBuffer.sizes.contains(selectedPoints)}
+        return buffer && listenerID==nil
+    }
     func configureDepth(buffer:Bool) {
         guard !running else {return}
         if let selectedPoints {selectPoints(selectedPoints)}
-        else {deepMode=buffer && listenerID==nil}
+        else {deepMode=usesDeepBuffer(buffer)}
     }
     // Keep the user's rolling rate, short depth, edge-pair options and
     // previous Live history independent of the fixed single-shot profile.
@@ -286,11 +291,7 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var balanceReport:ADCBalance?
     @Published private(set) var balanceStep:Int?
     @Published private(set) var balanceUnconfirmed=false
-    @Published var outputSource:PanelOutput.Source = .square
-    @Published private(set) var testingOutput:PanelOutput.Source?
-    @Published private(set) var outputReport:PanelOutput?
     @Published private(set) var outputUncertain=false
-    var outputConflict:Bool {outputSource == .square && io.inputPin==1}
     var adc:LiveRefDC.Checked? {calibrationReport?.adc}
     @Published var useCorrection=true {didSet {preferences[source]=useCorrection}}
     private var preferences=[LiveRefComparator:Bool]()
@@ -560,7 +561,6 @@ struct DeskLiveReferenceButton:View {
             return step<0 ? L("Checking internal sine · 50 Ω") :
                 L("Identifying ADC cores · {0} / {1}",step,Int(PXIeADCMapSteps))
         }
-        if let test=testingOutput {return L("Testing {0} · up to 4 s",test.label)}
         if runningClock != nil {return L("CLK IN · single acquisition")}
         if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count(io.bandMHz))}
         if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,calibrationCount)}
@@ -613,45 +613,6 @@ struct DeskLiveReferenceButton:View {
             } catch {message=error.scopeDescription}
             await console.endReference(module,stop:cancel)
             checkingClock=false
-            stopping=false
-            stop=nil
-        }
-    }
-    func testOutput(_ console:DeskFleetConsole,_ selected:PanelOutput.Source) {
-        guard !running,!io.drives,!outputConflict,selected==outputSource,!console.reserved.contains(id),
-              let row=console.rows.first(where:{$0.id==id && $0.liveRefAvailable}),
-              row.supportsPanelOutput || (row.passiveSquare && selected == .square)
-        else {return}
-        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
-        outputReport=nil
-        clockReport=nil
-        testingOutput=selected
-        stop=cancel
-        message=nil
-        Task {
-            var submitted=false
-            do {
-                try await console.ownReference(module,stop:cancel,label:L("Testing {0} · up to 4 s",selected.label))
-                if !cancel.requested {
-                    submitted=true
-                    if row.passiveSquare {
-                        try await Task.detached(priority:.userInitiated) {
-                            try LiveRefRun.testSquare(module,stop:cancel,generation:generation)
-                        }.value
-                        message=L("Test finished · output off")
-                    } else {
-                        outputReport=try await Task.detached(priority:.userInitiated) {
-                            try LiveRefRun.output(module,selected,stop:cancel,generation:generation,panel:true)
-                        }.value
-                    }
-                    outputUncertain=false
-                }
-            } catch {
-                if submitted {outputUncertain=true}
-                message=error.scopeDescription
-            }
-            await console.endReference(module,stop:cancel)
-            testingOutput=nil
             stopping=false
             stop=nil
         }
@@ -820,7 +781,6 @@ struct DeskLiveReferenceButton:View {
         calibrationReport=NativeBoardCalibration.latest(id,bandMHz:request.io.bandMHz)
         stop=cancel
         single=once
-        if request.io.drives {outputReport=nil}
         runningClock=clock
         if clock != nil {clockReport=nil}
         stopping=false
@@ -1056,6 +1016,8 @@ struct DeskLiveReference:View {
                 }==true
                 DeskLiveRefDetails(rx:rx,console:console,bufferMode:desk.finiteCanvas,
                     bufferReady:ready && bound,owner:desk,language:language,modules:AnyView(modules),
+                    sourceCards:available.compactMap {receivers[$0]},
+                    selectCard:{self.selected=$0},
                     controlsEnabled:outputReady || console.usingHardware,
                     softwareTrigger:{
                         desk.showSoftwareTriggerOnReturn=true
@@ -1363,7 +1325,7 @@ private struct LiveRefTab:View {
                 Text(verbatim:rx.id.port==2 ? "A · P2":rx.id.port==3 ? "B · P3":rx.id.label)
                 if !connected {Text(L("Offline"))}
                 else if let owner {Text(verbatim:"← "+owner.label)}
-                else if rx.testingOutput != nil || rx.pilotMode?.output==true || (rx.running && rx.io.drives) {
+                else if rx.pilotMode?.output==true || (rx.running && rx.io.drives) {
                     Image(systemName:"bolt.fill").foregroundStyle(DeskColor.amber)
                 } else if rx.outputUncertain || rx.balanceUnconfirmed {
                     Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(DeskColor.amber)
@@ -1371,6 +1333,50 @@ private struct LiveRefTab:View {
             }.padding(.horizontal,11).frame(height:30)
                 .background(selection==rx.id ? DeskColor.accent.opacity(0.15):DeskColor.raised,in:RoundedRectangle(cornerRadius:7))
         }.buttonStyle(.plain).accessibilityIdentifier("desk.liveRef.\(rx.id.label)")
+    }
+}
+
+struct HardwareTriggerSource:Hashable {
+    let card:FleetBinding
+    let connector:Int
+
+    var label:String {
+        let module=card.port==2 ? "A":card.port==3 ? "B":card.label
+        let input=["CH0","CH1","TRIG · BNC","PFI 0","PFI 1","PFI 0 · TDC"][connector]
+        return L("Card {0} · {1}",module,input)
+    }
+
+    @MainActor static func choices(_ cards:[DeskLiveReceiver],console:DeskFleetConsole,
+                                   buffer:Bool,current:DeskLiveReceiver)->[Self] {
+        var local=[Self](),external=[Self]()
+        for target in cards {
+            let row=console.rows.first {$0.id==target.id}
+            if target.id != current.id && (row==nil || console.liveSources[target.id] != nil) {continue}
+            let deep=target === current ? current.deepMode:target.usesDeepBuffer(buffer)
+            for connector in 0...5 {
+                let source=Self(card:target.id,connector:connector)
+                let selected=target === current && connector==(deep ? target.input:target.connector)
+                if !selected && (deep && connector>1 || connector==5 && row?.supportsLiveIO2 != true) {continue}
+                if connector<2 {local.append(source)} else {external.append(source)}
+            }
+        }
+        return local+external
+    }
+
+    @MainActor func select(in cards:[DeskLiveReceiver],console:DeskFleetConsole,
+                           buffer:Bool,current:DeskLiveReceiver)->FleetBinding? {
+        guard !current.running,enabled(console),
+              let target=cards.first(where:{$0.id==card}),!target.running,
+              Self.choices(cards,console:console,buffer:buffer,current:current).contains(self) else {return nil}
+        if target !== current {target.configureDepth(buffer:buffer)}
+        if target.deepMode {target.input=connector}
+        else {target.selectConnector(connector)}
+        return card
+    }
+
+    @MainActor func enabled(_ console:DeskFleetConsole)->Bool {
+        !console.scanning && !console.reserved.contains(card) &&
+        console.rows.contains {$0.id==card && $0.adcCheckNotice==nil}
     }
 }
 
@@ -1382,6 +1388,8 @@ struct DeskLiveRefDetails:View {
     let owner:DeskModel?
     @ObservedObject var language:DeskLanguage
     let modules:AnyView?
+    let sourceCards:[DeskLiveReceiver]
+    let selectCard:(FleetBinding)->Void
     let controlsEnabled:Bool
     let softwareTrigger:(()->Void)?
     @StateObject private var analysis=DeskModel()
@@ -1392,6 +1400,7 @@ struct DeskLiveRefDetails:View {
 
     init(rx:DeskLiveReceiver,console:DeskFleetConsole,bufferMode:Bool=false,bufferReady:Bool=false,
          owner:DeskModel?=nil,language:DeskLanguage?=nil,modules:AnyView?=nil,
+         sourceCards:[DeskLiveReceiver]?=nil,selectCard:@escaping (FleetBinding)->Void={_ in},
          controlsEnabled:Bool=true,
          softwareTrigger:(()->Void)?=nil) {
         self.rx=rx
@@ -1401,6 +1410,8 @@ struct DeskLiveRefDetails:View {
         self.owner=owner
         self.language=language ?? DeskLanguage()
         self.modules=modules
+        self.sourceCards=sourceCards ?? [rx]
+        self.selectCard=selectCard
         self.controlsEnabled=controlsEnabled
         self.softwareTrigger=softwareTrigger
     }
@@ -1409,7 +1420,6 @@ struct DeskLiveRefDetails:View {
     @State private var pairCursor=LiveRefCursor()
     @State private var confirmingSelfCal=false
     @State private var confirmingBalance=false
-    @State private var confirmingOutput=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
     private var canStart:Bool {
         row?.liveRefAvailable==true && row?.front==rx.io.frontPreset && !console.reserved.contains(rx.id) &&
@@ -1557,7 +1567,7 @@ struct DeskLiveRefDetails:View {
 
     private var triggerSettings:some View {
         VStack(alignment:.leading,spacing:10) {
-                modules
+                triggerSourcePicker
                 if rx.deepMode {DeskDeepBufferStatus(rx:rx)} else {triggerStatus}
                 if !simpleTrigger {
                     hardwareHeader
@@ -1579,9 +1589,6 @@ struct DeskLiveRefDetails:View {
                         paneControls
                         if simpleTrigger {
                             DisclosureGroup(L("Display")) {display}
-                            if !rx.deepMode && row?.passiveSquare==true {
-                                DisclosureGroup(L("Test an output")) {outputPanel}
-                            }
                         }
                 }.id(pane)
                 if !rx.deepMode && (rx.preview != nil || !rx.history.frames.isEmpty) {
@@ -1598,9 +1605,6 @@ struct DeskLiveRefDetails:View {
                     outputWarning(L("Panel output release could not be verified. Check the module before rewiring."))
                 } else if rx.pilotMode?.output==true {
                     Label(L("CLK OUT in use. Keep wiring in place."),systemImage:"bolt.fill")
-                        .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
-                } else if let test=rx.testingOutput {
-                    Label(test.label,systemImage:"bolt.fill")
                         .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
                 } else if !rx.deepMode && rx.io.drives {
                     Text(verbatim:[rx.io.event == .off ? nil:"PFI \(rx.io.pin) · "+eventName(rx.io.event),
@@ -1678,7 +1682,6 @@ struct DeskLiveRefDetails:View {
             }
         case .outputs:
             frontConnectors.disabled(rx.running || row?.adcCheckNotice != nil)
-            if row?.supportsPanelOutput==true || rx.testingOutput != nil {outputPanel}
         case .clock:
             if let row,row.supportsLivePilot,(rx.listenerID != nil || row.livePhaseStep != 0 || rx.restoringPhase) {
                 LivePilotPanel(rx:rx,console:console,row:row)
@@ -1799,19 +1802,26 @@ struct DeskLiveRefDetails:View {
         return saved.input != rx.input || saved.rising != rx.rising || saved.steps != rx.steps ||
             saved.hysteresis != rx.hysteresis
     }
+    private var triggerSourcePicker:some View {
+        let choices=HardwareTriggerSource.choices(sourceCards,console:console,buffer:bufferMode,current:rx)
+        let selection=Binding<HardwareTriggerSource>(get:{
+            HardwareTriggerSource(card:rx.id,connector:rx.deepMode ? rx.input:rx.connector)
+        },set:{source in
+            if let card=source.select(in:sourceCards,console:console,buffer:bufferMode,current:rx) {
+                selectCard(card)
+            }
+        })
+        return Picker(differentTrigger ? L("Next trigger source"):L("Trigger source"),selection:selection) {
+            ForEach(choices,id:\.self) {source in
+                Text(verbatim:source.label).tag(source).disabled(!source.enabled(console))
+            }
+        }.pickerStyle(.menu).disabled(rx.running || console.scanning)
+            .accessibilityIdentifier("desk.liveRef.source")
+    }
+
     private var setup:some View {
         VStack(alignment:.leading,spacing:10) {
             if !rx.deepMode && !bufferMode {sharing}
-            Picker(differentTrigger ? L("Next trigger source"):L("Trigger source"),selection:rx.deepMode ? $rx.input:Binding(get:{rx.connector},set:rx.selectConnector)) {
-                Text(verbatim:"CH 0").tag(0)
-                Text(verbatim:"CH 1").tag(1)
-                if !rx.deepMode {
-                    Text(verbatim:"TRIG · BNC").tag(2)
-                    Text(verbatim:"PFI 0").tag(3)
-                    Text(verbatim:"PFI 1").tag(4)
-                    if row?.supportsLiveIO2==true {Text(verbatim:"PFI 0 · TDC").tag(5)}
-                }
-            }.pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.source")
             Picker(L("Edge"),selection:$rx.rising) {
                 Text(L("Rising")).tag(true)
                 Text(L("Falling")).tag(false)
@@ -2038,45 +2048,6 @@ struct DeskLiveRefDetails:View {
         case .resetTimeout:return L("No clock reset acknowledgement")
         case .armDrift:return L("CLK IN changed during ADC alignment. Not armed. PXI_Clk10 restored.")
         }
-    }
-    @ViewBuilder private var outputPanel:some View {
-        Divider()
-        VStack(alignment:.leading,spacing:8) {
-            if row?.passiveSquare==true {
-                Text(verbatim:rx.id.label+" · "+PanelOutput.Source.square.label)
-            } else {
-            Text(L("Test an output")).font(.headline)
-            Picker(L("Connector"),selection:$rx.outputSource) {
-                ForEach(PanelOutput.Source.allCases,id:\.self) {source in
-                    Text(verbatim:source.label).tag(source)
-                }
-            }.disabled(rx.running).accessibilityIdentifier("desk.liveRef.outputSource")
-            }
-            if rx.outputConflict || rx.io.drives {
-                Text(rx.outputConflict ? L("Deselect PFI 1 as the trigger input first.") :
-                    L("Turn off the PFI event and CLK OUT for acquisition first."))
-                    .font(.caption).foregroundStyle(DeskColor.amber)
-            }
-            Button(L("Test for 4 seconds…")) {confirmingOutput=true}
-                .accessibilityIdentifier("desk.liveRef.testOutput")
-                .disabled(rx.running || rx.io.drives || rx.outputConflict || console.reserved.contains(rx.id) ||
-                    row?.liveRefAvailable != true || (row?.supportsPanelOutput != true && row?.passiveSquare != true))
-                .alert(L("Drive {0} on {1}?",rx.outputSource.label,rx.id.label),isPresented:$confirmingOutput) {
-                    Button(L("Cancel"),role:.cancel) {}
-                    Button(L("Start output")) {rx.testOutput(console,rx.outputSource)}
-                } message:{
-                    Text(L("3.3 V logic. Leave this output open or connect only a compatible high-impedance input. Never connect 50 Ω, CLK IN or another output. Wait for release before rewiring."))
-                }
-            if let report=rx.outputReport,row?.outputNotice==nil,!rx.outputUncertain,!rx.running {
-                let time=String(format:"%.3f s",Double(report.beganUS+report.elapsedUS-report.activeUS)/1e6)
-                Text(verbatim:report.source.label+"  ·  "+time).font(.caption.monospacedDigit())
-                switch report.end {
-                case .finished:Text(L("Test finished · output off"))
-                case .stop:Text(L("Stopped · output off"))
-                case .heartbeat:Text(L("Heartbeat lost · output off")).foregroundStyle(DeskColor.amber)
-                }
-            }
-        }.font(.caption)
     }
     @ViewBuilder private var clockPanel:some View {
         VStack(alignment:.leading,spacing:4) {

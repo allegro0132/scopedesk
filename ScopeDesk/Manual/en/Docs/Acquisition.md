@@ -103,7 +103,7 @@ Under **Display**, **Both records ready** measures the time from the source dete
 * Select **Display → Receiver time axis → Backplane reference**. Hover over either trace to read the closest sample on each module. Times belong to those samples. Gaps remain blank. A source TDC code outside the calibration table leaves local time and coarse ticks available. If the first code was outside the table, relative times stay blank for that run. Later valid records can still use the backplane reference. CSV export retains raw samples and local times and adds backplane times for qualified records.
 * The internal phase is measured modulo one 400 ps sample period. The backplane axis includes routing delay. Measuring input and probe delays requires a common analog signal. Repeat the alignment after a reset, module replacement or driver change. Stop both modules and choose **Return both clocks to zero** to undo the adjustment. If the hardware still holds a phase setting after you reopen ScopeDesk, select the same pair and return both clocks to zero before aligning them again.
 
-After automatic preparation, choose the module, source, edge and level, then **Continuous** or **Single**. Points and pretrigger are below the level control. Filtering and hysteresis are under **Advanced options**. To test a cross-card trigger, start continuous reception, select the other module and expand **Test an output**. Check the wiring before starting the timed PFI 1 output. Use separate modules for output and reception. With one PFI 1 square wave running in rolling Live, select **Hardware trigger** or **Buffer** directly. Output pauses briefly during the transition and resumes on the original module. The other module receives the trigger. Use the hardware menu to turn the output off. Leaving rolling Live with both outputs active turns both off.
+After automatic preparation, choose the module, source, edge and level, then **Continuous** or **Single**. Points and pretrigger are below the level control. Filtering and hysteresis are under **Advanced options**. For a cross-card test, check the wiring, enable PFI 1 on one module with the upper-left square wave control, then choose the other module’s input as the trigger source. With one PFI 1 square wave running in rolling Live, select **Hardware trigger** or **Buffer** directly. Output pauses briefly during the transition and resumes on the original module. The other module receives the trigger. Use the hardware menu to turn the output off. Leaving rolling Live with both outputs active turns both off.
 
 In the native Mac app, choose **Hardware trigger** in the Live **Trigger** sidebar or press **Shift-Command-T**. Select an initialized PXIe-5160 with both inputs set to 1 Vpp, DC and 1 MΩ at the same bandwidth. Each tab identifies a port and a specific driver service. Opening the trigger tab leaves the card idle.
 
@@ -136,13 +136,9 @@ Choose **HF reject** to reduce high-frequency ripple on a slow transition or **L
 
 Use **PFI event** to send an acquisition state to an unused PFI pin. A trigger input cannot also drive an event. **Ready for reference** indicates readiness. To mark the actual trigger, select **Reference trigger detected** with CH 0, CH 1, TRIG or PFI 0 · TDC. **CLK OUT** exports the reference clock. Outputs default to off and operate only during an arm. Stop both modules and turn off the outputs before changing cables. Never connect two outputs or patch CLK OUT directly into CLK IN.
 
-### Test an output
+### PFI 1 square wave
 
-Choose an idle module prepared at 1 Vpp, 20 MHz, DC and 1 MΩ in Live hardware trigger. Under **Test an output**, choose the PFI 1 square wave at 1 kHz or CLK OUT at 10 MHz. Arm a separate receiving module first, then choose **Test for 4 seconds** and confirm. Only the source module is reserved. It does not collect samples. Select **Stop** on that module to end the test early. Each test needs a new confirmation.
-
-These are 3.3 V logic outputs. Leave the selected output open or connect only a compatible high-impedance input. Never connect 50 Ω, CLK IN or another output. Wait for **output off** before rewiring. The driver stops the test if the app stops renewing its lease. Check the hardware if release is unconfirmed. The receipt verifies register recovery. Use a receiver to measure the actual signal.
-
-Acquisition groups flags outputs requested by another window or command. If you see **Output release unconfirmed**, leave the wiring in place and verify the module state. The displayed duration excludes shutdown and verification time.
+Use the upper-left square wave control to select a module and enable its 1 kHz output. Turn it off with the same control after the test. Leave the output open or connect only a compatible high-impedance input. Never connect 50 Ω, CLK IN or another output. If release is unconfirmed, leave the wiring in place and check the module state.
 
 ### External clocks and single acquisition
 

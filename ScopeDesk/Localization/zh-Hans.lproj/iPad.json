@@ -46,7 +46,6 @@
   "Last clip · {0} samples": "上次单次采集 · {0} 点",
   "Live acquisition requires a physical iPad Pro.": "实时采集需要 iPad Pro 真机。",
   "Match {0} of {1}": "匹配 {0} / {1}",
-  "Memory per card": "每卡内存",
   "No NI device visible. Check chassis power, the Thunderbolt 2 cable and the adapter. This adapter path is unverified on iPad Pro.": "未发现 NI 设备。请检查机箱供电、雷雳 2 线缆和转接器。这条转接路径还未在 iPad Pro 上实测。",
   "Nominal clock": "标称时钟",
   "Not enough memory for this capture. Choose a smaller window or close other apps.": "本次采集可用内存不足。请减小采集窗口或关闭其他应用。",

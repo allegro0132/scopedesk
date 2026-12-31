@@ -571,7 +571,7 @@ struct DeskLivePanel:View {
         .onChange(of:fraction) { _ in if !held {refresh(buffer)} }
         .onChange(of:edgeOnB) { _ in if !held {refresh(buffer)} }
         .onChange(of:held) { stopped in if !stopped {refresh(buffer)} }
-        .confirmationDialog(L("Change the memory window?"),isPresented:Binding(
+        .confirmationDialog(L("Change the Live history cache size?"),isPresented:Binding(
             get:{pendingCapacity != nil},set:{if !$0 {pendingCapacity=nil}}),presenting:pendingCapacity) { size in
             Button(L("Switch to {0} MiB per card",size),role:.destructive) {resize(size)}
             Button(L("Cancel"),role:.cancel) {}
@@ -866,7 +866,7 @@ struct DeskLivePanel:View {
 
     private func memoryWindow(_ memory:RollingMemory,_ count:String)->some View {
         let current=memory.capacity>>20
-        let title=paired ? L("RAM per card"):L("Memory window")
+        let title=L("Live history cache")
         return Menu {
             Text(title)
             ForEach(memory.rate.windowSizes,id:\.self) { size in
@@ -908,11 +908,11 @@ struct DeskLivePanel:View {
             fact(paired ? L("Rate per card"):L("Nominal rate"),memory.rate.label)
             if active {
                 VStack(alignment:.leading,spacing:3) {
-                    Text(paired ? L("RAM per card"):L("Memory window")).font(.caption).foregroundStyle(DeskColor.muted)
+                    Text(L("Live history cache")).font(.caption).foregroundStyle(DeskColor.muted)
                     memoryWindow(memory,duration(size,memory.rate))
                 }
             } else {
-                fact(paired ? L("RAM per card"):L("Memory window"),"\(size>>20) MiB  ·  "+duration(size,memory.rate))
+                fact(L("Live history cache"),"\(size>>20) MiB  ·  "+duration(size,memory.rate))
             }
             fact(L("Retained time"),duration(retained,memory.rate))
             if let lag {
@@ -1012,8 +1012,8 @@ struct DeskLivePanel:View {
             .onChange(of:choices) {rates in
                 if !rates.contains(desk.liveRate) {desk.liveRate = .mb200}
             }
-            Text(desk.liveCard=="AB" ? L("RAM per card"):L("Memory window")).font(.headline)
-            Picker(L("Memory window"),selection:$desk.liveCapacity) {
+            Text(L("Live history cache")).font(.headline)
+            Picker(L("Live history cache"),selection:$desk.liveCapacity) {
                 ForEach(desk.liveRate.windowSizes,id:\.self) {size in
                     Text(verbatim:"\(size) MiB  ·  "+duration(UInt64(size)<<20,desk.liveRate)).tag(size)
                 }

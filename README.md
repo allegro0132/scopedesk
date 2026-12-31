@@ -79,7 +79,7 @@ Choose a disk that can sustain the combined input rate. At 200 MB/s per card, tw
 
 ### Test one module’s PFI 1 or CLK OUT
 
-With v340, choose [Test an output](ScopeDesk/Manual/en/Docs/Acquisition.md#test-an-output) in Live hardware trigger. An idle module can supply a short 1 kHz PFI 1 square wave or a 10 MHz CLK OUT reference while another module waits. Use only compatible high-impedance loads. Never connect these outputs to a 50 Ω load, CLK IN or another output. The driver releases the pin after four seconds, on Stop or if the heartbeat expires.
+Use the upper-left [PFI 1 square wave control](ScopeDesk/Manual/en/Docs/Acquisition.md#pfi-1-square-wave) to turn the 1 kHz output on and off. Use separate modules for output and trigger reception.
 
 ### Continuous PFI 1 output
 

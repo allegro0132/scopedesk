@@ -459,6 +459,21 @@ enum FleetDesktopTests {
                      singleDeep.segments==1 && !singleDeep.io.drives)
         let legacyLive=DeskFleetConsole(inventory:{_ in armRows},prepare:{_ in fatalError("No hardware operation")})
         await legacyLive.refresh()
+        let sources=armRows.map {DeskLiveReceiver($0.id)}
+        let a=sources[0],b=sources[1]
+        let options=HardwareTriggerSource.choices(sources,console:legacyLive,buffer:false,current:a)
+        precondition(options.prefix(4).map(\.card)==[a.id,a.id,b.id,b.id])
+        precondition(options.prefix(4).map(\.connector)==[0,1,0,1])
+        precondition(options[3].select(in:sources,console:legacyLive,buffer:false,current:a)==b.id)
+        precondition(b.input==1 && a.input==0)
+        legacyLive.squareModule=b.id
+        precondition(options[2].select(in:sources,console:legacyLive,buffer:false,current:a)==nil && b.input==1)
+        legacyLive.squareModule=nil
+        a.configureDepth(buffer:true)
+        let local=HardwareTriggerSource.choices(sources,console:legacyLive,buffer:true,current:a)
+        precondition(local==Array(options.prefix(4)))
+        precondition(local[2].select(in:sources,console:legacyLive,buffer:true,current:a)==b.id)
+        precondition(b.deepMode && b.input==0)
         depthRx.startDeep(legacyLive)
         precondition(!depthRx.running && depthRx.deepProgress==nil && !armRows[0].deepBuffer)
         depthRx.deepMode=false
