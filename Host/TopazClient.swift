@@ -3839,7 +3839,8 @@ extension TopazClient {
         progress(.armed)
         let size=try DeepBuffer.Geometry(settings.residentPoints)
         guard size.points==DeepBuffer.points || p["DeepSelectable"]==1,
-              !settings.deepPaced || p["DeepRateProtocol"]==PXIeDeepRateProtocol else {throw SD200Plan.changed}
+              !settings.deepPaced || p["DeepRateProtocol"]==PXIeDeepRateProtocol,
+              settings.position==500 || p["FreePositionProtocol"]==PXIeFreePositionProtocol else {throw SD200Plan.changed}
         let reply:[UInt64]
         if settings.deepPaced {
             // One call can take minutes. The driver treats a host that stops
@@ -3930,6 +3931,7 @@ extension TopazClient {
               let memory=RecordRing.Memory(p) else {return nil}
         guard SD200Target.passiveReady(p),settings.matchesFront(p),memory==buffer.memory,
               settings.io.divider==1 || p["PassiveRateProtocol"]==1,
+              !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
               !settings.io.needsIO2 || p["LiveIOProtocol"]==2,
               (p["MultiRecordInFlight"] ?? 0)==0,(p["LiveRefInFlight"] ?? 0)==0,
               scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
@@ -3969,7 +3971,7 @@ extension TopazClient {
         if first {try lease.beginTransfer(module);first=false}
         let end=try RecordRing.drain(decoder,ring:memory,control:word,call:{
             try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
-                          route:settings.io.scalar)
+                          route:settings.route)
         },receive:receive)
         let after=try Chassis.scan().fleetEndpoint(module).probe
         guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
@@ -4136,6 +4138,7 @@ extension TopazClient {
         let p=card.probe,epoch=p["RollingRound"] ?? 0
         let automatic=p["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(p)
         guard settings.io.divider==1 || (automatic && p["PassiveRateProtocol"]==1),
+              !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
               settings.matchesFront(p),!automatic || (bus==nil && core==nil && calibration==nil),
               settings.io.bandwidth==20 || (p["LiveBandProtocol"]==1 &&
                 ((calibration==nil && settings.io.dcSlot==nil && settings.correction==nil) ||
@@ -4231,7 +4234,7 @@ extension TopazClient {
                 }
                 let (frame,again)=try LiveRefDrain.run(decoder:decoder,control:word,address:address,
                     first:ordinal+1,prior:prior,stop:stop,bus:bus,call:{
-                        try self.call(conn,card,selector,count:16,sequence:ticket,route:settings.io.scalar)
+                        try self.call(conn,card,selector,count:16,sequence:ticket,route:settings.route)
                     },receive:receive)
                 let bound=try Chassis.scan().fleetEndpoint(module)
                 guard frame.verified(bound.probe,epoch:epoch),FleetNative.failure(bound.probe)==nil,
@@ -4243,7 +4246,7 @@ extension TopazClient {
             }
             let reply:[UInt64]
             if let core {reply=try coreCapture(conn,card,core,ticket:ticket)}
-            else {reply=try call(conn,card,selector,count:16,sequence:ticket,route:settings.io.scalar)}
+            else {reply=try call(conn,card,selector,count:16,sequence:ticket,route:settings.route)}
             if let q=settings.io.clockInput,reply.count==16,reply[0]==UInt64(PXIeStampAPI),
                reply[2]==q.token,reply[15]==0x434c4b31 {
                 let declined=try ClockCheck(reply,id:module,request:q,armReply:true)

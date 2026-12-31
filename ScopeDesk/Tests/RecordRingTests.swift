@@ -109,9 +109,9 @@ import Foundation
         let base=TomicProfile(table,card:"A",registryID:table.registryID)!
         let profile=base.qualified(TomicFrontPreset(rangeMV:1000,bandMHz:20)!)!
         let shots=try (0..<Int(words(1)[0])).map { _->Shot in
-            let v=words(12)
+            let v=words(13)
             var s=LiveRefSettings(id:id,input:Int(v[4]),rising:v[5]==1,steps:Int(v[3]),points:Int(v[0])*4096,
-                                  hold:true,batch:true,quarter:Int(v[1]))
+                                  hold:true,batch:true,quarter:Int(v[1]),permille:Int(v[12]))
             s.io.divider=Int(v[2])
             if v[6] != 0 {s.io.source = .pfi1}
             precondition(s.io.key==UInt32(v[6]) && RecordRing.supports(s))

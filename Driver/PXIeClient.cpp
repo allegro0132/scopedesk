@@ -1410,7 +1410,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     uint32_t relatches=0,relatchOrdinal=0,relatchUS=0,relatchState=0;
     for (;;) {
         const auto start=port.nowUS();
-        auto progress=OSDictionary::withCapacity(map ? 8:6);
+        auto progress=OSDictionary::withCapacity(map ? 9:7);
         // Publish a request separately from the most recent terminal
         // result. This is outside the PCI transaction and carries no
         // hardware address. It proves neither a trigger nor a completed arm.
@@ -1420,6 +1420,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             (!map || (put(progress,"PXIeADCMapInFlight",map->point.step) && put(progress,"PXIeADCMapRestored",0u))) &&
             (request.clockSource() ||
              (put(progress,"PXIeLiveRefIO",request.io) &&
+              put(progress,"PXIeLiveRefPermille",request.permille) &&
               put(progress,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
               put(progress,"PXIeLiveRefBatch",request.batch))) &&
             probe->SetProperties(progress)==kIOReturnSuccess;
@@ -1679,7 +1680,9 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             (!request.resident || (put(fields,"PXIeDeepOrdinal",request.ordinal) &&
                 put(fields,"PXIeDeepVerifiedBytes",0) && put(fields,"PXIeDeepTransfers",0) &&
                 put(fields,"PXIeDeepWitness",0))) &&
+            // 100 stands for a free position. The next field has its value.
             put(fields,"PXIeLiveRefPosition",request.quarter*25) &&
+            put(fields,"PXIeLiveRefPermille",request.permille) &&
             put(fields,"PXIeLiveRefPreTicks",request.quarter?request.depth().lead():unsigned(PXIeCrossPreTicks)) &&
             put(fields,"PXIeLiveRefPostTicks",request.quarter?request.depth().trail():unsigned(PXIeCrossPostTicks)) &&
             put(fields,"PXIeLiveRefTest",request.test) &&

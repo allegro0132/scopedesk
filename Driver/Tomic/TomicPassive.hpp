@@ -613,15 +613,15 @@ struct Transfer final: dma::EventBatch<slots> {
         b.e.stage=4;
         // A snapshot taken while the ring is still filling can miss
         // readiness by a whole poll. A 6.4 ns tick is 4/625 us. Wait at
-        // most 46 us per divider for short REF or one selected half-ring
-        // for deep Buffer. Keep the original ARM clock and stop budget.
+        // most 53 us per divider for short REF or one selected part of the
+        // ring for deep Buffer. Keep the original ARM clock and stop budget.
         const bool paced=out.paced();
         if (paced && !Interrupts<Reference>::value) return r.fail(Error::context);
         if (out.liveDepth.enabled()) {
             const unsigned fill=out.liveDepth.fillUS();
             if (!out.liveReference || !fill || (out.liveDepth.resident ?
-                (!out.heldReference || !out.parked || slots!=1 || !out.liveDepth.valid() || (!paced && fill>107375u)):
-                fill>46u*out.liveDepth.divider)) return r.fail(Error::context);
+                (!out.heldReference || !out.parked || slots!=1 || !out.liveDepth.valid() || (!paced && fill>214747u)):
+                fill>53u*out.liveDepth.divider)) return r.fail(Error::context);
             if (paced) {
                 c.liveWaitLimitUS=deadline+out.grace();
                 if (!rest(out.armedAt+fill,3,out.armedAt)) return false;

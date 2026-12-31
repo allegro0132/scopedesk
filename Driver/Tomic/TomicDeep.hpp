@@ -19,8 +19,9 @@ static_assert(seekAt(0)==0 && seekAt(PXIeDeepPages-1)+bytes==span &&
 
 // Old three-word requests always mean the entire board at full rate. The
 // optional fourth word is a point count per input. Its upper half carries
-// the rate tag of ordinary Live and is absent at full rate, so every
-// request has exactly one spelling. It is never an address.
+// the rate and position tag of ordinary Live. It is absent for a preset
+// position at full rate, so every request has exactly one spelling. It is
+// never an address.
 constexpr uint64_t rateRoute(uint64_t extra) {return extra>>32<<32;}
 inline bool resize(liveRef::Choice &c,uint64_t extra) {
     c.resident=true;
@@ -30,7 +31,7 @@ inline bool resize(liveRef::Choice &c,uint64_t extra) {
         if (!points || points%2) return false;
         c.residentGroups=points/2;
     }
-    return c.valid() && (extra>>32!=0)==(c.divider!=1);
+    return c.valid() && extra>>32==PXIeLiveRefRate(c.divider,c.quarter,c.permille);
 }
 
 // One object belongs to the client that armed this exact attachment.

@@ -488,6 +488,11 @@ enum {
     // polled every 8 ms, which leaves room for the polls after a long tail.
     PXIeDeepRateProtocol = 1, PXIeDeepRateTag = 0x52460000u,
     PXIeDeepPollUS = 8000, PXIeDeepSliceUS = 5000,
+    // Free pretrigger position in 1/1000 of the record. The upper half of
+    // the optional fourth word is this tag, the position in bits 21-12 and
+    // the divider in bits 11-0. 25, 50 and 75% keep their old spelling.
+    PXIeFreePositionProtocol = 1, PXIeFreePositionTag = 0x58000000u,
+    PXIeFreePosition = 4, PXIeDeepEdgeTicks = 256,
     PXIeClockInput = 0x3ef12, PXIeClockInputTag = 0x434c4b00u,
     PXIeBoardTemperature = 0x3ef13, PXIeTemperatureTag = 0x54454d50u,
     PXIePanelOutput = 0x3ef14, PXIePanelOutputTag = 0x4f555400u,
@@ -802,6 +807,20 @@ enum {
     PXIeStampWord3,
     PXIeStampScalars
 };
+
+// Groups in front of the reference for a position in 1/1000 of the record.
+// The FPGA counts ticks of eight groups. The reference itself always stays
+// inside a short record. A deep record keeps PXIeDeepEdgeTicks on both sides,
+// because its ring ends a few ticks after the programmed STOP.
+#ifdef __cplusplus
+static constexpr unsigned pxieLivePretrigger(unsigned groups,unsigned permille,int deep) {
+#else
+static inline unsigned pxieLivePretrigger(unsigned groups,unsigned permille,int deep) {
+#endif
+        const unsigned ticks=groups/8, first=deep ? PXIeDeepEdgeTicks:0, last=ticks-(deep ? PXIeDeepEdgeTicks:1);
+        const unsigned at=(unsigned)(((unsigned long long)ticks*permille+500)/1000);
+        return 8*(at<first ? first:at>last ? last:at);
+}
 
 // Closed set shared by Rolling Live and the passive REF path, plus full rate.
 #ifdef __cplusplus

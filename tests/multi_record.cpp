@@ -11,10 +11,13 @@ using End=multi::End;
 struct Setup {
     unsigned tiles=1,quarter=2,divider=1,level=0,input=0,rising=1;
     uint32_t io=0;
+    // Free position in 1/1000 of the record. Needs quarter 4.
+    unsigned permille=0;
     lr::Choice choice(uint32_t ordinal) const {
         lr::Choice c{ordinal,pxieInputSetpoint(1000,int(level),input,rising,PXIeStampAPI),tiles,false,true,true,false,quarter};
         c.io=io;
         c.divider=divider;
+        c.permille=permille;
         return c;
     }
 };
@@ -213,10 +216,11 @@ static void timelines() {
 static void plans() {
     std::mt19937_64 random(3);
     unsigned splits=0;
-    for (unsigned tiles:{1u,4u,16u}) for (unsigned quarter:{1u,2u,3u})
+    for (unsigned tiles:{1u,4u,16u}) for (unsigned place:{250u,500u,750u,0u,1u,87u,333u,612u,963u,999u,1000u})
         for (unsigned divider:{1u,15u,16u,19u,25u,38u,50u,500u,2500u}) for (unsigned n=0;n<400;++n) {
         Setup s;
-        s.tiles=tiles;s.quarter=quarter;s.divider=divider;
+        const unsigned quarter=place%250 || !place || place==1000 ? 4:place/250;
+        s.tiles=tiles;s.quarter=quarter;s.divider=divider;s.permille=quarter==4 ? place:0;
         multi::Geometry g;
         assert(g.make(s.choice(1)));
         const auto &d=g.depth;
@@ -322,16 +326,22 @@ static void fixture(AnalogCal cal,const char *path) {
     cal.encode(v,Run::registry);
     write(v);write(cal.image);
     struct Shot {Setup s;unsigned period,records,hostUS;uint64_t prior;bool fills=false;uint32_t limit=0;};
-    Setup a,b,c,d,e;
+    Setup a,b,c,d,e,f,g,h;
     b.tiles=4;b.quarter=1;b.input=1;b.rising=0;b.divider=16;
     c.tiles=16;c.quarter=3;c.level=8;
     d.io=pxieLiveIOKey(PXIeFrontPFI1,0,0,0,0);d.divider=50;
     e.tiles=4;
+    f.quarter=g.quarter=h.quarter=4;
+    f.permille=1000;
+    g.tiles=16;g.divider=25;
+    h.tiles=4;h.permille=333;h.divider=2500;
     // Plain, wrapped slots, a prior reference, a pin trigger, records lost
     // on the card behind a slow host, and two software arms. Then the
     // same engine stops by itself: when full, after one, and early.
     const Shot shots[]={{a,300,200,400,0},{b,5200,60,400,0},{c,2000,24,400,MultiBus::tickOrigin-9000000},
-        {d,900,40,400,0},{e,40,200,60000,0},{a,10,9000,400,0},{c,90,0,9000,0,true,512},{b,700,0,400,0,true,1},{a,20,70,400,0,true}};
+        {d,900,40,400,0},{e,40,200,60000,0},{a,10,9000,400,0},{c,90,0,9000,0,true,512},{b,700,0,400,0,true,1},{a,20,70,400,0,true},
+        // Free positions: the end, the start, and between.
+        {f,300,70,400,0},{g,2300,24,400,0},{h,130000,24,400,0}};
     write(uint64_t(std::size(shots)));
     uint32_t ordinal=7;
     for (const auto &x:shots) {
@@ -355,7 +365,7 @@ static void fixture(AnalogCal cal,const char *path) {
         assert(committed && r.totals().published==r.taken && r.taken);
         uint64_t reply[PXIeRecordRingWords]{};
         multi::encode(*r.out,Run::registry,r.choice.token(),reply);
-        const uint64_t about[]={x.s.tiles,x.s.quarter,x.s.divider,x.s.level,x.s.input,x.s.rising,x.s.io,ordinal,x.prior,r.taken,r.policy,r.limit};
+        const uint64_t about[]={x.s.tiles,x.s.quarter,x.s.divider,x.s.level,x.s.input,x.s.rising,x.s.io,ordinal,x.prior,r.taken,r.policy,r.limit,x.s.permille};
         write(about);write(reply);
         file.write(reinterpret_cast<const char*>(r.ring()),PXIeRecordRingReceiptOffset);
         file.write(reinterpret_cast<const char*>(samples.data()),std::streamsize(samples.size()));
@@ -418,13 +428,14 @@ int main(int argc,char **argv) {
     timelines();
     plans();
     retention();
-    puts("Multi-record: 6 word orders, 10800 slot plans and the overwrite rule passed");
+    puts("Multi-record: 6 word orders, 39600 slot plans and the overwrite rule passed");
 
     unsigned cases=0,wraps=0;
     uint64_t shared=0;
-    for (unsigned tiles:{1u,4u,16u}) for (unsigned quarter:{1u,2u,3u}) for (unsigned divider:{1u,16u,25u,50u}) {
+    for (unsigned tiles:{1u,4u,16u}) for (unsigned place:{250u,500u,750u,0u,333u,1000u}) for (unsigned divider:{1u,16u,25u,50u}) {
         Setup s;
-        s.tiles=tiles;s.quarter=quarter;s.divider=divider;
+        s.tiles=tiles;s.divider=divider;
+        s.quarter=place==333 || !place || place==1000 ? 4:place/250;s.permille=s.quarter==4 ? place:0;
         s.input=cases&1;s.rising=(cases>>1)&1;
         Run r(s);
         r.bus.periodUS=(tiles==16 ? 900:tiles==4 ? 400:250);

@@ -88,7 +88,24 @@ struct DeskLiveReferenceButton:View {
     @Published var rising=true {didSet {changeSource()}}
     @Published var steps=16 {didSet {checkLevel()}}
     @Published var points=16384
-    @Published var quarter=2
+    /// Requested trigger position in 1/1000 of the record, for every depth.
+    @Published var pretrigger=500
+    /// This card's driver takes every position. An older one has 25, 50 and
+    /// 75% for short records and 50% for deep ones.
+    @Published private(set) var freePosition=false
+    private func placed(_ position:Int)->Int {
+        if freePosition {return min(1000,max(0,position))}
+        return deepMode ? 500:min(750,max(250,(position+125)/250*250))
+    }
+    /// Of the next record.
+    var recordPosition:Int {placed(pretrigger)}
+    var nextRecord:LiveRefSettings {deepMode ? deepRequest:settings}
+    /// Where the card puts the trigger, as a part of the record.
+    func triggerPlace(_ position:Int)->Double {
+        var s=nextRecord
+        s.position=placed(position)
+        return deepMode ? Double(s.residentBefore)/Double(s.residentPoints):Double(s.visibleBefore)/Double(s.points)
+    }
     // Keep short-record timing and paired-edge settings while a larger ring is selected.
     var recordPoints:Int {residentDepth ?? points}
     var deepMode:Bool {residentDepth != nil}
@@ -148,7 +165,8 @@ struct DeskLiveReferenceButton:View {
     private func localProfile(points:Int)->LiveRefSettings {
         var s=LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,
             hold:true,batch:true,correction:corrected && io.bandMHz==nil ? correction:nil,
-            quarter:2,hysteresis:hysteresis)
+            hysteresis:hysteresis)
+        s.position=recordPosition
         // The rate is the same setting as for short records. Everything
         // else in `io` belongs to those and stays at its default here.
         s.io.divider=io.divider
@@ -158,7 +176,7 @@ struct DeskLiveReferenceButton:View {
         let request=deepRequest
         guard deepMode,!running,request.isDeepArm,!console.reserved.contains(id),listenerID==nil,
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.deepBuffer && ($0.selectableDepth || deepPoints==DeepBuffer.points) &&
-                  (request.io.divider==1 || $0.deepRates)}) else {return}
+                  (request.io.divider==1 || $0.deepRates) && $0.accepts(position:request.position,deep:true)}) else {return}
         launchDeep(request,console:console,directory:nil,once:once)
     }
     func openDeep(_ directory:URL) {
@@ -284,12 +302,12 @@ struct DeskLiveReferenceButton:View {
     // Independent of Stop. Finish the current record before changing the comparator.
     private var rearm:StreamStop?
     var canAdjustAxes:Bool { !running || (rearm != nil && !stopping && stop?.requested == false) }
-    func adjustAxes(steps nextSteps:Int?=nil,quarter nextQuarter:Int?=nil) {
+    func adjustAxes(steps nextSteps:Int?=nil,position nextPosition:Int?=nil) {
         guard canAdjustAxes else {return}
         if let nextSteps,levelRange.contains(nextSteps),nextSteps != steps {
             steps=nextSteps
-        } else if let nextQuarter,!deepMode,(1...3).contains(nextQuarter),nextQuarter != quarter {
-            quarter=nextQuarter
+        } else if let nextPosition,(0...1000).contains(nextPosition),placed(nextPosition) != recordPosition {
+            pretrigger=nextPosition
         } else {return}
         rearm?.request()
     }
@@ -330,9 +348,11 @@ struct DeskLiveReferenceButton:View {
         corrected ? -16...16 : LiveRefSettings.stepRange(rising:rising,hysteresis:hysteresis)
     }
     var settings:LiveRefSettings {
-        LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
-                        correction:corrected ? correction:nil,quarter:quarter,hysteresis:hysteresis,dual:dual,
-                        holdoff:dual ? pairHoldoff:.off,io:io)
+        var s=LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
+                              correction:corrected ? correction:nil,hysteresis:hysteresis,dual:dual,
+                              holdoff:dual ? pairHoldoff:.off,io:io)
+        s.position=recordPosition
+        return s
     }
     var showing:LiveRefFrame? {
         if deepMode {return nil}
@@ -564,6 +584,7 @@ struct DeskLiveReferenceButton:View {
     }
     func reflectFront(_ row:FleetDevice) {
         if row.id==id,!running,recordMemory != row.recordMemory {recordMemory=row.recordMemory}
+        if row.id==id,!running,freePosition != row.freePosition {freePosition=row.freePosition}
         guard row.id==id,!running,let preset=row.front,!preset.split,
               preset.rangeMV==1000,io.bandwidth != preset.bandMHz else {return}
         io.bandMHz=preset.bandMHz==20 ? nil:UInt32(preset.bandMHz)
@@ -754,7 +775,8 @@ struct DeskLiveReferenceButton:View {
             request=s
         } else {request=settings}
         guard !running,request.choice != nil,!console.reserved.contains(id),
-              let row=console.rows.first(where:{$0.id==id && $0.liveRefAvailable && $0.front==request.io.frontPreset}) else {return}
+              let row=console.rows.first(where:{$0.id==id && $0.liveRefAvailable && $0.front==request.io.frontPreset}),
+              row.accepts(position:request.position,deep:false) else {return}
         recordMemory=row.recordMemory
         let cancel=StreamStop()
         let generation=FleetNative.coordinator.generation
@@ -988,26 +1010,30 @@ struct DeskLiveReference:View {
         !desk.squareStopping && (desk.squareSource==nil || (console.squareModule != nil && desk.squareActive))
     }
 
-    private var modules:some View {
-        HStack(spacing:8) {
-                ScrollView(.horizontal,showsIndicators:false) {
-                    HStack(spacing:8) {
-                        ForEach(available,id:\.self) {key in
-                            if let rx=receivers[key] {
-                                LiveRefTab(rx:rx,selection:$selected,connected:console.rows.contains {$0.id==key},
-                                           owner:console.liveSources[key])
-                                    .disabled(console.squareModule==key)
-                            }
-                        }
+    /// Only for the view without a selected card. Otherwise the trigger
+    /// source also selects the card.
+    private var cardTabs:some View {
+        ScrollView(.horizontal,showsIndicators:false) {
+            HStack(spacing:8) {
+                ForEach(available,id:\.self) {key in
+                    if let rx=receivers[key] {
+                        LiveRefTab(rx:rx,selection:$selected,connected:console.rows.contains {$0.id==key},
+                                   owner:console.liveSources[key])
+                            .disabled(console.squareModule==key)
                     }
-                }.frame(height:30)
-                Spacer()
-                if console.referenceCount>0 {
-                    Button(L("Stop all triggers")) {receivers.values.forEach {$0.halt()}}
                 }
-                if console.scanning {ProgressView().controlSize(.small)}
-                Button {Task {await console.refresh(force:true)}} label:{Image(systemName:"arrow.clockwise")}
-                    .help(L("Rescan")).disabled(console.scanning)
+            }
+        }.frame(height:30)
+    }
+    private var moduleActions:some View {
+        HStack(spacing:8) {
+            Spacer()
+            if console.referenceCount>0 {
+                Button(L("Stop all triggers")) {receivers.values.forEach {$0.halt()}}
+            }
+            if console.scanning {ProgressView().controlSize(.small)}
+            Button {Task {await console.refresh(force:true)}} label:{Image(systemName:"arrow.clockwise")}
+                .help(L("Rescan")).disabled(console.scanning)
         }
     }
     var body:some View {
@@ -1018,7 +1044,7 @@ struct DeskLiveReference:View {
                     $0.port==rx.id.port && $0.registryID==rx.id.registryID && $0.serviceID==rx.id.serviceID
                 }==true
                 DeskLiveRefDetails(rx:rx,console:console,
-                    deepReady:ready && bound,owner:desk,language:language,modules:AnyView(modules),
+                    deepReady:ready && bound,owner:desk,language:language,modules:AnyView(moduleActions),
                     sourceCards:available.compactMap {receivers[$0]},
                     selectCard:{self.selected=$0},
                     controlsEnabled:outputReady || console.usingHardware,
@@ -1030,7 +1056,8 @@ struct DeskLiveReference:View {
                 HStack {
                     DeskNavigation(desk:desk,hardware:{desk.hardwareCanvas=false;desk.openHardwareSettings()},
                         live:{exiting=true},navigationLocked:console.usingHardware)
-                    modules
+                    cardTabs
+                    moduleActions
                     DeskTriggerModePicker(hardware:true) {
                         desk.showSoftwareTriggerOnReturn=true
                         exiting=true
@@ -1163,7 +1190,7 @@ private struct LivePilotPanel:View {
             guard let plan else {return}
             let s=plan.source
             let edge=s.io.label(s.input)+(s.rising ? " ↑ ":" ↓ ")+SenseChoice.text(mv:s.levelMV)+" mV"
-            var settings=L("{0} · {1} points × {2} · {3}% pretrigger",edge,s.points,s.segments,s.quarter*25)
+            var settings=L("{0} · {1} points × {2} · {3}% pretrigger",edge,s.points,s.segments,String(format:"%g",Double(s.position)/10))
             if s.programmedMV != s.levelMV {
                 settings+="\n"+L("Calibrated command {0} mV",SenseChoice.text(mv:s.programmedMV))
             }
@@ -1397,6 +1424,7 @@ struct DeskLiveRefDetails:View {
     @State private var frozen=false
     @State private var displayed:UUID?
     private var canvasReady:Bool {analysis.serial>1}
+    private var showsCanvas:Bool {canvasReady && (rx.deepMode || rx.busHistory==nil)}
 
     init(rx:DeskLiveReceiver,console:DeskFleetConsole,deepReady:Bool=false,
          owner:DeskModel?=nil,language:DeskLanguage?=nil,modules:AnyView?=nil,
@@ -1492,9 +1520,9 @@ struct DeskLiveRefDetails:View {
             ? inputs[rx.input]:nil
         let editable=controlsEnabled && row?.adcCheckNotice==nil && rx.canAdjustAxes
         return HardwareTriggerAxes(channel:channel,steps:rx.steps,limits:rx.levelRange,
-            quarter:rx.deepMode ? 2:rx.quarter,
+            position:rx.recordPosition,place:rx.triggerPlace,
             setSteps:editable && channel != nil ? {rx.adjustAxes(steps:$0)}:nil,
-            setQuarter:editable && !rx.deepMode ? {rx.adjustAxes(quarter:$0)}:nil)
+            setPosition:editable && positionAdjustable ? {rx.adjustAxes(position:$0)}:nil)
     }
 
     var body:some View {
@@ -1517,12 +1545,19 @@ struct DeskLiveRefDetails:View {
             }.frame(height:60)
             DeskDivider()
             HStack(spacing:0) {
-                if canvasReady && (rx.deepMode || rx.busHistory==nil) {
+                if showsCanvas {
                     workspace.signalWorkspace(receiving:rx.running && !frozen,hardwareAxes:hardwareAxes,
                                               analysisMenu:AnyView(triggerPointMenu),
                                               sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil)
                 } else {
-                    scopes.padding(.vertical,8)
+                    // Without the canvas, its second row is missing, too.
+                    VStack(spacing:8) {
+                        HStack {
+                            triggerPointMenu
+                            Spacer()
+                        }.frame(height:25).padding(.horizontal,17)
+                        scopes
+                    }.padding(.vertical,8)
                 }
                 DeskDivider(vertical:true)
                 DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition.disabled(!controlsEnabled)),
@@ -1885,22 +1920,18 @@ struct DeskLiveRefDetails:View {
             } else {
                 triggerLevel
             }
-            Picker(L("Points per input"),selection:Binding(get:{rx.recordPoints},set:rx.selectPoints)) {
-                ForEach(pointChoices,id:\.self) {n in Text(verbatim:pointLabel(n)).tag(n)}
-            }.pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.points")
+            triggerPosition
             if rx.deepMode {
-                LabeledContent(L("Pretrigger")) {Text(verbatim:"50%")}
                 Text(verbatim:"CH 0 + CH 1 · "+compact(rx.deepRateHz,"S/s")+" · "+compact(rx.deepSeconds,"s"))
                     .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
                 if rx.deepRequest.deepPaced {
                     // The number of points stays. A lower rate needs more time.
-                    Text(L("Records {0} before it accepts a trigger, then waits up to 4 s.",compact(rx.deepSeconds/2,"s")))
+                    Text(L("Records {0} before it accepts a trigger, then waits up to 4 s.",compact(Double(rx.deepRequest.deepFillUS)*1e-6,"s")))
                         .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
                 }
                 Text(L("Only the latest complete record stays in memory. Longer records refresh more slowly."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             } else {
-                timingOptions
                 Picker(L("Records per arm"),selection:$rx.dual) {
                     Text(L("One edge")).tag(false)
                     Text(L("Edge pair")).tag(true)
@@ -2009,7 +2040,8 @@ struct DeskLiveRefDetails:View {
         return n<=DeepBuffer.detail ? count:count+" · "+DeepBuffer.capacity(n)
     }
     private var triggerPointMenu:some View {
-        let displayedCount=analysis.frame.metadata.details["onboardSamplesPerInput"].flatMap(Int.init)
+        let displayedCount = !showsCanvas ? rx.recordPoints:
+            analysis.frame.metadata.details["onboardSamplesPerInput"].flatMap(Int.init)
             ?? analysis.historyTrace?.span ?? analysis.frame.count
         return HStack(spacing:6) {
             if displayedCount != rx.recordPoints {Text(sampleCountText(displayedCount)).font(mono())}
@@ -2030,16 +2062,26 @@ struct DeskLiveRefDetails:View {
                 .disabled(rx.running || !controlsEnabled || row?.adcCheckNotice != nil)
         }
     }
-    @ViewBuilder private var timingOptions:some View {
-            Picker(L("Pretrigger"),selection:$rx.quarter) {
-                ForEach(1...3,id:\.self) {q in Text(verbatim:"\(q*25)%").tag(q)}
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("desk.liveRef.position")
-            Text(L("Before {0} µs · After {1} µs",
-                   String(format:"%.4f",Double(rx.settings.visibleBefore)*rx.io.sampleNS/1000),
-                   String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*rx.io.sampleNS/1000)))
-                .font(.caption).foregroundStyle(DeskColor.muted)
+    private var positionAdjustable:Bool {rx.freePosition || !rx.deepMode}
+    /// The same control as for the software trigger, at every depth.
+    @ViewBuilder private var triggerPosition:some View {
+        HStack {
+            Text(L("Trigger position"))
+            Spacer()
+            Button(String(format:"%.1f%%",Double(rx.recordPosition)/10)) {rx.adjustAxes(position:500)}
+                .help(L("Center the trigger"))
+                .accessibilityIdentifier("desk.liveRef.center")
+        }
+        if positionAdjustable {
+            Slider(value:Binding(get:{Double(rx.recordPosition)/1000},set:{rx.adjustAxes(position:Int(($0*1000).rounded()))}),in:0...1)
+                .accessibilityLabel(L("Trigger position"))
+                .accessibilityIdentifier("desk.liveRef.position")
+        }
+        let s=rx.nextRecord,points=rx.recordPoints,before=rx.deepMode ? s.residentBefore:s.visibleBefore
+        Text(L("Before {0} · After {1}",compact(Double(before)*s.io.sampleNS*1e-9,"s"),
+               compact(Double(points-before)*s.io.sampleNS*1e-9,"s")))
+            .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+            .help(rx.deepMode ? L("A deep record keeps at least 4,096 points on both sides of the trigger."):"")
     }
     @ViewBuilder private var analogOptions:some View {
         Picker(L("Trigger filter"),selection:$rx.io.reject) {
@@ -2155,10 +2197,9 @@ struct DeskLiveRefDetails:View {
                         .font(.caption).foregroundStyle(DeskColor.muted)
                     if row?.supportsLiveClock==true,c.request.source != .pxi10 {
                         if c.canArm {
-                            let dt=1e6/Double(c.request.rate)
-                            Text(L("Before {0} µs · After {1} µs",
-                                   String(format:"%.4f",Double(rx.settings.visibleBefore)*dt),
-                                   String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*dt)))
+                            let dt=1/Double(c.request.rate),before=rx.settings.visibleBefore
+                            Text(L("Before {0} · After {1}",compact(Double(before)*dt,"s"),
+                                   compact(Double(rx.points-before)*dt,"s")))
                                 .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
                             Button(L("Single with CLK IN")) {rx.start(console,once:true,clock:c.request)}
                                 .accessibilityIdentifier("desk.liveRef.clockSingle")
@@ -2381,14 +2422,14 @@ struct DeskLiveRefDetails:View {
                 .accessibilityIdentifier("desk.liveRef.stop")
         } else {
             HStack {
+                Button(L("Single")) {startRecord(once:true)}
+                    .help(!rx.deepMode && rx.dual ? L("Wait for one complete pair, then stop."):L("Wait for one verified edge, then stop."))
+                    .accessibilityIdentifier("desk.liveRef.single")
                 Button {startRecord(once:false)} label:{
                     Label(runLabel(fills ? .fill:.circular),systemImage:"play.fill")
                 }.keyboardShortcut(.space,modifiers:[])
                     .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.liveRef.run")
                     .help(runHint)
-                Button(L("Single")) {startRecord(once:true)}
-                    .help(!rx.deepMode && rx.dual ? L("Wait for one complete pair, then stop."):L("Wait for one verified edge, then stop."))
-                    .accessibilityIdentifier("desk.liveRef.single")
             }.controlSize(.regular).disabled(!recordReady)
         }
     }

@@ -28,8 +28,17 @@ template<unsigned N> static void compare(const uint64_t *events,Depth d) {
     }
 }
 
+// The rule written a second time, in tenths of a percent and whole ticks.
+static unsigned expectedBefore(unsigned groups,unsigned permille) {
+    const double ticks=groups/8;
+    double at=0;
+    while (at+.5<=ticks*permille/1000) ++at;
+    return unsigned(at<ticks-1 ? at:ticks-1)*8;
+}
+static constexpr unsigned places[]={0,1,2,37,100,125,249,251,333,499,501,666,749,751,875,998,999,1000};
+
 static unsigned boundaries(Depth d) {
-    const unsigned n=d.groups(),visible=n*d.quarter/4;
+    const unsigned n=d.groups(),visible=expectedBefore(n,d.quarter<4 ? d.quarter*250:d.permille);
     const uint64_t turn=74ull*Index::span/8;
     const unsigned length=n==2048 ? 3872:n+32;
     assert(d.before()==length+visible && d.after()==2*length-visible);
@@ -49,7 +58,11 @@ static unsigned boundaries(Depth d) {
         assert(r.first+length+visible==center && r.referenceGroup()==center);
         Request a,b;
         assert(r.liveWindows(a,b) && b.logical==(center-visible)/16*128);
-        assert(a.logical==(n==2048 ? b.logical:(center/16*16-1024)*8));
+        // Around the reference, but never outside the frame.
+        const uint64_t base=(center-visible)/16*16,wanted=base+visible/16*16;
+        const uint64_t lowest=base+1024,highest=base+length-PXIeWaveBytes/8+1024;
+        assert(a.logical==(n==2048 ? base:(wanted<lowest ? lowest:wanted>highest ? highest:wanted)-1024)*8);
+        if (n!=2048 && visible>=1024 && visible<=n-1088) assert(a.logical<=center*8 && center*8<a.logical+a.length);
         const auto floor=r.first*8,end=floor+3*length*8;
         Request shortA,shortB;
         const auto half=Index::span/2;
@@ -87,10 +100,15 @@ static void reject(Depth d) {
         Index index;
         return index.parseLive(w,5,{73,171},2,nullptr,true,layout);
     };
-    assert(parse(d) && !parse({}) && !parse({0,1}) && !parse({1,0}) && !parse({2,2}) && !parse({1,4}));
+    assert(parse(d) && !parse({}) && !parse({0,1}) && !parse({1,0}) && !parse({2,2}) && (!parse({1,4}) || (d.tiles==1 && !d.visibleBefore())));
     for (unsigned tiles:{1u,4u,16u}) for (unsigned q:{1u,2u,3u}) {
         Depth alt{tiles,q};
-        assert(parse(alt)==(alt==d));
+        // At 4k, 24.9 and 25.1% are the same whole tick as 25%.
+        assert(parse(alt)==(alt==d || (alt.tiles==d.tiles && alt.visibleBefore()==d.visibleBefore())));
+    }
+    for (unsigned place:places) {
+        const Depth alt{d.tiles,4,1,false,PXIeDeepGroups,place};
+        assert(!parse(alt) || alt.visibleBefore()==d.visibleBefore());
     }
     w[1]+=98; // one borrowed group at the first permitted tick
     assert(!parse(d));
@@ -123,9 +141,16 @@ static void pairs(Depth d) {
         }
         for (unsigned j=0;j<2;++j) {
             Request a,b;
-            assert(p.at(j)->liveWindows<Pair::span>(a,b) && a.parts==2 && b.parts==2);
-            assert(!p.request(j,1,a));
+            // REF is on the wrap. Without a pretrigger nothing is split.
+            const unsigned parts=depth.visibleBefore() ? 2:1;
+            assert(p.at(j)->liveWindows<Pair::span>(a,b) && a.parts==parts && b.parts==parts);
+            Request none;
+            assert(!p.request(j,1,none));
             for (auto x:{a,b}) {
+                if (parts==1) {
+                    assert(!x.read[0].seek && x.read[0].keep==x.length);
+                    continue;
+                }
                 assert(x.read[0].seek+x.length==Pair::span && !x.read[1].seek);
                 assert(x.read[0].keep+x.read[1].keep==x.length);
             }
@@ -194,8 +219,46 @@ int main(int argc,char **argv) {
         examined+=boundaries(d);
         auto token=PXIeLiveRefBatch(1,0x240,tiles,0);
         auto active=PXIeLiveRefPosition(token,q);
-        assert(active && !PXIeLiveRefPosition(active,q) && !PXIeLiveRefPosition(token,q+3));
+        assert(active && !PXIeLiveRefPosition(active,q) && !PXIeLiveRefPosition(token,q+4));
         assert(!PXIeLiveRefPosition(0,q) && PXIeLiveRefPosition(token,0)==token);
+        assert(!PXIeLiveRefRate(1,q,0) && PXIeLiveRefRate(50,q,0)==(PXIeDeepRateTag|50u));
     }
-    printf("Live REF: %u compact frame boundaries, all nine settings and STOP bounds passed\n",examined);
+    // Free positions. The aperture never changes, so its cost does not.
+    unsigned placed=0;
+    for (unsigned tiles:{1u,4u,16u}) {
+        const Depth whole{tiles,2};
+        for (unsigned place=0;place<=1000;++place) for (unsigned k:{1u,19u,2500u}) {
+            const Depth d{tiles,4,k,false,PXIeDeepGroups,place};
+            const bool preset=place==250 || place==500 || place==750;
+            assert(d.valid()!=preset);
+            assert(d.visibleBefore()==expectedBefore(d.groups(),place) && d.visibleBefore()+8<=d.groups());
+            assert(d.lead()+d.trail()==(whole.lead()+whole.trail()-1)*k+1);
+            assert(d.fillUS()<=53*k && d.witness()%16==0 && d.witness()+PXIeWaveBytes/8<=d.transfer());
+            assert(PXIeLiveRefRate(k,4,place)==(0x58000000u|place<<12|k));
+        }
+        assert((!Depth{tiles,4,1,false,PXIeDeepGroups,1001}.valid() && !Depth{tiles,3,1,false,PXIeDeepGroups,1}.valid()));
+        assert((!Depth{tiles,5}.valid() && !Depth{0,0,1,false,PXIeDeepGroups,7}.valid()));
+        for (unsigned place:places) {
+            const Depth d{tiles,4,1,false,PXIeDeepGroups,place};
+            // At 4k the neighbours of a preset round to the same tick.
+            const auto active=PXIeLiveRefPosition(PXIeLiveRefBatch(1,0x240,tiles,0),4);
+            assert((active>>53&7)==7 && PXIeLiveRefPair(active,0) && PXIeLiveRefHoldoff(active,0,3));
+            reject(d);
+            pairs(d);
+            examined+=boundaries(d);
+            ++placed;
+        }
+    }
+    // The stopped ring. Every setting stays whole ticks inside it.
+    for (unsigned bits=17;bits<=28;++bits) for (unsigned place=0;place<=1000;++place) for (unsigned k:{1u,15u,2500u}) {
+        const unsigned groups=1u<<bits,ticks=groups/8;
+        const bool preset=place==250 || place==500 || place==750;
+        const Depth d{4,preset ? place/250:4,k,true,groups,preset ? 0:place};
+        uint64_t at=(uint64_t(ticks)*place*2+1000)/2000;
+        at=at<256 ? 256:at>ticks-256 ? ticks-256:at;
+        assert(d.valid() && d.residentBefore()==at*8 && d.lead()==at*k && d.lead()+d.trail()==uint64_t(ticks)*k);
+        assert(d.fillUS()+uint64_t(d.tailUS())+PXIeLiveRefHoldUS+20000+d.driftUS()<UINT32_MAX);
+        assert(k>1 || (d.fillUS()<=214747 && d.tailUS()<=214747));
+    }
+    printf("Live REF: %u compact frame boundaries, nine presets, %u free positions and STOP bounds passed\n",examined,placed);
 }

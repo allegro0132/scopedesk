@@ -59,11 +59,6 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     }
     var dcMoves:Int {dcSlot==nil || dcSlot==3 ? 0:2}
     var divider:Int=1
-    var scalar:UInt64? {
-        if divider==1 {return key==0 ? nil:UInt64(key)}
-        guard let d=UInt32(exactly:divider),pxieTriggerDivider(d) != 0 else {return nil}
-        return UInt64(0x52460000|d)<<32 | UInt64(key)
-    }
     /// The default inputs and outputs, at any rate.
     var ratedOnly:Bool {
         var same=self
@@ -107,24 +102,40 @@ struct LiveRefSettings: Equatable, Sendable {
     var residentPoints=PXIeDeepGroups*2
     var isDeepArm:Bool {
         (PXIeDeepMinGroups*2...PXIeDeepGroups*2).contains(residentPoints) &&
-        residentPoints.nonzeroBitCount==1 && points==16384 && quarter==2 && hold && batch && !dual && !diagnostic && !traverse &&
+        residentPoints.nonzeroBitCount==1 && points==16384 && quarter>0 && hold && batch && !dual && !diagnostic && !traverse &&
         io.ratedOnly && choice != nil
     }
+    /// Samples of a deep record in front of the trigger, per input.
+    var residentBefore:Int {before(residentPoints,deep:true)}
     // Deep records keep their point count at every rate, so the time on
     // both sides of REF grows with the divider. Eight groups per 6.4 ns
     // tick before division. Same integer rules as the driver.
-    var deepHalfTicks:UInt64 {UInt64(residentPoints/32)*UInt64(io.divider)}
-    var deepHalfUS:Int {Int((deepHalfTicks*4+624)/625)}
-    /// The pretrigger half fills first, then the trigger window opens for its
+    var deepFillTicks:UInt64 {UInt64(residentBefore/16)*UInt64(io.divider)}
+    var deepTailTicks:UInt64 {UInt64((residentPoints-residentBefore)/16)*UInt64(io.divider)}
+    var deepFillUS:Int {Int((deepFillTicks*4+624)/625)}
+    var deepTailUS:Int {Int((deepTailTicks*4+624)/625)}
+    /// The pretrigger part fills first, then the trigger window opens for its
     /// full length. At 2.5 GS/s both share the original four seconds.
     var deepPaced:Bool {io.divider>1}
-    var deepDriftUS:Int {deepPaced ? deepHalfUS/1024+1:0}
-    var deepDeadlineUS:Int {deepPaced ? deepHalfUS+PXIeLiveRefHoldUS:PXIeLiveRefHoldUS-deepHalfUS}
-    var deepGraceUS:Int {20000+deepHalfUS+deepDriftUS}
-    /// The optional fourth request word. A full board at full rate has none.
+    var deepDriftUS:Int {deepPaced ? deepTailUS/1024+1:0}
+    var deepDeadlineUS:Int {deepPaced ? deepFillUS+PXIeLiveRefHoldUS:PXIeLiveRefHoldUS-deepTailUS}
+    var deepGraceUS:Int {20000+deepTailUS+deepDriftUS}
+    /// The optional fourth request word. A full board at full rate has none
+    /// while the trigger is at 25, 50 or 75%.
     var deepRoute:UInt64? {
-        guard deepPaced else {return residentPoints==PXIeDeepGroups*2 ? nil:UInt64(residentPoints)}
-        return (UInt64(PXIeDeepRateTag)|UInt64(io.divider))<<32 | UInt64(residentPoints)
+        let upper=routeTag
+        if upper==0 && residentPoints==PXIeDeepGroups*2 {return nil}
+        return UInt64(upper)<<32 | UInt64(residentPoints)
+    }
+    /// Rate and free position, with one spelling for every request.
+    private var routeTag:UInt32 {
+        PXIeLiveRefRate(UInt32(clamping:io.divider),UInt32(clamping:quarter),UInt32(clamping:permille))
+    }
+    /// The optional route word of a short record.
+    var route:UInt64? {
+        guard pxieTriggerDivider(UInt32(clamping:io.divider)) != 0 else {return nil}
+        let word=UInt64(routeTag)<<32 | UInt64(io.key)
+        return word==0 ? nil:word
     }
     let id:FleetBinding
     let input:Int
@@ -138,7 +149,37 @@ struct LiveRefSettings: Equatable, Sendable {
     var correction:LiveRefCorrection?
     // Zero retains the original long FPGA setup, including calibration.
     // A short record has an independently selected position in each lease.
+    // One to three are the fixed positions at 25, 50 and 75%. Four takes the
+    // position from `permille`, which is zero otherwise.
     var quarter=0
+    var permille=0
+    /// Trigger position in 1/1000 of the record. Set it instead of the two
+    /// values above: every position has exactly one spelling.
+    var position:Int {
+        get {quarter==PXIeFreePosition ? permille:quarter*250}
+        set {
+            let preset=[250,500,750].contains(newValue)
+            quarter=preset ? newValue/250:PXIeFreePosition
+            permille=preset ? 0:newValue
+        }
+    }
+    var freePosition:Bool {quarter==PXIeFreePosition}
+    /// `pre50` or `pre12.5` on the command line. One spelling per position.
+    static func position(_ word:String)->Int? {
+        guard word.hasPrefix("pre"),let percent=Double(word.dropFirst(3)),(0...100).contains(percent) else {return nil}
+        let n=Int((percent*10).rounded())
+        return word=="pre\(n/10)"+(n%10==0 ? "":".\(n%10)") ? n:nil
+    }
+    // Calibration and tests keep the positions they were verified at.
+    private var placed:Bool {
+        guard freePosition else {return (0...3).contains(quarter) && permille==0}
+        return (0...1000).contains(permille) && ![250,500,750].contains(permille) && hold && !diagnostic &&
+            !traverse && !incompleteTest && !io.clockPilot && !io.stepPilot
+    }
+    /// The FPGA counts ticks of 16 samples. Same rounding as in the driver.
+    private func before(_ points:Int,deep:Bool)->Int {
+        Int(pxieLivePretrigger(UInt32(clamping:points/2),UInt32(clamping:position),deep ? 1:0))*2
+    }
     var hysteresis:InputHysteresis = .automatic
     var dual=false
     var incompleteTest=false
@@ -155,8 +196,14 @@ struct LiveRefSettings: Equatable, Sendable {
         return rising ? -limit...100 : -100...limit
     }
     static let sizes=[4096,16384,65536]
-    var visibleBefore:Int {points/4*(quarter==0 ? 2:quarter)}
+    var visibleBefore:Int {quarter==0 ? points/2:before(points,deep:false)}
     var transferGroups:Int {points==4096 ? PXIeStreamWindowBytes/8:points/2+PXIeStreamOverlap/8}
+    /// First group of the independent second read, from the start of the
+    /// frame. Longer records read again around the trigger, or at the nearer
+    /// end of the frame.
+    var witnessGroups:Int {
+        points==4096 ? 0:min(max(0,visibleBefore/32*16-PXIeRecordPoints/2),transferGroups-PXIeWaveBytes/8)
+    }
     var leadTicks:Int {quarter==0 ? PXIeCrossPreTicks:(transferGroups+visibleBefore/2)/8*io.divider}
     var trailTicks:Int {quarter==0 ? PXIeCrossPostTicks:((2*transferGroups-visibleBefore/2)/8+8)*io.divider+1}
     var deadline:InputDeadline {diagnostic && !batch ? .standard:.long}
@@ -183,7 +230,7 @@ struct LiveRefSettings: Equatable, Sendable {
               io.source == .local || input==0,
               !io.digital || (steps==0 && hysteresis == .automatic),
               io.analogCorrection || correction==nil else {return nil}
-        guard id.valid,Self.sizes.contains(points),(0...3).contains(quarter),!batch || (diagnostic != hold && !traverse),
+        guard id.valid,Self.sizes.contains(points),placed,!batch || (diagnostic != hold && !traverse),
               !dual || (batch && quarter>0),
               holdoff == .off || (dual && holdoff.fits(.two,deadline:.long)),
               !incompleteTest || (dual && diagnostic),
@@ -214,7 +261,7 @@ struct LiveRefSettings: Equatable, Sendable {
     }
 }
 
-/// The displayed record keeps the hardware REF at the requested quarter
+/// The displayed record keeps the hardware REF at the requested position
 /// even when zoomed. With no zoom keep both end samples and the real
 /// fractional TDC offset. A cursor uses the same left edge as the path.
 struct LiveRefAxis {
@@ -426,7 +473,7 @@ struct LiveRefDecoder {
         let bad=LiveRefFrame.invalid
         let lead=settings.leadTicks,trail=settings.trailTicks
         let limit=settings.hold ? PXIeLiveRefHoldUS:settings.deadline.us
-        guard (1...3).contains(settings.quarter),
+        guard settings.quarter>0,
               let start=UInt64(segment.start),let ref=UInt64(segment.reference),ref>start,start>0,
               ref<1<<61,segment.sync==segment.reference,
               prior==0 || (start>prior && start-prior>=UInt64(PXIeCrossPostTicks)),
@@ -447,7 +494,7 @@ struct LiveRefDecoder {
         guard first>=0,(required...required+8).contains(stop) else {throw bad}
         let visible=timing.referenceGroup-settings.visibleBefore/2
         let base=visible/16*128,span=PXIeCrossStride*2/settings.segments,length=settings.transferGroups*8
-        let witness=settings.points==4096 ? base:(timing.referenceGroup/16*16-1024)*8
+        let witness=base+settings.witnessGroups*8
         let floor=first*8,end=floor+3*length,written=stop*64
         func parts(_ offset:Int,_ bytes:Int) throws ->Int {
             guard offset%128==0,offset>=floor,offset+bytes<=end,
@@ -510,7 +557,7 @@ struct LiveRefDecoder {
         let deadline=settings.deadline
         let hold=settings.hold
         let paced=resident && settings.deepPaced
-        let post=resident ? settings.deepHalfTicks:UInt64(settings.trailTicks)
+        let post=resident ? settings.deepTailTicks:UInt64(settings.trailTicks)
         let reserve=settings.io.divider==1 && !resident ? 0:Int((post*4+624)/625)
         let armUS=resident ? settings.deepDeadlineUS:hold ? PXIeLiveRefHoldUS-reserve-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:0):deadline.us
         let period=paced ? PXIeDeepPollUS:hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
@@ -604,16 +651,16 @@ struct LiveRefDecoder {
                 guard let segment=Self.segment(v[16...20],digital:io.coarse) else {throw bad}
                 let point:AnalogTiming
                 if resident {
-                    let half=settings.deepHalfTicks,d=UInt64(settings.io.divider)
+                    let fill=settings.deepFillTicks,d=UInt64(settings.io.divider)
                     let window=UInt64(paced ? armUS:PXIeLiveRefHoldUS)*157+512
                     guard let start=UInt64(segment.start),let ref=UInt64(segment.reference),
                           let stop=UInt64(segment.stopCount),let fine=segment.tdc.flatMap({UInt64($0)}),
-                          start>0,ref>start,ref-start>=half,ref-start<=window,
+                          start>0,ref>start,ref-start>=fill,ref-start<=window,
                           prior==0 || (start>prior && start-prior>=UInt64(PXIeCrossPostTicks)),
-                          segment.sync==segment.reference,((ref-start+half)/d...(ref-start+half)/d+8).contains(stop),
+                          segment.sync==segment.reference,((ref-start+post)/d...(ref-start+post)/d+8).contains(stop),
                           let t=AnalogTiming(start:start,reference:ref,fine:fine,bounds:tdc,divisor:settings.io.divider,triggered:true),
                           v[32]==stop*64,v[33]==UInt64(t.referenceGroup),
-                          abs(t.referenceGroup-Int(stop)*8+settings.residentPoints/4)<=65 else {throw bad}
+                          abs(t.referenceGroup-Int(stop)*8+(settings.residentPoints-settings.residentBefore)/2)<=65 else {throw bad}
                     point=t
                 } else if settings.quarter==0 {
                     let record=try FullAnalogRecord(segment,after:prior==0 ? nil:prior,tdc:tdc,depth:.one,deadline:deadline,heldReference:hold)
@@ -798,8 +845,9 @@ struct LiveRefFrame: Sendable, Identifiable {
               p["LiveRefSecondBiasUS"]==(settings.dual ? Int(header[39]>>32):0),
               p["LiveRefSecondProgress"]==(settings.dual ? Int(header[38]):0) else {return false}
         return p["LiveRefProtocol"]==PXIeLiveRefVersion && p["LiveRefEpoch"]==epoch &&
-        p["LiveRefPosition"]==settings.quarter*25 && p["LiveRefPreTicks"]==(resident ? Int(settings.deepHalfTicks):settings.leadTicks) &&
-        p["LiveRefPostTicks"]==(resident ? Int(settings.deepHalfTicks):settings.trailTicks) &&
+        p["LiveRefPosition"]==settings.quarter*25 && (p["LiveRefPermille"] ?? 0)==settings.permille &&
+        p["LiveRefPreTicks"]==(resident ? Int(settings.deepFillTicks):settings.leadTicks) &&
+        p["LiveRefPostTicks"]==(resident ? Int(settings.deepTailTicks):settings.trailTicks) &&
         p["LiveRefInFlight"]==0 && p["LiveRefFrontReleased"]==1 &&
         p["LiveRefBatch"]==(settings.batch ? 1:0) && p["LiveRefAbandoned"]==0 &&
         p["LiveRefBatchFirst"]==(cycle?.firstOrdinal ?? ordinal) &&

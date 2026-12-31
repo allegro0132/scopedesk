@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only check of ScopeDesk Deep Buffer v1 to v3 files. No hardware access."""
+"""Read-only check of ScopeDesk Deep Buffer v1 to v4 files. No hardware access."""
 import argparse
 import base64
 import hashlib
@@ -15,9 +15,10 @@ WINDOW = 491776
 MASK = (1 << 32) - 1
 TAG = (1 << 61) - 1
 HEADER = struct.Struct("<48Q")
-V1, V2, V3 = ("ScopeDesk.DeepBuffer.%d" % n for n in (1, 2, 3))
+V1, V2, V3, V4 = ("ScopeDesk.DeepBuffer.%d" % n for n in (1, 2, 3, 4))
 # Integer ratios of 2.5 GS/s that the module can record. v3 has a ratio
-# above one. The older formats have none and are always at full rate.
+# above one. The older formats have none and are always at full rate. v4 has
+# the trigger away from the middle, at any rate.
 DIVIDERS = {15, 16, 17, 18, 19, 20, 25, 36, 37, 38, 40, 50, 80, 125, 500, 2500}
 LAYOUT = "chronological int16 LE, signed 10-bit << 6, "
 
@@ -34,11 +35,23 @@ def legacy_shift(meta):
 
 def rate_divider(meta):
     d = meta.get("divider", 1)
-    require(type(d) is int and (d in DIVIDERS if meta["format"] == V3 else "divider" not in meta), "sample rate ratio")
+    divided = meta["format"] == V3 or meta["format"] == V4 and "divider" in meta
+    require(type(d) is int and (d in DIVIDERS if divided else "divider" not in meta), "sample rate ratio")
     require(meta["sampleRateHz"] == (5000000000 + d) // (2 * d), "sample rate")
     require(meta["layout"] == LAYOUT + ("CH0[n,n+1] CH1[n,n+1]" if d == 1 else "CH0[n] CH1[n] CH0[n+1] CH1[n+1]"),
             "sample order")
     return d
+
+
+def pretrigger_ticks(meta):
+    """Position in 1/1000 of the record, and FPGA ticks before the trigger."""
+    percent = meta["pretriggerPercent"]
+    require(type(percent) in (int, float) and 0 <= percent <= 100, "trigger position")
+    place = round(percent * 10)
+    require(place / 10 == percent and (place != 500) == (meta["format"] == V4), "trigger position")
+    # Whole ticks of 16 samples, with at least 256 on both sides.
+    ticks = meta["pointsPerChannel"] // 16
+    return place, min(ticks - 256, max(256, (ticks * place + 500) // 1000))
 
 
 def check_handoff(meta, epoch):
@@ -48,7 +61,7 @@ def check_handoff(meta, epoch):
     if raw < 152 * ring:
         require(prior is None, "unexpected rolling handoff")
         return
-    require(meta["format"] in (V2, V3) and records == 0 and raw % 64 == 0 and prior and
+    require(meta["format"] in (V2, V3, V4) and records == 0 and raw % 64 == 0 and prior and
             prior["stop"] == raw and prior["ordinal"] == meta["ordinal"] and
             prior["epoch"] == epoch and 1 <= epoch <= 65535, "unverified rolling handoff")
     method, frames = prior["method"], prior["frames"]
@@ -83,12 +96,15 @@ def inspect_record(path):
     for index, section in [(3, numeric[388:7816]), (5, numeric[8040:])]:
         require(len(set(section)) > 1 and sum(section) % 65536 == table["actual"][index],
                 "calibration section checksum")
-    require(meta["format"] in (V1, V2, V3) and (meta["rawBytes"], meta["pointsPerChannel"],
-             meta["pretriggerPercent"]) == (SIZE, POINTS, 50), "wrong acquisition profile")
+    require(meta["format"] in (V1, V2, V3, V4) and meta["rawBytes"] == SIZE, "wrong acquisition profile")
     divider = rate_divider(meta)
+    place, before = pretrigger_ticks(meta)
+    # Three positions have their own code in the ticket. The last one stands
+    # for any other.
+    code = {250: 0x5984, 500: 0x59a4, 750: 0x59c4}.get(place, 0x59e4)
     a = meta["arm"]
     require(len(a) == 34 and a[0] == 0x144425031 and a[3] == SIZE // 8 and
-            a[1] == meta["binding"]["registryID"] and a[2] >> 48 == 0x59a4 and
+            a[1] == meta["binding"]["registryID"] and a[2] >> 48 == code and
             (a[2] >> 16) & MASK == meta["ordinal"] and 0 < meta["ordinal"] < MASK,
             "arm ticket")
     key = a[2] & 65535
@@ -112,11 +128,12 @@ def inspect_record(path):
     dt = tags[3] - tags[2]
     stop = tags[4]
     # Eight groups per 6.4 ns tick before division, on each side of REF. The
-    # trigger window of a divided record opens after its pretrigger half.
-    half = POINTS // 32 * divider
-    window = 4000000 + (-(-half * 4 // 625) if divider > 1 else 0)
-    require(half <= dt <= window * 157 + 512 and
-            0 <= stop - (dt + half) // divider <= 8 and a[32] == stop * 64, "stopped length")
+    # trigger window of a divided record opens after its pretrigger part.
+    fill = before * divider
+    tail = (POINTS // 16 - before) * divider
+    window = 4000000 + (-(-fill * 4 // 625) if divider > 1 else 0)
+    require(fill <= dt <= window * 157 + 512 and
+            0 <= stop - (dt + tail) // divider <= 8 and a[32] == stop * 64, "stopped length")
     # Independent integer calculation, including the actual fine timing code.
     low, high = a[6] & 65535, (a[6] >> 16) & 65535
     require(60 <= low < high <= 200, "TDC range")
@@ -129,7 +146,7 @@ def inspect_record(path):
     stored = a[32] if meta["format"] == V1 else end_byte
     require(stored % SIZE == meta["physicalStartByte"], "ring rotation")
     trigger = reported - (end_byte - a[32]) // 4
-    require(center == a[33] and abs(reported - POINTS / 2) <= 132 and
+    require(center == a[33] and abs(reported - before * 16) <= 132 and
             abs(meta["triggerSample"] - legacy_shift(meta) // 4 - trigger) < 1e-6, "trigger coordinate")
     witness = ((center * 8) % SIZE) // 128 * 128
     require(witness == meta["witnessByte"], "trigger witness")

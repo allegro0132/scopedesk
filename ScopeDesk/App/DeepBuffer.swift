@@ -29,6 +29,9 @@ enum DeepBuffer {
     // Records below 2.5 GS/s. Their two inputs are interleaved in another
     // order, so an application that only knows version 2 must refuse them.
     private static let dividedFormat="ScopeDesk.DeepBuffer.3"
+    // Any rate, with the trigger away from the middle. An application that
+    // expects it there must refuse these records as well.
+    private static let placedFormat="ScopeDesk.DeepBuffer.4"
     // STOP counts 64-byte ticks. DRAM commits a whole 128-byte line even
     // when the last tick is odd. The oldest sample follows the final line.
     static func lineRemainder(_ at:Int)->Int {(128-at%128)%128}
@@ -50,8 +53,11 @@ enum DeepBuffer {
             case 6:phase = .recording
             default:return nil
             }
-            let half=Double(s.deepHalfUS)*1e-6
-            duration=phase == .waiting ? Double(s.deepDeadlineUS)*1e-6-half:half
+            switch phase {
+            case .filling:duration=Double(s.deepFillUS)*1e-6
+            case .waiting:duration=Double(s.deepDeadlineUS-s.deepFillUS)*1e-6
+            case .recording:duration=Double(s.deepTailUS)*1e-6
+            }
             seconds=min(duration,max(0,elapsed-since))
         }
     }
@@ -60,12 +66,13 @@ enum DeepBuffer {
         let created:Date
         let binding:FleetBinding
         let sampleRateHz,pointsPerChannel,rawBytes:Int
-        // Only in version 3: 2.5 GS/s divided by this integer.
+        // Only below 2.5 GS/s, which is divided by this integer.
         let divider:Int?
         let layout:String
         let input:Int,rising:Bool,levelSteps:Int,hysteresis:Int
         let ordinal:Int
-        let pretriggerPercent:Int
+        // As requested, in steps of 0.1. The sample below is measured.
+        let pretriggerPercent:Double
         let triggerSample:Double
         let activeMV,rearmMV:Double
         let calibrationSHA256:String
@@ -78,6 +85,21 @@ enum DeepBuffer {
         // Version 1 files start at the reported tick. Preserve their bytes
         // and original checksums, mapping just the time view on replay.
         var leadingBytes:Int {format==legacyFormat ? lineRemainder(physicalStartByte):0}
+        /// Trigger position in 1/1000 of the record. Nil unless the format,
+        /// the rate and the position belong together.
+        var position:Int? {
+            guard (0...100).contains(pretriggerPercent) else {return nil}
+            let n=Int((pretriggerPercent*10).rounded())
+            guard Double(n)/10==pretriggerPercent,
+                  divider.map({$0>1 && pxieTriggerDivider(UInt32(clamping:$0)) != 0}) ?? true else {return nil}
+            switch format {
+            case legacyFormat:return n==500 && divider==nil && rolling==nil ? n:nil
+            case DeepBuffer.format:return n==500 && divider==nil ? n:nil
+            case dividedFormat:return n==500 && divider != nil ? n:nil
+            case placedFormat:return n != 500 ? n:nil
+            default:return nil
+            }
+        }
     }
     // Keep the redacted numeric table with the data, independently of
     // the current board and the installed Live calibration cache.
@@ -235,7 +257,7 @@ enum DeepBuffer {
             let data=try codes(first..<(first+count))
             let s=arm.settings
             var setup=LiveRefSettings(id:s.id,input:s.input,rising:s.rising,steps:s.steps,points:count,
-                hold:true,batch:true,correction:s.correction,quarter:2,hysteresis:s.hysteresis)
+                hold:true,batch:true,correction:s.correction,quarter:s.quarter,permille:s.permille,hysteresis:s.hysteresis)
             setup.residentPoints=points
             setup.io=s.io
             return LiveRefFrame(settings:setup,ordinal:arm.ordinal,scales:arm.scales,activeMV:arm.activeMV,
@@ -298,7 +320,7 @@ enum DeepBuffer {
             rotation=(written%bytes+extra)%bytes
             witness=(t.referenceGroup%(points/2))/16*128
             let reported=Double((t.referenceGroup-(written-bytes)/8)*2)+2*t.groupFraction
-            guard abs(reported-Double(points/2))<=132 else {throw invalid}
+            guard abs(reported-Double(arm.settings.residentBefore))<=132 else {throw invalid}
             trigger=reported-Double(extra/4)
         }
         private func check(_ h:[UInt64],index:Int,at:Int,skip:Int)throws {
@@ -481,10 +503,9 @@ enum DeepBuffer {
         guard log.count==size,hex(SHA256.hash(data:log))==info.logSHA256,
               hex(SHA256.hash(data:metadata))==info.manifestSHA256 else {throw invalid}
         let legacy=m.format==legacyFormat,divider=m.divider ?? 1
-        guard m.format==dividedFormat ? (m.divider != nil && divider>1 && pxieTriggerDivider(UInt32(clamping:divider)) != 0):
-                (m.divider==nil && ((legacy && m.rolling==nil) || m.format==format)),m.binding.valid,m.arm.count==34,
+        guard let position=m.position,m.binding.valid,m.arm.count==34,
               m.rawBytes==bytes,m.layout==layout(divider),m.sampleRateHz==sampleRate(divider),(!legacy || geometry.points==points),
-              m.pretriggerPercent==50,m.pageCount==pages,m.overlapChecks==pages-1,
+              m.pageCount==pages,m.overlapChecks==pages-1,
               (1..<Int(UInt32.max)).contains(m.ordinal),(0...1).contains(m.input),
               (-100...100).contains(m.levelSteps),let width=InputHysteresis(rawValue:m.hysteresis),
               info.correction?.valid != false,info.correction?.exactStep==nil,
@@ -493,7 +514,8 @@ enum DeepBuffer {
               let p=base.forTest(1000,bandMHz:20),p.sha256==m.calibrationSHA256 else {throw invalid}
         guard m.binding.port==port else {throw ScopeError("Select the original module port to view this Buffer record.")}
         var s=LiveRefSettings(id:m.binding,input:m.input,rising:m.rising,steps:m.levelSteps,
-            points:16384,hold:true,batch:true,correction:info.correction,quarter:2,hysteresis:width)
+            points:16384,hold:true,batch:true,correction:info.correction,hysteresis:width)
+        s.position=position
         s.residentPoints=geometry.points
         s.io.divider=divider
         guard s.isDeepArm else {throw invalid}
@@ -576,11 +598,12 @@ enum DeepBuffer {
                                                cancelled:cancelled,progress:progress)
         let s=arm.settings
         let divider=s.io.divider
-        let manifest=Manifest(format:divider==1 ? format:dividedFormat,created:Date(),binding:id,
+        let kind=s.position != 500 ? placedFormat:divider==1 ? format:dividedFormat
+        let manifest=Manifest(format:kind,created:Date(),binding:id,
             sampleRateHz:sampleRate(divider),pointsPerChannel:points,rawBytes:bytes,
             divider:divider==1 ? nil:divider,layout:layout(divider),
             input:s.input,rising:s.rising,levelSteps:s.steps,hysteresis:s.hysteresis.rawValue,
-            ordinal:arm.ordinal,pretriggerPercent:50,triggerSample:audit.trigger,
+            ordinal:arm.ordinal,pretriggerPercent:Double(s.position)/10,triggerSample:audit.trigger,
             activeMV:arm.activeMV,rearmMV:arm.rearmMV,calibrationSHA256:arm.tableSHA256 ?? "",
             scales:arm.scales,arm:arm.header,rolling:arm.rolling,physicalStartByte:audit.rotation,
             pageCount:pages,overlapChecks:pages-1,witnessByte:audit.witness,

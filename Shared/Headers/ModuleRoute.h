@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "TopazAPI.h"
 
 // CPU-only. The three original words remain at the same offsets.
 // For a paired source, the signed host also forwards the receiver's
@@ -159,10 +160,17 @@ static inline uint64_t PXIeLiveRefSpan(uint32_t ordinal,uint32_t key,uint32_t ti
 }
 // Bits 55:53 formerly always contained 3. A zero position preserves
 // this conservative hardware depth. 1..3 select fixed short records with
-// the reference at 25, 50, or 75 percent of the returned samples.
+// the reference at 25, 50, or 75 percent of the returned samples. Four is
+// a free position, which travels in the optional route word.
 static inline uint64_t PXIeLiveRefPosition(uint64_t ticket,uint32_t quarter) {
-    if (!ticket || quarter>3 || ((ticket>>53)&7)!=3) return 0;
+    if (!ticket || quarter>PXIeFreePosition || ((ticket>>53)&7)!=3) return 0;
     return ticket+((uint64_t)quarter<<53);
+}
+// The upper half of the route word. Zero for a preset at full rate, and
+// exactly one spelling for every other rate and position.
+static inline uint32_t PXIeLiveRefRate(uint32_t divider,uint32_t quarter,uint32_t permille) {
+    if (quarter==PXIeFreePosition) return PXIeFreePositionTag|permille<<12|divider;
+    return divider==1 ? 0:PXIeDeepRateTag|divider;
 }
 // Two fixed segments per arm. The disconnected diagnostic can also
 // deliberately leave one segment unfinished to prove a clean STOP.
@@ -170,7 +178,7 @@ static inline uint64_t PXIeLiveRefPair(uint64_t ticket,int incomplete) {
     const unsigned tag=(unsigned)(ticket>>56), tiles=(unsigned)(ticket>>48)&31u;
     const unsigned position=(unsigned)(ticket>>53)&7u;
     if ((tag!=0x58 && tag!=0x59) || (incomplete && (incomplete!=1 || tag!=0x58)) ||
-        (tiles!=1 && tiles!=4 && tiles!=16) || position<4 || position>6 ||
+        (tiles!=1 && tiles!=4 && tiles!=16) || position<4 ||
         ticket!=PXIeLiveRefPosition(PXIeLiveRefBatch((uint32_t)(ticket>>16),
             (uint32_t)ticket&65535u,tiles,tag==0x58),position-3)) return 0;
     return (ticket&~(UINT64_C(0xff)<<56))|((uint64_t)(incomplete ? 0x5c:tag==0x58 ? 0x5b:0x5a)<<56);

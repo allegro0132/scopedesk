@@ -51,6 +51,19 @@ static void mailboxTests() {
     }
 }
 
+// Position in 1/1000 of the record, spelled the way the host does it.
+static void place(lr::Choice &c,unsigned permille) {
+    const bool preset=permille==250 || permille==500 || permille==750;
+    c.quarter=preset ? permille/250:4;
+    c.permille=preset ? 0:permille;
+}
+// Groups before REF, worked out apart from the driver.
+static unsigned before(const lr::Choice &c) {
+    const unsigned ticks=(c.resident ? c.residentGroups:c.tiles*2048)/8,edge=c.resident ? 256:0,last=c.resident ? 256:1;
+    const uint64_t n=(uint64_t(ticks)*2*(c.quarter==4 ? c.permille:c.quarter*250)+1000)/2000;
+    return 8*unsigned(n<edge ? edge:n>ticks-last ? ticks-last:n);
+}
+
 struct RefBus:Bus {
     bool diagnostic=false,warm=false,armedBias=false,applied=false,settled=false;
     unsigned progressChecks=0;
@@ -68,7 +81,7 @@ struct RefBus:Bus {
             board.time=time+=us;
             return;
         }
-        if (board.arm && ((board.referenceDivider>1 || resident) ? !observedFill:(us<47 && board.expectedPre<160000))) {
+        if (board.arm && ((board.referenceDivider>1 || resident) ? !observedFill:(us<54 && board.expectedPre<160000))) {
             assert(!observedFill && us && us*625>=board.expectedPre*4 &&
                    (us-1)*625<board.expectedPre*4 && cmd==2 && !grants && !masterStarts);
             observedFill=true;
@@ -91,17 +104,19 @@ struct RefBus:Bus {
     unsigned middle=0,returned=0,offset=0;
     RefBus(const analog::Sweep &s,lr::Choice c):Bus(s,c.key) {
         if (c.quarter) {
-            const unsigned length=c.tiles==1?3872:c.tiles*2048+32;
+            const unsigned length=c.tiles==1?3872:c.tiles*2048+32,visible=c.resident ? 0:before(c);
             board.referenceDivider=c.divider;
             board.clockPair=c.divider>1;
-            board.expectedPre=(length+c.tiles*512*c.quarter)/8*c.divider;
-            board.expectedPost=((2*length-c.tiles*512*c.quarter)/8+8)*c.divider+1;
+            board.expectedPre=(length+visible)/8*c.divider;
+            board.expectedPost=((2*length-visible)/8+8)*c.divider+1;
         }
         if (c.resident) {
             resident=true;
-            const uint64_t side=uint64_t(c.residentGroups/16)*c.divider;
-            board.expectedPre=board.expectedPost=uint32_t(side);
-            board.preHigh=board.postHigh=uint32_t(side>>32);
+            const uint64_t pre=uint64_t(before(c)/8)*c.divider,post=uint64_t(c.residentGroups/8)*c.divider-pre;
+            board.expectedPre=uint32_t(pre);
+            board.expectedPost=uint32_t(post);
+            board.preHigh=uint32_t(pre>>32);
+            board.postHigh=uint32_t(post>>32);
             board.sharedBytes=c.residentGroups*8u;
         }
         diagnostic=c.test;
@@ -270,12 +285,13 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
                  unsigned tiles,unsigned input,bool rising,bool hit,bool self,
                  unsigned damage=0,std::ofstream *stream=nullptr,bool rolling=false,unsigned longMode=0,
                  analog::sense::HeldFront *front=nullptr,bool release=false,int level=1000,
-                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20,bool automatic=false,unsigned divider=1) {
+                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20,bool automatic=false,unsigned divider=1,unsigned permille=0) {
     auto run=std::make_unique<lr::Sweep>();
     const bool traverse=level!=1000;
     const auto key=pxieInputSetpoint(1000,traverse?level:rising?-16:16,input,rising,PXIeStampAPI)|(width<<10);
     lr::Choice ticket{book.ordinal+1,key,tiles,self,bool(longMode),bool(front),traverse,quarter};
     ticket.divider=divider;
+    ticket.permille=permille;
     ticket.io=pxieLiveIOWithBand(0,band);
     assert(ticket.presetKey()==s.profile.key());
     auto bus=seq ? nullptr:std::make_unique<RefBus>(s,ticket);
@@ -343,7 +359,11 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
     assert(!d.board.steps && d.returned==unsigned(self));
     if (longMode>=9) {
         assert(run->result.heldReference && !run->result.cancelled);
-        assert(hit?d.pauses==451u:(d.waited>=4000000 && d.waited<4006250));
+        // A divided window ends early enough for its longest tail.
+        const uint64_t tail=divider>1 ? (d.board.expectedPost*4ull+624)/625:0,limit=4000000-tail;
+        if (hit) assert(d.pauses==451u);
+        else if (divider>1) assert(run->result.doneUS>=limit && run->result.doneUS<limit+6250);
+        else assert(d.waited>=4000000 && d.waited<4006250);
     } else if (longMode) {
         assert(run->result.heldReference && run->result.cancelled==(longMode==2));
         assert(d.pauses==(longMode==2?2u:longMode==3?451u:longMode==6?641u:640u));
@@ -409,7 +429,7 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
     assert(run->header[2]==request && uint32_t(reply[3])==groups && reply[3]>>32==reads);
     assert(!memcmp(run->header,page.get(),sizeof run->header));
     for (unsigned i=0;i<groups;++i)
-        assert(run->frames[0].data[run->skips[0]+i]==PassiveWave::sample(input,!input,0,int(i)-int(groups*(quarter?quarter:2)/4),true));
+        assert(run->frames[0].data[run->skips[0]+i]==PassiveWave::sample(input,!input,0,int(i)-int(quarter ? before(ticket):groups/2),true));
     if (stream) {
         stream->write(reinterpret_cast<const char *>(page.get()),(lr::words+groups)*8);
         assert(*stream);
@@ -535,6 +555,44 @@ int main(int argc,char **argv) {
         q.divider=1;
         for (uint64_t invalid:{0x52460000ull,0x52460001ull,0x52460002ull,0x524609c5ull,0x52470032ull})
             assert(!rates.select(q.token(),false,accepted,invalid<<32));
+        // A position names itself and the rate in one word, or not at all.
+        for (unsigned divisor:{1u,15u,2500u}) for (unsigned at=0;at<1024;++at) {
+            place(q,at);
+            const bool named=q.quarter<4;
+            q.divider=divisor;
+            q.quarter=4;q.permille=at;
+            const uint64_t word=uint64_t(0x58000000u|at<<12|divisor)<<32;
+            assert(rates.select(PXIeLiveRefPosition(q.baseToken(),4),false,accepted,word)==(!named && at<=1000));
+            if (named || at>1000) continue;
+            assert(accepted.permille==at && accepted.divider==divisor && accepted.route()==word && accepted.passiveInput());
+            assert(!rates.select(q.token(),false,accepted,0) && !rates.select(q.token(),false,accepted,uint64_t(PXIeDeepRateTag|15u)<<32));
+            for (unsigned quarter:{0u,1u,2u,3u})
+                assert(!rates.select(PXIeLiveRefPosition(q.baseToken(),quarter),false,accepted,word));
+        }
+        place(q,333);
+        for (unsigned bad:{0x58000000u|333u<<12,0x58000000u|333u<<12|2u,0x58400000u|333u<<12|1u,0x59000000u|333u<<12|1u})
+            assert(!rates.select(q.token(),false,accepted,uint64_t(bad)<<32));
+        q.divider=1;
+        q.dual=true;
+        for (unsigned holdoff:{0u,2u}) {
+            q.holdoff=holdoff;
+            assert(rates.select(q.token(),false,accepted,q.route()) && accepted.dual && accepted.permille==333 && accepted.holdoff==holdoff);
+        }
+        q.dual=false;q.holdoff=0;
+        q.batch=false;
+        assert(q.valid());
+        q.batch=true;q.hold=false;q.test=true;
+        assert(!q.valid());
+        q.hold=true;q.test=false;
+        for (unsigned role:{1u,2u}) {
+            q.io=pxieLiveBusKey(role,0,0,20);
+            if (role==2) q.key=pxieInputSetpoint(1000,0,0,1,PXIeStampAPI);
+            assert(q.valid() && rates.select(q.token(),false,accepted,q.route()) && accepted.permille==333 && !accepted.passiveInput());
+        }
+        q.io=PXIeLivePilotRoute;
+        assert(!q.valid());
+        place(q,500);
+        q.io=0;
         for (unsigned source:{0u,1u,2u,3u}) {
             q.io=pxieLiveIOKey(source,0,0,0,0);
             assert(q.passiveInput());
@@ -558,6 +616,15 @@ int main(int argc,char **argv) {
             assert(divided.ordinal==1 && !receiver.active);
         }
         puts("Live REF: all 16 rolling rates, register readback and 65536 samples passed");
+        // Input 1 puts REF on the wrap of the slot, so every read splits.
+        for (unsigned tiles:{1u,4u,16u}) for (unsigned factor:{0u,1u,38u,2500u}) for (unsigned at:{0u,1u,66u,333u,501u,940u,999u,1000u}) {
+            lr::Journal free{};
+            analog::sense::HeldFront receiver{};
+            test(cal,s,free,tiles,!factor,true,at!=66,false,0,nullptr,false,9,
+                 &receiver,true,1000,nullptr,4,0,20,true,factor ? factor:1,at);
+            assert(free.ordinal==1 && !receiver.active);
+        }
+        puts("Live REF: 96 free positions, register readback and all samples passed");
         for (unsigned arm=1;arm<=400;++arm)
             test(cal,s,journal,4,0,true,true,false,0,nullptr,false,arm==380?10:9,
                  &front,arm==400,1000,&batch,2,0,20,true);
@@ -720,4 +787,19 @@ int main(int argc,char **argv) {
     // trigger. Exercise the restored journal across all sixteen leases.
     for (unsigned i=0;i<16;++i)
         test(cal,s,book,16,1-i/8,true,true,true,0,argc==2?&file:nullptr,false,0,nullptr,false,1000,nullptr,2);
+    if (argc!=2) return 0;
+    // Free positions for the Swift decoder. Each one starts a new journal.
+    for (unsigned tiles:{1u,4u,16u}) {
+        for (unsigned factor:{1u,38u,2500u}) for (unsigned at:{0u,1u,333u,940u,1000u}) {
+            lr::Journal free{};
+            analog::sense::HeldFront receiver{};
+            test(cal,s,free,tiles,factor==1,true,at!=940,false,0,&file,false,9,
+                 &receiver,true,1000,nullptr,4,0,20,true,factor,at);
+        }
+        for (unsigned at:{0u,333u,1000u}) {
+            lr::Journal free{};
+            for (auto mode:{PairBus::early,PairBus::split})
+                pairRun(cal,s,free,tiles,4,0,mode,&file,0,nullptr,true,0,at);
+        }
+    }
 }

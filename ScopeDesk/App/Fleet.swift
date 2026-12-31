@@ -174,6 +174,12 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var selectableDepth=false
     // Deep records also run at every Live rate below 2.5 GS/s.
     var deepRates=false
+    // The trigger can be anywhere in a record, in steps of 0.1%.
+    var freePosition=false
+    /// An older driver has three positions for short records and one for deep ones.
+    func accepts(position:Int,deep:Bool)->Bool {
+        freePosition || (deep ? position==500:[250,500,750].contains(position))
+    }
     // The FPGA rearms its own trigger and streams records meanwhile.
     var recordRing=false
     // It can also stop by itself when every onboard slot holds a record.

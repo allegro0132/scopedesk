@@ -9,15 +9,18 @@ struct DeepBufferView:Sendable {
         let identity:UUID
         let points:Int
         let trigger:Double
+        /// Sample that the trigger was requested at.
+        let place:Int
         init(_ record:DeepBuffer.Capture) {
             identity=record.identity
             points=record.points
             trigger=record.triggerSample
+            place=record.arm.settings.residentBefore
         }
         // The card stops on a whole DRAM line, so the trigger is up to 148
-        // samples away from the middle. Show it at the same place in every
-        // record. A close view then stays on the edge as the card rearms.
-        private var shift:Int {anchor-points/2}
+        // samples away from the requested place. Show it at the same place in
+        // every record. A close view then stays on the edge as the card rearms.
+        private var shift:Int {anchor-place}
         /// Sample next to the captured edge.
         var anchor:Int {Int(trigger.rounded())}
         func samples(_ view:ScopeViewport)->Range<Int> {
@@ -34,18 +37,24 @@ struct DeepBufferView:Sendable {
         func detail(_ view:ScopeViewport)->ScopeViewport {
             let count=DeepBufferView.detailLimit
             guard view.range.count>count else {return view}
-            let center=view.range.contains(points/2) ? points/2:view.range.lowerBound+view.range.count/2
+            let center=view.range.contains(place) ? place:view.range.lowerBound+view.range.count/2
             var next=view
             next.set(first:min(view.range.upperBound-count,max(view.range.lowerBound,center-count/2)),count:count)
             return next
         }
         /// Keep the zoom and the distance to the trigger in another record.
-        func carry(_ view:ScopeViewport?)->ScopeViewport {
+        func carry(_ old:Shown?)->ScopeViewport {
             var next=ScopeViewport(0..<points)
-            guard let view,view.travel>0 else {return next}
-            next.set(first:view.range.lowerBound-view.bounds.count/2+points/2,count:view.range.count)
+            guard let old,old.view.travel>0 else {return next}
+            next.set(first:old.view.range.lowerBound-old.place+place,count:old.view.range.count)
             return next
         }
+        func shown(_ view:ScopeViewport?)->Shown? {view.map {Shown(view:$0,place:place)}}
+    }
+    /// A view of a record, and the place of the trigger in that record.
+    struct Shown:Sendable {
+        let view:ScopeViewport
+        let place:Int
     }
     /// The interleaving fit needs a fixed length of context. It is reused
     /// for every view inside, so close pans neither read nor fit again.
@@ -116,7 +125,7 @@ struct DeepBufferView:Sendable {
                 activeMV:record.arm.activeMV,rearmMV:record.arm.rearmMV,rising:s.rising) else {throw LiveRefFrame.invalid}
         guide=SD200Recording.HardwareGuide(input:s.io.label(s.input),rising:s.rising,
             edge:(origin.trigger-Double(range.lowerBound))/Double(width),band:band,
-            pretrigger:.init(fraction:0.5,length:Double(points)/Double(width)))
+            pretrigger:.init(fraction:Double(origin.place)/Double(points),length:Double(points)/Double(width)))
     }
 
     private static func reduced(_ record:DeepBuffer.Capture,_ range:Range<Int>,_ width:Int,

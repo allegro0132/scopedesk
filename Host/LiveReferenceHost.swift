@@ -404,8 +404,9 @@ enum LiveRefCLI {
     static func deep(_ arguments:[String],stop:StreamStop)throws->DeepResult {
         let save=arguments.last=="--save"
         var args=save ? Array(arguments.dropLast()):arguments
-        guard (7...10).contains(args.count),["0","1"].contains(args[4]) else {throw DeepBuffer.invalid}
-        // Optional and in this order: hysteresis, rate divider, points.
+        guard (7...11).contains(args.count),["0","1"].contains(args[4]) else {throw DeepBuffer.invalid}
+        // Optional and in this order: position, hysteresis, rate divider, points.
+        let place=args.count>7 && LiveRefSettings.position(args[7]) != nil ? args.remove(at:7):"pre50"
         var points=DeepBuffer.points
         if args.count>7,let n=Int(args[args.count-1]) {
             guard DeepBuffer.sizes.contains(n) else {throw DeepBuffer.invalid}
@@ -415,7 +416,7 @@ enum LiveRefCLI {
         let rate=args.count>7 && args[args.count-1].hasPrefix("div") ? [args.removeLast()]:[]
         guard args.count==7 || (args.count==8 && ["h1","h5","h10"].contains(args[7])) else {throw DeepBuffer.invalid}
         let id=try pin(args)
-        let options=["live-ref-fast"]+Array(args[1...6])+["16384","1","pre50"]+Array(args.dropFirst(7))+rate
+        let options=["live-ref-fast"]+Array(args[1...6])+["16384","1",place]+Array(args.dropFirst(7))+rate
         var (s,_)=try settings(options,id:id)
         s.residentPoints=points
         let result=try LiveRefRun.deep(s,stop:stop,generation:FleetNative.coordinator.generation) {_ in}
@@ -615,7 +616,7 @@ enum LiveRefCLI {
         let verifiedUnmap:Bool
         let programmedMV:Double
         let correction:LiveRefCorrection?
-        let shortPretriggerPercent:Int?
+        let shortPretriggerPercent:Double?
         let hysteresisPercent:Int
         let holdoffUS:Int
         let segmentsPerArm,partialArms,records:Int
@@ -724,7 +725,7 @@ enum LiveRefCLI {
             options=options.dropLast()
         }
         if timed {
-            guard args.count==12,args[8]=="1",["pre25","pre50","pre75"].contains(args[9]),
+            guard args.count==12,args[8]=="1",LiveRefSettings.position(args[9]) != nil,
                   let source=ClockCheck.Source(rawValue:args[10]),source != .pxi10,
                   let hz=Int(args[11]),String(hz)==args[11],let q=ClockCheck.Request(source,hz)
             else {throw LiveRefFrame.invalid}
@@ -757,8 +758,8 @@ enum LiveRefCLI {
                 options=options.dropLast()
             }
         }
-        if let key=options.first,let q=["pre25":1,"pre50":2,"pre75":3][key] {
-            s.quarter=q
+        if let place=options.first.flatMap(LiveRefSettings.position) {
+            s.position=place
             options=options.dropFirst()
         }
         if let key=options.first {
@@ -802,7 +803,7 @@ enum LiveRefCLI {
                        seconds:duration,receipts:reports,
                        hits:reports.filter(\.triggered).count,verifiedUnmap:true,
                        programmedMV:s.programmedMV,correction:s.correction,
-                       shortPretriggerPercent:s.quarter>0 ? s.quarter*25:nil,hysteresisPercent:s.hysteresis.percent,
+                       shortPretriggerPercent:s.quarter>0 ? Double(s.position)/10:nil,hysteresisPercent:s.hysteresis.percent,
                        holdoffUS:s.holdoff.us,
                        segmentsPerArm:s.segments,partialArms:reports.filter(\.partial).count,
                        records:reports.filter(\.triggered).count*s.segments,incompleteTest:s.incompleteTest,

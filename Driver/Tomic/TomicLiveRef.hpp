@@ -197,9 +197,9 @@ struct Choice {
     unsigned divider=1;
     bool resident=false;
     unsigned residentGroups=PXIeDeepGroups;
-    uint64_t route() const {
-        return divider==1 ? io:((uint64_t(0x52460000u|divider)<<32)|io);
-    }
+    unsigned permille=0;
+    bool freePosition() const {return quarter==PXIeFreePosition;}
+    uint64_t route() const {return uint64_t(PXIeLiveRefRate(divider,quarter,permille))<<32|io;}
     // Automatic Live may only listen. Never route outputs or internal test steps.
     bool passiveInput() const {
         if (!hold || !batch || test || traverse || incomplete || clockSource() ||
@@ -223,7 +223,7 @@ struct Choice {
     uint32_t frontCode() const {return clockSource() ? 0:io;}
     uint32_t presetKey() const {return pxieLiveIOPreset(frontCode());}
     record::LiveDepth depth() const {
-        return quarter ? record::LiveDepth{tiles,quarter,divider,resident,residentGroups}:record::LiveDepth{};
+        return quarter ? record::LiveDepth{tiles,quarter,divider,resident,residentGroups,permille}:record::LiveDepth{};
     }
     uint64_t baseToken() const {
         if (batch) return traverse || test==hold ? 0:PXIeLiveRefBatch(ordinal,key,tiles,test);
@@ -242,6 +242,10 @@ struct Choice {
         if (divider!=1 && (!quarter || !depth().valid() || !hold || !batch || test ||
             traverse || incomplete || clockSource() || pxieLiveBusRole(io) || io==PXIeLivePilotRoute ||
             pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
+        // A free position belongs to a passive input, on one card or two.
+        if (permille && !freePosition()) return false;
+        if (freePosition() && (!depth().valid() || !hold || test || traverse || incomplete ||
+            io==PXIeLivePilotRoute || pxieLiveStepPilot(io))) return false;
         if (!token() || !pxieInputSetting(key,1000,&p,&pos) || p.input>1 || p.rising>1 ||
             p.levelUV%2500 || p.levelUV< -250000 || p.levelUV>250000 ||
             (key&~0xc00u)!=pxieInputSetpoint(1000,p.levelUV/2500,p.input,p.rising,PXIeStampAPI)) return false;
@@ -304,18 +308,20 @@ struct Journal {
     uint64_t busReadyUS=0;
     bool select(uint64_t value,bool test,Choice &choice,uint64_t io=0) const {
         const unsigned tagRate=uint32_t(io>>32);
-        if (tagRate && (tagRate&0xffff0000u)!=0x52460000u) return false;
+        const bool placed=tagRate>>22==PXIeFreePositionTag>>22;
+        if (tagRate && !placed && (tagRate&0xffff0000u)!=PXIeDeepRateTag) return false;
         const unsigned wire=value>>56;
         const bool spaced=wire>=0x60 && wire<=0x6e && (wire&3u)!=3;
         const unsigned tag=spaced ? 0x5a+(wire&3u):wire;
         const unsigned holdoff=spaced ? 1+(wire-0x60)/4:0;
         const unsigned position=(value>>53)&7u;
-        if (position<3 || position>6) return false;
+        if (position<3 || placed!=(position==3u+PXIeFreePosition)) return false;
         const bool dual=tag>=0x5a && tag<=0x5c;
         Choice c{uint32_t(value>>16),uint32_t(value&65535u),uint32_t((value>>48)&31u),test,
                  tag==0x54 || tag==0x59 || tag==0x5a, tag==0x59 || tag==0x58 || dual,
                  tag==0x56,position-3,dual,tag==0x5c,holdoff,uint32_t(io)};
-        if (tagRate) c.divider=tagRate&65535u;
+        if (placed) c.permille=tagRate>>12&1023u;
+        if (tagRate) c.divider=tagRate&(placed ? 4095u:65535u);
         if (c.route()!=io || !value || c.token()!=value || !c.valid() || c.ordinal!=ordinal+1 ||
             (pending && (!ordinal || !stopped.fromRef ||
              !stopped.matches(stopped.raw,stopped.records)))) return false;

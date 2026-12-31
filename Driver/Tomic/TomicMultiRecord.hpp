@@ -487,8 +487,9 @@ class Session {
     bool witness(const Plan &p,uint32_t slot,const uint8_t *data) {
         const auto &d=out.geometry.depth;
         // At 4k the second read covers all but the first 128 bytes. The
-        // longer frames are read again around the reference.
-        const uint32_t offset=d.tiles==1 ? 128:(d.visibleBefore()-PXIeRecordPoints/2)*8;
+        // longer frames are read again around the reference, or at the
+        // nearer end of the frame.
+        const uint32_t offset=d.tiles==1 ? 128:d.witness()*8;
         fullRate::Slice part[2]{};
         uint32_t parts=0;
         if (offset%128 || !Plan::split(out.geometry.board.span,p.begin+offset,witnessBytes,p.written,part,parts))

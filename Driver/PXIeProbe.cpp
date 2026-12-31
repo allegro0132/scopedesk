@@ -228,6 +228,7 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIeDeepSelectable", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeDeepBufferProtocol", attachment.entry ? PXIeDeepVersion : 0) ||
             !put(props, "PXIeDeepRateProtocol", attachment.entry ? PXIeDeepRateProtocol : 0) ||
+            !put(props, "PXIeFreePositionProtocol", attachment.entry ? PXIeFreePositionProtocol : 0) ||
             !put(props, "PXIePassiveRateProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassivePFIProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeIdleTemperatureProtocol", attachment.entry ? 1 : 0) ||

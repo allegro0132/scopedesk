@@ -66,6 +66,7 @@ extension Chassis {
                 result.passiveRate=result.passiveTrigger && p["PassiveRateProtocol"]==1
                 result.selectableDepth=p["DeepSelectable"]==1
                 result.deepRates=result.selectableDepth && result.passiveRate && p["DeepRateProtocol"]==PXIeDeepRateProtocol
+                result.freePosition=p["FreePositionProtocol"]==PXIeFreePositionProtocol
                 let memory=RecordRing.Memory(p)
                 result.recordRing=result.passiveTrigger && memory != nil &&
                     p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol)
@@ -111,6 +112,7 @@ extension Chassis {
                     [175,300].contains(preset.bandMHz) && !previousLive && readyForInput
                 let refFront=(live && preset.field==PXIeRollingFront) || wide
                 result.supportsLiveIO2=p["LiveIOProtocol"]==2 && refFront
+                result.freePosition=p["FreePositionProtocol"]==PXIeFreePositionProtocol
                 result.supportsLiveBus=result.supportsLiveIO2 && p["LiveBusProtocol"]==Int(PXIeLiveBusProtocol)
                 let standard=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
                 result.supportsInternalCal=standard || (wide && p["VolatileCalProtocol"]==1 &&

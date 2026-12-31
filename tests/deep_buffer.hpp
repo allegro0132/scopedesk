@@ -72,7 +72,7 @@ static void deepTests(const AnalogCal &cal,const analog::Sweep &s,std::ofstream 
     for (unsigned i=0;i<8;++i) {
         auto bad=c;
         if (i==0) bad.io=pxieLiveIOKey(1,0,0,0,0);
-        if (i==1) bad.quarter=1;
+        if (i==1) bad.quarter=5;
         if (i==2) bad.tiles=16;
         if (i==3) bad.divider=51;
         if (i==4) bad.dual=true;
@@ -81,13 +81,21 @@ static void deepTests(const AnalogCal &cal,const analog::Sweep &s,std::ofstream 
         if (i==7) bad.hold=false;
         assert(!bad.valid());
     }
+    for (unsigned quarter:{1u,2u,3u}) {auto good=c;good.quarter=quarter;assert(good.passiveInput() && good.depth().valid());}
+    for (unsigned place:{1u,250u,500u,750u,1001u}) for (unsigned quarter:{2u,4u}) {
+        auto x=c;x.quarter=quarter;x.permille=place;
+        assert(x.valid()==(quarter==4 && place==1));
+    }
     for (auto groups:{0u,65536u,131073u,536870912u}) {
         auto bad=c; bad.residentGroups=groups;
         assert(!bad.valid());
     }
-    for (unsigned run=0;run<15;++run) {
+    // Twelve depths at 50%, then both ends and some free positions.
+    static constexpr unsigned places[]={0,1,250,333,750,900,999,1000};
+    for (unsigned run=0;run<15+2*8;++run) {
         const unsigned mode=run<4 ? run:0;
-        c.residentGroups=run<4 ? 1u<<28:1u<<(run+13);
+        c.residentGroups=run<4 ? 1u<<28:run<15 ? 1u<<(run+13):run%2 ? 1u<<17:1u<<20;
+        place(c,run<15 ? 500:places[(run-15)/2]);
         lr::Journal book{};
         analog::sense::HeldFront front{};
         auto sweep=std::make_unique<lr::Sweep>();
@@ -114,6 +122,10 @@ static void deepTests(const AnalogCal &cal,const analog::Sweep &s,std::ofstream 
             continue;
         }
         assert(reader.written>=reader.length && reader.written%64==0);
+        {
+            const auto at=reader.center-(reader.written-reader.length)/8,want=before(c)*1ull;
+            assert(at+72>want && at<=want+8);
+        }
         if ((!run || run==4 || run==8) && fixture) deepFixture(*fixture,reader,*page);
         assert(book.permits(PXIeDeepArm) && book.permits(PXIeDeepNext) && book.permits(PXIeDeepCommit));
         auto w=std::make_unique<deep::Wave>();
@@ -151,5 +163,5 @@ static void deepTests(const AnalogCal &cal,const analog::Sweep &s,std::ofstream 
         w->seek=reader.length-deep::bytes+128;
         assert(!w->validSeek());
     }
-    puts("Deep Buffer: 12 ring depths from 1 MiB to 2 GiB, multi-wrap, corrupt overlap/witness, timeout, cancel, stale tickets passed");
+    puts("Deep Buffer: 12 ring depths from 1 MiB to 2 GiB, 8 trigger positions, multi-wrap, corrupt overlap/witness, timeout, cancel, stale tickets passed");
 }

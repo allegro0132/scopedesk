@@ -9,7 +9,8 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
     let pairedReadout:Bool?
     let edge:String?
     let programmedMV:Double?
-    let bandwidthMHz,points,segments,pretriggerPercent,holdoffUS:Int
+    let bandwidthMHz,points,segments,holdoffUS:Int
+    let pretriggerPercent:Double
     init?(_ p:[String:Int]) {
         guard p["LiveBusProtocol"]==PXIeLiveBusProtocol,p["LiveRefBatch"]==1,
               let n=p["LiveRefInFlight"],let seq=UInt32(exactly:n),seq>0,seq<UInt32.max,
@@ -19,7 +20,10 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
         let key=UInt32(word&65535),tiles=UInt32(word>>48&31)
         let position=UInt32(word>>53&7),side=pxieLiveBusRole(io)
         var level=PXIeSenseChoice(),config=PXIeLiveIOPlan()
-        guard (4...6).contains(position),[1,4,16].contains(tiles),
+        // The request only says that the position is free, not where it is.
+        let free=position==UInt32(3+PXIeFreePosition),permille=p["LiveRefPermille"] ?? 0
+        guard free ? (0...1000).contains(permille) && ![250,500,750].contains(permille):
+                (4...6).contains(position) && permille==0,[1,4,16].contains(tiles),
               side==1 || side==2,pxieLiveStepPilot(io)==0,io != PXIeLivePilotRoute,
               pxieInputLevel(UInt64(key),1000,&level) != 0,
               pxieLiveIOSetting(UInt64(io),key,&config) != 0 else {return nil}
@@ -31,7 +35,7 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
                 parsed=(test,2,h.us)
             }
         }
-        guard let parsed,!parsed.test || (side==1 && config.bnc==0 && config.filter==0 &&
+        guard let parsed,!parsed.test || (!free && side==1 && config.bnc==0 && config.filter==0 &&
               level.levelUV==(level.rising==1 ? -40000:40000)) else {return nil}
         if let mode=p["LiveBusReadMode"] {
             switch mode {
@@ -53,7 +57,8 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
         programmedMV=side==2 ? nil:Double(config.levelUV)/1000
         bandwidthMHz=Int(pxieLiveIOBand(io))
         points=Int(tiles)*4096;segments=parsed.count
-        pretriggerPercent=Int(position-3)*25;holdoffUS=parsed.delay
+        holdoffUS=parsed.delay
+        pretriggerPercent=free ? Double(permille)/10:Double(position-3)*25
     }
 }
 
@@ -91,7 +96,7 @@ struct LiveBusPlan:Sendable,Equatable {
         if pilot {lead.io.clockOut=true;lead.io.clockPilot=true}
         if step {lead.io.stepPilot=true}
         let listen=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:setup.points,
-            hold:true,batch:true,quarter:setup.quarter,dual:setup.dual,holdoff:setup.holdoff,
+            hold:true,batch:true,quarter:setup.quarter,permille:setup.permille,dual:setup.dual,holdoff:setup.holdoff,
             io:LiveRefIO(bus:.listener,bandMHz:setup.io.bandMHz))
         guard lead.choice != nil,listen.choice != nil else {throw LiveRefFrame.invalid}
         source=lead;listener=listen
@@ -278,7 +283,7 @@ struct LiveBusTransfer:Sendable,Encodable {
         for f in [frame.firstFrame,frame].compactMap({$0}) {
             guard let t=f.timing,t.referenceGroup>=s.visibleBefore/2 else {throw LiveRefFrame.invalid}
             let start=(t.referenceGroup-s.visibleBefore/2)/16*128
-            let anchor=s.points==4096 ? start:(t.referenceGroup/16*16-1024)*8
+            let anchor=start+s.witnessGroups*8
             for (offset,width) in [(anchor,PXIeWaveBytes),(start,s.transferGroups*8)] {
                 guard offset>=0,width>0 else {throw LiveRefFrame.invalid}
                 sizes.append(width)

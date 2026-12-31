@@ -71,9 +71,7 @@ struct Record {
     bool liveWindows(Request &witness,Request &frame) const {
         if (live.resident || !live.enabled() || !live.supports(2*slot/span) || origin.code) return false;
         const uint64_t begin=base()+uint64_t(live.transfer())*width;
-        // At 4k the witness covers the whole return, including an
-        // off-centre REF. At 16k/64k keep it centred at the TDC position.
-        const auto point=live.tiles==1 ? begin : begin+(live.visibleBefore()-PXIeRecordPoints/2)*width;
+        const auto point=begin+uint64_t(live.witness())*width;
         const unsigned size=live.transfer()*width;
         if (point<begin || point+shortSize>begin+size ||
             !witness.build<span>(point,shortSize,written)) return false;
@@ -154,7 +152,7 @@ struct Record {
                 center*8<next.written-ringBytes || center*8>=next.written)
                 return PlanIssue::window;
             const auto relative=center-(next.written-ringBytes)/8;
-            if (relative>depth.residentGroups/2+8 || relative+65<depth.residentGroups/2)
+            if (relative>depth.residentBefore()+8 || relative+65<depth.residentBefore())
                 return PlanIssue::center;
         } else if (depth.enabled()) {
             Request witness,frame;

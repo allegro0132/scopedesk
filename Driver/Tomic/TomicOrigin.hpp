@@ -64,15 +64,21 @@ struct LiveDepth {
     // stores the entire stopped ring, independent of the Live tile size.
     bool resident=false;
     unsigned residentGroups=PXIeDeepGroups;
+    // Only with quarter 4. A preset never has two spellings.
+    unsigned permille=0;
+    constexpr bool position() const {
+        return quarter==PXIeFreePosition ? permille<=1000 && (permille%250 || !permille || permille==1000):
+            quarter>=1 && quarter<=3 && !permille;
+    }
     constexpr bool allowedRate() const {
         return pxieTriggerDivider(divider);
     }
-    constexpr bool enabled() const { return tiles || quarter; }
+    constexpr bool enabled() const { return tiles || quarter || permille; }
     constexpr bool valid() const {
-        if (resident) return tiles==4 && quarter==2 && allowedRate() &&
+        if (resident) return tiles==4 && position() && allowedRate() &&
             residentGroups>=PXIeDeepMinGroups && residentGroups<=PXIeDeepGroups &&
             !(residentGroups&(residentGroups-1));
-        return !enabled() ? divider==1 : allowedRate() && ((tiles==1 || tiles==4 || tiles==16) && quarter>=1 && quarter<=3);
+        return !enabled() ? divider==1 : allowedRate() && ((tiles==1 || tiles==4 || tiles==16) && position());
     }
     constexpr bool supports(unsigned slots) const {
         return valid() && (slots==1 || (slots==2 && enabled() && !resident));
@@ -81,15 +87,28 @@ struct LiveDepth {
     constexpr unsigned transfer() const {
         return tiles==1 ? PXIeStreamWindowBytes/8 : groups()+PXIeStreamOverlap/8;
     }
-    constexpr unsigned visibleBefore() const {return groups()*quarter/4;}
+    constexpr unsigned perMille() const {return quarter==PXIeFreePosition ? permille:quarter*250;}
+    constexpr unsigned visibleBefore() const {return pxieLivePretrigger(groups(),perMille(),false);}
+    // Groups of the stopped ring in front of the reference.
+    constexpr unsigned residentBefore() const {return pxieLivePretrigger(residentGroups,perMille(),true);}
+    // First group of the independent second read, relative to the aligned
+    // frame. At 4k it covers the whole return. The longer frames keep it
+    // around the reference, and inside the frame near both ends.
+    constexpr unsigned witness() const {
+        if (tiles==1) return 0;
+        const unsigned at=visibleBefore()/16*16,half=PXIeRecordPoints/2,last=transfer()-PXIeWaveBytes/8;
+        return at<half ? 0:at-half<last ? at-half:last;
+    }
     constexpr unsigned before() const {return resident ? 0:transfer()+visibleBefore();}
     constexpr unsigned after() const {return 2*transfer()-visibleBefore();}
     // Eight groups per 6.4 ns tick before division. The largest slow deep
-    // record needs 4.19e10 ticks on each side, so neither fits 32 bits.
-    constexpr uint64_t lead() const {return uint64_t(resident ? residentGroups/16:before()/8)*divider;}
-    constexpr uint64_t trail() const {return resident ? uint64_t(residentGroups/16)*divider:uint64_t(after()/8+8)*divider+1;}
+    // record needs up to 8.39e10 ticks on one side, more than 32 bits.
+    constexpr uint64_t lead() const {return uint64_t((resident ? residentBefore():before())/8)*divider;}
+    constexpr uint64_t trail() const {
+        return resident ? uint64_t((residentGroups-residentBefore())/8)*divider:uint64_t(after()/8+8)*divider+1;
+    }
     // A divided deep record listens for the whole trigger window once its
-    // pretrigger half is full. At full rate the window keeps its original
+    // pretrigger part is full. At full rate the window keeps its original
     // definition, so existing requests and records are unchanged.
     constexpr bool paced() const {return resident && divider>1;}
     static constexpr unsigned micros(uint64_t ticks) {return unsigned((ticks*4+624)/625);}
@@ -101,12 +120,22 @@ struct LiveDepth {
     // Longest time from START to REF.
     constexpr unsigned windowUS() const {return paced() ? fillUS()+PXIeLiveRefHoldUS:unsigned(PXIeLiveRefHoldUS);}
     constexpr bool operator==(LiveDepth other) const {
-        return tiles==other.tiles && quarter==other.quarter && divider==other.divider && resident==other.resident && residentGroups==other.residentGroups;
+        return tiles==other.tiles && quarter==other.quarter && divider==other.divider && resident==other.resident && residentGroups==other.residentGroups &&
+            permille==other.permille;
     }
 };
 static_assert(LiveDepth{1,1}.lead()==548 && LiveDepth{1,3}.trail()==785 &&
               LiveDepth{4,2}.lead()==1540 && LiveDepth{4,2}.trail()==1553 &&
               LiveDepth{16,3}.lead()==7172 && LiveDepth{16,1}.trail()==7185);
+// A free position moves whole ticks. The lead and the trail share one sum.
+static_assert(LiveDepth{4,4,1,false,PXIeDeepGroups,0}.lead()==1028 && LiveDepth{4,4,1,false,PXIeDeepGroups,0}.trail()==2065 &&
+              LiveDepth{4,4,1,false,PXIeDeepGroups,1000}.lead()==2051 && LiveDepth{4,4,1,false,PXIeDeepGroups,1000}.trail()==1042 &&
+              LiveDepth{16,4,1,false,PXIeDeepGroups,333}.visibleBefore()==1364*8 &&
+              !LiveDepth{4,4,1,false,PXIeDeepGroups,500}.valid() && !LiveDepth{4,2,1,false,PXIeDeepGroups,333}.valid());
+static_assert(LiveDepth{16,4,1,false,PXIeDeepGroups,1000}.witness()==PXIeLiveRefLongBytes/8-PXIeWaveBytes/8 &&
+              LiveDepth{16,4,1,false,PXIeDeepGroups,1}.witness()==0 && LiveDepth{16,2}.witness()==16384-1024);
+static_assert(LiveDepth{4,4,1,true,PXIeDeepMinGroups,0}.lead()==PXIeDeepEdgeTicks &&
+              LiveDepth{4,4,1,true,PXIeDeepMinGroups,1000}.trail()==PXIeDeepEdgeTicks);
 static_assert(LiveDepth{4,2,2500,true}.lead()==41943040000ull && LiveDepth{4,2,2500,true}.tailUS()==268435456u &&
               LiveDepth{4,2,1,true}.lead()==PXIeDeepHalfTicks && LiveDepth{4,2,1,true}.windowUS()==PXIeLiveRefHoldUS);
 }

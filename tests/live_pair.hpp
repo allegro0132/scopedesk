@@ -14,16 +14,16 @@ struct PairBus : SegmentsBus<2> {
         window=2;
         board.expectedHoldoffTicks=topaz::record::Holdoff{c.holdoff}.ticks();
         const unsigned length=c.tiles==1 ? 3872:c.tiles*2048+32;
-        board.expectedPre=(length+c.tiles*512*c.quarter)/8;
-        board.expectedPost=(2*length-c.tiles*512*c.quarter)/8+9;
+        board.expectedPre=(length+before(c))/8;
+        board.expectedPost=(2*length-before(c))/8+9;
         middle=s.profile.bias[board.channel][analog::center];
         offset=s.profile.bias[board.channel][board.rising?analog::down:analog::up];
         incoming=m==empty ? 0:m==early || m==split || m==bench ? 2:1;
     }
     void delayUS(unsigned us) {
-        if (board.arm && (us<47 || us==PXIeLiveRefQuickUS || us==PXIeLiveRefSteadyUS)) {
+        if (board.arm && (us<54 || us==PXIeLiveRefQuickUS || us==PXIeLiveRefSteadyUS)) {
             assert(cmd==2 && !grants && !masterStarts);
-            if (us<47) assert(us && us*625>=board.expectedPre*4 && (us-1)*625<board.expectedPre*4);
+            if (us<54) assert(us && us*625>=board.expectedPre*4 && (us-1)*625<board.expectedPre*4);
             else {
                 ++pauses;
                 assert(us==(pauses<=PXIeLiveRefQuickPolls?PXIeLiveRefQuickUS:PXIeLiveRefSteadyUS));
@@ -107,7 +107,8 @@ struct PairLease {
 };
 static void pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,unsigned tiles,
                     unsigned quarter,unsigned channel,PairBus::Mode mode,std::ofstream *file=nullptr,
-                    unsigned damage=0,PairLease *group=nullptr,bool release=true,unsigned holdoff=0) {
+                    unsigned damage=0,PairLease *group=nullptr,bool release=true,unsigned holdoff=0,
+                    unsigned permille=0) {
     const bool test=mode>=PairBus::bench,half=mode==PairBus::incomplete;
     const auto key=pxieInputSetpoint(1000,channel?16:-16,channel,!channel,PXIeStampAPI);
     const auto pos=PXIeLiveRefPosition(PXIeLiveRefBatch(book.ordinal+1,key,tiles,test),quarter);
@@ -115,8 +116,9 @@ static void pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &boo
     assert(!PXIeLiveRefHoldoff(pos,half,5) && !PXIeLiveRefHoldoff(pos,half,UINT32_MAX));
     if (!holdoff) assert(request==PXIeLiveRefPair(pos,half));
     lr::Choice choice{};
-    assert(!book.select(request,!test,choice) && book.select(request,test,choice));
-    assert(choice.incomplete==half && choice.dual && choice.quarter==quarter && choice.batch && choice.holdoff==holdoff);
+    const uint64_t route=uint64_t(PXIeLiveRefRate(1,quarter,permille))<<32;
+    assert(!book.select(request,!test,choice,route) && book.select(request,test,choice,route));
+    assert(choice.permille==permille && choice.incomplete==half && choice.dual && choice.quarter==quarter && choice.batch && choice.holdoff==holdoff);
     auto run=std::make_unique<lr::Series<2>>();
     assert(!std::make_unique<lr::Sweep>()->start(book,0,choice) && run->start(book,0,choice));
     PairLease local;
@@ -213,7 +215,7 @@ static void pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &boo
     assert(run->header[37]==topaz::dma::pair(per,per) && !memcmp(page.get(),run->header,sizeof run->header));
     auto *data=page->contents+PXIeLiveRefPairWords;
     for (unsigned j=0;j<2;++j) for (unsigned i=0;i<groups;++i)
-        assert(data[j*groups+i]==PassiveWave::sample(channel,!channel,j,int(i)-int(groups*quarter/4),true));
+        assert(data[j*groups+i]==PassiveWave::sample(channel,!channel,j,int(i)-int(before(choice)),true));
     if (file) {
         file->write(reinterpret_cast<const char *>(page.get()),(PXIeLiveRefPairWords+2*groups)*8);
         assert(*file);
@@ -266,6 +268,13 @@ static void pairTests(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &b
         pairRun(cal,s,test,tiles,quarter,quarter%2,PairBus::partial,nullptr,0,nullptr,true,code);
         pairRun(cal,s,test,tiles,quarter,quarter%2,PairBus::bench,nullptr,0,nullptr,true,code);
     }
+    for (unsigned tiles:{1u,4u,16u}) for (unsigned at:{0u,1u,333u,999u,1000u}) {
+        lr::Journal test;
+        for (auto mode:{PairBus::early,PairBus::split,PairBus::partial,PairBus::empty})
+            pairRun(cal,s,test,tiles,4,at&1,mode,nullptr,0,nullptr,true,at==999 ? 2:0,at);
+        assert(test.ordinal==4);
+    }
+    puts("Live REF pair: 60 arms at five free positions passed");
     puts("Live REF holdoff: 36 minimum gaps, 72 early completion and one-tick violations, 36 partial and 36 full re-arms passed");
     for (unsigned bad:{8u,9u,10u,11u,12u,13u,14u,15u,17u,30u,31u}) {
         auto copy=book;

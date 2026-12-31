@@ -12,7 +12,7 @@ enum RecordRing {
     /// original path, which arms once per record or pair.
     static func supports(_ s:LiveRefSettings)->Bool {
         s.batch && s.hold && !s.diagnostic && !s.traverse && !s.incompleteTest && !s.dual && s.holdoff == .off &&
-            (1...3).contains(s.quarter) && s.io.bus==nil && s.io.clockInput==nil &&
+            s.quarter>0 && s.io.bus==nil && s.io.clockInput==nil &&
             s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot && s.io.bandwidth==20 &&
             PXIeRecordRingCapacity(UInt32(s.points)) != 0 && s.choice != nil
     }
@@ -267,7 +267,7 @@ enum RecordRing {
                   (x.flags&UInt32(PXIeRecordRingWrapped) != 0)==(reads==2) else {throw bad}
             var transfers=reads
             if x.flags&UInt32(PXIeRecordRingWitnessed) != 0 {
-                let offset=s.points==4096 ? 128:(s.visibleBefore/2-Int(PXIeRecordPoints)/2)*8
+                let offset=s.points==4096 ? 128:s.witnessGroups*8
                 guard let extra=parts(begin+offset,Int(PXIeWaveBytes),written) else {throw bad}
                 transfers+=extra
             } else if Int(x.run) != run || sequence%Int(PXIeRecordRingWitness)==0 {throw bad}

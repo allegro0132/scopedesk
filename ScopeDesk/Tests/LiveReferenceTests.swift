@@ -246,6 +246,107 @@ import Foundation
             }
         }
     }
+    /// The driver's own times of one batch arm that keeps no lease.
+    static func cycle(_ v:[UInt64],_ decoder:LiveRefDecoder,ordinal:Int,hit:Bool,_ clock:inout UInt64)throws->LiveRefCycle {
+        var t=PXIeLiveRefTrailer()
+        t.firstOrdinal=UInt32(ordinal);t.leaseFirst=t.firstOrdinal;t.ordinal=t.firstOrdinal
+        t.beganUS=clock;t.leaseBeganUS=clock
+        t.diagnosticBiasUS=decoder.settings.diagnostic ? 30000:0
+        t.armedUS=clock+UInt64(decoder.entryWaitUS)+1000
+        t.observedUS=t.armedUS+(v[4]&0xffffffff)-(v[28]&0xffffffff)
+        t.capturedUS=max(clock+(v[4]>>32),t.observedUS)+2000
+        t.readUS=t.capturedUS+(hit ? 6000:0)
+        t.publishedUS=t.readUS+100
+        clock=t.publishedUS+250
+        return try LiveRefCycle(t,first:ordinal,ordinal:ordinal)
+    }
+    /// The trigger anywhere in the record: one edge at three rates, and pairs.
+    static func freePositions(_ file:FullRecordInput,_ id:FleetBinding,_ config:StreamFrontPlan)throws {
+        var clock:UInt64=1000,records=0,refused=0
+        func expected(_ points:Int,_ at:Int)->Int {
+            16*min(points/16-1,Int((Double(points/16*at)/1000).rounded()))
+        }
+        func check(_ s:LiveRefSettings,_ at:Int,ordinal:Int,prior:UInt64,hit:Bool)throws->LiveRefFrame {
+            let before=expected(s.points,at),d=s.io.divider
+            precondition(s.position==at && s.freePosition && s.visibleBefore==before)
+            precondition(s.leadTicks==(s.transferGroups+before/2)/8*d && s.trailTicks==((2*s.transferGroups-before/2)/8+8)*d+1)
+            precondition(s.route==UInt64(0x58000000|at<<12|d)<<32)
+            let decoder=try LiveRefDecoder(s,front:config)
+            var data=try file.read(s.headerWords*8)
+            if hit {for _ in 0..<s.segments {data.append(try file.read(4*s.points))}}
+            let v=FullAnalogAudit.words(data,0,s.headerWords)
+            let proof=try cycle(v,decoder,ordinal:ordinal,hit:hit,&clock)
+            let f=try decoder.decode(Array(v.prefix(16)),data,ordinal:ordinal,prior:prior,cycle:proof)
+            precondition(f.hit==hit)
+            guard hit else {return f}
+            for part in [f.firstFrame,f].compactMap({$0}) {
+                precondition(part.zero>=Double(before) && part.zero<Double(before+2) && part.points==s.points)
+                let plot=try LiveRefDisplay(part,enabled:false).canvasFrame()
+                precondition(plot.count==s.points && abs(plot.startS!*1e9+part.zero*s.io.sampleNS)<1e-3*Double(d))
+                for zoom in [1,8,64] {
+                    let axis=LiveRefAxis(s,frame:part,zoom:zoom)
+                    precondition(axis.left>=0 && axis.left+axis.width<=Double(s.points)+1e-6)
+                    precondition(abs(axis.timeNS(axis.marker))<1e-6*Double(d))
+                }
+                records+=1
+            }
+            // More than the slack of the programmed STOP away from here.
+            for other in [0,120,250,500,750,880,1000] where abs(expected(s.points,other)-before)>=256 {
+                var wrong=s
+                wrong.position=other
+                let reader=try LiveRefDecoder(wrong,front:config)
+                reject {_=try reader.decode(Array(v.prefix(16)),data,ordinal:ordinal,prior:prior,cycle:proof)}
+                refused+=1
+            }
+            return f
+        }
+        for points in LiveRefSettings.sizes {
+            for d in [1,38,2500] {for at in [0,1,333,940,1000] {
+                var s=LiveRefSettings(id:id,input:d==1 ? 1:0,rising:true,steps:-16,points:points,hold:true,batch:true)
+                s.io.divider=d
+                s.position=at
+                _=try check(s,at,ordinal:1,prior:0,hit:at != 940)
+            }}
+            for at in [0,333,1000] {
+                var s=LiveRefSettings(id:id,input:0,rising:true,steps:-16,points:points,hold:true,batch:true,dual:true)
+                s.position=at
+                var prior:UInt64=0
+                for ordinal in 1...2 {
+                    let f=try check(s,at,ordinal:ordinal,prior:prior,hit:true)
+                    precondition(f.firstFrame != nil && f.transfers>=4)
+                    prior=f.lastReference
+                }
+            }
+        }
+        // One spelling per position, and none where a test needs its place.
+        var s=LiveRefSettings(id:id,input:0,rising:true,steps:-16,points:4096,hold:true,batch:true)
+        for at in 0...1000 {
+            s.position=at
+            precondition(s.position==at && s.choice != nil && s.freePosition != [250,500,750].contains(at))
+            precondition(s.freePosition || (s.route==nil && s.permille==0))
+            let word=at%10==0 ? "pre\(at/10)":"pre\(at/10).\(at%10)"
+            precondition(LiveRefSettings.position(word)==at)
+        }
+        for word in ["pre","pre-1","pre100.1","pre101","pre050","pre50.0","pre12.55","pre1e1","pre 5","50","prenan","preinf"] {
+            precondition(LiveRefSettings.position(word)==nil)
+        }
+        for value in [-1,1001,250,500,750] {
+            var bad=s
+            bad.quarter=PXIeFreePosition
+            bad.permille=value
+            precondition(bad.choice==nil)
+        }
+        s.position=333
+        let changes:[(inout LiveRefSettings)->Void]=[
+            {$0.hold=false;$0.diagnostic=true},{$0.quarter=2},{$0.quarter=5},{$0.io.clockPilot=true}
+        ]
+        for change in changes {
+            var bad=s
+            change(&bad)
+            precondition(bad.choice==nil)
+        }
+        print("Live REF: \(records) records at free positions decoded, \(refused) wrong positions refused")
+    }
     static func pairs(_ file:FullRecordInput,_ id:FleetBinding,_ config:StreamFrontPlan,
                       ordinal:inout Int,prior:inout UInt64) throws {
         var clock:UInt64=1000
@@ -267,17 +368,7 @@ import Foundation
                 precondition(data.count<=PXIeLiveRefTrailerOffset)
                 let v=FullAnalogAudit.words(data,0,40)
                 ordinal+=1
-                var t=PXIeLiveRefTrailer()
-                t.firstOrdinal=UInt32(ordinal);t.leaseFirst=t.firstOrdinal;t.ordinal=t.firstOrdinal
-                t.beganUS=clock;t.leaseBeganUS=clock
-                t.diagnosticBiasUS=diagnostic ? 30000:0
-                t.armedUS=clock+UInt64(decoder.entryWaitUS)+1000
-                t.observedUS=t.armedUS+(v[4]&0xffffffff)-(v[28]&0xffffffff)
-                t.capturedUS=max(clock+(v[4]>>32),t.observedUS)+2000
-                t.readUS=t.capturedUS+(hit ? 6000:0)
-                t.publishedUS=t.readUS+100
-                clock=t.publishedUS+250
-                let proof=try LiveRefCycle(t,first:ordinal,ordinal:ordinal)
+                let proof=try cycle(v,decoder,ordinal:ordinal,hit:hit,&clock)
                 func decode(_ data:Data) throws ->LiveRefFrame {
                     try decoder.decode(FullAnalogAudit.words(data,0,16),data,ordinal:ordinal,prior:prior,
                                        stopRequested:m==4,cycle:proof)
@@ -902,7 +993,7 @@ import Foundation
             var s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:4096,hold:true,batch:true,quarter:2)
             s.io.divider=d
             let decoder=try LiveRefDecoder(s,front:config)
-            precondition(s.io.scalar==UInt64(0x52460000|d)<<32 && s.leadTicks==612*d)
+            precondition(s.route==UInt64(0x52460000|d)<<32 && s.leadTicks==612*d)
             let t=AnalogTiming(digitalStart:1,reference:UInt64(1+700*d),divisor:d)!
             precondition(t.referenceGroup==5600 && t.groupFraction==0)
             var payload=Data(count:4096*4)
@@ -1265,5 +1356,6 @@ import Foundation
             prior=frame.lastReference
         }
         print("ADC map DMA: 16 independent trigger, STOP, rearm and readback receipts passed")
+        try freePositions(file,id,config)
     }
 }

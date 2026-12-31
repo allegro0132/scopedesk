@@ -18,7 +18,7 @@ struct SlowBus:RefBus {
     uint64_t status[48]{};
     uint64_t lastStatus=0;
     SlowBus(const analog::Sweep &s,const lr::Choice &c):RefBus(s,c),choice(c),
-        lead(uint64_t(c.residentGroups/16)*c.divider),trail(lead) {
+        lead(uint64_t(before(c)/8)*c.divider),trail(uint64_t(c.residentGroups/8)*c.divider-lead) {
         longMode=9;
         observedFill=true;
     }
@@ -37,7 +37,7 @@ struct SlowBus:RefBus {
         if (!board.arm || board.records) return RefBus::delayUS(us);
         if (!armedAt) armedAt=time;
         // Never a long blind sleep, and no credit while waiting.
-        assert(us && us<=8000 && cmd==2 && !grants && !masterStarts);
+        assert(us && (us<=8000 || (choice.divider==1 && us<=214747)) && cmd==2 && !grants && !masterStarts);
         ++(us==PXIeDeepPollUS || us==PXIeLiveRefQuickUS ? naps:rests);
         time+=us+(overrun ? (time*7919)%overrun:0);
         board.time=time;
@@ -111,7 +111,9 @@ struct SlowRun {
             if (book.lastReference) {b.resumePair(book.lastReference,2);b.priorRecords=1;}
         }
         analog::sense::HeldFront front{};
-        sweep->acquire(&b,7,b,&b.board.available,&cal,nullptr,b,&b.stop,&front,nullptr,&b.host,b.status);
+        const bool paced=c.divider>1;
+        sweep->acquire(&b,7,b,&b.board.available,&cal,nullptr,b,&b.stop,&front,nullptr,
+                       paced ? &b.host:nullptr,paced ? b.status:nullptr);
         if (unplug!=SlowBus::never) return;
         assert(b.board.armed==1 && !b.cmd && !b.board.pulses && !b.board.arm);
         ok=sweep->check(book);
@@ -146,6 +148,27 @@ static void deepRateTests(const AnalogCal &cal,const analog::Sweep &s) {
             assert(decode(extra,got) && got.divider==d && got.residentGroups==1u<<(bits-1) && got.depth().paced());
             assert(got.depth().lead()==uint64_t(1u<<(bits-1))/16*d && got.depth().trail()==got.depth().lead());
         }
+        // A free position names the rate as well, also the full one.
+        const auto preset=c;
+        for (unsigned d:{1u,15u,2500u}) for (unsigned at=0;at<=1000;++at) for (unsigned bits:{18u,29u}) {
+            place(c,at);
+            const uint64_t extra=uint64_t(0x58000000u|at<<12|d)<<32|(1u<<bits);
+            const bool named=c.quarter<4;
+            assert(decode(extra,got)!=named);
+            if (!named) assert(got.divider==d && got.permille==at && got.residentGroups==1u<<(bits-1) && got.depth().lead()+got.depth().trail()==uint64_t(1u<<(bits-1))/8*d);
+        }
+        for (unsigned quarter:{1u,3u}) {
+            c.quarter=quarter;c.permille=0;
+            assert(decode(1u<<18,got) && got.depth().lead()==quarter*4096 && decode(0,got) && got.divider==1);
+            assert(!decode(uint64_t(0x58000000u|333u<<12|1u)<<32|(1u<<18),got));
+        }
+        place(c,333);
+        for (uint64_t bad:{uint64_t(0),uint64_t(1u<<18),uint64_t(PXIeDeepRateTag|50u)<<32|(1u<<18),
+                           uint64_t(0x58000000u|333u<<12)<<32|(1u<<18),uint64_t(0x58000000u|333u<<12|51u)<<32|(1u<<18),
+                           uint64_t(0x58400000u|333u<<12|50u)<<32|(1u<<18),uint64_t(0x58000000u|1001u<<12|50u)<<32|(1u<<18),
+                           uint64_t(0x58000000u|333u<<12|50u)<<32,uint64_t(0x58000000u|333u<<12|50u)<<32|3})
+            assert(!decode(bad,got));
+        c=preset;
         for (uint64_t bad:{uint64_t(PXIeDeepRateTag|50u)<<32,                   // no point count
                            uint64_t(PXIeDeepRateTag|1u)<<32|(1u<<20),           // full rate has no tag
                            uint64_t(PXIeDeepRateTag|51u)<<32|(1u<<20),uint64_t(PXIeDeepRateTag)<<32|(1u<<20),
@@ -168,9 +191,9 @@ static void deepRateTests(const AnalogCal &cal,const analog::Sweep &s) {
         assert(o.doneUS>=uint64_t(d.fillUS())+d.tailUS()-(d.fillUS()+d.tailUS())/4096);
         deep::Reader reader;
         assert(reader.bind(*run.sweep,41) && reader.length==c.residentGroups*8u);
-        // REF stays at the middle of the ring at every rate.
+        // REF stays at its place in the ring at every rate.
         const auto first=(reader.written-reader.length)/8,at=reader.center-first;
-        assert(at+72>c.residentGroups/2 && at<=c.residentGroups/2+8);
+        assert(at+72>before(c) && at<=before(c)+8ull);
         assert(run.polls()<=834);
         if (run.polls()>maxPolls) maxPolls=run.polls();
         ++hits;
@@ -237,6 +260,31 @@ static void deepRateTests(const AnalogCal &cal,const analog::Sweep &s) {
             assert(!gone.sweep->check(book) && !gone.bus->grants && gone.bus->longest<fill/2+20000);
         }
     }
+    // Free positions. Nearly all of the time can be before or after REF.
+    for (unsigned d:{1u,15u,2500u}) for (unsigned bits:{17u,28u}) for (unsigned at:{0u,1u,99u,250u,666u,999u,1000u}) {
+        c.divider=d;
+        c.residentGroups=1u<<bits;
+        place(c,at);
+        const auto depth=c.depth();
+        const uint64_t fill=depth.fillUS(),tail=depth.tailUS(),window=d==1 ? PXIeLiveRefHoldUS-tail:fill+PXIeLiveRefHoldUS;
+        for (uint64_t when:{fill/2,fill+77777,window-5000}) {
+            lr::Journal book{};
+            auto run=arm(book,when,SlowBus::never,SlowBus::never,-60,900);
+            recorded(run);
+        }
+        lr::Journal quiet{};
+        auto idle=arm(quiet,SlowBus::never);
+        assert(idle.ok && !idle.sweep->hit() && idle.result().doneUS>=window && idle.result().doneUS<window+20000);
+        if (d==1) continue;
+        lr::Journal book{};
+        const bool filling=fill>tail;
+        const uint64_t stop=filling ? fill/2:fill+400000+tail/2;
+        if ((filling ? fill:tail)<200000) continue;
+        auto ended=arm(book,filling ? SlowBus::never:fill+400000,stop);
+        assert(ended.ok && ended.result().cancelled && ended.result().doneUS>=stop && ended.result().doneUS<stop+20000);
+        assert(ended.result().frontend.edge.control.state==(filling ? 3u:6u));
+    }
+    place(c,500);
     // A paced record without a heartbeat, or a heartbeat on any other
     // record, never reaches the card.
     for (bool paced:{false,true}) {
@@ -258,7 +306,8 @@ static void deepRateTests(const AnalogCal &cal,const analog::Sweep &s) {
 
 // The same runs for the Swift decoder. Every rate at full depth, all three
 // ways to end without a record, and complete readouts at the least depth.
-// Each entry: divider, points, STOP requested, readout follows, 34 words.
+// Each entry: divider, points, STOP requested, readout follows, position
+// in 1/1000, 34 words.
 static void deepRateFixture(const AnalogCal &cal,const analog::Sweep &s,std::ofstream &file) {
     lr::Choice c{1,pxieInputSetpoint(1000,16,0,1,PXIeStampAPI),4,false,true,true,false,2};
     c.resident=true;
@@ -271,7 +320,8 @@ static void deepRateFixture(const AnalogCal &cal,const analog::Sweep &s,std::ofs
         lr::Journal book{};
         SlowRun run(cal,s,book,c,trigger,cancel,SlowBus::never,ppm,900);
         assert(run.ok && run.sweep->hit()==(cancel==SlowBus::never && trigger!=SlowBus::never));
-        const uint64_t head[]={divider,uint64_t(c.residentGroups)*2,PXIeLiveRefCancelled(&run.bus->stop) ? 1u:0u,readout};
+        const uint64_t head[]={divider,uint64_t(c.residentGroups)*2,PXIeLiveRefCancelled(&run.bus->stop) ? 1u:0u,readout,
+                               c.quarter<4 ? c.quarter*250u:c.permille};
         file.write(reinterpret_cast<const char *>(head),sizeof head);
         topaz::analog::deep::Reader reader;
         assert(reader.bind(*run.sweep,41)==run.sweep->hit());
@@ -306,6 +356,20 @@ static void deepRateFixture(const AnalogCal &cal,const analog::Sweep &s,std::ofs
     }
     c.divider=125;c.residentGroups=1u<<21;
     save(125,21,c.depth().fillUS()+313,SlowBus::never,true,ppm);
+    // Free positions, also at full rate, with a complete readout each at
+    // the least depth.
+    for (unsigned d:{1u,15u,2500u}) for (unsigned at:{0u,1u,250u,333u,900u,1000u}) {
+        c.divider=d;
+        place(c,at);
+        for (unsigned bits:{17u,28u}) {
+            c.residentGroups=1u<<bits;
+            const uint64_t fill=c.depth().fillUS(),tail=c.depth().tailUS();
+            save(d,bits,fill+20000+at,SlowBus::never,bits==17,ppm);
+            save(d,bits,SlowBus::never,SlowBus::never,false,ppm);
+            if (d==2500 && bits==28) save(d,bits,fill+1000,fill>tail ? fill/2:fill+tail/2,false,ppm);
+        }
+        ppm=-ppm;
+    }
     const auto end=file.tellp();
     file.seekp(at);
     file.write(reinterpret_cast<const char *>(&count),8);
