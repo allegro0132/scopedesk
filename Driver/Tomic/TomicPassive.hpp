@@ -196,12 +196,12 @@ template<unsigned slots> struct SlotOutcome {
         if (heldReference && pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusListener)
             return PXIeLiveRefHoldUS-PXIeLiveBusReserveUS;
         // Reserve enough of the original four seconds for an in-flight tail.
-        if (heldReference && liveDepth.divider>1)
+        if (heldReference && (liveDepth.divider>1 || liveDepth.resident))
             return PXIeLiveRefHoldUS-(liveDepth.trail()*4u+624u)/625u;
         return heldReference ? unsigned(PXIeLiveRefHoldUS):wait.deadline();
     }
     unsigned grace() const {
-        return heldReference ? 20000u+(PXIeLiveRefHoldUS-deadline())*(liveDepth.divider>1):10000u;
+        return heldReference ? 20000u+(PXIeLiveRefHoldUS-deadline())*(liveDepth.divider>1 || liveDepth.resident):10000u;
     }
     unsigned period(unsigned elapsedPolls=PXIeLiveRefQuickPolls) const {
         if (heldReference && parked)
@@ -568,11 +568,13 @@ struct Transfer final: dma::EventBatch<slots> {
         b.e.stage=4;
         // A snapshot taken while the ring is still filling can miss
         // readiness by a whole poll. A 6.4 ns tick is 4/625 us. Wait at
-        // most 46 us per divider before the first latch, without assuming a state or
-        // resetting the ARM clock. This is specific to the short REF path.
+        // most 46 us per divider for short REF or one fixed half-ring
+        // for deep Buffer. Keep the original ARM clock and stop budget.
         if (out.liveDepth.enabled()) {
             const unsigned fill=(out.liveDepth.lead()*4u+624u)/625u;
-            if (!out.liveReference || !fill || fill>46u*out.liveDepth.divider) return r.fail(Error::context);
+            if (!out.liveReference || !fill || (out.liveDepth.resident ?
+                (!out.heldReference || !out.parked || slots!=1 || fill!=107375u):
+                fill>46u*out.liveDepth.divider)) return r.fail(Error::context);
             timer.delayUS(fill);
         }
         auto latch=[&]() {
@@ -600,9 +602,9 @@ struct Transfer final: dma::EventBatch<slots> {
             }
             // One extra poll for the tail of an already triggered record.
             // A partial event can never be reported as a quiet window.
-            const bool divided=out.liveDepth.divider>1;
-            const bool tail=out.longLive() && (!extending || divided) && r.state==6 &&
-                elapsed>=deadline && elapsed<(divided ? PXIeLiveRefHoldUS+10000u:deadline+out.grace()/2);
+            const bool extended=out.liveDepth.divider>1 || out.liveDepth.resident;
+            const bool tail=out.longLive() && (!extending || extended) && r.state==6 &&
+                elapsed>=deadline && elapsed<(extended ? PXIeLiveRefHoldUS+10000u:deadline+out.grace()/2);
             if (tail) extending=true;
             if (r.state==10 || out.cancelled || out.busClosed || (elapsed>=deadline && !tail)) {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;

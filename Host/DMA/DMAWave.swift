@@ -211,17 +211,19 @@ struct DMAWave: Encodable {
 
     private static func transfer(card:String,id:String,link:[UInt64],details v:[UInt64],record:Int,
                                  normal:Bool,split:Bool,stream:Bool,routedSeek:Int?,ring:Bool,depth:Bool,
-                                 records:Int,doubleWindow:Bool,bulkWindow:Bool,pairWindow:Bool=false,jointWindow:Bool,fleetWindow:Bool=false,largeWindow:Bool=false,eightWindow:Bool=false,turn:UInt32?=nil) throws -> Transfer {
-        guard !pairWindow || (bulkWindow && !largeWindow && !eightWindow && depth && !jointWindow && !ring && records==2 && turn==nil),
+                                 records:Int,doubleWindow:Bool,bulkWindow:Bool,pairWindow:Bool=false,jointWindow:Bool,fleetWindow:Bool=false,largeWindow:Bool=false,eightWindow:Bool=false,turn:UInt32?=nil,resident:Bool=false) throws -> Transfer {
+        guard !resident || (records==1 && depth && bulkWindow && !pairWindow && !jointWindow &&
+              !fleetWindow && !largeWindow && routedSeek != nil && turn==nil),
+              !pairWindow || (bulkWindow && !largeWindow && !eightWindow && depth && !jointWindow && !ring && records==2 && turn==nil),
               !eightWindow || largeWindow,!largeWindow || (bulkWindow && ring && turn != nil && !jointWindow && !depth),
               !(bulkWindow && doubleWindow),!(bulkWindow || doubleWindow) ||
               (ring && records==2) ||
-              (bulkWindow && depth && !jointWindow && [2,4,8,16].contains(records))
+              (bulkWindow && depth && !jointWindow && (resident || [2,4,8,16].contains(records)))
         else { throw ScopeError("Incomplete buffer block") }
         guard records==2 || ([1,4,8,16].contains(records) && routedSeek != nil && !ring && normal && !split)
         else {throw ScopeError("Invalid waveform segment count")}
         let large=ring || routedSeek != nil
-        let slotSpan=ring ? PXIeRingStride : routedSeek != nil ? 2*PXIeCrossStride/records : (stream ? PXIeStreamStride : PXIeRecordStride)
+        let slotSpan=resident ? PXIeDeepGroups*8:ring ? PXIeRingStride : routedSeek != nil ? 2*PXIeCrossStride/records : (stream ? PXIeStreamStride : PXIeRecordStride)
         let seekShift=large ? PXIeCrossSeekShift+records.trailingZeroBitCount-1 : 16
         let slotMask=large ? records-1 : 255
         let descriptorBytes=pairWindow || eightWindow ? PXIeEightBufferBytes:largeWindow ? PXIeLargeBufferBytes:bulkWindow ? PXIeBulkBufferBytes:PXIeWaveBufferBytes
@@ -238,7 +240,7 @@ struct DMAWave: Encodable {
               !fleetWindow || (depth && [2,4,8,16].contains(records) && !jointWindow && !pairWindow &&
                                !doubleWindow && !split && normal &&
                                transferLimit==(bulkWindow ? PXIeBulkWindowBytes:PXIeStreamWindowBytes)),
-              lo(6)&0x7fff<=256, lo(6)&0x8000==0 || ((ring || jointWindow || fleetWindow) && lo(6)&0x7fff>=2),
+              lo(6)&0x7fff<=256, lo(6)&0x8000==0 || ((ring || jointWindow || fleetWindow || resident) && lo(6)&0x7fff>=2),
               lo(11)<=1024, hi(11)<=transferLimit/8, hi(12)<=512,
               lo(15)==transferLimit, hi(15)==descriptorBytes
         else { throw ScopeError("Waveform DMA report length or count mismatch") }
@@ -298,6 +300,15 @@ struct DMAWave: Encodable {
             guard a != b else {return false}
             return try Self.pattern(Self.unpackFrame(bytes,limit:size))==nil
         }
+    }
+
+    static func checkDeep(_ bytes:Data,card:String,id:String,link:[UInt64],details:[UInt64],offset:Int) throws -> Int {
+        let t=try transfer(card:card,id:id,link:link,details:details,record:1,normal:true,split:false,
+                           stream:true,routedSeek:offset,ring:false,depth:true,records:1,
+                           doubleWindow:false,bulkWindow:true,jointWindow:false,resident:true)
+        guard t.ready,t.slot==0,t.offset==offset,bytes.count==t.limit,try normalRingCodes(bytes)
+        else {throw ScopeError("Deep Buffer DMA state or sample code verification failed")}
+        return t.dma.busMasterWindowUS
     }
 
     static func checkRing(_ bytes:Data,card:String,id:String,link:[UInt64],details:[UInt64],

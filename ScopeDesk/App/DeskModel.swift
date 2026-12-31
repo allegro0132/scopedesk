@@ -253,8 +253,12 @@ final class DeskModel: ObservableObject {
     @Published private(set) var sdStopping = false
     var sdStepView:Bool { sdRecording != nil && frame.metadata.details["window"]=="internalStep" }
     @Published var sdShowHardwareTrigger = true
+    private var referenceOverlay:(id:UUID,guide:SD200Recording.HardwareGuide)?
+    var liveReferenceGuide:SD200Recording.HardwareGuide? {
+        referenceOverlay?.id==page.id ? referenceOverlay?.guide:nil
+    }
     var sdHardwareGuide:SD200Recording.HardwareGuide? {
-        sdRecording?.hardwareGuide(in:frame)
+        liveReferenceGuide ?? sdRecording?.hardwareGuide(in:frame)
     }
     @Published var sdDisconnected = false {
         didSet { if oldValue && !sdDisconnected { devices.resetInputPaths() } }
@@ -911,8 +915,13 @@ final class DeskModel: ObservableObject {
     // Lane pairs and rate divisors are archive identifiers. Use the same
     // card/input numbering as the front panel for selection and triggering.
     func inputLabel(_ name:String, detailed:Bool=false, source:ScopeFrame?=nil) -> String {
-        guard ScopeFrame.streamPairDivisor(for:[name]) != nil else {return name}
-        let input=name.contains("Pair02") ? "CH0":"CH1"
+        let input:String
+        if source==nil,liveReferenceGuide != nil,let index=ScopeFrame.pairNames.firstIndex(of:name) {
+            input="CH"+String(index)
+        } else {
+            guard ScopeFrame.streamPairDivisor(for:[name]) != nil else {return name}
+            input=name.contains("Pair02") ? "CH0":"CH1"
+        }
         let card=ScopeFrame.jointStreamDivisor(for:[name]) != nil
             ? String(name.prefix(1)) : (source ?? frame).metadata.details["card"]
         guard let card,card=="A" || card=="B" else {return input}
@@ -2978,6 +2987,9 @@ final class DeskModel: ObservableObject {
             loadedWindow=nil
             loadedFull=false
         }
+        if chain.isEmpty,case .clip(let clip)=source,let guide=clip.reference {
+            referenceOverlay=(next.id,guide)
+        } else {referenceOverlay=nil}
         install(next,hits:hits,applied:search.map{($0,channel)},remember:false,preserve:!initial,resetRadio:initial,
                 preserveFeedView:sameGrid,scales:chain.isEmpty ? snapshot.scales : nil)
         if let saved=timeSelection {

@@ -512,7 +512,7 @@ struct Capture {
             if (!edgeInput || origin.code || window || holdoff.code || liveDepth.enabled() ||
                 !r.handoff.fromRef || r.handoff.fromPair || !r.rearmed) return r.fail(Error::context);
         }
-        if (!liveDepth.valid() || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
+        if (!liveDepth.valid() || (liveDepth.resident && window!=2) || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
             (slots==2 && window!=2) || !shared || !edgeInput ||
             !restoreAnalog || jointListener || origin.code || (holdoff.code && slots!=2) || window==1)))
             return r.fail(Error::context);
@@ -575,7 +575,8 @@ struct Capture {
             !waitFor(0x21030,1,1,r.memoryStatus,r.configPolls,Error::memory,true) ||
             !waitFor(0x21030,2,2,r.memoryStatus,r.configPolls,Error::memory,true) ||
             r.memoryStatus!=0xd3) return r.fail(Error::memory);
-        if (!put(0x21038,0) || !put(0x21014,slotSpan) || !put(0x21010,slots*slotSpan) || !put(0x2102c,1) ||
+        const uint32_t bytes=liveDepth.resident ? PXIeDeepGroups*8u:slotSpan;
+        if (!put(0x21038,0) || !put(0x21014,bytes) || !put(0x21010,slots*bytes) || !put(0x2102c,1) ||
             !waitFor(0x2102c,1,0,r.controller,r.configPolls,Error::layout,true)) return false;
         // k7650 -> k10166, zero P2P mode only. Both reset strobes precede
         // the existing disable write. This runs before enabling bus master.

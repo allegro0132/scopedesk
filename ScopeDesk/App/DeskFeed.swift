@@ -77,9 +77,28 @@ enum DeskFeed: Sendable {
     final class Clip:Sendable {
         let frame:ScopeFrame
         let scales:[CenteredLevels.Scale]?
+        let reference:SD200Recording.HardwareGuide?
         init(_ frame:ScopeFrame,scales:[CenteredLevels.Scale]?=nil) {
             self.frame=frame
             self.scales=scales?.count==frame.channels.count ? scales:nil
+            reference=nil
+        }
+
+        // Only a decoded hardware record may supply the overlay. A file
+        // imported with similar metadata cannot turn a software marker into REF.
+        init(reference display:LiveRefDisplay)throws {
+            let raw=display.frame,s=raw.settings
+            let frame=try display.canvasFrame()
+            let first=max(display.tracks[0].mv.startIndex,display.tracks[1].mv.startIndex)
+            guard raw.hit,raw.zero.isFinite,frame.channels.indices.contains(s.input) else {throw LiveRefFrame.invalid}
+            var band:SD200Recording.HardwareGuide.Band?
+            if s.io.localComparator {
+                band = .init(channel:frame.channels[s.input],activeMV:raw.activeMV,rearmMV:raw.rearmMV,rising:s.rising)
+                guard band != nil else {throw LiveRefFrame.invalid}
+            }
+            self.frame=frame
+            scales=raw.scales
+            reference = .init(input:s.io.label(s.input),rising:s.rising,edge:raw.zero-Double(first),band:band)
         }
     }
 

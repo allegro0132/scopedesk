@@ -345,7 +345,9 @@ struct TimePlot: View {
         case level(Lane), position(ScopeViewport), channel(Lane), waveform
     }
     @State private var axisDrag:AxisDrag?
-    private var showAxes:Bool { (desk.inspector == 1 || desk.armed) && desk.capture.mode != .roll }
+    private var showAxes:Bool {
+        desk.liveReferenceGuide==nil && (desk.inspector == 1 || desk.armed) && desk.capture.mode != .roll
+    }
 
     private func move(_ lane:Lane,by dy:CGFloat,in grid:PlotGeometry) {
         if desk.stacked {
@@ -758,7 +760,8 @@ struct TimePlot: View {
                 let nearRef=desk.activeReference != nil && g.x(1)-mx<120
                 let badge=CGRect(x:mx-33,y:nearCursor || nearEvent || nearRef ? g.top+3:0,width:66,height:15)
                 context.fill(Path(roundedRect:badge,cornerRadius:3),with:.color(DeskColor.well.opacity(0.90)))
-                g.label("TDC "+guide.input+(guide.rising ? " ↑":" ↓"),mx,badge.midY,&context,
+                let tag=desk.liveReferenceGuide==nil ? "TDC ":"REF "
+                g.label(tag+guide.input+(guide.rising ? " ↑":" ↓"),mx,badge.midY,&context,
                         color:DeskColor.accent,size:10,weight:.bold)
             }
         }

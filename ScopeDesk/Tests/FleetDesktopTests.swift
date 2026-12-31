@@ -251,6 +251,46 @@ enum FleetDesktopTests {
             }
             if pane == .clock {receiver.clockSource = .sample}
             content=AnyView(DeskLiveRefDetails(rx:receiver,console:console))
+        } else if name=="deep-buffer" || name=="deep-replay" {
+            let port=name=="deep-replay" ? Int(ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_PORT"] ?? "9")!:9
+            let receiver=DeskLiveReceiver(console.rows.first(where:{$0.id.port==port})!.id)
+            desk.hardwareCanvas=true
+            desk.finiteCanvas=true
+            receiver.deepMode=true
+            receiver.steps=60
+            if name=="deep-replay" {
+                let path=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_RECORD"]!
+                let original=receiver.settings
+                receiver.openDeep(URL(fileURLWithPath:path))
+                precondition(receiver.running && console.referenceCount==0)
+                for _ in 0..<6000 where receiver.running {try await Task.sleep(nanoseconds:100_000_000)}
+                guard !receiver.running,let capture=receiver.deepCapture else {
+                    fatalError(receiver.message ?? "Deep Buffer replay did not finish")
+                }
+                try await awaitState {receiver.canExport}
+                precondition(receiver.replayingDeep && receiver.settings==original &&
+                    receiver.showing?.settings.id==capture.receipt.binding && receiver.history.frames.isEmpty)
+                for start in [0,DeepBuffer.points-DeepBuffer.detail,capture.triggerStart] {
+                    receiver.selectDeep(start)
+                    try await awaitState {receiver.deepFirst==start && receiver.canExport}
+                    precondition(receiver.preview?.frame.zero==capture.receipt.triggerSample-Double(start))
+                    let clip=try DeskFeed.Clip(reference:receiver.preview!)
+                    guard let guide=clip.reference else {fatalError("missing hardware trigger marker")}
+                    let fraction=guide.fraction(in:0..<clip.frame.count)
+                    precondition(guide.band?.channels==[clip.frame.channels[capture.arm.settings.input]] &&
+                                 guide.rising==capture.arm.settings.rising && guide.band?.activeMV==capture.arm.activeMV)
+                    if start==capture.triggerStart {precondition(abs((fraction ?? 0)-0.5)<0.0001)}
+                    else {precondition(fraction==nil)}
+                    precondition(DeskFeed.Clip(clip.frame).reference==nil)
+                }
+                receiver.deepMode=false
+                precondition(receiver.preview==nil && receiver.showing==nil && receiver.settings==original)
+                receiver.deepMode=true
+                try await awaitState {receiver.canExport}
+                print("Deep replay: restored original reference, first/last windows, independent Live state and zero hardware leases passed")
+            }
+            content=AnyView(DeskLiveRefDetails(rx:receiver,console:console,
+                bufferMode:true,bufferReady:true,owner:desk).background(DeskColor.background))
         } else if name=="live-ref" {
             content=AnyView(DeskLiveReference(desk:desk,console:console))
         } else if name=="interleave",case .buffer(let group)=console.recording?.capture {
@@ -369,6 +409,43 @@ enum FleetDesktopTests {
                                      device(5,fields:["LiveRefProtocol":PXIeLiveRefVersion])])
         let armRows=arms.fleetDevices()
         precondition(armRows.count==2 && armRows.allSatisfy {$0.liveRefAvailable && !$0.liveRefPending})
+        // A Live profile and an edge pair must not leak into the resident
+        // one-shot request. Switching back must leave the Live profile intact.
+        let depthRx=DeskLiveReceiver(armRows[0].id)
+        depthRx.io.divider=50
+        depthRx.quarter=3
+        depthRx.points=65536
+        depthRx.dual=true
+        depthRx.input=1
+        depthRx.rising=false
+        depthRx.steps=60
+        let previousLive=depthRx.settings
+        depthRx.deepMode=true
+        let singleDeep=depthRx.deepRequest
+        let viewport=LiveRefAxis(depthRx.deepViewport,frame:nil,zoom:1)
+        precondition(viewport.width==Double(DeepBuffer.detail) && viewport.sampleNS==0.4 && viewport.marker==0.5)
+        precondition(singleDeep.isDeepArm && singleDeep.io.divider==1 && singleDeep.quarter==2 &&
+                     singleDeep.input==1 && !singleDeep.rising && singleDeep.levelMV==150 &&
+                     singleDeep.segments==1 && !singleDeep.io.drives)
+        let legacyLive=DeskFleetConsole(inventory:{_ in armRows},prepare:{_ in fatalError("No hardware operation")})
+        await legacyLive.refresh()
+        depthRx.startDeep(legacyLive)
+        precondition(!depthRx.running && depthRx.deepProgress==nil && !armRows[0].deepBuffer)
+        depthRx.deepMode=false
+        precondition(depthRx.settings==previousLive)
+        for pin in [2,3,4,5] {
+            depthRx.selectConnector(pin)
+            let live=depthRx.settings
+            depthRx.deepMode=true
+            precondition(depthRx.deepRequest.isDeepArm && depthRx.deepRequest.levelMV==40)
+            depthRx.input=1
+            depthRx.rising.toggle()
+            depthRx.steps=60
+            precondition(depthRx.deepRequest.isDeepArm && depthRx.deepRequest.levelMV==150)
+            depthRx.deepMode=false
+            precondition(depthRx.settings==live && depthRx.connector==pin)
+        }
+        print("Deep Buffer: isolated single shot, trigger settings, legacy driver gate and retained Live profile passed")
         func sampleOutput(_ fields:[String:Int]) -> FleetDevice {
             let core=["LiveRefProtocol":Int(PXIeLiveRefVersion),"PanelOutputProtocol":Int(PXIePanelVersion)]
             let test=Chassis([F.bridge(),device(9,fields:core.merging(fields){_,n in n})])
@@ -689,6 +766,25 @@ enum FleetDesktopTests {
             await single.refresh()
             try await render(single,name:"solo",size:NSSize(width:1130,height:735),folder:folder)
             try await render(live,name:"live-ref",size:NSSize(width:980,height:654),folder:folder)
+            // An archived hardware run may come from another port. Supply
+            // that port in the fixture, never a live IOKit connection.
+            var ports=[9]
+            if let value=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_PORT"],
+               let port=Int(value),port != 9,(0...15).contains(port),port != 4 {ports.append(port)}
+            let replayDevices=Chassis([F.bridge()]+ports.map {device($0,fields:["LiveRefProtocol":PXIeLiveRefVersion])})
+            let depthRows=replayDevices.fleetDevices().map {device in
+                var d=device
+                d.passiveTrigger=true
+                d.passiveRate=true
+                d.deepBuffer=true
+                return d
+            }
+            let depth=DeskFleetConsole(inventory:{_ in depthRows},prepare:{_ in fatalError("No hardware operation")})
+            await depth.refresh()
+            try await render(depth,name:"deep-buffer",size:NSSize(width:1100,height:680),folder:folder)
+            if ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_RECORD"] != nil {
+                try await render(depth,name:"deep-replay",size:NSSize(width:1440,height:900),folder:folder)
+            }
             let extras=["LiveIOProtocol":2,"ClockInputProtocol":2,"LiveClockProtocol":2,"TemperatureProtocol":1]
             let complete=sampleOutput(adcProtocols.merging(extras) {_,v in v})
             precondition(complete.supportsADCBalance && complete.supportsClockCheck && complete.supportsLiveIO2)

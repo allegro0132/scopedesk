@@ -301,17 +301,23 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
         private let lock=NSLock()
         private var page:UnsafeMutablePointer<PXIeRingControl>?
         private var stopped=false
+        private var acknowledged=false
         init(_ card:String) {self.card=card}
         func stop() {
             lock.lock();defer {lock.unlock()}
             stopped=true
             if let page {PXIeRingStop(page)}
         }
-        func renew() -> Bool {
-            lock.lock();defer {lock.unlock()}
-            guard let page,!stopped else {return false}
+        func renew(onFirstActive:(()->Void)?=nil) -> Bool {
+            lock.lock()
+            guard let page,!stopped else {lock.unlock();return false}
             PXIePFI1Heartbeat(page)
-            return PXIePFI1Active(page)==1
+            let active=PXIePFI1Active(page)==1
+            let first=active && !acknowledged
+            if active {acknowledged=true}
+            lock.unlock()
+            if first {onFirstActive?()}
+            return active
         }
         fileprivate func attach(_ mapping:RingMapping) throws {
             lock.lock();defer {lock.unlock()}
@@ -3485,7 +3491,7 @@ extension TopazClient {
     /// Both timed tests and continuous output reserve only the emitting card.
     /// Continuous output uses the Live owner's existing heartbeat and stop path.
     func moduleSquare(stop:StreamStop,lease:FleetCoordinator.Lease,
-                      continuous:SquareLease?=nil)throws {
+                      continuous:SquareLease?=nil,panel:Bool=true)throws {
         guard let module,lease.operation == .liveReference,lease.devices==[module],
               !stop.requested,!lease.cancelled(module) else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
@@ -3503,11 +3509,19 @@ extension TopazClient {
         var timer:DispatchSourceTimer?
         if continuous==nil {
             let deadline=DispatchTime.now() + .seconds(4)
-            let pulse=DispatchSource.makeTimerSource(queue:.main)
+            // The signed CLI blocks the main queue. Keep the GUI watchdog on
+            // that queue so a stalled window stops renewing its heartbeat.
+            let pulse=DispatchSource.makeTimerSource(queue:panel ? .main:.global(qos:.userInitiated))
             pulse.schedule(deadline:.now(),repeating:.milliseconds(40))
             pulse.setEventHandler {
                 if stop.requested || lease.cancelled(module) || DispatchTime.now() >= deadline {beat.stop()}
-                else {_=beat.renew()}
+                else {
+                    _=beat.renew {
+                        // Only acknowledge the driver lease. Actual output
+                        // voltage still needs a separate input measurement.
+                        if !panel {FileHandle.standardError.write(Data("PFI1_ACTIVE \(module.label)\n".utf8))}
+                    }
+                }
             }
             pulse.resume()
             timer=pulse
@@ -3777,6 +3791,75 @@ extension TopazClient {
               ["RollingRound","LiveRefOrdinal","LiveRefReference","LiveRefInFlight"].allSatisfy({card.probe[$0]==p[$0]}),
               receipt.matches(p) else {throw SD200Plan.changed}
         return receipt
+    }
+
+    func deepBuffer(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,root:URL,
+                    progress:(DeepBuffer.Progress)->Void) throws -> DeepBuffer.Capture? {
+        guard let module,settings.isDeepArm,settings.id==module,lease.operation == .liveReference,
+              lease.devices==[module] else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false)
+        let p=card.probe,epoch=p["RollingRound"] ?? 0,previous=p["LiveRefOrdinal"] ?? 0
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.deepBuffer}),
+              SD200Target.passiveReady(p),settings.matchesFront(p),p["PCICommand"]==0,
+              (p["LiveRefInFlight"] ?? 0)==0,(0..<Int(UInt32.max)).contains(previous),
+              let prior=UInt64(exactly:p["LiveRefReference"] ?? 0),
+              previous==0 ? prior==0:(p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 &&
+                p["LiveRefRetained"]==0 && p["LiveRefReference"] != nil),
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let (table,trim)=try passiveCalibration(card,binding:module.serviceID)
+        guard let profile=StreamPreviewScale.passiveProfile(table,trim:trim,binding:module.serviceID,row:p)
+        else {throw StreamFrontPlan.invalid}
+        if let correction=settings.correction {
+            guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,
+                bandMHz:nil,steps:settings.steps)==correction else {throw LiveRefAlignment.invalid}
+        }
+        let decoder=try LiveRefDecoder(settings,profile:profile,binding:module.serviceID)
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw SD200Plan.changed}
+        let trial=try RingMapping(conn,payload:true,depth:true,full:true,refData:true)
+        try trial.finishDepth("Before deep Buffer")
+        let map=try RingMapping(conn,payload:true,depth:true,full:true,refData:true)
+        defer {map.close()}
+        let control=try RingMapping(conn,payload:false,refControl:true)
+        defer {control.close()}
+        guard control.address+UInt64(PXIeRingPage)<=map.address ||
+              map.address+UInt64(PXIeLiveRefDataBytes)<=control.address,
+              let address=UnsafeRawPointer(bitPattern:UInt(map.address)),
+              let ptr=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address)),
+              try target(Chassis.scan(),cold:false)==card else {throw SD200Plan.changed}
+        lease.onStop(module) {stop.request()}
+        try stop.attach(ptr)
+        defer {stop.detach()}
+        func stopped()->Bool {stop.requested || lease.cancelled(module)}
+        if stopped() {throw CancellationError()}
+        let ordinal=previous+1,ticket=try settings.request(ordinal)
+        try lease.beginTransfer(module)
+        progress(.armed)
+        let reply=try call(conn,card,PXIeDeepArm,count:16,sequence:ticket)
+        let arm=try decoder.deepArm(reply,Data(bytes:address,count:34*8),
+                                    ordinal:ordinal,prior:prior,stopRequested:stopped())
+        func check(_ complete:Bool)throws {
+            let now=try Chassis.scan().fleetEndpoint(module).probe
+            guard arm.verified(now,epoch:epoch),now["DeepBufferProtocol"]==PXIeDeepVersion,
+                  now["DeepOrdinal"]==ordinal,now["DeepVerifiedBytes"]==(complete ? DeepBuffer.bytes:0),
+                  now["DeepTransfers"]==(complete ? DeepBuffer.pages+1:0),
+                  now["DeepWitness"]==(complete ? 1:0),
+                  !complete || (now["DeepLink"]==0 && now["DeepRestored"]==1),
+                  FleetNative.failure(now)==nil,try Chassis.driverBinding(module.registryID)==module.serviceID
+            else {throw SD200Plan.changed}
+        }
+        try check(false)
+        if stopped() {throw CancellationError()}
+        guard arm.hit else {return nil}
+        return try DeepBuffer.save(arm,table:table,epoch:epoch,root:root,cancelled:stopped,progress:progress) {key in
+            let response=try self.call(conn,card,PXIeDeepNext,count:16,sequence:key)
+            return (response,Data(bytes:address,count:PXIeDeepHeaderWords*8+DeepBuffer.window))
+        } commit:{key in
+            let response=try self.call(conn,card,PXIeDeepCommit,count:16,sequence:key)
+            try check(true)
+            return response
+        }
     }
 
     /// Keep ownership across STOP/rearm cycles. The selector is synchronous,

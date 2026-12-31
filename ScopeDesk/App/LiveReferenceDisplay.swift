@@ -83,6 +83,10 @@ struct LiveRefDisplay:Sendable {
         var details=["card":card,"triggerSample":String(frame.zero-Double(first)),
                      "timebaseVerified":"false","voltageVerified":"false",
                      "physicalChannelsVerified":"false","calibrated":"false"]
+        if let window=frame.deepWindow {
+            details["onboardSamplesPerInput"]=String(DeepBuffer.points)
+            details["onboardFirstSample"]=String(window.first+first)
+        }
         if d != 1 {
             ScopeFrame.describeStreamPairs(d,in:&details)
             details["timingMode"]="nominal"

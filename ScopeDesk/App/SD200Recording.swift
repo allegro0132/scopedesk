@@ -1543,6 +1543,19 @@ extension SD200Recording {
             let activeMV,rearmMV:Double
             let unit:String
 
+            // A hardware REF clip has already applied its own saved
+            // scale, so both comparator levels are in input millivolts.
+            init?(channel:String,activeMV:Double,rearmMV:Double,rising:Bool) {
+                guard !channel.isEmpty,activeMV.isFinite,rearmMV.isFinite,
+                      rising ? activeMV>rearmMV:activeMV<rearmMV else {return nil}
+                channels=[channel]
+                unit=ScopeFrame.estimatedMV
+                self.activeMV=activeMV
+                self.rearmMV=rearmMV
+                active=activeMV
+                rearm=rearmMV
+            }
+
             init?(_ levels:CenteredLevels,reference:CenteredLevels.Comparator,
                   channels:[String],unit:String) {
                 guard levels.scales.indices.contains(reference.input),

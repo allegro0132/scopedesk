@@ -1,0 +1,409 @@
+import Foundation
+import CryptoKit
+
+/// One sealed record, two signed, left-aligned 10-bit ADC samples per input
+/// per group. Only a single DMA page and a compact overview need to be in RAM.
+enum DeepBuffer {
+    static let bytes=PXIeDeepGroups*8,points=PXIeDeepGroups*2,detail=65536
+    static let pages=PXIeDeepPages,window=PXIeBulkWindowBytes
+    static let bins=points/detail
+    static var invalid:ScopeError {ScopeError("Deep Buffer record, DMA sequence or checksum mismatch")}
+    enum Progress:Sendable,Equatable {
+        case armed,reading(Int),checking(Int)
+    }
+    struct Manifest:Codable,Sendable {
+        let format:String
+        let created:Date
+        let binding:FleetBinding
+        let sampleRateHz,pointsPerChannel,rawBytes:Int
+        let layout:String
+        let input:Int,rising:Bool,levelSteps:Int,hysteresis:Int
+        let ordinal:Int
+        let pretriggerPercent:Int
+        let triggerSample:Double
+        let activeMV,rearmMV:Double
+        let calibrationSHA256:String
+        let scales:[CenteredLevels.Scale]
+        let arm:[UInt64]
+        let physicalStartByte,pageCount,overlapChecks,witnessByte,maxMasterUS:Int
+        let sha256:String
+        let blockSHA256:[String]
+    }
+    // Keep the redacted numeric table with the data, independently of
+    // the current board and the installed Live calibration cache.
+    private struct Evidence:Codable {
+        let manifestSHA256,logSHA256:String
+        let table:CalibrationReport
+        let correction:LiveRefCorrection?
+        let commit:[UInt64]
+    }
+    struct Bin:Sendable {
+        let lo0,hi0,lo1,hi1:Int16
+        let digest:SHA256.Digest
+        func bounds(_ channel:Int)->(Int16,Int16) {channel==0 ? (lo0,hi0):(lo1,hi1)}
+    }
+    struct Capture:Sendable {
+        let directory:URL
+        let receipt:Manifest
+        let envelope:[Bin]
+        let arm:LiveRefFrame
+        var raw:URL {directory.appendingPathComponent("samples.i16le")}
+        var triggerStart:Int {max(0,min(points-detail,Int(receipt.triggerSample)/2*2-detail/2))}
+        // Each bin covers every raw word in its range. This measurement
+        // applies to the complete capture, independent of the detail slice.
+        func inputSpanMV(_ channel:Int)->Double {
+            var lo=Int16.max,hi=Int16.min
+            for bin in envelope {
+                let (a,b)=bin.bounds(channel)
+                lo=min(lo,a)
+                hi=max(hi,b)
+            }
+            return Double(hi-lo)*arm.scales[channel].mvPerCode
+        }
+        func frame(first:Int)throws->LiveRefFrame {
+            guard first>=0,first<=points-detail,first%2==0,let timing=arm.timing else {throw invalid}
+            let file=try FileHandle(forReadingFrom:raw)
+            defer {try? file.close()}
+            guard try file.seekToEnd()==UInt64(bytes) else {throw invalid}
+            // A file can be replaced after verification. Check just the
+            // one or two aligned bins needed to display an arbitrary slice.
+            let width=detail*4,bin=first/detail,offset=first*4%width
+            let length=offset==0 ? width:width*2
+            try file.seek(toOffset:UInt64(bin*width))
+            guard envelope.count==bins,let region=try file.read(upToCount:length),
+                  region.count==length else {throw invalid}
+            for i in 0..<(length/width) {
+                let start=i*width
+                guard SHA256.hash(data:region[start..<(start+width)])==envelope[bin+i].digest else {throw invalid}
+            }
+            let data=region.subdata(in:offset..<(offset+width))
+            let s=arm.settings
+            let setup=LiveRefSettings(id:s.id,input:s.input,rising:s.rising,steps:s.steps,points:detail,
+                hold:true,batch:true,correction:s.correction,quarter:2,hysteresis:s.hysteresis)
+            return LiveRefFrame(settings:setup,ordinal:arm.ordinal,scales:arm.scales,activeMV:arm.activeMV,
+                rearmMV:arm.rearmMV,timing:timing,header:arm.header,bytes:data,
+                tableSHA256:arm.tableSHA256,deepWindow:(first,receipt.triggerSample-Double(first)))
+        }
+    }
+
+    static func prepare(at root:URL) throws {
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let space=try root.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        if let space,space<bytes+256*1024*1024 {throw ScopeError("Deep Buffer needs at least 2.25 GiB of free space.")}
+    }
+    static func hex(_ digest:SHA256.Digest)->String {digest.map {String(format:"%02x",$0)}.joined()}
+
+    // Addresses are derived independently of the driver. Index zero is
+    // a second view of the trigger block, never part of the stored length.
+    static func seek(_ index:Int,witness:Int)->Int {
+        if index==0 {return min(bytes-window,max(0,witness-window/2))}
+        return ((index-1)*((bytes-window)/128)/(pages-1))*128
+    }
+    static func ticket(_ ordinal:Int,_ index:Int)->UInt64 {UInt64(ordinal)<<32 | UInt64(index)}
+
+    struct Audit {
+        let arm:LiveRefFrame
+        let epoch:Int,witness:Int,rotation:Int
+        let trigger:Double
+        var next=0,covered=0,maximumUS=0
+        var matched=false
+        private var witnessData=Data(),tail=Data()
+        init(_ arm:LiveRefFrame,epoch:Int)throws {
+            guard let t=arm.timing,arm.settings.isDeepArm,arm.header.count==34,
+                  arm.header[0]==UInt64(PXIeDeepVersion)<<32 | UInt64(PXIeDeepSignature),
+                  arm.header[3]==UInt64(PXIeDeepGroups),arm.header[32]>=UInt64(bytes),
+                  arm.header[32]%64==0,let written=Int(exactly:arm.header[32]),
+                  arm.header[33]==UInt64(t.referenceGroup),arm.bytes.isEmpty,
+                  arm.scales.count==2,arm.tableSHA256?.utf8.count==64,epoch>=0 else {throw invalid}
+            self.arm=arm
+            self.epoch=epoch
+            rotation=written%bytes
+            witness=(t.referenceGroup%PXIeDeepGroups)/16*128
+            trigger=Double((t.referenceGroup-(written-bytes)/8)*2)+2*t.groupFraction
+            guard abs(trigger-Double(points/2))<=132 else {throw invalid}
+        }
+        private func check(_ h:[UInt64],index:Int,at:Int,skip:Int)throws {
+            func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(a) | UInt64(b)<<32}
+            guard h.count==16,h[0]==arm.header[0],h[1]==arm.settings.id.registryID,
+                  h[2]==ticket(arm.ordinal,index),h[3]==pair(at,skip),h[4]==arm.header[32],
+                  h[5]==arm.header[33],h[6]==arm.reference,h[7]==pair(covered,next),
+                  h[8]==pair(witness,matched ? 1:0),h[9]==pair(maximumUS,epoch),
+                  h[10]==pair(bytes,pages),h[11]==pair(window,PXIeDeepHeaderWords),
+                  h[12...15].allSatisfy({$0==0}) else {throw invalid}
+        }
+        mutating func append(_ reply:[UInt64],page:Data)throws->Data {
+            let index=next,head=PXIeDeepHeaderWords*8
+            guard index<=pages,page.count==head+window else {throw invalid}
+            let words=FullAnalogAudit.words(page,0,PXIeDeepHeaderWords)
+            let at=seek(index,witness:witness),skip=index==0 ? 0:covered-at
+            guard words.prefix(16).elementsEqual(reply),at%128==0,at>=0,at<=bytes-window,
+                  index<=1 ? skip==0:[256,384].contains(skip) else {throw invalid}
+            let data=page.subdata(in:head..<page.count)
+            let us=try DMAWave.checkDeep(data,card:"A",id:"0x"+String(arm.settings.id.registryID,radix:16),
+                link:Array(words[32..<48]),details:Array(words[16..<32]),offset:at)
+            maximumUS=max(maximumUS,us)
+            if index==0 {
+                guard witness>=at,witness+128<=at+window else {throw invalid}
+                witnessData=data.subdata(in:(witness-at)..<(witness-at+128))
+            } else {
+                guard tail.suffix(skip).elementsEqual(data.prefix(skip)) else {throw invalid}
+                if witness>=covered && witness<at+window {
+                    guard !matched,witness+128<=at+window,
+                        data[(witness-at)..<(witness-at+128)].elementsEqual(witnessData) else {throw invalid}
+                    matched=true
+                }
+                tail=Data(data.suffix(384))
+                covered=at+window
+            }
+            next+=1
+            try check(reply,index:index,at:at,skip:skip)
+            return index==0 ? Data():data.dropFirst(skip)
+        }
+        func commit(_ reply:[UInt64])throws {
+            guard next==pages+1,covered==bytes,matched,maximumUS>0 else {throw invalid}
+            try check(reply,index:next,at:0,skip:0)
+        }
+    }
+    /// Compare two independent hashes for the regions on opposite sides of
+    /// the wrap. A normal file read then sees time increasing from byte zero.
+    struct Writer {
+        let file:FileHandle
+        let rotation:Int
+        private var count=0
+        private var early=SHA256(),late=SHA256()
+        init(_ url:URL,rotation:Int) throws {
+            guard rotation>=0,rotation<bytes,rotation%64==0,
+                  FileManager.default.createFile(atPath:url.path,contents:nil,attributes:[.posixPermissions:0o600])
+            else {throw invalid}
+            self.rotation=rotation
+            file=try FileHandle(forWritingTo:url)
+            try file.seek(toOffset:UInt64((bytes-rotation)%bytes))
+        }
+        mutating func write(_ data:Data)throws {
+            guard data.count<=bytes-count,data.count%8==0 else {throw invalid}
+            let first=min(data.count,max(0,rotation-count))
+            if first>0 {
+                let end=data.prefix(first)
+                late.update(data:end)
+                try file.write(contentsOf:end)
+                if count+first==rotation {try file.seek(toOffset:0)}
+            }
+            if first<data.count {
+                let start=data.dropFirst(first)
+                early.update(data:start)
+                try file.write(contentsOf:start)
+            }
+            count+=data.count
+        }
+        mutating func finish()throws -> (SHA256.Digest,SHA256.Digest) {
+            guard count==bytes,try file.seekToEnd()==UInt64(bytes) else {throw invalid}
+            try file.synchronize()
+            try file.close()
+            return (early.finalize(),late.finalize())
+        }
+    }
+    static func envelope(_ data:Data,into bins:inout [Bin])throws {
+        guard data.count%(detail*4)==0 else {throw invalid}
+        try data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            let samples=raw.bindMemory(to:Int16.self)
+            var lowBits:Int16=0
+            for start in stride(from:0,to:samples.count,by:detail*2) {
+                var lo0=Int16.max,hi0=Int16.min,lo1=Int16.max,hi1=Int16.min
+                for k in stride(from:start,to:start+detail*2,by:4) {
+                    let a=samples[k],b=samples[k+1],c=samples[k+2],d=samples[k+3]
+                    lowBits |= a | b | c | d
+                    lo0=min(lo0,min(a,b));hi0=max(hi0,max(a,b))
+                    lo1=min(lo1,min(c,d));hi1=max(hi1,max(c,d))
+                }
+                let a=data.startIndex+start*2
+                let digest=SHA256.hash(data:data[a..<(a+detail*4)])
+                bins.append(Bin(lo0:lo0>>6,hi0:hi0>>6,lo1:lo1>>6,hi1:hi1>>6,digest:digest))
+            }
+            guard lowBits&63==0 else {throw invalid}
+        }
+    }
+    static func verify(_ url:URL,rotation:Int,expected:(SHA256.Digest,SHA256.Digest),
+                       cancelled:()->Bool,progress:(Progress)->Void)throws->(String,[String],[Bin]) {
+        let input=try FileHandle(forReadingFrom:url)
+        defer {try? input.close()}
+        guard try input.seekToEnd()==UInt64(bytes) else {throw invalid}
+        try input.seek(toOffset:0)
+        var full=SHA256(),early=SHA256(),late=SHA256(),part=SHA256()
+        var hashes=[String](),result=[Bin]()
+        result.reserveCapacity(bins)
+        let chunk=4*1024*1024
+        for at in stride(from:0,to:bytes,by:chunk) {
+            if cancelled() {throw CancellationError()}
+            guard let data=try input.read(upToCount:chunk),data.count==chunk else {throw invalid}
+            try envelope(data,into:&result)
+            full.update(data:data)
+            part.update(data:data)
+            let split=min(chunk,max(0,bytes-rotation-at))
+            if split>0 {early.update(data:data.prefix(split))}
+            if split<chunk {late.update(data:data.dropFirst(split))}
+            if (at+chunk)%(bytes/8)==0 {hashes.append(hex(part.finalize()));part=SHA256()}
+            if (at+chunk)%(chunk*8)==0 {progress(.checking(at+chunk))}
+        }
+        // Reject mirrored banks and shorter repeating apertures even if
+        // every individual page was a well-formed, correctly aligned DMA.
+        guard early.finalize()==expected.0,late.finalize()==expected.1,
+              result.count==bins,Set(hashes).count==8 else {throw invalid}
+        return (hex(full.finalize()),hashes,result)
+    }
+
+    static let layout="chronological int16 LE, signed 10-bit << 6, CH0[n,n+1] CH1[n,n+1]"
+
+    /// Reopening never arms a device or substitutes today's calibration.
+    /// Check the saved table, ordinal, timing and every receipt as at capture.
+    static func reopen(_ directory:URL,port:Int,cancelled:()->Bool,
+                       progress:(Progress)->Void)throws->Capture {
+        func regular(_ name:String)throws->URL {
+            let url=directory.appendingPathComponent(name)
+            let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
+            guard info.isRegularFile==true,info.isSymbolicLink != true else {throw invalid}
+            return url
+        }
+        func read(_ name:String,limit:Int)throws->Data {
+            let file=try FileHandle(forReadingFrom:regular(name))
+            defer {try? file.close()}
+            let count=try file.seekToEnd()
+            guard count>0,count<=limit else {throw invalid}
+            try file.seek(toOffset:0)
+            guard let data=try file.read(upToCount:Int(count)),data.count==count else {throw invalid}
+            return data
+        }
+        if cancelled() {throw CancellationError()}
+        let json=JSONDecoder()
+        json.dateDecodingStrategy = .iso8601
+        let info=try json.decode(Evidence.self,from:read("evidence.json",limit:128*1024))
+        let metadata=try read("capture.json",limit:32*1024)
+        let head=PXIeDeepHeaderWords*8,size=(pages+1)*head
+        let log=try read("dma.u64le",limit:size)
+        guard log.count==size,hex(SHA256.hash(data:log))==info.logSHA256,
+              hex(SHA256.hash(data:metadata))==info.manifestSHA256 else {throw invalid}
+        let m=try json.decode(Manifest.self,from:metadata)
+        guard m.format=="ScopeDesk.DeepBuffer.1",m.binding.valid,m.arm.count==34,
+              m.rawBytes==bytes,m.layout==layout,m.sampleRateHz==2500000000,m.pointsPerChannel==points,
+              m.pretriggerPercent==50,m.pageCount==pages,m.overlapChecks==pages-1,
+              (1..<Int(UInt32.max)).contains(m.ordinal),(0...1).contains(m.input),
+              (-100...100).contains(m.levelSteps),let width=InputHysteresis(rawValue:m.hysteresis),
+              info.correction?.valid != false,info.correction?.exactStep==nil,
+              let base=TomicProfile(info.table,card:info.table.card,
+                registryID:"0x"+String(m.binding.registryID,radix:16),use:.fastArchive(fixture:false)),
+              let p=base.forTest(1000,bandMHz:20),p.sha256==m.calibrationSHA256 else {throw invalid}
+        guard m.binding.port==port else {throw ScopeError("Select the original module port to view this Buffer record.")}
+        let s=LiveRefSettings(id:m.binding,input:m.input,rising:m.rising,steps:m.levelSteps,
+            points:16384,hold:true,batch:true,correction:info.correction,quarter:2,hysteresis:width)
+        guard s.isDeepArm else {throw invalid}
+        let decoder=try LiveRefDecoder(s,profile:p,binding:m.binding.serviceID)
+        let page=m.arm.withUnsafeBytes {Data($0)}
+        let arm=try decoder.deepArm(Array(m.arm.prefix(16)),page,ordinal:m.ordinal,prior:m.arm[14],stopRequested:false)
+        let epoch=Int(FullAnalogAudit.words(log,0,16)[9]>>32)
+        var audit=try Audit(arm,epoch:epoch)
+        guard arm.hit,arm.activeMV==m.activeMV,arm.rearmMV==m.rearmMV,arm.scales==m.scales,
+              audit.trigger==m.triggerSample,audit.rotation==m.physicalStartByte,audit.witness==m.witnessByte
+        else {throw invalid}
+
+        // Reconstruct each physical window from the chronological file.
+        // This is a bounded second pass, including the split at byte zero.
+        let raw=try regular("samples.i16le")
+        let file=try FileHandle(forReadingFrom:raw)
+        defer {try? file.close()}
+        guard try file.seekToEnd()==UInt64(bytes) else {throw invalid}
+        var first=SHA256(),last=SHA256()
+        for i in 0...pages {
+            if cancelled() {throw CancellationError()}
+            try autoreleasepool {
+                let at=(seek(i,witness:audit.witness)+bytes-audit.rotation)%bytes
+                let n=min(window,bytes-at)
+                var block=log.subdata(in:(i*head)..<((i+1)*head))
+                try file.seek(toOffset:UInt64(at))
+                guard let a=try file.read(upToCount:n),a.count==n else {throw invalid}
+                block.append(a)
+                if n<window {
+                    try file.seek(toOffset:0)
+                    guard let b=try file.read(upToCount:window-n),b.count==window-n else {throw invalid}
+                    block.append(b)
+                }
+                let offset=audit.covered
+                let data=try audit.append(FullAnalogAudit.words(block,0,16),page:block)
+                let split=min(data.count,max(0,audit.rotation-offset))
+                if split>0 {last.update(data:data.prefix(split))}
+                if split<data.count {first.update(data:data.dropFirst(split))}
+            }
+            if i%32==0 {progress(.checking(audit.covered/2))}
+        }
+        try audit.commit(info.commit)
+        guard audit.maximumUS==m.maxMasterUS else {throw invalid}
+        let expected=(first.finalize(),last.finalize())
+        let (hash,blocks,overview)=try verify(raw,rotation:audit.rotation,expected:expected,
+                                             cancelled:cancelled) {step in
+            if case .checking(let n)=step {progress(.checking((bytes+n)/2))}
+        }
+        guard hash==m.sha256,blocks==m.blockSHA256 else {throw invalid}
+        if cancelled() {throw CancellationError()}
+        return Capture(directory:directory,receipt:m,envelope:overview,arm:arm)
+    }
+
+    static func save(_ arm:LiveRefFrame,table:CalibrationReport,epoch:Int,root:URL,cancelled:()->Bool,
+                     progress:(Progress)->Void,read:(UInt64)throws->([UInt64],Data),
+                     commit:(UInt64)throws->[UInt64])throws->Capture {
+        guard table.verified,table.sha256==arm.tableSHA256,
+              table.registryID=="0x"+String(arm.settings.id.registryID,radix:16) else {throw invalid}
+        var audit=try Audit(arm,epoch:epoch)
+        let id=arm.settings.id,uuid=UUID().uuidString
+        let tmp=root.appendingPathComponent(".partial-\(uuid)",isDirectory:true)
+        let name="Buffer-\(id.label)-\(arm.ordinal)-\(uuid.prefix(8))"
+        let dir=root.appendingPathComponent(name,isDirectory:true)
+        let fs=FileManager.default
+        try fs.createDirectory(at:tmp,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        var saved=false
+        defer {if !saved {try? fs.removeItem(at:tmp)}}
+        let raw=tmp.appendingPathComponent("samples.i16le")
+        var writer=try Writer(raw,rotation:audit.rotation)
+        defer {try? writer.file.close()}
+        var log=Data()
+        log.reserveCapacity((pages+1)*PXIeDeepHeaderWords*8)
+        progress(.reading(0))
+        for i in 0...pages {
+            if cancelled() {throw CancellationError()}
+            try autoreleasepool {
+                let (reply,page)=try read(ticket(arm.ordinal,i))
+                let data=try audit.append(reply,page:page)
+                try writer.write(data)
+                log.append(page.prefix(PXIeDeepHeaderWords*8))
+            }
+            if i%32==0 || i==pages {progress(.reading(audit.covered))}
+        }
+        if cancelled() {throw CancellationError()}
+        let proof=try commit(ticket(arm.ordinal,pages+1))
+        try audit.commit(proof)
+        let expected=try writer.finish()
+        try log.write(to:tmp.appendingPathComponent("dma.u64le"),options:.withoutOverwriting)
+        progress(.checking(0))
+        let (hash,blocks,overview)=try verify(raw,rotation:audit.rotation,expected:expected,
+                                               cancelled:cancelled,progress:progress)
+        let s=arm.settings
+        let manifest=Manifest(format:"ScopeDesk.DeepBuffer.1",created:Date(),binding:id,
+            sampleRateHz:2500000000,pointsPerChannel:points,rawBytes:bytes,
+            layout:layout,
+            input:s.input,rising:s.rising,levelSteps:s.steps,hysteresis:s.hysteresis.rawValue,
+            ordinal:arm.ordinal,pretriggerPercent:50,triggerSample:audit.trigger,
+            activeMV:arm.activeMV,rearmMV:arm.rearmMV,calibrationSHA256:arm.tableSHA256 ?? "",
+            scales:arm.scales,arm:arm.header,physicalStartByte:audit.rotation,
+            pageCount:pages,overlapChecks:pages-1,witnessByte:audit.witness,
+            maxMasterUS:audit.maximumUS,sha256:hash,blockSHA256:blocks)
+        let json=JSONEncoder()
+        json.outputFormatting=[.prettyPrinted,.sortedKeys]
+        json.dateEncodingStrategy = .iso8601
+        let metadata=try json.encode(manifest)
+        let evidence=Evidence(manifestSHA256:hex(SHA256.hash(data:metadata)),logSHA256:hex(SHA256.hash(data:log)),
+                              table:table,correction:s.correction,commit:proof)
+        try metadata.write(to:tmp.appendingPathComponent("capture.json"),options:.withoutOverwriting)
+        try json.encode(evidence).write(to:tmp.appendingPathComponent("evidence.json"),options:.withoutOverwriting)
+        if cancelled() {throw CancellationError()}
+        try fs.moveItem(at:tmp,to:dir)
+        saved=true
+        return Capture(directory:dir,receipt:manifest,envelope:overview,arm:arm)
+    }
+}

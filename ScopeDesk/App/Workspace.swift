@@ -702,7 +702,7 @@ private struct MeasurementsTable: View {
     @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     @ObservedObject var desk: DeskModel
     var body: some View {
-        let replay=desk.plot == .time && (desk.replayedSD200 != nil || desk.frame.metadata.format=="live" ||
+        let replay=desk.plot == .time && (desk.liveReferenceGuide != nil || desk.replayedSD200 != nil || desk.frame.metadata.format=="live" ||
             desk.frame.metadata.details["firDisplay"] != nil)
         VStack(spacing: 8) {
             HStack(spacing: 10) {
@@ -716,7 +716,12 @@ private struct MeasurementsTable: View {
                 Spacer()
                 Text(L("Measurement and export range")).foregroundStyle(DeskColor.muted).font(.caption)
                 Picker(L("Measurement and export range"), selection: Binding(get: { desk.gate }, set: desk.setGate)) {
-                    ForEach(DeskGate.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
+                    ForEach(DeskGate.allCases, id: \.self) { gate in
+                        if gate == .record && desk.liveReferenceGuide != nil &&
+                            desk.frame.metadata.details["onboardFirstSample"] != nil {
+                            Text(L("Detail")).tag(gate)
+                        } else {Text(L(gate.rawValue)).tag(gate)}
+                    }
                 }
                 .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 174)
             }.frame(height: 26)

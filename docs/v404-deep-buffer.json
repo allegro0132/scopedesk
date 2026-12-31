@@ -1,0 +1,90 @@
+{
+  "scopeDesk": 404,
+  "driver": 400,
+  "module": "PXIe-5160",
+  "port": 2,
+  "record": 4,
+  "channel_count": 2,
+  "trigger": {
+    "source": "CH0",
+    "slope": "rising",
+    "level_mV": 2.5,
+    "hysteresis_percent": 1,
+    "stimulus": "passive input, PFI outputs off",
+    "pre_ticks": 16777216,
+    "post_ticks": 16777216,
+    "ref_minus_start_ticks": 607504209,
+    "stop_ticks": 624281427,
+    "produced_bytes": 39954011328,
+    "trigger_witness_byte": 225563648
+  },
+  "readback": {
+    "raw_bytes": 2147483648,
+    "samples_per_channel": 536870912,
+    "sample_rate_hz": 2500000000,
+    "transfer_count": 4371,
+    "overlap_checks": 4369,
+    "covered_bytes": 2147483648,
+    "distinct_256_MiB_blocks": 8,
+    "sha256": "d5b1afac4c1a894175e81b9907a2cd92bfa5b2ef2224c1fe126d8252c6b1e356",
+    "distinct_64KiB_chunks": 32768,
+    "zero_64KiB_chunks": 0,
+    "trigger_sample": 268435427.26530612,
+    "pretrigger_percent": 49.999994647746185,
+    "duration_ms": 214.7483648,
+    "physical_start_byte": 1299305664,
+    "checked_adc_words": 1073741824,
+    "max_master_us": 1218
+  },
+  "raw_block_sha256": [
+    "b0a8da5ffd3a9ef1afaeb6d9a66d793ae6bada564bcae56ccda70a7ba0782e01",
+    "9353ff86d447cd17a61eadc801166e58e349b95368b6d287844ed226beefc9e0",
+    "162524e5e05dc70b8e5eaefe310113ad2df3d92306882ae6bc956ffbcc73d9bc",
+    "293c58f29a6936c292f97fbfb729a0752c6b1ed2917b0520a1589db289d4b329",
+    "8099189aee08b873b10261c9d7c505cd1e5dbaa1ac87dc80f1deb9a1171b19fd",
+    "becac8bb8d2ecc072e95ad7fe62f18efa33d33f6efbf093b1cf2fedd366163de",
+    "57c27c3040ef4d6c4a1037b1aa561adfacc62776955a2f64ec95be068c858af3",
+    "0f730edc53fa306d5eff4bc5c1186f8228079b888e2f3994e87277f43656ad55"
+  ],
+  "cross_check": {
+    "files": 3,
+    "bindings": 2,
+    "distinct_64KiB_chunks": 98304,
+    "zero_64KiB_chunks": 0
+  },
+  "ui": {
+    "entry": "Buffer",
+    "verified_reopen": true,
+    "detail_size": 65536,
+    "next_window": true,
+    "return_to_trigger": true,
+    "automatic_live_resume": true,
+    "live_channels": 4,
+    "live_rate_per_channel_hz": 50000000
+  },
+  "separate_stimulus_check": {
+    "route": "P3 PFI 1 -> 10x probe -> P2 CH0",
+    "rate_hz": 5000000,
+    "span_input_mVpp": {
+      "off": [
+        11.661,
+        11.007
+      ],
+      "on_1": [
+        10.601,
+        11.007
+      ],
+      "on_2": [
+        11.661,
+        12.107
+      ],
+      "restored": [
+        11.661,
+        11.007
+      ]
+    },
+    "pfi_drive_stopped": true,
+    "buffer_CH0_150mV_rising": "timeout",
+    "square_verified": false
+  }
+}

@@ -37,7 +37,7 @@ struct WaveState {
 
 // One bounded read per completed slot. NI k730 includes a
 // 256-byte allowance for positioning and alignment in this configuration.
-template<bool blocks,bool routed,bool ring,bool wrappedAnchor,unsigned slots,bool doubled,bool bulk,int large,unsigned focused>
+template<bool blocks,bool routed,bool ring,bool wrappedAnchor,unsigned slots,bool doubled,bool bulk,int large,unsigned focused,bool resident>
 struct WaveTransfer : WaveState {
     static_assert(slots==2 || ((slots==1 || slots==4 || slots==8 || slots==16) && routed && !ring && (blocks || wrappedAnchor)));
     static_assert(!ring || (blocks && !routed));
@@ -46,7 +46,9 @@ struct WaveTransfer : WaveState {
     static_assert(!doubled || (blocks && ring && !routed && !wrappedAnchor && slots==2));
     // A 480 KiB DMA window can also read a stopped local record.
     // It has no active producer, stream index, or circular addressing.
-    static_assert(!focused || (bulk && !large && routed && !ring &&
+    static_assert(!resident || (blocks && routed && bulk && !wrappedAnchor && !ring &&
+                  !large && !doubled && slots==1 && focused==PXIeBulkWindowBytes));
+    static_assert(!focused || resident || (bulk && !large && routed && !ring &&
                     slots<=2 && (focused==PXIeLiveRefMediumBytes || focused==PXIeLiveRefLongBytes)));
     static_assert(!bulk || (blocks && (ring!=routed) && !wrappedAnchor &&
                            (slots==2 || (routed && (focused || slots==4 || slots==8 || slots==16)))));
@@ -62,13 +64,13 @@ struct WaveTransfer : WaveState {
     static constexpr unsigned blockBytes=focused ? focused-PXIeStreamOverlap:
         stoppedPair ? PXIePairBufferBlock:eight ? PXIeEightBlockBytes:large ? PXIeLargeBlockBytes:bulk ? PXIeBulkBlockBytes:doubled ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes;
     static constexpr unsigned limit=blocks ? blockBytes+PXIeStreamOverlap : unsigned(PXIeWaveBytes), extent=eight ? PXIeEightBufferBytes:large ? PXIeLargeBufferBytes:bulk ? PXIeBulkBufferBytes:PXIeWaveBufferBytes;
-    static constexpr unsigned slotSpan=ring ? unsigned(PXIeRingStride) : routed ? 2u*PXIeCrossStride/slots :
+    static constexpr unsigned slotSpan=resident ? PXIeDeepGroups*8u:ring ? unsigned(PXIeRingStride) : routed ? 2u*PXIeCrossStride/slots :
                                        blocks ? unsigned(PXIeStreamStride) : unsigned(PXIeRecordStride);
-    // The 512 MiB acquisition aperture always takes 22 bits in
-    // 128-byte units. Reserve zero through four of them for the slot.
+    // Regular REF uses 22 bits in 128-byte units, including slot.
+    // A single stopped 2 GiB record uses all 24 bits without a slot.
     static constexpr unsigned seekShift=(routed || ring) ?
         (slots==1 ? 8:PXIeCrossSeekShift+(slots==2 ? 0:slots==4 ? 1:slots==8 ? 2:3)) : 16;
-    static_assert(!routed || (slotSpan*slots==2u*PXIeCrossStride &&
+    static_assert(!routed || (slotSpan*slots==(resident ? PXIeDeepGroups*8u:2u*PXIeCrossStride) &&
                   ((slots-1)<<8)<(1u<<seekShift) && (slotSpan-1)/128<=(UINT32_MAX>>seekShift)));
     static_assert(PXIeRecordSegments==2 && PXIeCrossSeekShift==9 &&
                   (PXIeCrossStride-1)/128 <= (UINT32_MAX>>PXIeCrossSeekShift));
@@ -103,7 +105,7 @@ struct WaveTransfer : WaveState {
         }
         // Completed routed slots use the large payload with no active writer.
         // The exact coordinate is computed from the sealed event in DepthCapture.
-        if constexpr (blocks && routed) return !activeWindow && resuming && !streamBlock &&
+        if constexpr (blocks && routed) return !activeWindow && (resident ? liveSeek():resuming) && !streamBlock &&
             !(seek%128) && seek<=slotSpan-limit;
         if constexpr (blocks) return activeWindow && !slot && streamBlock<(ring ? PXIeRingMaxCount : PXIeStreamBlocks) &&
             (!streamBlock || resuming) && seek==streamBlock*PXIeStreamBlockBytes && seek<=slotSpan-limit;
@@ -141,7 +143,7 @@ struct WaveTransfer : WaveState {
         return liveRefWindow && slots<=2 && slot<slots && (!bulk || focused) &&
             routed && !ring && !activeWindow &&
             !jointWindow && !rollingWindow && !circular && !multiTurn && !streamBlock &&
-            ((blocks && resuming) || (!blocks && wrappedAnchor));
+            ((blocks && (resident || resuming)) || (!blocks && wrappedAnchor));
     }
     bool bufferSeek() const {
         return traceBuffer && blocks && routed && !ring && !focused && !large && !doubled && !wrappedAnchor &&

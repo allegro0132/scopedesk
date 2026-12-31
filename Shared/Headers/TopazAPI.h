@@ -473,6 +473,13 @@ enum {
     // A hardware REF sweep is separate from free-running Live and from
     // analog START. Only a fleet driver advertising LiveRefProtocol may arm.
     PXIeLiveRef = 0x3ef10, PXIeLiveRefSelfTest = 0x3ef11,
+    // One stopped, two-input 2 GiB record. The only continuation ticket
+    // is the published arm ordinal plus the next sequential page number.
+    PXIeDeepArm = 0x3ef1b, PXIeDeepNext = 0x3ef1c, PXIeDeepCommit = 0x3ef1d,
+    PXIeDeepSignature = 0x44425031u, PXIeDeepVersion = 1,
+    PXIeDeepGroups = 1u<<28, PXIeDeepHalfTicks = PXIeDeepGroups/16,
+    PXIeDeepPages = (PXIeDeepGroups*8u-PXIeStreamOverlap+PXIeBulkBlockBytes-1)/PXIeBulkBlockBytes,
+    PXIeDeepHeaderWords = 48,
     PXIeClockInput = 0x3ef12, PXIeClockInputTag = 0x434c4b00u,
     PXIeBoardTemperature = 0x3ef13, PXIeTemperatureTag = 0x54454d50u,
     PXIePanelOutput = 0x3ef14, PXIePanelOutputTag = 0x4f555400u,

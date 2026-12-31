@@ -69,7 +69,7 @@ struct Record {
     // A short Live record is never a full Buffer page source.
     template<unsigned span=2*slot>
     bool liveWindows(Request &witness,Request &frame) const {
-        if (!live.enabled() || !live.supports(2*slot/span) || origin.code) return false;
+        if (live.resident || !live.enabled() || !live.supports(2*slot/span) || origin.code) return false;
         const uint64_t begin=base()+uint64_t(live.transfer())*width;
         // At 4k the witness covers the whole return, including an
         // off-centre REF. At 16k/64k keep it centred at the TDC position.
@@ -146,7 +146,17 @@ struct Record {
         const auto center=((dt*16+((s[5]>>8)&15))*scale-clipped)/(2*scale*depth.divider);
         if (center<before) return PlanIssue::center;
         Record next{s[2],s[3],s[5],s[4]*64,center-before,requested,depth};
-        if (depth.enabled()) {
+        if (depth.resident) {
+            // STOP counts all produced 64-byte ticks, even after wrap.
+            // Do not pad, crop, or round away the measured TDC/STOP skew.
+            constexpr uint64_t ringBytes=uint64_t(PXIeDeepGroups)*8;
+            if (!heldReference || span!=2*slot || next.written<ringBytes ||
+                center*8<next.written-ringBytes || center*8>=next.written)
+                return PlanIssue::window;
+            const auto relative=center-(next.written-ringBytes)/8;
+            if (relative>PXIeDeepGroups/2+8 || relative+65<PXIeDeepGroups/2)
+                return PlanIssue::center;
+        } else if (depth.enabled()) {
             Request witness,frame;
             if constexpr (span==2*slot || span==slot) {
                 if (!next.liveWindows<span>(witness,frame)) return PlanIssue::window;

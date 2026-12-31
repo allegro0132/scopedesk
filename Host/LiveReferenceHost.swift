@@ -235,12 +235,40 @@ enum LiveRefDrain {
 /// Shared by the desktop and the signed commissioning CLI. Run on a worker.
 /// A lease and a process lock cover the same device, including final unmap.
 enum LiveRefRun {
+    static func deep(_ settings:LiveRefSettings,stop:StreamStop,generation:UUID,
+                     progress:(DeepBuffer.Progress)->Void) throws -> DeepBuffer.Capture? {
+        try SD200Plan.checkedHost()
+        guard settings.isDeepArm else {throw DeepBuffer.invalid}
+        let root=try SD200Plan.root().appendingPathComponent("Buffer",isDirectory:true)
+        try DeepBuffer.prepare(at:root)
+        let id=settings.id,owner=FleetNative.coordinator
+        let lease=try owner.begin(.liveReference,on:id,inventory:Chassis.scan().fleetDevices(),generation:generation)
+        var failures=[FleetBinding:String]()
+        defer {owner.finish(lease,failures:failures)}
+        let lock=try FleetReservation([id],shared:false)
+        defer {withExtendedLifetime(lock) {}}
+        let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
+                                                          reason:"ScopeDesk deep Buffer")
+        defer {ProcessInfo.processInfo.endActivity(activity)}
+        do {
+            return try TopazClient(module:id).deepBuffer(settings,lease:lease,stop:stop,root:root,progress:progress)
+        } catch {
+            // Cancelling after STOP releases the session without another
+            // transfer. Local disk failures must not quarantine the board.
+            if stop.requested || lease.cancelled(id) {throw CancellationError()}
+            if (error as NSError).domain != NSCocoaErrorDomain,let reason=lease.failure(error,for:id) {
+                failures[id]=reason
+            }
+            throw error
+        }
+    }
+
     static func checkClock(_ id:FleetBinding,_ q:ClockCheck.Request,generation:UUID)throws->ClockCheck {
         try inspect(id,generation:generation) {client,lease in try client.clockInput(q,lease:lease)}
     }
-    static func testSquare(_ id:FleetBinding,stop:StreamStop,generation:UUID)throws {
+    static func testSquare(_ id:FleetBinding,stop:StreamStop,generation:UUID,panel:Bool=true)throws {
         try inspect(id,generation:generation) {client,lease in
-            try client.moduleSquare(stop:stop,lease:lease)
+            try client.moduleSquare(stop:stop,lease:lease,panel:panel)
         }
     }
     static func continuousSquare(_ id:FleetBinding,beat:TopazClient.SquareLease,
@@ -385,6 +413,22 @@ enum LiveRefRun {
 }
 
 enum LiveRefCLI {
+    struct DeepResult:Encodable {
+        let directory:String?
+        let receipt:DeepBuffer.Manifest?
+        let status:String
+    }
+    static func deep(_ args:[String],stop:StreamStop)throws->DeepResult {
+        guard (7...8).contains(args.count),["0","1"].contains(args[4]),
+              args.count==7 || ["h1","h5","h10"].contains(args[7]) else {throw DeepBuffer.invalid}
+        let id=try pin(args)
+        let options=["live-ref-fast"]+Array(args[1...6])+["16384","1","pre50"]+Array(args.dropFirst(7))
+        let (s,_)=try settings(options,id:id)
+        let result=try LiveRefRun.deep(s,stop:stop,generation:FleetNative.coordinator.generation) {_ in}
+        return DeepResult(directory:result?.directory.path,receipt:result?.receipt,
+                          status:result==nil ? "timeout":"verified")
+    }
+
     static func testBuffer(_ args:[String])throws->BufferProof {
         try SD200Plan.checkedHost()
         guard args.count==7,args[0]=="group-buffer-test-disconnected" else {throw SD200Plan.changed}
@@ -425,11 +469,12 @@ enum LiveRefCLI {
         if args[0]=="module-reset" {
             _=try FleetNative.reset(id,generation:FleetNative.coordinator.generation)
         } else {
-            guard args[0]=="module-prepare-disconnected",(4...5).contains(args.count),
+            let passive=args[0]=="module-prepare-live"
+            guard passive ? args.count==4 : (args[0]=="module-prepare-disconnected" && (4...5).contains(args.count)),
                   let band=args.count==4 ? 20:["band175":175,"band300":300][args[4]],
                   let preset=TomicFrontPreset(rangeMV:1000,bandMHz:band)
             else {throw StreamFrontPlan.invalid}
-            try FleetNative.initialize(id,preset:preset,generation:FleetNative.coordinator.generation) {stage in
+            try FleetNative.initialize(id,preset:preset,generation:FleetNative.coordinator.generation,passive:passive) {stage in
                 FileHandle.standardError.write(Data((id.label+" · "+stage+"\n").utf8))
             }
         }
@@ -438,7 +483,7 @@ enum LiveRefCLI {
     }
     // Exercise the same independent RAM transport as the group panel.
     // A peer that is cold, busy or faulted has no part in this request.
-    static func rolling(_ args:[String],stop:StreamStop) throws -> RollingReceipt {
+    static func rolling(_ args:[String],stop:StreamStop) throws -> SD200LiveRecording {
         guard args.count==7,args[0]=="module-live",let mb=Int(args[4]),let rate=RollingRate(rawValue:mb),
               let size=Int(args[5]),(32...512).contains(size),
               let duration=UInt64(args[6]),(500...60000).contains(duration) else {throw SD200Plan.changed}
@@ -449,7 +494,31 @@ enum LiveRefCLI {
         guard result.missing.isEmpty,result.tracks.count==1,result.tracks[0].id==id else {
             throw RollingMemory.invalid
         }
-        return result.tracks[0].recording.receipt
+        return result.tracks[0].recording
+    }
+
+    /// Check the stimulus independently of the comparator, using the same
+    /// board-specific conversion and channel order as the Live canvas.
+    struct LevelCheck:Encodable {
+        struct Input:Encodable {
+            let input:Int
+            let minMV,maxMV,meanMV:Double
+        }
+        let receipt:RollingReceipt
+        let pointsPerInput:Int
+        let tableSHA256:String
+        let inputs:[Input]
+    }
+    static func levels(_ record:SD200LiveRecording)throws->LevelCheck {
+        guard let scale=record.scale,record.groups>0,record.companion==nil else {throw RollingMemory.invalid}
+        let start=max(0,record.groups-SD200LiveRecording.pageGroups)
+        let frame=try record.frame(start:start,estimate:true)
+        let inputs=try frame.channels.enumerated().map {i,channel in
+            guard let samples=frame.values[channel],let lo=samples.min(),let hi=samples.max()
+            else {throw RollingMemory.invalid}
+            return LevelCheck.Input(input:i,minMV:lo,maxMV:hi,meanMV:samples.reduce(0,+)/Double(samples.count))
+        }
+        return LevelCheck(receipt:record.receipt,pointsPerInput:frame.count,tableSHA256:scale.tableSHA256,inputs:inputs)
     }
     static func rollingPair(_ args:[String],stop:StreamStop) throws -> [RollingReceipt] {
         guard args.count==10,args[0]=="group-live",let mb=Int(args[7]),let rate=RollingRate(rawValue:mb),

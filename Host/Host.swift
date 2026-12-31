@@ -173,8 +173,10 @@ enum PXIeHost {
         help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
         help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
         help += "\nPXIeHost desk-live-bus <source port ID service> <listener port ID service> 0|1 rising|falling <mV> <points> normal|align-disconnected-normal [band175|band300]    Start Normal for a ready pair with matching input filters. For alignment only, first disconnect all cables and reserve PXI_Trig0"
+        help += "\nPXIeHost module-prepare-live <port> <0xentryID> <serviceID>    Same passive 1 Vpp DC, 20 MHz, 1 MΩ startup as Live. No output or front-end self-test."
         help += "\nPXIeHost module-prepare-disconnected <port> <0xentryID> <serviceID> [band175|band300]    Prepare 1 Vpp DC, 1 MΩ with all cables removed. Defaults to 20 MHz."
         help += "\nPXIeHost module-reset <port> <0xentryID> <serviceID>    Release a single idle module"
+        help += "\nPXIeHost module-test-pfi1 <port> <0xentryID> <serviceID> high-z    1 kHz for up to 4 s on a passive idle module. Open or high impedance only, no other source. Ctrl-C stops."
         help += "\nPXIeHost module-output <port> <0xentryID> <serviceID> pfi1-1k|clk-out    Up to 4 s on one idle 5160. High-impedance loads only. Ctrl-C stops."
         help += "\nPXIeHost module-adc-balance-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables. 50 ohms internal sine and conditional ADC core mapping. No stored trims."
         help += "\nPXIeHost module-adc-map-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. Identify ADC cores from reversible offset steps, FIFO and DMA."
@@ -182,8 +184,9 @@ enum PXIeHost {
         help += "\nPXIeHost module-adc-tone-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. Both inputs switch to 50 ohms. Read 8 internal FIFO frames, no trims."
         help += "\nPXIeHost module-temperature <port> <0xentryID> <serviceID>    Read the local sensor on an idle, initialized 5160"
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
-        help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms>    Independent rolling RAM capture, receipt only"
+        help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms> [--levels]    Independent rolling RAM capture. Optional calibrated input levels from the last page."
         help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
+        help += "\nPXIeHost deep-buffer <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> [h1|h5|h10]    One dual-channel 2 GiB REF, 2.5 GS/s, 50% pretrigger. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre25|pre50|pre75 clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
@@ -342,8 +345,16 @@ enum PXIeHost {
         case ("module-status",1):
             let scan=try Chassis.scanForDesk()
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
-        case ("module-prepare-disconnected",4...5),("module-reset",4):
+        case ("module-prepare-live",4),("module-prepare-disconnected",4...5),("module-reset",4):
             try emit(LiveRefCLI.prepare(args))
+        case ("module-test-pfi1",5):
+            guard args[4]=="high-z" else {throw ScopeError("PFI 1 requires a high-impedance input and no other source.")}
+            let id=try LiveRefCLI.pin(args)
+            try interruptibleStream {try LiveRefRun.testSquare(id,stop:$0,generation:FleetNative.coordinator.generation,panel:false)}
+            let scan=try Chassis.scanForDesk()
+            try emit(FleetInspection.Status(scan.chassis,other:scan.other))
+        case ("deep-buffer",7...8):
+            try emit(interruptibleStream {try LiveRefCLI.deep(args,stop:$0)})
         case ("live-ref-fit-disconnected",6...7):
             try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})
         case ("live-ref-calibrate-disconnected",4...8):
@@ -391,8 +402,11 @@ enum PXIeHost {
                     }
                 }
             })
-        case ("module-live",7):
-            try emit(interruptibleStream {try LiveRefCLI.rolling(args,stop:$0)})
+        case ("module-live",7...8):
+            guard args.count==7 || args[7]=="--levels" else {throw SD200Plan.changed}
+            let record=try interruptibleStream {try LiveRefCLI.rolling(Array(args.prefix(7)),stop:$0)}
+            if args.count==8 {try emit(LiveRefCLI.levels(record))}
+            else {try emit(record.receipt)}
         case ("group-live",10):
             try emit(interruptibleStream {try LiveRefCLI.rollingPair(args,stop:$0)})
         case ("live-pilot",8...9):

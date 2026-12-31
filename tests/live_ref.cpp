@@ -2,6 +2,7 @@
 #include "segment_bus.hpp"
 #include "trim_bus.hpp"
 #include "../Driver/Tomic/TomicLiveRef.hpp"
+#include "../Driver/Tomic/TomicDeep.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <type_traits>
@@ -67,7 +68,7 @@ struct RefBus:Bus {
             board.time=time+=us;
             return;
         }
-        if (board.arm && (board.referenceDivider>1 ? !observedFill:(us<47 && board.expectedPre<160000))) {
+        if (board.arm && ((board.referenceDivider>1 || board.sharedBytes==2147483648u) ? !observedFill:(us<47 && board.expectedPre<160000))) {
             assert(!observedFill && us && us*625>=board.expectedPre*4 &&
                    (us-1)*625<board.expectedPre*4 && cmd==2 && !grants && !masterStarts);
             observedFill=true;
@@ -95,6 +96,10 @@ struct RefBus:Bus {
             board.clockPair=c.divider>1;
             board.expectedPre=(length+c.tiles*512*c.quarter)/8*c.divider;
             board.expectedPost=((2*length-c.tiles*512*c.quarter)/8+8)*c.divider+1;
+        }
+        if (c.resident) {
+            board.expectedPre=board.expectedPost=16777216;
+            board.sharedBytes=2147483648u;
         }
         diagnostic=c.test;
         armedBias=diagnostic && c.batch;
@@ -171,6 +176,7 @@ struct RefBus:Bus {
             *v=settled ? (++progressChecks==1 ? 64000u:3200000u):applied ? 352000000u:32000000u;
         if (!board.armed && previous && a==0x210a0) *v=uint32_t(baselineRaw>>32);
         if (longMode && board.arm && a==0x201a0) {
+            if (longMode==12 && pauses==2) PXIeLiveRefCancel(&stop);
             const auto at=longMode>=9 ? 450u:longMode>=6 ? 640u:450u;
             board.records=incoming && longMode!=7 && (pauses>at || (longMode==8 && pauses==at));
             *v=board.records ? 10:incoming && pauses>=at ? 6:pauses ? 5:3;
@@ -480,6 +486,7 @@ static int comparatorPlans() {
     return 0;
 }
 
+#include "deep_buffer.hpp"
 #include "live_pair.hpp"
 #include "live_io.hpp"
 
@@ -497,6 +504,19 @@ int main(int argc,char **argv) {
     auto trim=exercise(*chip,cal,true);
     cal.elapsed=7011;
     auto s=frontCheck(cal,1000);
+    if (argc==3 && !strcmp(argv[1],"--deep")) {
+        std::ofstream fixture(argv[2],std::ios::binary);
+        uint64_t v[16]{};
+        auto write=[&](const auto &data){fixture.write(reinterpret_cast<const char *>(&data),sizeof data);};
+        cal.encode(v,456);write(v);write(cal.image);
+        trim.encode(v,456);write(v);
+        s.encode(v,456);write(v);
+        for (auto &frame:s.frame) write(frame.raw);
+        deepTests(cal,s,&fixture);
+        assert(fixture);
+        return 0;
+    }
+    deepTests(cal,s);
     {
         lr::Choice q{1,pxieInputSetpoint(1000,0,0,1,PXIeStampAPI),4,false,true,true,false,2};
         lr::Journal rates{};

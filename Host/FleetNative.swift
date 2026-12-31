@@ -64,6 +64,8 @@ extension Chassis {
                 result.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
                 result.passiveTrigger=p["PassiveTriggerProtocol"]==1
                 result.passiveRate=result.passiveTrigger && p["PassiveRateProtocol"]==1
+                result.deepBuffer=result.passiveTrigger && p["DeepBufferProtocol"]==PXIeDeepVersion &&
+                    p["Bank0MiB"]==1024 && p["Bank1MiB"]==1024
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
                 result.passiveSquare=result.liveRefAvailable && p["PassivePFIProtocol"]==1

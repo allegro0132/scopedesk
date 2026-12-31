@@ -120,6 +120,22 @@ class RecordingTypes(unittest.TestCase):
                     self.assertEqual(info["CFBundleDocumentTypes"][:-1], self.plist()["CFBundleDocumentTypes"][1:])
                     self.assertEqual(info["UTExportedTypeDeclarations"][:-1], self.plist()["UTImportedTypeDeclarations"])
 
+            # The deep-buffer driver retains its build number across desk refreshes.
+            env.update(TOPAZ_FLEET="1", TOPAZ_RECONNECT="1")
+            for override in (None, "500"):
+                if override is None:
+                    env.pop("BUILD_NUMBER", None)
+                else:
+                    env["BUILD_NUMBER"] = override
+                subprocess.run([sys.executable, "-B", ROOT / "bundle.py"],
+                               cwd=base, env=env, check=True)
+                desk = plistlib.loads((app / "Info.plist").read_bytes())
+                driver = plistlib.loads(probe.read_bytes())
+                self.assertEqual(desk["CFBundleVersion"], override or "404")
+                self.assertEqual(driver["CFBundleVersion"], override or "400")
+                self.assertEqual(desk["SD200DeskLinkVersion"], 309)
+                self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ enum FleetInspection {
             let entryID:String
             let serviceID:UInt64
             let liveHardwareTrigger:Bool
+            let deepBuffer,passiveSquare:Bool
             // Last terminal receipt and in-progress request are distinct.
             // A nil ordinal means the bound driver did not publish it.
             let liveReferenceHandoffPending:Bool
@@ -45,6 +46,8 @@ enum FleetInspection {
                 entryID="0x"+String(d.id.registryID,radix:16)
                 serviceID=d.id.serviceID
                 liveHardwareTrigger=d.liveRefAvailable
+                deepBuffer=d.deepBuffer
+                passiveSquare=d.passiveSquare
                 liveReferenceHandoffPending=d.liveRefPending
                 liveReferenceInFlight=probe?["LiveRefInFlight"]
                 pendingSharedTrigger=probe.flatMap(LiveBusActivity.init)

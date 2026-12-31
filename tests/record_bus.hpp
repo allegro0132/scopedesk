@@ -7,7 +7,7 @@ struct RecordBus: LinkBus {
     uint32_t available=1;
     unsigned referenceDivider=1;
     unsigned streamPeriodNS=1000,fractionalDivider=0,expectedSlots=2,expectedHoldoffTicks=0,holdoffWrites=0;
-    unsigned expectedPre=160000,expectedPost=170001;
+    unsigned expectedPre=160000,expectedPost=170001,sharedBytes=536870912;
     unsigned streamReset=0, biasWrites=0;
     unsigned armed=0, latches=0, starts=0, resets=0, adc=0, captures=0, stopCommands=0;
     unsigned injected=0, activePolls=0, response=10, unplug=0;
@@ -145,8 +145,8 @@ struct RecordBus: LinkBus {
             }
             break;
         case 0x21088: assert(v==++starts && starts<=2); break;
-        case 0x21014: assert(v==((crossMode||ringMode)?536870912/expectedSlots:blockMode?PXIeStreamStride:262144)); break;
-        case 0x21010: assert(v==((crossMode||ringMode)?536870912:blockMode?PXIeStreamStride*2:524288)); break;
+        case 0x21014: assert(v==((crossMode||ringMode)?sharedBytes/expectedSlots:blockMode?PXIeStreamStride:262144)); break;
+        case 0x21010: assert(v==((crossMode||ringMode)?sharedBytes:blockMode?PXIeStreamStride*2:524288)); break;
         case 0x2102c: assert(v==1 && starts==2); v=0; break;
         case 0x20134:
             assert(clockPair && cmd==2 && !arm);

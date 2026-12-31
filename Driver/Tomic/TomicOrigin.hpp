@@ -60,27 +60,31 @@ static_assert(Origin::groups==2639936 && Origin::groups%64==0 &&
 // 3 * transfer leaves room on BOTH sides, even for a one-line fragment.
 struct LiveDepth {
     unsigned tiles=0,quarter=0,divider=1;
+    // Deep Buffer reuses only the local REF sequencer. Its single slot
+    // stores the entire stopped ring, independent of the Live tile size.
+    bool resident=false;
     constexpr bool allowedRate() const {
         return pxieTriggerDivider(divider);
     }
     constexpr bool enabled() const { return tiles || quarter; }
     constexpr bool valid() const {
+        if (resident) return tiles==4 && quarter==2 && divider==1;
         return !enabled() ? divider==1 : allowedRate() && ((tiles==1 || tiles==4 || tiles==16) && quarter>=1 && quarter<=3);
     }
     constexpr bool supports(unsigned slots) const {
-        return valid() && (slots==1 || (slots==2 && enabled()));
+        return valid() && (slots==1 || (slots==2 && enabled() && !resident));
     }
     constexpr unsigned groups() const {return tiles*PXIeLiveRefTile;}
     constexpr unsigned transfer() const {
         return tiles==1 ? PXIeStreamWindowBytes/8 : groups()+PXIeStreamOverlap/8;
     }
     constexpr unsigned visibleBefore() const {return groups()*quarter/4;}
-    constexpr unsigned before() const {return transfer()+visibleBefore();}
+    constexpr unsigned before() const {return resident ? 0:transfer()+visibleBefore();}
     constexpr unsigned after() const {return 2*transfer()-visibleBefore();}
-    constexpr unsigned lead() const {return before()/8*divider;}
-    constexpr unsigned trail() const {return (after()/8+8)*divider+1;}
+    constexpr unsigned lead() const {return resident ? unsigned(PXIeDeepHalfTicks):before()/8*divider;}
+    constexpr unsigned trail() const {return resident ? unsigned(PXIeDeepHalfTicks):(after()/8+8)*divider+1;}
     constexpr bool operator==(LiveDepth other) const {
-        return tiles==other.tiles && quarter==other.quarter && divider==other.divider;
+        return tiles==other.tiles && quarter==other.quarter && divider==other.divider && resident==other.resident;
     }
 };
 static_assert(LiveDepth{1,1}.lead()==548 && LiveDepth{1,3}.trail()==785 &&
