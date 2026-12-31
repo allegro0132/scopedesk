@@ -409,6 +409,20 @@ enum FleetDesktopTests {
                                      device(5,fields:["LiveRefProtocol":PXIeLiveRefVersion])])
         let armRows=arms.fleetDevices()
         precondition(armRows.count==2 && armRows.allSatisfy {$0.liveRefAvailable && !$0.liveRefPending})
+        let axesRx=DeskLiveReceiver(armRows[0].id)
+        let axes=HardwareTriggerAxes(channel:"Pair01",steps:axesRx.steps,limits:axesRx.levelRange,
+            quarter:axesRx.quarter,setSteps:{axesRx.adjustAxes(steps:$0)},setQuarter:{axesRx.adjustAxes(quarter:$0)})
+        precondition(axes.step(at:-999)==axes.limits.lowerBound && axes.step(at:999)==axes.limits.upperBound)
+        precondition(axes.step(at:.nan)==axes.steps)
+        axes.setSteps?(axes.step(at:-12.4))
+        precondition(axesRx.settings.levelMV == -12.5)
+        for (fraction,expected) in [(0.0,1),(0.374,1),(0.375,2),(0.624,2),(0.625,3),(1.0,3)] {
+            axes.setQuarter?(HardwareTriggerAxes.quarter(at:fraction))
+            precondition(axesRx.settings.visibleBefore==axesRx.points*expected/4)
+        }
+        axesRx.deepMode=true
+        axesRx.adjustAxes(quarter:1)
+        precondition(axesRx.deepRequest.quarter==2 && axesRx.quarter==3)
         // A Live profile and an edge pair must not leak into the resident
         // one-shot request. Switching back must leave the Live profile intact.
         let depthRx=DeskLiveReceiver(armRows[0].id)

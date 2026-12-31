@@ -430,23 +430,29 @@ struct DeskInspector: View {
                 .buttonStyle(.borderedProminent).controlSize(.regular)
                 .disabled(desk.capture.mode == .roll)
                 .help(L("Set trigger and vertical scale once. Keep the time axis unchanged. Live rate changes apply on the next start."))
-                if let result = desk.lastSetup, desk.armed, result.channel == desk.triggerChannel {
-                    VStack(alignment:.leading,spacing:3) {
-                        if let hz = result.frequency {
-                            Text(L("Detected · {0} · {1}", desk.inputLabel(result.channel), compact(hz,"Hz")))
-                        }
-                        if let rate = result.nextRate {
-                            Text(L("Next Live start · {0} per input",compact(rate.samplesPerSecond,"S/s")))
-                            if result.limited { Text(L("Highest supported rate selected.")).foregroundStyle(DeskColor.amber) }
-                        }
-                    }.font(.caption).foregroundStyle(DeskColor.muted)
+                let setup = desk.armed && desk.lastSetup?.channel == desk.triggerChannel ? desk.lastSetup : nil
+                let detected = setup?.frequency.map {
+                    L("Detected · {0} · {1}", desk.inputLabel(desk.triggerChannel), compact($0,"Hz"))
                 }
-                if desk.panTrigger != nil {
-                    Text(L("Triggered")).font(.caption).foregroundStyle(DeskColor.accent)
-                } else if desk.armed {
-                    Text(desk.match == nil ? L("Free run") : L("Triggered"))
-                        .font(.caption).foregroundStyle(desk.match == nil ? DeskColor.muted : DeskColor.accent)
+                let nextRate = setup?.nextRate.map {
+                    L("Next Live start · {0} per input", compact($0.samplesPerSecond,"S/s"))
                 }
+                // Keep both result lines in the layout even before auto setup runs.
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: detected ?? " ").accessibilityHidden(detected == nil)
+                    Text(verbatim: nextRate ?? " ").accessibilityHidden(nextRate == nil)
+                }
+                .font(.caption).foregroundStyle(DeskColor.muted)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                HStack {
+                    let triggered = desk.panTrigger != nil || (desk.armed && desk.match != nil)
+                    Text(triggered ? L("Triggered") : L("Free run"))
+                        .foregroundStyle(triggered ? DeskColor.accent : DeskColor.muted)
+                        .opacity(triggered || desk.armed ? 1 : 0)
+                    if setup?.nextRate != nil, setup?.limited == true {
+                        Text(L("Highest supported rate selected.")).foregroundStyle(DeskColor.amber)
+                    }
+                }.font(.caption).lineLimit(1).minimumScaleFactor(0.8)
                 Picker(L("Trigger source"), selection: Binding(get:{desk.triggerChannel},set:desk.selectTriggerInput)) {
                     ForEach(desk.frame.channels, id: \.self) { name in
                         Text(desk.inputLabel(name,detailed:true)).tag(name)

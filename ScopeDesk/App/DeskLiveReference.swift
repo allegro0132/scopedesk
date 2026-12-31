@@ -260,6 +260,18 @@ struct DeskLiveReferenceButton:View {
     private var preferences=[LiveRefComparator:Bool]()
     @Published var message:String?
     var running:Bool {stop != nil}
+    // Independent of Stop. Finish the current record before changing the comparator.
+    private var rearm:StreamStop?
+    var canAdjustAxes:Bool { !running || (rearm != nil && !stopping && stop?.requested == false) }
+    func adjustAxes(steps nextSteps:Int?=nil,quarter nextQuarter:Int?=nil) {
+        guard canAdjustAxes else {return}
+        if let nextSteps,levelRange.contains(nextSteps),nextSteps != steps {
+            steps=nextSteps
+        } else if let nextQuarter,!deepMode,(1...3).contains(nextQuarter),nextQuarter != quarter {
+            quarter=nextQuarter
+        } else {return}
+        rearm?.request()
+    }
     var source:LiveRefComparator {LiveRefComparator(input:input,rising:rising)}
     private func changeSource() {
         let selected=source
@@ -796,25 +808,39 @@ struct DeskLiveReferenceButton:View {
                     try await worker.value
                 } else {
                     listenerCalibration=nil
-                    let (stream,relay)=AsyncStream<LiveRefHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
-                    let worker=Task.detached(priority:.userInitiated) {
-                        defer {relay.finish()}
-                        var fresh=LiveRefHistory()
-                        let began=ProcessInfo.processInfo.systemUptime
-                        try LiveRefRun.run(request,stop:cancel,generation:generation) {frame in
-                            try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
-                            relay.yield(fresh)
-                            return clock==nil && (!once || !frame.hit)
+                    var current=request
+                    while !cancel.requested {
+                        let arm=current
+                        let change=StreamStop()
+                        if !once && clock==nil && !arm.io.drives {rearm=change}
+                        let (stream,relay)=AsyncStream<LiveRefHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
+                        let worker=Task.detached(priority:.userInitiated) {
+                            defer {relay.finish()}
+                            var fresh=LiveRefHistory()
+                            let began=ProcessInfo.processInfo.systemUptime
+                            try LiveRefRun.run(arm,stop:cancel,generation:generation) {frame in
+                                try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
+                                relay.yield(fresh)
+                                return !change.requested && clock==nil && (!once || !frame.hit)
+                            }
                         }
+                        for await update in stream {history=update}
+                        try await worker.value
+                        guard change.requested,!cancel.requested,!stopping else {break}
+                        current=settings
+                        guard current.io==request.io,current.input==request.input,
+                              current.choice != nil else {throw LiveRefFrame.invalid}
+                        // A history only accepts records with identical settings and ordinals.
+                        position=nil
+                        history=LiveRefHistory()
                     }
-                    for await update in stream {history=update}
-                    try await worker.value
                 }
                 if request.io.drives && history.attempts>0 {outputUncertain=false}
             } catch {
                 if submitted && request.io.drives {outputUncertain=true}
                 message=error.scopeDescription
             }
+            rearm=nil
             await console.endReference(id,stop:cancel)
             runningClock=nil
             stopping=false
@@ -1384,6 +1410,22 @@ struct DeskLiveRefDetails:View {
         }
     }
 
+    private var hardwareAxes:HardwareTriggerAxes {
+        let frame=analysis.frame
+        let card=rx.id.port==2 ? "A":rx.id.port==3 ? "B":rx.id.label
+        let joint=ScopeFrame.jointStreamDivisor(for:frame.channels) != nil
+        let inputs=joint ? frame.channels.filter {$0.hasPrefix(card)} : frame.channels
+        let local=bufferMode || rx.io.source == .local
+        let matches=joint || frame.metadata.details["card"]==card
+        let channel=local && matches && frame.unit==ScopeFrame.estimatedMV && inputs.indices.contains(rx.input)
+            ? inputs[rx.input]:nil
+        let editable=controlsEnabled && row?.adcCheckNotice==nil && rx.canAdjustAxes
+        return HardwareTriggerAxes(channel:channel,steps:rx.steps,limits:rx.levelRange,
+            quarter:bufferMode ? 2:rx.quarter,
+            setSteps:editable && channel != nil ? {rx.adjustAxes(steps:$0)}:nil,
+            setQuarter:editable && !bufferMode ? {rx.adjustAxes(quarter:$0)}:nil)
+    }
+
     var body:some View {
         let workspace=DeskWorkspace(desk:analysis,language:language)
         VStack(spacing:0) {
@@ -1398,7 +1440,7 @@ struct DeskLiveRefDetails:View {
             DeskDivider()
             HStack(spacing:0) {
                 if canvasReady && (bufferMode || rx.busHistory==nil) {
-                    workspace.signalWorkspace(receiving:rx.running && !frozen,
+                    workspace.signalWorkspace(receiving:rx.running && !frozen,hardwareAxes:hardwareAxes,
                                               analysisMenu:AnyView(triggerPointMenu),
                                               sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil)
                 } else {

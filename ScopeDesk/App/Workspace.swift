@@ -1,5 +1,17 @@
 import SwiftUI
 
+private struct ZoomReadout: View {
+    let value: String
+
+    var body: some View {
+        Text(verbatim: value + "×")
+            .font(mono(11))
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .frame(width: 56)
+    }
+}
+
 private struct LiveProbeButton:View {
     @ObservedObject var desk:DeskModel
     let name:String
@@ -533,7 +545,7 @@ struct DeskWorkspace: View {
                 Spacer(minLength: 0)
                 Button { desk.busView.magnify(0.5) } label: { Image(systemName: "minus.magnifyingglass") }
                     .disabled(desk.busView.travel == 0)
-                Text(compact(desk.busView.zoom, digits: 3) + "×").font(mono(11))
+                ZoomReadout(value: compact(desk.busView.zoom, digits: 3))
                 Button { desk.busView.magnify(2) } label: { Image(systemName: "plus.magnifyingglass") }
                     .disabled(desk.busView.range.count == 1)
                 Button { desk.busView = ScopeViewport(desk.gateRange); desk.selectedLogicIndex = nil } label: {
@@ -607,8 +619,7 @@ struct DeskWorkspace: View {
                 Button { desk.zoomTime(0.5) } label: { Image(systemName: "minus.magnifyingglass") }
                     .disabled(desk.horizontalView.travel==0)
                 let zoom=desk.horizontalView.zoom
-                Text((zoom>=1000 ? String(format:"%.0f",zoom):compact(zoom,digits:3))+"×")
-                    .font(mono(11)).frame(minWidth:31)
+                ZoomReadout(value: zoom >= 1000 ? String(format: "%.0f", zoom) : compact(zoom, digits: 3))
                 Button { desk.zoomTime(2) } label: { Image(systemName: "plus.magnifyingglass") }
                     .disabled(desk.horizontalView.range.count==1)
                 Button {
@@ -656,7 +667,7 @@ struct DeskWorkspace: View {
         }.foregroundStyle(DeskColor.muted).font(.system(size: 11.5)).padding(.horizontal, 18).frame(height: 32)
     }
 
-    func signalWorkspace(receiving:Bool=false,hold:Binding<Bool>?=nil,analysisMenu:AnyView?=nil,sampleRateMenu:AnyView?=nil) -> some View {
+    func signalWorkspace(receiving:Bool=false,hardwareAxes:HardwareTriggerAxes?=nil,hold:Binding<Bool>?=nil,analysisMenu:AnyView?=nil,sampleRateMenu:AnyView?=nil) -> some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
                 sourceInfo(receiving:receiving,analysisMenu:analysisMenu,sampleRateMenu:sampleRateMenu)
@@ -679,7 +690,7 @@ struct DeskWorkspace: View {
                 DeskDivider()
                 ZStack {
                     switch desk.plot {
-                    case .time: TimePlot(desk: desk)
+                    case .time: TimePlot(desk: desk, hardware: hardwareAxes)
                     case .logic: LogicPlot(desk: desk)
                     default: AnalysisPlot(desk: desk)
                     }
