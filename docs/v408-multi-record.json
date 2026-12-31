@@ -1,0 +1,1795 @@
+{
+  "host": "1.308/408",
+  "driver": "1.308/408",
+  "date": "2027-01-01",
+  "source": "P3 PFI 1, 1 kHz square wave through a 10x probe",
+  "receiver": "P2 CH 0, 150 mV, automatic hysteresis, 1 Vpp, 20 MHz, DC, 1 MOhm",
+  "boardMiB": 2048,
+  "runs": [
+    {
+      "name": "first",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 1,
+        "divider": 1,
+        "endMV": [
+          323.5554380444228,
+          325.1125061433413,
+          326.4045413743588
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 104,
+        "longestIntervalUS": 1000.0004326530614,
+        "longestLatencyUS": 594,
+        "medianLatencyUS": 301,
+        "megabytesPerSecond": 14.00718229259681,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 1838,
+        "recordsPerSecond": 854.9305598508795,
+        "referenceMV": [
+          315.0754004279721,
+          319.09957295283675,
+          322.4530500568905
+        ],
+        "restarts": 0,
+        "seconds": 2.14988220835221,
+        "shortestIntervalUS": 999.9995102040817,
+        "softwareArms": 0,
+        "startMV": [
+          -0.6957112782401964,
+          0.662582169752568,
+          1.9214882922824472
+        ],
+        "triggers": 1839
+      }
+    },
+    {
+      "name": "p4k_pre75",
+      "pretriggerPercent": 75,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 1,
+        "divider": 1,
+        "endMV": [
+          321.6173851978965,
+          323.17445329681505,
+          324.6486986245145
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 99,
+        "longestIntervalUS": 1000.0005020408164,
+        "longestLatencyUS": 600,
+        "medianLatencyUS": 301,
+        "megabytesPerSecond": 13.98194159149177,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 1830,
+        "recordsPerSecond": 853.3899897150739,
+        "referenceMV": [
+          315.0754004279726,
+          319.09957295283675,
+          323.3400988392532
+        ],
+        "restarts": 0,
+        "seconds": 2.144388875021832,
+        "shortestIntervalUS": 999.9995183673469,
+        "softwareArms": 0,
+        "startMV": [
+          -0.662582169752568,
+          0.662582169752568,
+          1.987746509257704
+        ],
+        "triggers": 1831
+      }
+    },
+    {
+      "name": "p16k_pre25",
+      "pretriggerPercent": 25,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          327.16651086957427,
+          328.8560954024433,
+          330.3303407301428
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 143,
+        "longestIntervalUS": 1000.0004979591838,
+        "longestLatencyUS": 626,
+        "medianLatencyUS": 338,
+        "megabytesPerSecond": 55.98007888308398,
+        "overwritten": 0,
+        "points": 16384,
+        "policy": "circular",
+        "received": 1833,
+        "recordsPerSecond": 854.1882153790891,
+        "referenceMV": [
+          315.2160301129819,
+          319.09957295283675,
+          323.080474805391
+        ],
+        "restarts": 0,
+        "seconds": 2.1458970833336934,
+        "shortestIntervalUS": 999.9996408163265,
+        "softwareArms": 0,
+        "startMV": [
+          -0.7619694952154532,
+          0.6128885070211254,
+          1.8883591837948188
+        ],
+        "triggers": 1833
+      }
+    },
+    {
+      "name": "p64k_pre75",
+      "pretriggerPercent": 75,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          327.59718927991344,
+          328.97204728215,
+          330.2640825131675
+        ],
+        "largestBacklog": 1,
+        "longestDMAUS": 733,
+        "longestIntervalUS": 1000.000424489796,
+        "longestLatencyUS": 1661,
+        "medianLatencyUS": 604,
+        "megabytesPerSecond": 224.62526331359012,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "circular",
+        "received": 1837,
+        "recordsPerSecond": 856.8773777526479,
+        "referenceMV": [
+          314.8374117302765,
+          319.09957295283675,
+          323.2751928307985
+        ],
+        "restarts": 0,
+        "seconds": 2.1438306666677818,
+        "shortestIntervalUS": 999.9996163265307,
+        "softwareArms": 0,
+        "startMV": [
+          -0.6957112782401964,
+          0.579759398533497,
+          2.153392051695846
+        ],
+        "triggers": 1837
+      }
+    },
+    {
+      "name": "p64k_fall",
+      "pretriggerPercent": 50,
+      "edge": "falling",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          0.1490809881943278,
+          1.6067617616499774,
+          2.7994096672046
+        ],
+        "largestBacklog": 1,
+        "longestDMAUS": 390,
+        "longestIntervalUS": 1000.0005632653061,
+        "longestLatencyUS": 902,
+        "medianLatencyUS": 605,
+        "megabytesPerSecond": 223.35034819703571,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "circular",
+        "received": 1830,
+        "recordsPerSecond": 852.0139625436238,
+        "referenceMV": [
+          7.507461645835023,
+          11.661446187645197,
+          15.642348040196568
+        ],
+        "restarts": 0,
+        "seconds": 2.147852125024656,
+        "shortestIntervalUS": 999.9994571428572,
+        "softwareArms": 0,
+        "startMV": [
+          328.6076270887861,
+          330.08187241648557,
+          331.90397338330513
+        ],
+        "triggers": 1830
+      }
+    },
+    {
+      "name": "single",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 1,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          324.46648852783255,
+          324.46648852783255,
+          324.46648852783255
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 81,
+        "longestLatencyUS": 562,
+        "medianLatencyUS": 562,
+        "megabytesPerSecond": 0.0520982539428444,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 1,
+        "recordsPerSecond": 3.1798250697536865,
+        "referenceMV": [
+          317.15239269886996,
+          317.15239269886996,
+          317.15239269886996
+        ],
+        "restarts": 0,
+        "seconds": 0.31448270834516734,
+        "softwareArms": 0,
+        "startMV": [
+          0.1987746509257704,
+          0.1987746509257704,
+          0.1987746509257704
+        ],
+        "triggers": 1
+      }
+    },
+    {
+      "name": "fill100",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 100,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          323.90329368354287,
+          325.14563525182893,
+          326.1560730607016
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 92,
+        "longestIntervalUS": 1000.0004204081632,
+        "longestLatencyUS": 562,
+        "medianLatencyUS": 302,
+        "megabytesPerSecond": 4.059114488543908,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 100,
+        "recordsPerSecond": 247.74868704491627,
+        "referenceMV": [
+          316.07062589111047,
+          319.09957295283675,
+          322.04197866994235
+        ],
+        "restarts": 0,
+        "seconds": 0.40363483331748284,
+        "shortestIntervalUS": 999.9997020408164,
+        "softwareArms": 0,
+        "startMV": [
+          -0.0993873254628852,
+          0.6957112782401964,
+          1.822100966819562
+        ],
+        "triggers": 100
+      }
+    },
+    {
+      "name": "fill64k",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          327.6800120511325,
+          329.13769282458816,
+          330.5788090438
+        ],
+        "full": true,
+        "largestBacklog": 1,
+        "longestDMAUS": 387,
+        "longestIntervalUS": 1000.0004653061225,
+        "longestLatencyUS": 897,
+        "medianLatencyUS": 604,
+        "megabytesPerSecond": 227.95321992738783,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "fill",
+        "received": 2048,
+        "recordsPerSecond": 869.5725247474206,
+        "referenceMV": [
+          314.8590470664203,
+          319.09957295283675,
+          322.9939334607664
+        ],
+        "restarts": 0,
+        "seconds": 2.3551802083384246,
+        "shortestIntervalUS": 999.9995387755101,
+        "softwareArms": 0,
+        "startMV": [
+          -0.9607441461412236,
+          0.6294530612649396,
+          1.9546174007700756
+        ],
+        "triggers": 2048
+      }
+    },
+    {
+      "name": "fill4k",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          323.3400988392532,
+          324.9799897093908,
+          326.55362236255314
+        ],
+        "full": true,
+        "largestBacklog": 1,
+        "longestDMAUS": 180,
+        "longestIntervalUS": 110200.28802857145,
+        "longestLatencyUS": 604,
+        "medianLatencyUS": 302,
+        "megabytesPerSecond": 15.409238979828539,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 8192,
+        "recordsPerSecond": 940.5053088274254,
+        "referenceMV": [
+          314.28571065830744,
+          319.02384927629373,
+          323.17783381808897
+        ],
+        "restarts": 0,
+        "seconds": 8.710211333323969,
+        "shortestIntervalUS": 999.9995346938776,
+        "softwareArms": 0,
+        "startMV": [
+          -1.1263896885793656,
+          0.5466302900458686,
+          2.054004726232961
+        ],
+        "triggers": 8192
+      }
+    },
+    {
+      "name": "fill16k_fall",
+      "pretriggerPercent": 50,
+      "edge": "falling",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          0.6791467239963822,
+          2.070569280476775,
+          3.5945082709076814
+        ],
+        "full": true,
+        "largestBacklog": 1,
+        "longestDMAUS": 229,
+        "longestIntervalUS": 104765.39179591837,
+        "longestLatencyUS": 655,
+        "medianLatencyUS": 338,
+        "megabytesPerSecond": 61.705120062710634,
+        "overwritten": 0,
+        "points": 16384,
+        "policy": "fill",
+        "received": 8192,
+        "recordsPerSecond": 941.5454111131384,
+        "referenceMV": [
+          6.652865867717065,
+          11.48836349840182,
+          16.139960771767417
+        ],
+        "restarts": 0,
+        "seconds": 8.70058937498834,
+        "shortestIntervalUS": 774.4640734693878,
+        "softwareArms": 0,
+        "startMV": [
+          328.42541699210415,
+          329.93279142829124,
+          331.6555050696479
+        ],
+        "triggers": 8192
+      }
+    },
+    {
+      "name": "fill64k_frozen",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 3.6,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          327.547495617182,
+          329.0383054991253,
+          330.74445458623813
+        ],
+        "full": true,
+        "largestBacklog": 1715,
+        "longestDMAUS": 394,
+        "longestIntervalUS": 1000.0004122448979,
+        "longestLatencyUS": 882,
+        "medianLatencyUS": 605,
+        "megabytesPerSecond": 102.22245274505619,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "fill",
+        "received": 2048,
+        "recordsPerSecond": 389.94771097204665,
+        "referenceMV": [
+          314.923953074875,
+          319.01303160821504,
+          323.36173417539703
+        ],
+        "restarts": 0,
+        "seconds": 5.251986208342714,
+        "shortestIntervalUS": 999.9996367346939,
+        "softwareArms": 0,
+        "startMV": [
+          -0.745404940971639,
+          0.5466302900458686,
+          2.087133834720589
+        ],
+        "triggers": 2048
+      }
+    },
+    {
+      "name": "wrap64k",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 3.6,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 431,
+        "divider": 1,
+        "endMV": [
+          327.4646728459629,
+          328.97204728215,
+          330.5622444895562
+        ],
+        "largestBacklog": 1408,
+        "longestDMAUS": 395,
+        "longestIntervalUS": 132203.88822448978,
+        "longestLatencyUS": 893,
+        "medianLatencyUS": 606,
+        "megabytesPerSecond": 137.5030337345754,
+        "overwritten": 2048,
+        "points": 65536,
+        "policy": "circular",
+        "received": 3224,
+        "recordsPerSecond": 524.532446802427,
+        "referenceMV": [
+          312.8685961401369,
+          318.82913125089976,
+          322.2799673676491
+        ],
+        "restarts": 0,
+        "seconds": 6.146426249993965,
+        "shortestIntervalUS": 999.9995265306122,
+        "softwareArms": 0,
+        "startMV": [
+          -0.7950986037030816,
+          0.496936627314426,
+          1.8552300753071904
+        ],
+        "triggers": 5703
+      }
+    },
+    {
+      "name": "wrap64k_long",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 3.6,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          327.26589819503715,
+          328.9554827279062,
+          330.5788090438
+        ],
+        "largestBacklog": 1433,
+        "longestDMAUS": 710,
+        "longestIntervalUS": 106787.80796326531,
+        "longestLatencyUS": 1134,
+        "medianLatencyUS": 606,
+        "megabytesPerSecond": 188.69844913645306,
+        "overwritten": 2048,
+        "points": 65536,
+        "policy": "circular",
+        "received": 6582,
+        "recordsPerSecond": 719.8274579485056,
+        "referenceMV": [
+          314.0693572967532,
+          318.94812559975264,
+          323.52399919656847
+        ],
+        "restarts": 0,
+        "seconds": 9.14385791667155,
+        "shortestIntervalUS": 999.9994653061225,
+        "softwareArms": 0,
+        "startMV": [
+          -1.2920352310175076,
+          0.5135011815582402,
+          2.2693439314025454
+        ],
+        "triggers": 8630
+      }
+    },
+    {
+      "name": "fill_early_stop",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          323.62169626139803,
+          324.94686060090316,
+          326.4873641455779
+        ],
+        "full": false,
+        "largestBacklog": 0,
+        "longestDMAUS": 108,
+        "longestIntervalUS": 1000.0004163265307,
+        "longestLatencyUS": 598,
+        "medianLatencyUS": 300,
+        "megabytesPerSecond": 14.773796981033586,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 2832,
+        "recordsPerSecond": 901.7210071431632,
+        "referenceMV": [
+          314.8590470664203,
+          318.937307931673,
+          323.1778338180894
+        ],
+        "restarts": 0,
+        "seconds": 3.1406609999830835,
+        "shortestIntervalUS": 999.9996000000001,
+        "softwareArms": 0,
+        "startMV": [
+          -0.911050483409781,
+          0.5135011815582402,
+          1.8717946295510046
+        ],
+        "triggers": 2832
+      }
+    },
+    {
+      "name": "rollover",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 99.99620580265537,
+        "arms": 2,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          323.2572760680341,
+          324.94686060090316,
+          326.55362236255314
+        ],
+        "largestBacklog": 1,
+        "longestDMAUS": 168,
+        "longestIntervalUS": 105871.15980408163,
+        "longestLatencyUS": 836,
+        "medianLatencyUS": 302,
+        "megabytesPerSecond": 15.716784324428351,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 14524,
+        "recordsPerSecond": 959.2763869890351,
+        "referenceMV": [
+          313.06331416554104,
+          318.9481255997507,
+          323.2102868223226
+        ],
+        "restarts": 0,
+        "seconds": 15.14057908335235,
+        "shortestIntervalUS": 999.9995061224491,
+        "softwareArms": 0,
+        "startMV": [
+          -1.1926479055546224,
+          0.5300657358020544,
+          1.9214882922824472
+        ],
+        "triggers": 14524
+      }
+    },
+    {
+      "name": "fill_no_signal",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": false,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "full": false,
+        "megabytesPerSecond": 0,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 0,
+        "recordsPerSecond": 0,
+        "restarts": 0,
+        "seconds": 2.1423689583316445,
+        "softwareArms": 0,
+        "triggers": 0
+      }
+    },
+    {
+      "name": "div15_4096",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 15,
+        "endMV": [
+          328.65732075151755,
+          329.35303202975774,
+          330.04874330799794
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 103,
+        "longestIntervalUS": 1000.000436734694,
+        "longestLatencyUS": 601,
+        "medianLatencyUS": 301,
+        "megabytesPerSecond": 14.05837508254644,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 1839,
+        "recordsPerSecond": 858.0551197843287,
+        "referenceMV": [
+          315.7792700308882,
+          319.3418887177747,
+          322.6715669520582
+        ],
+        "restarts": 0,
+        "seconds": 2.1432189583138097,
+        "shortestIntervalUS": 999.9995877551022,
+        "softwareArms": 0,
+        "startMV": [
+          0.0165645542438142,
+          0.8447922664345242,
+          1.5901972074061632
+        ],
+        "triggers": 1839
+      }
+    },
+    {
+      "name": "div16_65536",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 16,
+        "endMV": [
+          329.81683954858454,
+          330.3800343928742,
+          330.9597937914077
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 710,
+        "longestIntervalUS": 2000.0004204081633,
+        "longestLatencyUS": 1424,
+        "medianLatencyUS": 606,
+        "megabytesPerSecond": 112.4089508678329,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "circular",
+        "received": 918,
+        "recordsPerSecond": 428.80611750729713,
+        "referenceMV": [
+          315.18898594278375,
+          319.18881871447644,
+          323.1555223776892
+        ],
+        "restarts": 0,
+        "seconds": 2.140827666677069,
+        "shortestIntervalUS": 1999.9995224489799,
+        "softwareArms": 0,
+        "startMV": [
+          0.1325164339505136,
+          0.8613568206783384,
+          1.490809881943278
+        ],
+        "triggers": 918
+      }
+    },
+    {
+      "name": "div17_4096",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 17,
+        "endMV": [
+          328.44198154634796,
+          329.27020925853867,
+          329.96592053677887
+        ],
+        "largestBacklog": 1,
+        "longestDMAUS": 167,
+        "longestIntervalUS": 1000.0004938775511,
+        "longestLatencyUS": 1063,
+        "medianLatencyUS": 301,
+        "megabytesPerSecond": 14.071484960161264,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 1840,
+        "recordsPerSecond": 858.8552832129678,
+        "referenceMV": [
+          315.3528417974916,
+          319.2153856346087,
+          323.1059281420441
+        ],
+        "restarts": 0,
+        "seconds": 2.1423865416727494,
+        "shortestIntervalUS": 999.9994979591838,
+        "softwareArms": 0,
+        "startMV": [
+          0.1325164339505136,
+          0.745404940971639,
+          1.3914225564803928
+        ],
+        "triggers": 1840
+      }
+    },
+    {
+      "name": "div18_16384",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 18,
+        "endMV": [
+          329.4027256924892,
+          330.06530786224175,
+          330.6781963692629
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 145,
+        "longestIntervalUS": 1000.0004489795919,
+        "longestLatencyUS": 628,
+        "medianLatencyUS": 338,
+        "megabytesPerSecond": 56.26421649966391,
+        "overwritten": 0,
+        "points": 16384,
+        "policy": "circular",
+        "received": 1839,
+        "recordsPerSecond": 858.5238113352037,
+        "referenceMV": [
+          314.9305638720453,
+          319.18491233433764,
+          323.9735334033529
+        ],
+        "restarts": 0,
+        "seconds": 2.142048916663043,
+        "shortestIntervalUS": 999.9995918367347,
+        "softwareArms": 0,
+        "startMV": [
+          0.0662582169752568,
+          0.6460176155087538,
+          1.2754706767736934
+        ],
+        "triggers": 1839
+      }
+    },
+    {
+      "name": "div19_4096",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 19,
+        "endMV": [
+          328.5910625345423,
+          329.23708015005104,
+          329.8830977655598
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 101,
+        "longestIntervalUS": 1000.0004897959185,
+        "longestLatencyUS": 581,
+        "medianLatencyUS": 301,
+        "megabytesPerSecond": 14.054274912157222,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 1841,
+        "recordsPerSecond": 857.8048652439711,
+        "referenceMV": [
+          315.08963420175866,
+          319.09957295283675,
+          322.66029380321856
+        ],
+        "restarts": 0,
+        "seconds": 2.1461757499782834,
+        "shortestIntervalUS": 999.9995551020409,
+        "softwareArms": 0,
+        "startMV": [
+          0.1159518797066994,
+          0.6957112782401964,
+          1.3085997852613218
+        ],
+        "triggers": 1841
+      }
+    },
+    {
+      "name": "div20_65536",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 20,
+        "endMV": [
+          329.60150034341495,
+          330.3303407301428,
+          330.9101001286763
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 392,
+        "longestIntervalUS": 2000.0004163265307,
+        "longestLatencyUS": 869,
+        "medianLatencyUS": 605,
+        "megabytesPerSecond": 112.3615874256863,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "circular",
+        "received": 918,
+        "recordsPerSecond": 428.6254403140499,
+        "referenceMV": [
+          316.6093457613681,
+          319.4479018649379,
+          323.3400988392532
+        ],
+        "restarts": 0,
+        "seconds": 2.1417300833272748,
+        "shortestIntervalUS": 1999.9996530612248,
+        "softwareArms": 0,
+        "startMV": [
+          -0.2650328679010272,
+          0.7619694952154532,
+          1.4411162192118354
+        ],
+        "triggers": 918
+      }
+    },
+    {
+      "name": "div25_65536",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 25,
+        "endMV": [
+          329.5683712349273,
+          330.0984369707294,
+          330.6781963692629
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 386,
+        "longestIntervalUS": 2000.0004408163265,
+        "longestLatencyUS": 922,
+        "medianLatencyUS": 606,
+        "megabytesPerSecond": 112.48758341430715,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "circular",
+        "received": 919,
+        "recordsPerSecond": 429.10607686732163,
+        "referenceMV": [
+          314.88933653703714,
+          319.09957295283675,
+          324.3807585083278
+        ],
+        "restarts": 0,
+        "seconds": 2.141661583329551,
+        "shortestIntervalUS": 1999.999551020408,
+        "softwareArms": 0,
+        "startMV": [
+          0.3147265306324698,
+          0.8779213749221526,
+          1.3914225564803928
+        ],
+        "triggers": 919
+      }
+    },
+    {
+      "name": "div36_16384",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 36,
+        "endMV": [
+          329.5518066806835,
+          330.2309534046799,
+          330.8272773574572
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 138,
+        "longestIntervalUS": 1000.0003836734694,
+        "longestLatencyUS": 612,
+        "medianLatencyUS": 337,
+        "megabytesPerSecond": 56.27482142531055,
+        "overwritten": 0,
+        "points": 16384,
+        "policy": "circular",
+        "received": 1839,
+        "recordsPerSecond": 858.6856296586693,
+        "referenceMV": [
+          316.1553642910509,
+          319.2408036194055,
+          324.074498305409
+        ],
+        "restarts": 0,
+        "seconds": 2.141645249997964,
+        "shortestIntervalUS": 999.9995469387756,
+        "softwareArms": 0,
+        "startMV": [
+          0.0662582169752568,
+          0.7288403867278248,
+          1.3582934479927644
+        ],
+        "triggers": 1839
+      }
+    },
+    {
+      "name": "div37_4096",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 1,
+        "divider": 37,
+        "endMV": [
+          328.97204728215,
+          329.5186775721959,
+          330.08187241648557
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 103,
+        "longestIntervalUS": 1000.0004693877553,
+        "longestLatencyUS": 584,
+        "medianLatencyUS": 302,
+        "megabytesPerSecond": 14.063600820120554,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 1839,
+        "recordsPerSecond": 858.3740734936862,
+        "referenceMV": [
+          315.742002677078,
+          319.28435041837884,
+          322.67817450066804
+        ],
+        "restarts": 0,
+        "seconds": 2.142422583332518,
+        "shortestIntervalUS": 999.9994979591838,
+        "softwareArms": 0,
+        "startMV": [
+          0.1490809881943278,
+          0.745404940971639,
+          1.325164339505136
+        ],
+        "triggers": 1840
+      }
+    },
+    {
+      "name": "div38_65536",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 2048,
+        "discarded": 0,
+        "divider": 38,
+        "endMV": [
+          329.81683954858454,
+          330.39659894711804,
+          331.00948745413916
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 385,
+        "longestIntervalUS": 3000.000404081633,
+        "longestLatencyUS": 875,
+        "medianLatencyUS": 603,
+        "megabytesPerSecond": 75.01506078991525,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "circular",
+        "received": 613,
+        "recordsPerSecond": 286.1597472759829,
+        "referenceMV": [
+          316.5141502822889,
+          319.4485850860829,
+          321.93864147225565
+        ],
+        "restarts": 0,
+        "seconds": 2.142160125018563,
+        "shortestIntervalUS": 2999.9996204081635,
+        "softwareArms": 0,
+        "startMV": [
+          2.1865211601834744,
+          2.716586895985529,
+          3.31291084876284
+        ],
+        "triggers": 613
+      }
+    },
+    {
+      "name": "div40_16384",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 40,
+        "endMV": [
+          329.71745222312165,
+          330.28064706741134,
+          330.9432292371639
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 228,
+        "longestIntervalUS": 1000.0004408163265,
+        "longestLatencyUS": 891,
+        "medianLatencyUS": 338,
+        "megabytesPerSecond": 56.25988929747293,
+        "overwritten": 0,
+        "points": 16384,
+        "policy": "circular",
+        "received": 1838,
+        "recordsPerSecond": 858.4577834697408,
+        "referenceMV": [
+          315.89213436782916,
+          319.34378180968775,
+          322.8127375204691
+        ],
+        "restarts": 0,
+        "seconds": 2.1410487916728016,
+        "shortestIntervalUS": 999.999542857143,
+        "softwareArms": 0,
+        "startMV": [
+          0.2153392051695846,
+          0.7785340494592674,
+          1.4411162192118354
+        ],
+        "triggers": 1838
+      }
+    },
+    {
+      "name": "div50_16384",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 1,
+        "divider": 50,
+        "endMV": [
+          329.8002749943407,
+          330.3634698386304,
+          330.99292289989535
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 152,
+        "longestIntervalUS": 1000.0004204081632,
+        "longestLatencyUS": 634,
+        "medianLatencyUS": 338,
+        "megabytesPerSecond": 56.30751845419929,
+        "overwritten": 0,
+        "points": 16384,
+        "policy": "circular",
+        "received": 1839,
+        "recordsPerSecond": 859.1845467254531,
+        "referenceMV": [
+          316.36832811660605,
+          319.5482898246955,
+          322.2799673676491
+        ],
+        "restarts": 0,
+        "seconds": 2.1404016250162385,
+        "shortestIntervalUS": 999.9995755102041,
+        "softwareArms": 0,
+        "startMV": [
+          0.1490809881943278,
+          0.82822771219071,
+          1.5239389904309064
+        ],
+        "triggers": 1840
+      }
+    },
+    {
+      "name": "div50_65536_fill",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 200,
+        "discarded": 0,
+        "divider": 50,
+        "endMV": [
+          0.5466302900458686,
+          1.0104378088726662,
+          1.3582934479927644
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 381,
+        "longestIntervalUS": 4000.000379591837,
+        "longestLatencyUS": 877,
+        "medianLatencyUS": 603,
+        "megabytesPerSecond": 47.289305652940335,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "fill",
+        "received": 200,
+        "recordsPerSecond": 180.39438496757637,
+        "referenceMV": [
+          316.9888295575318,
+          319.6183883138363,
+          322.26914969957716
+        ],
+        "restarts": 0,
+        "seconds": 1.108681958343368,
+        "shortestIntervalUS": 3999.999669387755,
+        "softwareArms": 0,
+        "startMV": [
+          330.0984369707294,
+          330.54567993531236,
+          331.10887477960205
+        ],
+        "triggers": 200
+      }
+    },
+    {
+      "name": "div80_4096",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 80,
+        "endMV": [
+          329.81683954858454,
+          330.3303407301428,
+          330.9597937914077
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 118,
+        "longestIntervalUS": 1000.0004204081632,
+        "longestLatencyUS": 598,
+        "medianLatencyUS": 301,
+        "megabytesPerSecond": 14.080011800686291,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 1841,
+        "recordsPerSecond": 859.3757202567317,
+        "referenceMV": [
+          316.7991958361365,
+          319.71915489198074,
+          322.9023889446634
+        ],
+        "restarts": 0,
+        "seconds": 2.14225274999626,
+        "shortestIntervalUS": 999.9994653061225,
+        "softwareArms": 0,
+        "startMV": [
+          0.2815974221448414,
+          0.8944859291659668,
+          1.5570680989185348
+        ],
+        "triggers": 1841
+      }
+    },
+    {
+      "name": "div125_4096_fill",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 300,
+        "discarded": 0,
+        "divider": 125,
+        "endMV": [
+          329.60150034341495,
+          330.0321787537541,
+          330.6781963692629
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 98,
+        "longestIntervalUS": 2000.0003142857142,
+        "longestLatencyUS": 573,
+        "medianLatencyUS": 302,
+        "megabytesPerSecond": 5.42824016767445,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 300,
+        "recordsPerSecond": 331.31348679653627,
+        "referenceMV": [
+          315.8071940380868,
+          318.53281368691717,
+          321.59854082010247
+        ],
+        "restarts": 0,
+        "seconds": 0.9054868333332706,
+        "shortestIntervalUS": 1999.9997020408166,
+        "softwareArms": 0,
+        "startMV": [
+          0.2981619763886556,
+          0.8779213749221526,
+          1.4576807734556496
+        ],
+        "triggers": 300
+      }
+    },
+    {
+      "name": "div500_4096",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 500,
+        "endMV": [
+          329.94935598253505,
+          330.4794217183371,
+          330.97635834565153
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 92,
+        "longestIntervalUS": 5000.000440816327,
+        "longestLatencyUS": 581,
+        "medianLatencyUS": 303,
+        "megabytesPerSecond": 2.8072055116373664,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 367,
+        "recordsPerSecond": 171.33822702864785,
+        "referenceMV": [
+          179.5625589612437,
+          303.3152971075119,
+          307.1742189347087
+        ],
+        "restarts": 0,
+        "seconds": 2.141962166671874,
+        "shortestIntervalUS": 4999.999697959184,
+        "softwareArms": 0,
+        "startMV": [
+          0.496936627314426,
+          0.993873254628852,
+          1.5901972074061632
+        ],
+        "triggers": 367
+      }
+    },
+    {
+      "name": "div2500_4096_fill",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 40,
+        "discarded": 0,
+        "divider": 2500,
+        "endMV": [
+          241.8259274054435,
+          242.20691215305123,
+          242.57133234641515
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 92,
+        "longestIntervalUS": 24000.000236734697,
+        "longestLatencyUS": 583,
+        "medianLatencyUS": 306,
+        "megabytesPerSecond": 0.5194225173328557,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 40,
+        "recordsPerSecond": 31.703034505179186,
+        "referenceMV": [
+          60.701617917621384,
+          62.7001474783476,
+          147.59725847609056
+        ],
+        "restarts": 0,
+        "seconds": 1.2617088750121184,
+        "shortestIntervalUS": 23999.999648979592,
+        "softwareArms": 0,
+        "startMV": [
+          77.17425822193036,
+          77.60493663226953,
+          78.00248593412107
+        ],
+        "triggers": 40
+      }
+    },
+    {
+      "name": "div2500_65536_fill",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 5,
+        "discarded": 0,
+        "divider": 2500,
+        "endMV": [
+          0.7288403867278248,
+          0.9773087003850378,
+          1.1098251343355514
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 375,
+        "longestIntervalUS": 197000.0001469388,
+        "longestLatencyUS": 859,
+        "medianLatencyUS": 608,
+        "megabytesPerSecond": 1.0143995600915745,
+        "overwritten": 0,
+        "points": 65536,
+        "policy": "fill",
+        "received": 5,
+        "recordsPerSecond": 3.869627228132532,
+        "referenceMV": [
+          62.675024526593326,
+          64.2241665188537,
+          172.1368961938055
+        ],
+        "restarts": 0,
+        "seconds": 1.2921141250117216,
+        "shortestIntervalUS": 196999.99988163268,
+        "softwareArms": 0,
+        "startMV": [
+          330.3800343928742,
+          330.4462926098495,
+          330.5953735980438
+        ],
+        "triggers": 5
+      }
+    },
+    {
+      "name": "k_fill_after",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 500,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          324.00268100900576,
+          325.16219980607275,
+          326.5370578083093
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 99,
+        "longestIntervalUS": 1000.0004775510206,
+        "longestLatencyUS": 602,
+        "medianLatencyUS": 311,
+        "megabytesPerSecond": 9.649137099906078,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 500,
+        "recordsPerSecond": 588.9365905704393,
+        "referenceMV": [
+          315.0862180960494,
+          319.09957295283675,
+          322.2799673676491
+        ],
+        "restarts": 0,
+        "seconds": 0.8489878333348315,
+        "shortestIntervalUS": 999.9996163265307,
+        "softwareArms": 0,
+        "startMV": [
+          -0.5135011815582402,
+          0.6957112782401964,
+          1.5901972074061632
+        ],
+        "triggers": 500
+      }
+    },
+    {
+      "name": "m_circ_after_deep",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          324.11863288871245,
+          325.2450225772918,
+          326.6033160252846
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 165,
+        "longestIntervalUS": 1000.0004326530614,
+        "longestLatencyUS": 840,
+        "medianLatencyUS": 312,
+        "megabytesPerSecond": 11.444566189578985,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 815,
+        "recordsPerSecond": 698.5208855944205,
+        "referenceMV": [
+          315.09703576412704,
+          319.09957295283675,
+          323.3400988392532
+        ],
+        "restarts": 0,
+        "seconds": 1.1667510833358392,
+        "shortestIntervalUS": 999.9995673469388,
+        "softwareArms": 0,
+        "startMV": [
+          -0.9276150376535952,
+          0.745404940971639,
+          2.0208756177453324
+        ],
+        "triggers": 815
+      }
+    },
+    {
+      "name": "m_circ_after_roll",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          323.88672912929906,
+          325.14563525182893,
+          326.33828315738356
+        ],
+        "largestBacklog": 0,
+        "longestDMAUS": 102,
+        "longestIntervalUS": 1000.0003918367347,
+        "longestLatencyUS": 582,
+        "medianLatencyUS": 306,
+        "megabytesPerSecond": 11.510421917179343,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 812,
+        "recordsPerSecond": 702.5404002184658,
+        "referenceMV": [
+          315.0754004279726,
+          319.09957295283675,
+          322.2799673676491
+        ],
+        "restarts": 0,
+        "seconds": 1.1558054166671354,
+        "shortestIntervalUS": 999.999542857143,
+        "softwareArms": 0,
+        "startMV": [
+          -0.4638075188267976,
+          0.6791467239963822,
+          1.8717946295510046
+        ],
+        "triggers": 812
+      }
+    },
+    {
+      "name": "m_fill_after_old",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 500,
+        "discarded": 0,
+        "divider": 1,
+        "endMV": [
+          323.78734180383617,
+          325.0959415890975,
+          326.10637939797016
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 98,
+        "longestIntervalUS": 1000.0003265306124,
+        "longestLatencyUS": 607,
+        "medianLatencyUS": 306,
+        "megabytesPerSecond": 9.918816828864877,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 500,
+        "recordsPerSecond": 605.3965349648973,
+        "referenceMV": [
+          315.94081387417987,
+          319.09957295283675,
+          322.69103875459825
+        ],
+        "restarts": 0,
+        "seconds": 0.8259049583575688,
+        "shortestIntervalUS": 999.999612244898,
+        "softwareArms": 0,
+        "startMV": [
+          -0.579759398533497,
+          0.6460176155087538,
+          2.153392051695846
+        ],
+        "triggers": 500
+      }
+    },
+    {
+      "name": "m_fill_div50_after_deep",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": true,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 500,
+        "discarded": 0,
+        "divider": 50,
+        "endMV": [
+          329.4358548009768,
+          330.04874330799794,
+          330.62850270653144
+        ],
+        "full": true,
+        "largestBacklog": 0,
+        "longestDMAUS": 96,
+        "longestIntervalUS": 1000.0003877551021,
+        "longestLatencyUS": 573,
+        "medianLatencyUS": 308,
+        "megabytesPerSecond": 9.787179813894298,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "fill",
+        "received": 500,
+        "recordsPerSecond": 597.3620491878844,
+        "referenceMV": [
+          316.97931000962853,
+          319.47602780193694,
+          321.92774409504256
+        ],
+        "restarts": 0,
+        "seconds": 0.8370133333373815,
+        "shortestIntervalUS": 999.9994857142857,
+        "softwareArms": 0,
+        "startMV": [
+          0.2153392051695846,
+          0.7619694952154532,
+          1.2920352310175076
+        ],
+        "triggers": 500
+      }
+    },
+    {
+      "name": "off_check",
+      "pretriggerPercent": 50,
+      "edge": "rising",
+      "squareWave": false,
+      "hostPausedSeconds": 0,
+      "result": {
+        "armedPercent": 100,
+        "arms": 1,
+        "capacity": 8192,
+        "discarded": 0,
+        "divider": 1,
+        "megabytesPerSecond": 0,
+        "overwritten": 0,
+        "points": 4096,
+        "policy": "circular",
+        "received": 0,
+        "recordsPerSecond": 0,
+        "restarts": 0,
+        "seconds": 2.1738252916838974,
+        "softwareArms": 0,
+        "triggers": 0
+      }
+    }
+  ],
+  "rearm": {
+    "run": "div38_65536",
+    "countedUS": 2993.312,
+    "intervalUS": 3000,
+    "rearmBelowUS": 6.688,
+    "note": "12308 x 38 + 1 ticks of 6.4 ns per record, every third edge was caught"
+  },
+  "notMeasured": [
+    "rearm time below 6.7 us",
+    "highest sustained trigger rate",
+    "external trigger inputs",
+    "two linked cards",
+    "analog accuracy"
+  ]
+}

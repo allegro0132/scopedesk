@@ -111,8 +111,11 @@ enum DeskDevicePanels {
     #endif
     static func main() async throws {
         guard [2,4].contains(CommandLine.arguments.count) else { throw ScopeError("Expected a new output folder") }
-        let folder = URL(fileURLWithPath:CommandLine.arguments[1], isDirectory:true)
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
+        let output = URL(fileURLWithPath:CommandLine.arguments[1], isDirectory:true)
+        try FileManager.default.createDirectory(at:output,withIntermediateDirectories:false)
+        // Session lookup only accepts a resolved library root. Foundation
+        // shortens /private/tmp to /tmp once the folder exists.
+        let folder = output.resolvingSymlinksInPath()
         _ = NSApplication.shared
         let suite = "ScopeDesk.PanelTests." + UUID().uuidString
         let store = UserDefaults(suiteName:suite)!

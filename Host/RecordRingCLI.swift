@@ -23,6 +23,10 @@ enum RecordRingCLI {
         // Present if the FPGA's own rearm was refused or gave up.
         let softwareRearm:String?
         let softwareArms:Int
+        // Minimum, median and maximum over the records, for the selected
+        // input: at the reference, and the mean of the first and the last
+        // 64 points. An old record in a slot shows up as a wrong slope.
+        let referenceMV,startMV,endMV:[Double]?
     }
     static func run(_ args:[String],stop:StreamStop) throws -> Report {
         var args=args,buffer=RecordRing.Buffer.circular
@@ -45,6 +49,7 @@ enum RecordRingCLI {
         var counters=RecordRing.Counters(),last:LiveRefFrame?
         var shortest:Double?,longest:Double?,latency=[Int](),dma:Int?,backlog:Int?
         var software:String?,arms=0,received=0
+        var reference=[Double](),start=[Double](),end=[Double]()
         let began=ProcessInfo.processInfo.systemUptime
         let timer=DispatchSource.makeTimerSource(queue:.global(qos:.userInitiated))
         timer.schedule(deadline:.now()+Double(seconds))
@@ -63,7 +68,12 @@ enum RecordRingCLI {
                         let us=interval.nominalNS*0.001
                         shortest=min(shortest ?? us,us);longest=max(longest ?? us,us)
                     }
-                    if latency.count<200_000 {latency.append(Int(event.latencyUS))}
+                    if latency.count<200_000 {
+                        latency.append(Int(event.latencyUS))
+                        func mean(_ first:Int)->Double {(first..<first+64).reduce(0) {$0+frame.value($1,input:settings.input)}/64}
+                        if let level=frame.measuredAtRef {reference.append(level)}
+                        start.append(mean(0));end.append(mean(frame.points-64))
+                    }
                     dma=max(dma ?? 0,event.dmaUS);backlog=max(backlog ?? 0,event.backlog)
                     last=frame
                 }
@@ -77,6 +87,10 @@ enum RecordRingCLI {
         }
         let time=ProcessInfo.processInfo.systemUptime-began
         latency.sort()
+        func spread(_ values:[Double])->[Double]? {
+            let v=values.sorted()
+            return v.isEmpty ? nil:[v[0],v[v.count/2],v[v.count-1]]
+        }
         let rate=Double(received)/time,capacity=buffer.capacity(settings.points)
         return Report(seconds:time,points:settings.points,divider:settings.io.divider,policy:buffer.policy == .fill ? "fill":"circular",capacity:capacity,
                       full:buffer.policy == .fill ? received==capacity:nil,triggers:counters.triggers,received:received,
@@ -85,7 +99,8 @@ enum RecordRingCLI {
                       megabytesPerSecond:rate*Double(settings.points)*4e-6,shortestIntervalUS:shortest,
                       longestIntervalUS:longest,medianLatencyUS:latency.isEmpty ? nil:latency[latency.count/2],
                       longestLatencyUS:latency.last,longestDMAUS:dma,largestBacklog:backlog,
-                      softwareRearm:software,softwareArms:arms)
+                      softwareRearm:software,softwareArms:arms,
+                      referenceMV:spread(reference),startMV:spread(start),endMV:spread(end))
     }
 }
 #endif

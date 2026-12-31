@@ -1,0 +1,786 @@
+{
+  "host": "1.308/408",
+  "driver": "1.308/408",
+  "date": "2027-01-01",
+  "source": "P3 PFI 1, 1 kHz square wave through a 10x probe",
+  "receiver": "P2 CH 0, 150 mV, automatic hysteresis, 1 Vpp, 20 MHz, DC, 1 MOhm",
+  "records": [
+    {
+      "name": "deep_full_8M",
+      "edge": "rising",
+      "samples_per_channel": 8388608,
+      "sample_rate_hz": 2500000000,
+      "duration_ms": 3.3554432,
+      "transfer_count": 70,
+      "overlap_checks": 68,
+      "checked_adc_words": 16777216,
+      "trigger_sample": 4194275.0,
+      "pretrigger_percent": 49.9996542930603,
+      "max_master_us": 1207,
+      "signal": {
+        "sampled_input_mVpp": [
+          337.122,
+          9.906
+        ],
+        "rising_edges": 3,
+        "falling_edges": 4,
+        "duty_percent": 49.999969999994,
+        "frequency_hz": 1000.00020000004,
+        "min_period_samples": 2499999,
+        "max_period_samples": 2500000,
+        "nearest_160mV_edge_minus_trigger_samples": -156,
+        "before_trigger_mV": 1.06,
+        "after_trigger_mV": 321.22,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.365
+      }
+    },
+    {
+      "name": "m_deep_full_rate",
+      "edge": "rising",
+      "samples_per_channel": 8388608,
+      "sample_rate_hz": 2500000000,
+      "duration_ms": 3.3554432,
+      "transfer_count": 70,
+      "overlap_checks": 68,
+      "checked_adc_words": 16777216,
+      "trigger_sample": 4194262.3775510206,
+      "pretrigger_percent": 49.99950382174278,
+      "max_master_us": 1243,
+      "signal": {
+        "sampled_input_mVpp": [
+          337.122,
+          7.705
+        ],
+        "rising_edges": 3,
+        "falling_edges": 4,
+        "duty_percent": 49.999990000002,
+        "frequency_hz": 999.99980000004,
+        "min_period_samples": 2500000,
+        "max_period_samples": 2500001,
+        "nearest_160mV_edge_minus_trigger_samples": -156,
+        "before_trigger_mV": 0.0,
+        "after_trigger_mV": 321.22,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.035
+      }
+    },
+    {
+      "name": "full_depth_full_rate",
+      "edge": "rising",
+      "samples_per_channel": 536870912,
+      "sample_rate_hz": 2500000000,
+      "duration_ms": 214.7483648,
+      "transfer_count": 4371,
+      "overlap_checks": 4369,
+      "checked_adc_words": 1073741824,
+      "trigger_sample": 268435427.04081634,
+      "pretrigger_percent": 49.999994605931704,
+      "max_master_us": 1183,
+      "signal": {
+        "sampled_input_mVpp": [
+          341.362,
+          11.007
+        ],
+        "rising_edges": 215,
+        "falling_edges": 214,
+        "duty_percent": 49.99998747663551,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 2499999,
+        "max_period_samples": 2500001,
+        "nearest_160mV_edge_minus_trigger_samples": -156,
+        "before_trigger_mV": 1.06,
+        "after_trigger_mV": 321.22,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.315
+      }
+    },
+    {
+      "name": "deep_div15_1M",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 166666666.66666666,
+      "duration_ms": 6.291456,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524281.0,
+      "pretrigger_percent": 49.999332427978516,
+      "max_master_us": 1108,
+      "signal": {
+        "sampled_input_mVpp": [
+          338.182,
+          8.805
+        ],
+        "rising_edges": 7,
+        "falling_edges": 6,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 166666,
+        "max_period_samples": 166667,
+        "nearest_160mV_edge_minus_trigger_samples": -10,
+        "before_trigger_mV": 0.0,
+        "after_trigger_mV": 324.4,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.161
+      }
+    },
+    {
+      "name": "deep_div16_1M",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 156250000.0,
+      "duration_ms": 6.7108864,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524278.9426020408,
+      "pretrigger_percent": 49.99913621921929,
+      "max_master_us": 1137,
+      "signal": {
+        "sampled_input_mVpp": [
+          339.242,
+          8.805
+        ],
+        "rising_edges": 7,
+        "falling_edges": 6,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 156250,
+        "max_period_samples": 156250,
+        "nearest_160mV_edge_minus_trigger_samples": -9,
+        "before_trigger_mV": 2.12,
+        "after_trigger_mV": 323.34,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.221
+      }
+    },
+    {
+      "name": "deep_div17_1M",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 147058823.52941176,
+      "duration_ms": 7.1303168,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524273.33073229296,
+      "pretrigger_percent": 49.99860102961473,
+      "max_master_us": 1233,
+      "signal": {
+        "sampled_input_mVpp": [
+          338.182,
+          8.805
+        ],
+        "rising_edges": 7,
+        "falling_edges": 8,
+        "duty_percent": 50.000056666662886,
+        "frequency_hz": 999.9999333333377,
+        "min_period_samples": 147058,
+        "max_period_samples": 147059,
+        "nearest_160mV_edge_minus_trigger_samples": -8,
+        "before_trigger_mV": -1.06,
+        "after_trigger_mV": 321.22,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.182
+      }
+    },
+    {
+      "name": "deep_div18_1M",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 138888888.8888889,
+      "duration_ms": 7.5497472,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524269.4767573696,
+      "pretrigger_percent": 49.99823348592468,
+      "max_master_us": 1203,
+      "signal": {
+        "sampled_input_mVpp": [
+          338.182,
+          8.805
+        ],
+        "rising_edges": 7,
+        "falling_edges": 8,
+        "duty_percent": 50.000180000072,
+        "frequency_hz": 1000.00040000016,
+        "min_period_samples": 138888,
+        "max_period_samples": 138889,
+        "nearest_160mV_edge_minus_trigger_samples": -8,
+        "before_trigger_mV": 1.06,
+        "after_trigger_mV": 325.46,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.126
+      }
+    },
+    {
+      "name": "deep_div19_1M",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 131578947.36842105,
+      "duration_ms": 7.9691776,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524289.618689581,
+      "pretrigger_percent": 50.00015437026797,
+      "max_master_us": 1089,
+      "signal": {
+        "sampled_input_mVpp": [
+          337.122,
+          8.805
+        ],
+        "rising_edges": 7,
+        "falling_edges": 8,
+        "duty_percent": 49.999620000152,
+        "frequency_hz": 999.99960000016,
+        "min_period_samples": 131579,
+        "max_period_samples": 131579,
+        "nearest_160mV_edge_minus_trigger_samples": -8,
+        "before_trigger_mV": 0.0,
+        "after_trigger_mV": 321.22,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -62.932
+      }
+    },
+    {
+      "name": "deep_div20_1M",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 125000000.0,
+      "duration_ms": 8.388608,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524283.1306122449,
+      "pretrigger_percent": 49.999535618996134,
+      "max_master_us": 1125,
+      "signal": {
+        "sampled_input_mVpp": [
+          338.182,
+          8.805
+        ],
+        "rising_edges": 9,
+        "falling_edges": 8,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 125000,
+        "max_period_samples": 125000,
+        "nearest_160mV_edge_minus_trigger_samples": -7,
+        "before_trigger_mV": 0.0,
+        "after_trigger_mV": 323.34,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -62.97
+      }
+    },
+    {
+      "name": "deep_div25_1024k",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 100000000.0,
+      "duration_ms": 10.48576,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524279.1391836735,
+      "pretrigger_percent": 49.9991549667047,
+      "max_master_us": 1150,
+      "signal": {
+        "sampled_input_mVpp": [
+          339.242,
+          9.906
+        ],
+        "rising_edges": 11,
+        "falling_edges": 10,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 100000,
+        "max_period_samples": 100000,
+        "nearest_160mV_edge_minus_trigger_samples": -6,
+        "before_trigger_mV": -1.06,
+        "after_trigger_mV": 324.4,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.09
+      }
+    },
+    {
+      "name": "deep_div36_512k",
+      "edge": "rising",
+      "samples_per_channel": 524288,
+      "sample_rate_hz": 69444444.44444445,
+      "duration_ms": 7.5497472,
+      "transfer_count": 6,
+      "overlap_checks": 4,
+      "checked_adc_words": 1048576,
+      "trigger_sample": 262116.84892290249,
+      "pretrigger_percent": 49.99482134302187,
+      "max_master_us": 1145,
+      "signal": {
+        "sampled_input_mVpp": [
+          338.182,
+          8.805
+        ],
+        "rising_edges": 7,
+        "falling_edges": 8,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0016000025602,
+        "min_period_samples": 69444,
+        "max_period_samples": 69445,
+        "nearest_160mV_edge_minus_trigger_samples": -4,
+        "before_trigger_mV": 1.06,
+        "after_trigger_mV": 325.46,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -62.061
+      }
+    },
+    {
+      "name": "deep_div37_1024k",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 67567567.56756757,
+      "duration_ms": 15.5189248,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524272.93160507444,
+      "pretrigger_percent": 49.998562965877,
+      "max_master_us": 1099,
+      "signal": {
+        "sampled_input_mVpp": [
+          338.182,
+          9.906
+        ],
+        "rising_edges": 15,
+        "falling_edges": 16,
+        "duty_percent": 50.00010571427968,
+        "frequency_hz": 999.9999428571462,
+        "min_period_samples": 67567,
+        "max_period_samples": 67568,
+        "nearest_160mV_edge_minus_trigger_samples": -4,
+        "before_trigger_mV": 1.06,
+        "after_trigger_mV": 320.16,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.155
+      }
+    },
+    {
+      "name": "deep_div38_2048k",
+      "edge": "rising",
+      "samples_per_channel": 2097152,
+      "sample_rate_hz": 65789473.684210524,
+      "duration_ms": 31.8767104,
+      "transfer_count": 19,
+      "overlap_checks": 17,
+      "checked_adc_words": 4194304,
+      "trigger_sample": 1048546.9197099892,
+      "pretrigger_percent": 49.99861334371516,
+      "max_master_us": 1088,
+      "signal": {
+        "sampled_input_mVpp": [
+          339.242,
+          9.906
+        ],
+        "rising_edges": 31,
+        "falling_edges": 32,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0001066666781,
+        "min_period_samples": 65789,
+        "max_period_samples": 65790,
+        "nearest_160mV_edge_minus_trigger_samples": -4,
+        "before_trigger_mV": 2.12,
+        "after_trigger_mV": 325.46,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -63.748
+      }
+    },
+    {
+      "name": "deep_div40_256k",
+      "edge": "rising",
+      "samples_per_channel": 262144,
+      "sample_rate_hz": 62500000.0,
+      "duration_ms": 4.194304,
+      "transfer_count": 4,
+      "overlap_checks": 2,
+      "checked_adc_words": 524288,
+      "trigger_sample": 131071.3706632653,
+      "pretrigger_percent": 49.9997599270879,
+      "max_master_us": 1107,
+      "signal": {
+        "sampled_input_mVpp": [
+          338.182,
+          8.805
+        ],
+        "rising_edges": 5,
+        "falling_edges": 4,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 62500,
+        "max_period_samples": 62500,
+        "nearest_160mV_edge_minus_trigger_samples": -3,
+        "before_trigger_mV": 2.12,
+        "after_trigger_mV": 323.34,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -61.892
+      }
+    },
+    {
+      "name": "dt_after_stop",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 50000000.0,
+      "duration_ms": 20.97152,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524260.8565306122,
+      "pretrigger_percent": 49.99741139703867,
+      "max_master_us": 1100,
+      "signal": {
+        "sampled_input_mVpp": [
+          339.242,
+          11.007
+        ],
+        "rising_edges": 21,
+        "falling_edges": 20,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 50000,
+        "max_period_samples": 50000,
+        "nearest_160mV_edge_minus_trigger_samples": -3,
+        "before_trigger_mV": 0.0,
+        "after_trigger_mV": 321.22,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -64.348
+      }
+    },
+    {
+      "name": "dt_falling",
+      "edge": "falling",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 50000000.0,
+      "duration_ms": 20.97152,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524279.9683673469,
+      "pretrigger_percent": 49.99923404382199,
+      "max_master_us": 1135
+    },
+    {
+      "name": "k_deep_after",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 50000000.0,
+      "duration_ms": 20.97152,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524263.5742857143,
+      "pretrigger_percent": 49.99767058236259,
+      "max_master_us": 1166,
+      "signal": {
+        "sampled_input_mVpp": [
+          339.242,
+          9.906
+        ],
+        "rising_edges": 21,
+        "falling_edges": 20,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 50000,
+        "max_period_samples": 50000,
+        "nearest_160mV_edge_minus_trigger_samples": -3,
+        "before_trigger_mV": 0.0,
+        "after_trigger_mV": 322.28,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -61.364
+      }
+    },
+    {
+      "name": "m_deep_after_circ",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 50000000.0,
+      "duration_ms": 20.97152,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524272.69897959183,
+      "pretrigger_percent": 49.99854078098219,
+      "max_master_us": 1089,
+      "signal": {
+        "sampled_input_mVpp": [
+          340.302,
+          11.007
+        ],
+        "rising_edges": 21,
+        "falling_edges": 20,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 50000,
+        "max_period_samples": 50000,
+        "nearest_160mV_edge_minus_trigger_samples": -3,
+        "before_trigger_mV": 2.12,
+        "after_trigger_mV": 321.22,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -62.543
+      }
+    },
+    {
+      "name": "deep_div50_4M",
+      "edge": "rising",
+      "samples_per_channel": 4194304,
+      "sample_rate_hz": 50000000.0,
+      "duration_ms": 83.88608,
+      "transfer_count": 36,
+      "overlap_checks": 34,
+      "checked_adc_words": 8388608,
+      "trigger_sample": 2097137.493877551,
+      "pretrigger_percent": 49.99965414708974,
+      "max_master_us": 1151,
+      "signal": {
+        "sampled_input_mVpp": [
+          339.242,
+          11.007
+        ],
+        "rising_edges": 83,
+        "falling_edges": 84,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 50000,
+        "max_period_samples": 50000,
+        "nearest_160mV_edge_minus_trigger_samples": -2,
+        "before_trigger_mV": 2.12,
+        "after_trigger_mV": 324.4,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -60.879
+      }
+    },
+    {
+      "name": "full_depth_div50",
+      "edge": "rising",
+      "samples_per_channel": 536870912,
+      "sample_rate_hz": 50000000.0,
+      "duration_ms": 10737.41824,
+      "transfer_count": 4371,
+      "overlap_checks": 4369,
+      "checked_adc_words": 1073741824,
+      "trigger_sample": 268435445.97265306,
+      "pretrigger_percent": 49.999998132261084,
+      "max_master_us": 1242
+    },
+    {
+      "name": "deep_div80_1024k",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 31250000.0,
+      "duration_ms": 33.554432,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524260.7818877551,
+      "pretrigger_percent": 49.9974042785411,
+      "max_master_us": 1096,
+      "signal": {
+        "sampled_input_mVpp": [
+          340.302,
+          9.906
+        ],
+        "rising_edges": 33,
+        "falling_edges": 34,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 31250,
+        "max_period_samples": 31250,
+        "nearest_160mV_edge_minus_trigger_samples": -2,
+        "before_trigger_mV": 0.0,
+        "after_trigger_mV": 326.52,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -68.528
+      }
+    },
+    {
+      "name": "deep_div125_1024k",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 20000000.0,
+      "duration_ms": 52.4288,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524264.5024489796,
+      "pretrigger_percent": 49.99775909890934,
+      "max_master_us": 1110,
+      "signal": {
+        "sampled_input_mVpp": [
+          340.302,
+          9.906
+        ],
+        "rising_edges": 53,
+        "falling_edges": 52,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 20000,
+        "max_period_samples": 20000,
+        "nearest_160mV_edge_minus_trigger_samples": -1,
+        "before_trigger_mV": 0.0,
+        "after_trigger_mV": 324.4,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -51.712
+      }
+    },
+    {
+      "name": "deep_div500_1024k",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 5000000.0,
+      "duration_ms": 209.7152,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524260.9648163265,
+      "pretrigger_percent": 49.997421723969126,
+      "max_master_us": 1075,
+      "signal": {
+        "sampled_input_mVpp": [
+          340.302,
+          11.007
+        ],
+        "rising_edges": 209,
+        "falling_edges": 210,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 5000,
+        "max_period_samples": 5000,
+        "nearest_160mV_edge_minus_trigger_samples": 0,
+        "before_trigger_mV": 1.06,
+        "after_trigger_mV": 324.4,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -99.195
+      }
+    },
+    {
+      "name": "deep_div2500_1024k",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 1000000.0,
+      "duration_ms": 1048.576,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524257.2684489796,
+      "pretrigger_percent": 49.99706921090885,
+      "max_master_us": 1148,
+      "signal": {
+        "sampled_input_mVpp": [
+          342.422,
+          13.208
+        ],
+        "rising_edges": 1049,
+        "falling_edges": 1048,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 1000,
+        "max_period_samples": 1000,
+        "nearest_160mV_edge_minus_trigger_samples": 1,
+        "before_trigger_mV": 1.06,
+        "after_trigger_mV": 329.701,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": 187.522
+      }
+    },
+    {
+      "name": "m_deep_after_roll",
+      "edge": "rising",
+      "samples_per_channel": 1048576,
+      "sample_rate_hz": 1000000.0,
+      "duration_ms": 1048.576,
+      "transfer_count": 10,
+      "overlap_checks": 8,
+      "checked_adc_words": 2097152,
+      "trigger_sample": 524285.89225306123,
+      "pretrigger_percent": 49.9997989895879,
+      "max_master_us": 1142,
+      "signal": {
+        "sampled_input_mVpp": [
+          341.362,
+          12.107
+        ],
+        "rising_edges": 1049,
+        "falling_edges": 1048,
+        "duty_percent": 50.0,
+        "frequency_hz": 1000.0,
+        "min_period_samples": 1000,
+        "max_period_samples": 1000,
+        "nearest_160mV_edge_minus_trigger_samples": 0,
+        "before_trigger_mV": 2.12,
+        "after_trigger_mV": 326.52,
+        "active_level_mV": 150.037,
+        "crossing_minus_ref_ns": -421.867
+      }
+    },
+    {
+      "name": "deep_long_lead",
+      "edge": "rising",
+      "samples_per_channel": 67108864,
+      "sample_rate_hz": 1000000.0,
+      "duration_ms": 67108.864,
+      "transfer_count": 548,
+      "overlap_checks": 546,
+      "checked_adc_words": 134217728,
+      "trigger_sample": 33554423.981885713,
+      "pretrigger_percent": 49.999988052078656,
+      "max_master_us": 1234
+    }
+  ],
+  "noTrigger": [
+    {
+      "divider": 50,
+      "points": 1048576,
+      "seconds": 4.3,
+      "status": "timeout"
+    },
+    {
+      "divider": 2500,
+      "points": 4194304,
+      "seconds": 6.4,
+      "status": "timeout"
+    }
+  ],
+  "stopped": [
+    {
+      "phase": "pretrigger fill",
+      "divider": 2500,
+      "points": 16777216,
+      "requestedAfterSeconds": 2,
+      "exitAfterSeconds": 2.1
+    },
+    {
+      "phase": "waiting",
+      "divider": 50,
+      "points": 1048576,
+      "requestedAfterSeconds": 2,
+      "exitAfterSeconds": 2.1
+    },
+    {
+      "phase": "tail",
+      "divider": 2500,
+      "points": 4194304,
+      "requestedAfterSeconds": 3.3,
+      "exitAfterSeconds": 3.4
+    }
+  ],
+  "hostKilled": {
+    "phase": "pretrigger fill",
+    "divider": 2500,
+    "points": 16777216,
+    "cardReady": true
+  },
+  "notMeasured": [
+    "time base accuracy",
+    "analog accuracy",
+    "pretrigger longer than 33.6 s"
+  ]
+}
