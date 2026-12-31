@@ -35,18 +35,6 @@ struct DeskFeedWorkspace:View {
         return false
     }
 
-    private var triggerMode:AnyView? {
-        #if PXIE_NATIVE_DESK && os(macOS)
-        if let owner=liveOwner,owner.liveRecording?.replay != true {
-            return AnyView(DeskTriggerModePicker(hardware:false) {
-                owner.triggerPlot=analysis.plot
-                owner.enterHardwareCanvas()
-            }.disabled(owner.sdStopping || owner.liveSaving || owner.continuous != nil))
-        }
-        #endif
-        return nil
-    }
-
     private var acquisition:some View {
         VStack(alignment:.leading,spacing:14) {
             controls
@@ -69,20 +57,21 @@ struct DeskFeedWorkspace:View {
             if analysis.serial>1 {
                 GeometryReader { size in
                     workspace.toolbar(dense:size.size.width<1350,feedActions:actions,feedName:name,hardwareButton:hardwareButton)
+                        .environment(\.toolbarWidth,size.size.width)
                 }.frame(height:60)
                 DeskDivider()
                 HStack(spacing:0) {
                     workspace.signalWorkspace(receiving:receiving,hold:receiving ? $held:nil,analysisMenu:analysisMenu)
                     DeskDivider(vertical:true)
-                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce,
-                                  triggerMode:triggerMode)
+                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce)
                         .onAppear {
                             #if PXIE_NATIVE_DESK && os(macOS)
                             if let owner=liveOwner,owner.showSoftwareTriggerOnReturn {
                                 owner.showSoftwareTriggerOnReturn=false
                                 if let plot=owner.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
                                 owner.triggerPlot=nil
-                                analysis.inspector=1
+                                analysis.inspector=owner.triggerTab ?? 1
+                                owner.triggerTab=nil
                             }
                             #endif
                         }

@@ -2,12 +2,16 @@ import Foundation
 import CryptoKit
 
 /// One sealed record, two signed, left-aligned 10-bit ADC samples per input
-/// per group. Keep raw codes in RAM and decode only the visible detail window.
+/// per group. Keep raw codes in RAM and decode only what the view needs.
 enum DeepBuffer {
     static let bytes=PXIeDeepGroups*8,points=PXIeDeepGroups*2,detail=65536
     static let pages=PXIeDeepPages,window=PXIeBulkWindowBytes
     static let bins=points/detail
     static let sizes=(18...29).map {1 << $0}
+    // Extrema and moments of every short interval stay in memory. A wide
+    // view never has to read the whole record again. At full depth they
+    // add 29 MB to the 2 GiB of codes.
+    static func tileWidth(_ points:Int)->Int {min(512,points/4096)}
     struct Geometry:Sendable {
         let points:Int,bytes:Int,pages:Int
         init(_ points:Int)throws {
@@ -73,6 +77,7 @@ enum DeepBuffer {
         let identity=UUID()
         let receipt:Manifest
         let envelope:[Bin]
+        let tiles:[PXIeRollingTile]
         let arm:LiveRefFrame
         var points:Int {receipt.pointsPerChannel}
         var bytes:Int {receipt.rawBytes}
@@ -109,7 +114,6 @@ enum DeepBuffer {
             } catch {try? fs.removeItem(at:tmp);throw error}
         }
         var triggerSample:Double {receipt.triggerSample-Double(receipt.leadingBytes/4)}
-        var triggerStart:Int {max(0,min(points-detail,Int(triggerSample)/2*2-detail/2))}
         // Each bin covers every raw word in its range. This measurement
         // applies to the complete capture, independent of the detail slice.
         func inputSpanMV(_ channel:Int)->Double {
@@ -121,30 +125,92 @@ enum DeepBuffer {
             }
             return Double(hi-lo)*arm.scales[channel].mvPerCode
         }
-        func frame(first:Int)throws->LiveRefFrame {
-            guard first>=0,first<=points-detail,first%2==0,let timing=arm.timing else {throw invalid}
-            // A file can be replaced after verification. Check just the
-            // one or two aligned bins needed to display an arbitrary slice.
-            let width=detail*4,bin=first/detail,offset=first*4%width
-            let length=offset==0 ? width:width*2
+        /// One aligned bin at a time. A file can be replaced after it was
+        /// verified, so check the digest of everything that gets displayed.
+        /// The returned function can be called from several threads.
+        private func reader()throws->(Int)throws->Data {
+            let width=detail*4,envelope=envelope
             guard envelope.count==points/detail else {throw invalid}
-            let region:Data
+            func checked(_ data:Data,_ bin:Int)throws->Data {
+                guard SHA256.hash(data:data)==envelope[bin].digest else {throw invalid}
+                return data
+            }
             switch storage {
             case .memory(let samples,_,_,_):
-                region=samples.subdata(in:bin*width..<(bin*width+length))
+                return {bin in try checked(samples.subdata(in:bin*width..<((bin+1)*width)),bin)}
             case .archive(let dir):
                 let file=try FileHandle(forReadingFrom:dir.appendingPathComponent("samples.i16le"))
-                defer {try? file.close()}
+                let bytes=bytes,lead=receipt.leadingBytes
                 guard try file.seekToEnd()==UInt64(bytes) else {throw invalid}
-                region=try readCircular(file,at:bin*width+receipt.leadingBytes,count:length,bytes:bytes)
+                return {bin in try checked(readCircular(file,at:bin*width+lead,count:width,bytes:bytes),bin)}
             }
-            for i in 0..<(length/width) {
-                let start=i*width
-                guard SHA256.hash(data:region[start..<(start+width)])==envelope[bin+i].digest else {throw invalid}
+        }
+        private func codes(_ range:Range<Int>)throws->Data {
+            guard range.lowerBound>=0,range.upperBound<=points,!range.isEmpty,
+                  range.lowerBound%2==0,range.count%2==0 else {throw invalid}
+            let load=try reader()
+            var data=Data(capacity:range.count*4)
+            for bin in range.lowerBound/detail...(range.upperBound-1)/detail {
+                let start=max(range.lowerBound,bin*detail)-bin*detail
+                let end=min(range.upperBound,(bin+1)*detail)-bin*detail
+                data.append(try load(bin)[(start*4)..<(end*4)])
             }
-            let data=region.subdata(in:offset..<(offset+width))
+            return data
+        }
+        /// Exact extrema and moments, with one real ADC sample per tile.
+        /// Combine stored tiles where possible. Narrower ones are computed
+        /// from the codes, on all cores since they can cover 256 MiB.
+        func summary(_ range:Range<Int>,width:Int)throws->[PXIeRollingTile] {
+            guard width>=2,width.nonzeroBitCount==1,range.lowerBound>=0,range.upperBound<=points,!range.isEmpty,
+                  range.lowerBound%width==0,range.count%width==0 else {throw invalid}
+            let count=range.count/width,step=tileWidth(points)
+            if width>=step {
+                // The squares of 4,096 ten-bit codes fit in a tile. Wider
+                // columns carry extrema only, for the overview.
+                let n=width/step,base=range.lowerBound/step,exact=width<=4096
+                guard tiles.count==points/step else {throw invalid}
+                return tiles.withUnsafeBufferPointer {source in
+                    (0..<count).map {i in
+                        var sum=source[base+i*n]
+                        if !exact {sum.sum0=0;sum.sum1=0;sum.squares0=0;sum.squares1=0}
+                        for j in 1..<max(1,n) {
+                            let next=source[base+i*n+j]
+                            if exact {sum.merge(next)} else {sum.include(next)}
+                        }
+                        return sum
+                    }
+                }
+            }
+            guard width<=detail,detail%width==0 else {throw invalid}
+            let load=try reader(),lock=NSLock()
+            let first=range.lowerBound/detail,last=(range.upperBound-1)/detail
+            var output=[PXIeRollingTile](repeating:.init(),count:count)
+            var failure:Error?
+            output.withUnsafeMutableBufferPointer {target in
+                let target=target.baseAddress!
+                DispatchQueue.concurrentPerform(iterations:last-first+1) {k in
+                    let base=(first+k)*detail
+                    let start=max(range.lowerBound,base),end=min(range.upperBound,base+detail)
+                    do {
+                        try autoreleasepool {
+                            try load(first+k).withUnsafeBytes {raw in
+                                let source=raw.baseAddress!.advanced(by:(start-base)*4).assumingMemoryBound(to:Int16.self)
+                                _=PXIeDeepEnvelope(source,target+(start-range.lowerBound)/width,
+                                                   UInt32((end-start)/width),UInt32(width))
+                            }
+                        }
+                    } catch {lock.lock();failure=error;lock.unlock()}
+                }
+            }
+            if let failure {throw failure}
+            return output
+        }
+        /// A contiguous slice at the full rate. No interpolated samples.
+        func frame(first:Int,count:Int=DeepBuffer.detail)throws->LiveRefFrame {
+            guard first>=0,count>0,first<=points-count,let timing=arm.timing else {throw invalid}
+            let data=try codes(first..<(first+count))
             let s=arm.settings
-            var setup=LiveRefSettings(id:s.id,input:s.input,rising:s.rising,steps:s.steps,points:detail,
+            var setup=LiveRefSettings(id:s.id,input:s.input,rising:s.rising,steps:s.steps,points:count,
                 hold:true,batch:true,correction:s.correction,quarter:2,hysteresis:s.hysteresis)
             setup.residentPoints=points
             return LiveRefFrame(settings:setup,ordinal:arm.ordinal,scales:arm.scales,activeMV:arm.activeMV,
@@ -160,15 +226,19 @@ enum DeepBuffer {
     }
     static func hex(_ digest:SHA256.Digest)->String {digest.map {String(format:"%02x",$0)}.joined()}
 
+    // Independent of the file position, for concurrent readers.
     private static func readCircular(_ file:FileHandle,at:Int,count:Int,bytes:Int)throws->Data {
         guard (0..<bytes).contains(at),(1...bytes).contains(count) else {throw invalid}
-        let n=min(count,bytes-at)
-        try file.seek(toOffset:UInt64(at))
-        guard var data=try file.read(upToCount:n),data.count==n else {throw invalid}
-        if n<count {
-            try file.seek(toOffset:0)
-            guard let rest=try file.read(upToCount:count-n),rest.count==count-n else {throw invalid}
-            data.append(rest)
+        var data=Data(count:count)
+        try data.withUnsafeMutableBytes {buffer in
+            var done=0
+            while done<count {
+                let offset=(at+done)%bytes
+                let n=pread(file.fileDescriptor,buffer.baseAddress!+done,min(count-done,bytes-offset),off_t(offset))
+                if n<0 && errno==EINTR {continue}
+                guard n>0 else {throw invalid}
+                done+=n
+            }
         }
         return data
     }
@@ -283,33 +353,31 @@ enum DeepBuffer {
             return (early.finalize(),late.finalize())
         }
     }
-    static func envelope(_ data:Data,into bins:inout [Bin])throws {
-        guard data.count%(detail*4)==0 else {throw invalid}
-        try data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
-            let samples=raw.bindMemory(to:Int16.self)
-            var lowBits:Int16=0
-            for start in stride(from:0,to:samples.count,by:detail*2) {
-                var lo0=Int16.max,hi0=Int16.min,lo1=Int16.max,hi1=Int16.min
-                for k in stride(from:start,to:start+detail*2,by:4) {
-                    let a=samples[k],b=samples[k+1],c=samples[k+2],d=samples[k+3]
-                    lowBits |= a | b | c | d
-                    lo0=min(lo0,min(a,b));hi0=max(hi0,max(a,b))
-                    lo1=min(lo1,min(c,d));hi1=max(hi1,max(c,d))
-                }
-                let a=data.startIndex+start*2
-                let digest=SHA256.hash(data:data[a..<(a+detail*4)])
-                bins.append(Bin(lo0:lo0>>6,hi0:hi0>>6,lo1:lo1>>6,hi1:hi1>>6,digest:digest))
+    static func envelope(_ data:Data,into bins:inout [Bin],_ tiles:inout [PXIeRollingTile],width:Int)throws {
+        let size=detail*4
+        guard data.count%size==0,width>0,detail%width==0 else {throw invalid}
+        var row=[PXIeRollingTile](repeating:.init(),count:detail/width)
+        for at in stride(from:data.startIndex,to:data.endIndex,by:size) {
+            let part=data[at..<(at+size)]
+            let bits=part.withUnsafeBytes {raw in
+                PXIeDeepEnvelope(raw.baseAddress!.assumingMemoryBound(to:Int16.self),&row,
+                                 UInt32(detail/width),UInt32(width))
             }
-            guard lowBits&63==0 else {throw invalid}
+            guard bits&63==0 else {throw invalid}
+            var all=row[0]
+            for tile in row {all.include(tile)}
+            bins.append(Bin(lo0:all.lo0,hi0:all.hi0,lo1:all.lo1,hi1:all.hi1,digest:SHA256.hash(data:part)))
+            tiles.append(contentsOf:row)
         }
     }
     static func verify(bytes:Int,read:(Int,Int)throws->Data,rotation:Int,expected:(SHA256.Digest,SHA256.Digest),leadingBytes:Int=0,
-                       cancelled:()->Bool,progress:(Progress)->Void)throws->(String,[String],[Bin]) {
+                       cancelled:()->Bool,progress:(Progress)->Void)throws->(String,[String],[Bin],[PXIeRollingTile]) {
         guard [0,64].contains(leadingBytes) else {throw invalid}
         var full=SHA256(),early=SHA256(),late=SHA256(),part=SHA256()
-        var hashes=[String](),result=[Bin]()
-        let bins=bytes/(detail*4)
+        var hashes=[String](),result=[Bin](),tiles=[PXIeRollingTile]()
+        let bins=bytes/(detail*4),width=tileWidth(bytes/4)
         result.reserveCapacity(bins)
+        tiles.reserveCapacity(bytes/4/width)
         let chunk=min(bytes/8,4*1024*1024)
         var prefix=Data(),tail=Data()
         for at in stride(from:0,to:bytes,by:chunk) {
@@ -319,20 +387,20 @@ enum DeepBuffer {
             if leadingBytes==0 {
                 if chunk<detail*4 {
                     tail.append(data)
-                    if tail.count==detail*4 {try envelope(tail,into:&result);tail=Data()}
-                } else {try envelope(data,into:&result)}
+                    if tail.count==detail*4 {try envelope(tail,into:&result,&tiles,width:width);tail=Data()}
+                } else {try envelope(data,into:&result,&tiles,width:width)}
             } else {
                 // Hash the original file below. Join partial preview bins
                 // across chunk boundaries and wrap the first tick to EOF.
                 if at==0 {prefix=data.prefix(leadingBytes)}
                 else {
                     tail.append(data.prefix(leadingBytes))
-                    try envelope(tail,into:&result)
+                    try envelope(tail,into:&result,&tiles,width:width)
                 }
                 let end=chunk-detail*4+leadingBytes
-                try envelope(data[leadingBytes..<end],into:&result)
+                try envelope(data[leadingBytes..<end],into:&result,&tiles,width:width)
                 tail=Data(data[end...])
-                if at+chunk==bytes {tail.append(prefix);try envelope(tail,into:&result)}
+                if at+chunk==bytes {tail.append(prefix);try envelope(tail,into:&result,&tiles,width:width)}
             }
             full.update(data:data)
             part.update(data:data)
@@ -345,8 +413,8 @@ enum DeepBuffer {
         // Reject mirrored banks and shorter repeating apertures even if
         // every individual page was a well-formed, correctly aligned DMA.
         guard early.finalize()==expected.0,late.finalize()==expected.1,
-              result.count==bins,Set(hashes).count==8 else {throw invalid}
-        return (hex(full.finalize()),hashes,result)
+              result.count==bins,tiles.count*width==bytes/4,Set(hashes).count==8 else {throw invalid}
+        return (hex(full.finalize()),hashes,result,tiles)
     }
 
     static let layout="chronological int16 LE, signed 10-bit << 6, CH0[n,n+1] CH1[n,n+1]"
@@ -430,7 +498,7 @@ enum DeepBuffer {
         try audit.commit(info.commit)
         guard audit.maximumUS==m.maxMasterUS else {throw invalid}
         let expected=(first.finalize(),last.finalize())
-        let (hash,blocks,overview)=try verify(bytes:bytes,read:{offset,n in
+        let (hash,blocks,overview,tiles)=try verify(bytes:bytes,read:{offset,n in
             try file.seek(toOffset:UInt64(offset))
             guard let data=try file.read(upToCount:n) else {throw invalid}
             return data
@@ -440,7 +508,7 @@ enum DeepBuffer {
         }
         guard hash==m.sha256,blocks==m.blockSHA256 else {throw invalid}
         if cancelled() {throw CancellationError()}
-        return Capture(storage:.archive(directory),receipt:m,envelope:overview,arm:arm)
+        return Capture(storage:.archive(directory),receipt:m,envelope:overview,tiles:tiles,arm:arm)
     }
 
     static func collect(_ arm:LiveRefFrame,table:CalibrationReport,epoch:Int,cancelled:()->Bool,
@@ -470,7 +538,7 @@ enum DeepBuffer {
         try audit.commit(proof)
         let expected=try writer.finish()
         progress(.checking(0))
-        let (hash,blocks,overview)=try verify(bytes:bytes,read:{at,n in
+        let (hash,blocks,overview,tiles)=try verify(bytes:bytes,read:{at,n in
             writer.samples.subdata(in:at..<(at+n))
         },rotation:audit.rotation,expected:expected,
                                                cancelled:cancelled,progress:progress)
@@ -492,6 +560,19 @@ enum DeepBuffer {
                               table:table,correction:s.correction,commit:proof)
         if cancelled() {throw CancellationError()}
         return Capture(storage:.memory(samples:writer.samples,log:log,manifest:metadata,evidence:try json.encode(evidence)),
-                       receipt:manifest,envelope:overview,arm:arm)
+                       receipt:manifest,envelope:overview,tiles:tiles,arm:arm)
+    }
+}
+
+extension PXIeRollingTile {
+    mutating func include(_ next:Self) {
+        lo0=min(lo0,next.lo0);hi0=max(hi0,next.hi0)
+        lo1=min(lo1,next.lo1);hi1=max(hi1,next.hi1)
+    }
+    /// Append the following interval. Keep the first sample of this one.
+    mutating func merge(_ next:Self) {
+        include(next)
+        sum0+=next.sum0;sum1+=next.sum1
+        squares0+=next.squares0;squares1+=next.squares1
     }
 }

@@ -70,19 +70,32 @@ struct LiveRefDisplay:Sendable {
     let tracks:[Track]
 
     /// Only the common valid samples are suitable for cross-channel math.
-    /// Preserve the fractional hardware reference after trimming the FIR edges.
-    func canvasFrame() throws -> ScopeFrame {
+    var common:Range<Int> {
         let first=max(tracks[0].mv.startIndex,tracks[1].mv.startIndex)
-        let end=min(tracks[0].mv.endIndex,tracks[1].mv.endIndex)
-        guard first<end else {throw LiveRefFrame.invalid}
+        return first..<max(first,min(tracks[0].mv.endIndex,tracks[1].mv.endIndex))
+    }
+    static func canvasSource(_ frame:LiveRefFrame)->String {
+        "PXIe-5160 · "+frame.settings.id.label
+    }
+    static func canvasDetails(_ frame:LiveRefFrame,trigger:Double)->[String:String] {
+        let id=frame.settings.id
+        return ["card":id.port==2 ? "A":id.port==3 ? "B":id.label,"triggerSample":String(trigger),
+                "triggerRecord":frame.label,
+                "timebaseVerified":"false","voltageVerified":"false",
+                "physicalChannelsVerified":"false","calibrated":"false"]
+    }
+
+    /// Preserve the fractional hardware reference after trimming the FIR edges.
+    func canvasFrame(_ selection:Range<Int>?=nil) throws -> ScopeFrame {
+        let range=selection ?? common
+        guard !range.isEmpty,range.clamped(to:common)==range else {throw LiveRefFrame.invalid}
+        let first=range.lowerBound,end=range.upperBound
         let d=frame.settings.io.divider
         let channels=d==1 ? ScopeFrame.pairNames:ScopeFrame.streamPairLabels(d)
         let values=Dictionary(uniqueKeysWithValues:zip(channels,tracks.map {Array($0.mv[first..<end])}))
-        let id=frame.settings.id
-        let card=id.port==2 ? "A":id.port==3 ? "B":id.label
-        var details=["card":card,"triggerSample":String(frame.zero-Double(first)),
-                     "timebaseVerified":"false","voltageVerified":"false",
-                     "physicalChannelsVerified":"false","calibrated":"false"]
+        // Index a slice of an onboard record from the start of that record.
+        let base=frame.deepWindow.map {$0.first+first} ?? 0
+        var details=Self.canvasDetails(frame,trigger:frame.zero-Double(first)+Double(base))
         if let window=frame.deepWindow {
             details["onboardSamplesPerInput"]=String(frame.settings.residentPoints)
             details["onboardFirstSample"]=String(window.first+first)
@@ -93,9 +106,9 @@ struct LiveRefDisplay:Sendable {
         }
         return try ScopeFrame(channels:channels,values:values,unit:ScopeFrame.estimatedMV,
             startS:frame.timeNS(first)*1e-9,intervalS:frame.settings.io.sampleNS*1e-9,
-            source:"PXIe-5160 · "+id.label+" · REF #"+frame.label,
-            metadata:.init(format:"buffer",origin:"SD200",totalSamples:end-first,
-                details:details))
+            source:Self.canvasSource(frame),first:base,
+            metadata:.init(format:"buffer",origin:"SD200",
+                totalSamples:frame.deepWindow==nil ? end-first:frame.settings.residentPoints,details:details))
     }
     let enabled:Bool
 

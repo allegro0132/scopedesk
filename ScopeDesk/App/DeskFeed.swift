@@ -98,7 +98,13 @@ enum DeskFeed: Sendable {
             }
             self.frame=frame
             scales=raw.scales
-            reference = .init(input:s.io.label(s.input),rising:s.rising,edge:raw.zero-Double(first),band:band)
+            reference = .init(input:s.io.label(s.input),rising:s.rising,edge:raw.zero-Double(first),band:band,
+                              pretrigger:.init(fraction:Double(s.visibleBefore)/Double(s.points),length:Double(s.points)))
+        }
+        init(deep view:DeepBufferView,scales:[CenteredLevels.Scale]) {
+            frame=view.window.frame
+            self.scales=scales
+            reference=view.guide
         }
     }
 

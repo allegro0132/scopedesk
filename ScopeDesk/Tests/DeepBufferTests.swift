@@ -90,6 +90,7 @@ import Foundation
             _=try DeepBuffer.collect(arm,table:table,epoch:41,cancelled:{true},progress:{_ in},
                 read:{_ in fatalError()},commit:{_ in fatalError()})
         }
+        func middle(_ record:DeepBuffer.Capture)->Int {Int(record.triggerSample)/2*2-DeepBuffer.detail/2}
         let empty=try FileManager.default.contentsOfDirectory(atPath:root.path)
         precondition(empty.isEmpty)
         func save(_ arm:LiveRefFrame)throws->DeepBuffer.Capture {
@@ -116,10 +117,10 @@ import Foundation
             } commit:{_ in FullAnalogAudit.words(try file.read(128),0,16)}
             let before=try FileManager.default.contentsOfDirectory(atPath:root.path)
             precondition(memory.directory==nil && !before.contains(where:{$0.hasPrefix(".partial-")}))
-            let inRAM=try memory.frame(first:memory.triggerStart)
+            let inRAM=try memory.frame(first:middle(memory))
             let folder=try memory.save(in:root)
             let archive=try DeepBuffer.reopen(folder,port:9,cancelled:{false},progress:{_ in})
-            let onDisk=try archive.frame(first:archive.triggerStart)
+            let onDisk=try archive.frame(first:middle(archive))
             precondition(inRAM.bytes==onDisk.bytes && inRAM.zero==onDisk.zero)
             return archive
         }
@@ -129,7 +130,7 @@ import Foundation
         for ch in 0...1 {precondition(saved.inputSpanMV(ch)==1023*saved.arm.scales[ch].mvPerCode)}
         let r=saved.receipt.physicalStartByte
         precondition(r==aligned.rotation && r>0 && r%128==0 && saved.receipt.rolling==stop)
-        for start in [0,saved.triggerStart,(DeepBuffer.bytes-r)/4-32768,DeepBuffer.points-DeepBuffer.detail] {
+        for start in [0,middle(saved),(DeepBuffer.bytes-r)/4-32768,DeepBuffer.points-DeepBuffer.detail] {
             let f=try saved.frame(first:start)
             let display=try LiveRefDisplay(f,enabled:false)
             let frame=try display.canvasFrame()
@@ -150,8 +151,8 @@ import Foundation
         reject {_=try open(9,{polls+=1;return polls>=4})}
         precondition(polls==4)
         let replay=try open()
-        let expected=try saved.frame(first:saved.triggerStart)
-        let shown=try replay.frame(first:replay.triggerStart)
+        let expected=try saved.frame(first:middle(saved))
+        let shown=try replay.frame(first:middle(replay))
         precondition(replay.arm.rolling==stop && replay.receipt.format=="ScopeDesk.DeepBuffer.2" &&
                      shown.bytes==expected.bytes && shown.settings==expected.settings &&
                      shown.zero==expected.zero && replay.receipt.sha256==saved.receipt.sha256)
@@ -172,7 +173,7 @@ import Foundation
             let capture=try save(decoder.deepArm(reply,header,ordinal:1,prior:0,stopRequested:false))
             let reopened=try DeepBuffer.reopen(capture.directory!,port:9,cancelled:{false},progress:{_ in})
             precondition(reopened.points==points && reopened.bytes==points*4 && reopened.envelope.count==points/DeepBuffer.detail)
-            for start in [0,2,reopened.triggerStart,points-DeepBuffer.detail] {
+            for start in [0,2,middle(reopened),points-DeepBuffer.detail] {
                 let f=try reopened.frame(first:start)
                 let plot=try LiveRefDisplay(f,enabled:false).canvasFrame()
                 precondition(plot.metadata.details["onboardSamplesPerInput"]==String(points))

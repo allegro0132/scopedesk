@@ -9,8 +9,8 @@ extension DeepBuffer {
     }
 }
 
-/// A narrow overview of the whole record. The main workspace always uses
-/// a contiguous, full-rate slice. No interpolated samples enter analysis.
+/// Capture progress and storage of an onboard record. The main canvas and
+/// its overview show the samples.
 struct DeskDeepBufferStatus:View {
     @ObservedObject var rx:DeskLiveReceiver
     @State private var saving=false
@@ -51,22 +51,14 @@ struct DeskDeepBufferStatus:View {
                         .foregroundStyle(DeskColor.accent)
                     Spacer(minLength:0)
                     if !rx.single && rx.deepHits>0 {
-                        Text(verbatim:"#"+String(rx.deepHits)+" · "+compact(rx.deepHz,"Hz"))
-                            .foregroundStyle(DeskColor.muted)
+                        Text(verbatim:compact(rx.deepHz,"Hz")).foregroundStyle(DeskColor.muted)
                     }
-                    Text(verbatim:"#\(capture.receipt.ordinal)").fixedSize()
                 }
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8).frame(height:16)
                 let m=capture.receipt
                 Text(verbatim:"CH \(m.input) \(m.rising ? "↑":"↓")  \(SenseChoice.text(mv:Double(m.levelSteps)*2.5)) mV · "+m.created.formatted(date:.numeric,time:.shortened))
                     .foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.8)
-                overview(capture)
                 HStack {
-                    Button {rx.selectDeep(rx.deepFirst-DeepBuffer.detail)} label:{Image(systemName:"chevron.left")}
-                        .disabled(rx.deepFirst==0).accessibilityLabel(L("Previous window"))
-                    Button(L("Trigger point")) {rx.selectDeep(capture.triggerStart)}
-                    Button {rx.selectDeep(rx.deepFirst+DeepBuffer.detail)} label:{Image(systemName:"chevron.right")}
-                        .disabled(rx.deepFirst==capture.points-DeepBuffer.detail).accessibilityLabel(L("Next window"))
                     Spacer()
                     if let directory=capture.directory {
                         reveal(directory)
@@ -77,10 +69,6 @@ struct DeskDeepBufferStatus:View {
                             .accessibilityIdentifier("desk.buffer.save")
                     }
                 }.controlSize(.small)
-                let milliseconds=(Double(rx.deepFirst+DeepBuffer.detail/2)-capture.triggerSample)/2.5e6
-                let position=abs(milliseconds)<0.0000005 ? "0":String(format:"%+.6f",milliseconds)
-                Text(L("Detail · {0} points · {1} ms",String(DeepBuffer.detail),position))
-                    .foregroundStyle(DeskColor.muted).monospacedDigit()
             }
             if let saved {
                 HStack {Text(verbatim:saved.lastPathComponent).lineLimit(1);reveal(saved)}
@@ -126,53 +114,6 @@ struct DeskDeepBufferStatus:View {
                 .lineLimit(1)
             ProgressView(value:Double(value),total:Double((rx.deepPoints*4))).progressViewStyle(.linear)
         }
-    }
-    private func overview(_ record:DeepBuffer.Capture)->some View {
-        let span=L("Full record · input Vpp · CH 0 {0} mV · CH 1 {1} mV",
-                   String(format:"%.2f",record.inputSpanMV(0)),String(format:"%.2f",record.inputSpanMV(1)))
-        return GeometryReader {geometry in
-            Canvas {ctx,size in
-                let width=max(1,Int(size.width)),n=record.envelope.count
-                guard n>0 else {return}
-                for ch in 0...1 {
-                    let y0=size.height*(ch==0 ? 0.25:0.75)
-                    var path=Path()
-                    for x in 0..<width {
-                        let start=x*n/width,stop=min(n,max(start+1,(x+1)*n/width))
-                        var lo=Int16.max,hi=Int16.min
-                        for k in start..<stop {
-                            let v=record.envelope[k].bounds(ch)
-                            lo=min(lo,v.0)
-                            hi=max(hi,v.1)
-                        }
-                        let scale=size.height/2150
-                        path.move(to:CGPoint(x:CGFloat(x),y:y0-CGFloat(hi)*scale-0.5))
-                        path.addLine(to:CGPoint(x:CGFloat(x),y:y0-CGFloat(lo)*scale+0.5))
-                    }
-                    ctx.stroke(path,with:.color(DeskColor.trace("A\(ch)")),lineWidth:1)
-                }
-                let origin=record.triggerSample/Double(record.points)
-                let cursor=Double(rx.deepFirst+DeepBuffer.detail/2)/Double(record.points)
-                let detailWidth=max(2,size.width*Double(DeepBuffer.detail)/Double(record.points))
-                ctx.fill(Path(CGRect(x:cursor*size.width-detailWidth/2,y:0,width:detailWidth,height:size.height)),
-                         with:.color(DeskColor.accent.opacity(0.15)))
-                for (fraction,color) in [(origin,DeskColor.amber),(cursor,DeskColor.accent)] {
-                    let x=CGFloat(fraction)*size.width
-                    ctx.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with:.color(color))
-                }
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance:0).onChanged {value in
-                let fraction=min(1,max(0,value.location.x/max(1,geometry.size.width)))
-                rx.selectDeep(Int(fraction*CGFloat(record.points))-DeepBuffer.detail/2)
-            })
-        }
-        .frame(height:72)
-        .background(Color.black.opacity(0.22),in:RoundedRectangle(cornerRadius:5))
-        .help(span+"\n"+L("Drag across the full record to inspect a window at 2.5 GS/s."))
-        .accessibilityLabel(L("Full record"))
-        .accessibilityValue(span)
-        .accessibilityIdentifier("desk.buffer.overview")
     }
 }
 #endif

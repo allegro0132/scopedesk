@@ -220,6 +220,25 @@ struct Lane {
 }
 
 extension DeskModel {
+    /// A hardware trigger belongs to the record, like the software trigger.
+    /// Zoom and pan move its marker with the samples. A new setting moves
+    /// the marker by that part of a record, to the next captured edge.
+    func hardwareTriggerSample(_ position:Double)->Double {
+        guard let guide=liveReferenceGuide else {
+            return Double(viewport.bounds.lowerBound)+position*Double(viewport.bounds.count-1)
+        }
+        guard let p=guide.pretrigger else {return guide.edge}
+        return guide.edge+(position-p.fraction)*p.length
+    }
+    /// Place on the time plot, including a zoom or pan that is still loading.
+    func hardwareTriggerFraction(_ position:Double)->Double {
+        (hardwareTriggerSample(position)-Double(viewport.range.lowerBound))
+            / Double(max(1,viewport.range.count-1))*pendingTimeScale+displayOffset
+    }
+    func hardwareTriggerPosition(at fraction:Double)->Double {
+        let first=hardwareTriggerFraction(0),travel=hardwareTriggerFraction(1)-first
+        return travel>0 ? (fraction-first)/travel:0.5
+    }
     func amplitude(_ value:Double, _ name:String, width:Bool=false, digits:Int=4) -> String {
         adcScale(name)?.text(value,.preferred,width:width,digits:digits) ?? compact(value,page.unit(name),digits:digits)
     }
@@ -253,6 +272,11 @@ extension DeskModel {
         if let i=bufferReferenceIndex,!sdTDCOrigin,let dt=frame.intervalS {
             return compact(Double(index-i)*dt,"s",digits:5)
         }
+        if deepOrigin != nil,let dt=frame.intervalS,let t=frame.time(index) {
+            // Tell neighbouring samples apart, even 100 ms from the trigger.
+            let digits=Int(ceil(log10(max(1,abs(t)/dt))))+1
+            return compact(t,"s",digits:min(13,max(5,digits)))
+        }
         if let t = frame.time(index) {
             // A short window may be seconds from the start of acquisition.
             let digits = frame.metadata.details["preview"]=="true" || frame.metadata.format=="live" ? 13:5
@@ -283,7 +307,8 @@ struct LaneMotion {
     }
 }
 
-/// Hardware settings describe the next record. The REF marker stays on the captured edge.
+/// Hardware settings describe the next record. The marker rests on the captured
+/// edge until another position is requested.
 struct HardwareTriggerAxes {
     let channel: String?
     let steps: Int
@@ -430,7 +455,7 @@ struct TimePlot: View {
     }
 
     private func positionX(_ view:ScopeViewport, _ grid:PlotGeometry) -> CGFloat {
-        if hardware != nil { return grid.x(axisPosition) }
+        if hardware != nil { return grid.x(desk.hardwareTriggerFraction(axisPosition)) }
         if desk.frame.metadata.format=="live" {return grid.x(desk.plotTriggerPosition)}
         let sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
         return grid.x(min(1,max(0,(sample-Double(view.range.lowerBound))/Double(max(1,view.range.count-1)))))
@@ -516,7 +541,7 @@ struct TimePlot: View {
                         axisDrag = .hardwareLevel(lane, hardware.step(at: lane.level(at:(value.location.y-grid.top)/grid.height)))
                         return
                     case .hardwarePosition:
-                        axisDrag = .hardwarePosition(HardwareTriggerAxes.quarter(at:grid.fraction(value.location)))
+                        axisDrag = .hardwarePosition(HardwareTriggerAxes.quarter(at:desk.hardwareTriggerPosition(at:grid.fraction(value.location))))
                         return
                     case .level(let lane):
                         guard lane.name==desk.triggerChannel else {return}
@@ -699,7 +724,7 @@ struct TimePlot: View {
             }
             trace.clip(to: Path(clip))
             // Zooming out can expose both edges at once.
-            if (desk.pendingPanOffset != 0 || scale<1),let view=desk.historyView,
+            if (desk.pendingPanOffset != 0 || scale != 1),let view=desk.historyView,
                let mini=desk.memoryOverview?.traces[lane.name] {
                 let strips=[(g.left,min(g.x(1),waveformRect.minX)),(max(g.left,waveformRect.maxX),g.x(1))]
                 for (left,right) in strips where right>left {
@@ -742,17 +767,18 @@ struct TimePlot: View {
             if let band=guide?.band,band.channels.contains(lane.name) {
                 // Render only the selected analog input. Both levels follow
                 // the same zoom, shift and clip as that input's ADC trace.
+                let tint=desk.liveReferenceGuide == nil ? DeskColor.accent:DeskColor.amber
                 let fire=g.y(lane.y(band.active)),reset=g.y(lane.y(band.rearm))
                 let zone=CGRect(x:g.left,y:min(fire,reset),width:g.width,height:abs(fire-reset)).intersection(clip)
                 if !zone.isNull && zone.height>=1 {
-                    trace.fill(Path(zone),with:.color(DeskColor.accent.opacity(0.065)))
+                    trace.fill(Path(zone),with:.color(tint.opacity(0.065)))
                 }
                 for (y,isEdge) in [(fire,true),(reset,false)] where y>=clip.minY && y<=clip.maxY {
                     var line=Path()
                     line.move(to:CGPoint(x:g.left,y:y))
                     line.addLine(to:CGPoint(x:g.x(1),y:y))
                     let style=StrokeStyle(lineWidth:isEdge ? 1.1:1,dash:isEdge ? []:[2,4])
-                    trace.stroke(line,with:.color(DeskColor.accent.opacity(isEdge ? 0.8:0.66)),style:style)
+                    trace.stroke(line,with:.color(tint.opacity(isEdge ? 0.8:0.66)),style:style)
                 }
             }
             if showAxes && lane.name == axisChannel {
@@ -815,7 +841,8 @@ struct TimePlot: View {
                 }
             }
         }
-        if let guide,let fraction=guide.fraction(in:range) {
+        // A live hardware trigger has a single marker, drawn below.
+        if desk.liveReferenceGuide==nil,let guide,let fraction=guide.fraction(in:range) {
             let u=g.x(fraction)
             g.rule(u,color:DeskColor.accent.opacity(0.9),&context)
             var tip=Path()
@@ -831,8 +858,7 @@ struct TimePlot: View {
                     return nearCursor || nearEvent || (desk.activeReference != nil && g.x(1)-center<120)
                 }
                 context.fill(Path(roundedRect:badge,cornerRadius:3),with:.color(DeskColor.well.opacity(0.90)))
-                let tag=desk.liveReferenceGuide==nil ? "TDC ":"REF "
-                g.label(tag+guide.input+(guide.rising ? " ↑":" ↓"),badge.midX,badge.midY,&context,
+                g.label("TDC "+guide.input+(guide.rising ? " ↑":" ↓"),badge.midX,badge.midY,&context,
                         color:DeskColor.accent,size:10,weight:.bold)
             }
         }
@@ -840,7 +866,8 @@ struct TimePlot: View {
             let u=positionX(view,g)
             if (g.left...g.x(1)).contains(u) {
                 g.rule(u,color:DeskColor.amber,&context,dashed:true)
-                if hardware == nil,desk.triggerPreview==nil,desk.alignedTriggerSample != nil {
+                let captured=desk.liveReferenceGuide.map {abs(desk.hardwareTriggerSample(axisPosition)-$0.edge)<1}
+                if captured ?? (hardware == nil && desk.triggerPreview==nil && desk.alignedTriggerSample != nil) {
                     context.fill(Path(ellipseIn:CGRect(x:u-3,y:g.top,width:6,height:6)),with:.color(DeskColor.amber))
                 }
                 context.fill(Path(roundedRect:CGRect(x:u-15,y:0,width:30,height:16),cornerRadius:4),with:.color(DeskColor.amber))
@@ -851,7 +878,8 @@ struct TimePlot: View {
             }
             switch axisDrag {
             case .hardwarePosition, .position:
-                g.label(String(format:"%.1f%%",axisPosition*100),u,g.top+12,&context,color:DeskColor.amber,size:12,weight:.bold)
+                g.label(String(format:"%.1f%%",axisPosition*100),min(g.x(1)-24,max(g.left+24,u)),g.top+12,&context,
+                        color:DeskColor.amber,size:12,weight:.bold)
             default: break
             }
         } else if let event=desk.match,range.contains(event.index) {
@@ -980,7 +1008,7 @@ struct Overview: View {
                 let box = CGRect(x: first, y: 0, width: max(3, step * CGFloat(view.range.count)), height: size.height)
                 context.fill(Path(box), with: .color(DeskColor.accent.opacity(0.09)))
                 context.stroke(Path(box.insetBy(dx: 0.5, dy: 0.5)), with: .color(DeskColor.accent.opacity(0.72)), lineWidth: 1)
-                if !logical,overview != nil,let index=desk.bufferTriggerMarker {
+                if !logical,overview != nil,let index=desk.deepOrigin.map({$0.points/2}) ?? desk.bufferTriggerMarker {
                     let x=CGFloat(index)*step
                     context.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with:.color(DeskColor.amber))
                 }

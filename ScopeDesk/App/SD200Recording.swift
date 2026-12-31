@@ -1582,10 +1582,16 @@ extension SD200Recording {
                       reference.rising ? active>rearm : active<rearm else {return nil}
             }
         }
+        /// Where the reference was requested, in samples of this page. The
+        /// record can be longer than the page, which may omit its edges.
+        struct Pretrigger:Equatable {
+            let fraction,length:Double
+        }
         let input:String
         let rising:Bool
         let edge:Double
         let band:Band?
+        var pretrigger:Pretrigger?=nil
 
         // Fractional sample indices are page relative. Off-screen markers
         // must not be clamped to the nearest visible sample.

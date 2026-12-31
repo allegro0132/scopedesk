@@ -566,6 +566,31 @@ final class DeskModel: ObservableObject {
     private var historySource:ObjectIdentifier?
     private var followSpan:Int?
 
+    // An onboard record uses the time navigation of Live history. Keep its
+    // place on the time axis, never the samples, which can take 2 GiB.
+    @Published private(set) var deepOrigin:DeepBufferView.Origin?
+    @Published private(set) var deepDetail:DeepBufferView.Detail?
+    private struct DeepPage {
+        let id:UUID
+        let math:DeskMath?
+        let corrected:Bool
+        let first,width:Int
+    }
+    private var deepPage:DeepPage?
+    // Cursors stay on their samples, even while those are out of view.
+    private var deepCursors:(a:Int,b:Int,shown:(Int,Int))?
+    private var deepResume:ScopeViewport?
+    private var deepReplaced:UUID?
+    private var deepFailure:(record:UUID,view:ScopeViewport,page:UUID)?
+    private var deepScalePending=false
+    /// The interleaving fit behind the samples on screen, if they have one.
+    var deepFit:LiveRefDisplay? {
+        guard deepOrigin != nil,let window=historyTrace,window.span<=DeepBufferView.detailLimit else {return nil}
+        return deepDetail?.display
+    }
+    /// False while a DDC result covers the record.
+    var canShowDeepTrigger:Bool {deepOrigin != nil || (deepReplaced != nil && inputs.isEmpty)}
+
     func followLatest() {
         guard let view=historyView else {return}
         preciseTarget=nil
@@ -616,6 +641,7 @@ final class DeskModel: ObservableObject {
     }
 
     func prepareHistory(_ source:DeskFeed,wiring:DeskConnections?=nil) {
+        deepReplaced=nil
         if case .rolling(let memory,let card) = source {
             let id=ObjectIdentifier(memory)
             if historySource != id {
@@ -673,6 +699,7 @@ final class DeskModel: ObservableObject {
         loadedFull=false
         timeSelection=nil
         retainedSamples=0
+        if deepOrigin != nil {deepResume=historyView}
         historyView=nil
         historyTrace=nil
         memoryOverview=nil
@@ -687,6 +714,12 @@ final class DeskModel: ObservableObject {
         historyRevision+=1
         historySource=nil
         followSpan=nil
+        deepOrigin=nil
+        deepDetail=nil
+        deepPage=nil
+        deepCursors=nil
+        deepFailure=nil
+        deepScalePending=false
     }
 
     func timeZoomMotion(anchor:Double)->TimeZoomMotion {
@@ -903,6 +936,165 @@ final class DeskModel: ObservableObject {
                 }
             }
         } catch {if !Task.isCancelled {analysisError=error.scopeDescription}}
+    }
+
+    /// Load what the current zoom needs from an onboard record. A capture
+    /// that rearms keeps the zoom and the distance to the trigger. Returns
+    /// false if the canvas already shows this view, or shows another page.
+    func refreshDeep(_ record:DeepBuffer.Capture,corrected:Bool) async throws -> Bool {
+        guard !locked,triggerPreview==nil,record.identity != deepReplaced else {return false}
+        let origin=DeepBufferView.Origin(record),previous=deepOrigin
+        let fresh=origin != previous
+        let request=fresh ? origin.carry(previous==nil ? deepResume:historyView):horizontalView
+        guard inputs.isEmpty else {
+            // DDC needs consecutive samples. Feed it the part in view.
+            let view=origin.detail(request)
+            let clip=try await Task.detached(priority:.userInitiated) {
+                try DeskFeed.Clip(deep:DeepBufferView(record,view:view,corrected:corrected),scales:record.arm.scales)
+            }.value
+            guard try await updateFeed(.clip(clip),samples:clip.frame.count,estimate:true,after:nil) != nil else {return false}
+            deepReplaced=record.identity
+            return true
+        }
+        // Only the time plot can combine samples. A spectrum, a decoder or
+        // a histogram always gets consecutive ones.
+        let view=plot == .time ? request:origin.detail(request)
+        let math=appliedMath
+        if !fresh,let shown=deepPage,shown.id==page.id,shown.math==math,view==loadedWindow,
+           shown.corrected==corrected || view.range.count>DeepBufferView.detailLimit {return false}
+        if let failed=deepFailure,failed.record==record.identity,failed.view==view,failed.page==page.id {return false}
+
+        let prior=page.id,shownPlot=plot,settings=corrected,reusable=deepDetail
+        // Remember every record by the samples around its trigger, as the
+        // menu of recent frames cannot hold the whole of it.
+        typealias Fresh=(overview:DeskFeed.History,saved:ScopeFrame,detail:DeepBufferView.Detail?)
+        let result:(DeepBufferView,DeskPage,Fresh?)
+        do {
+            result=try await Task.detached(priority:.userInitiated) {
+                let part=try DeepBufferView(record,view:view,corrected:settings,reusing:reusable)
+                let next=try DeskPage(part.window.frame,math:math,bins:part.window.bins,scales:record.arm.scales)
+                guard fresh else {return (part,next,nil)}
+                let close=try DeepBufferView(record,view:origin.detail(ScopeViewport(0..<record.points)),
+                                             corrected:settings,reusing:part.detail)
+                return (part,next,(try DeepBufferView.overview(record),close.window.frame,close.detail))
+            }.value
+        } catch {
+            if !(error is CancellationError) {deepFailure=(record.identity,view,prior)}
+            throw error
+        }
+        let (part,next,first)=result
+        let step=part.window.bins.isEmpty ? 1:part.window.span/part.window.frame.count
+        let base=record.points-part.window.behind-part.window.span
+        // Zoom and pan may continue during the read. The plot projects the
+        // part it has onto the requested time axis until the next one.
+        func valid()->Bool {
+            !Task.isCancelled && !locked && prior==page.id && previous==deepOrigin && inputs.isEmpty &&
+                math==appliedMath && shownPlot==plot && triggerPreview==nil && record.identity != deepReplaced
+        }
+        guard valid() else {return false}
+        let displayed=key,count=next.frame.count,oldA=a,oldB=b
+        let anchors=cursorAnchors(origin,previous)
+        func place(_ offset:Int?,_ fraction:Double)->Int {
+            guard let offset else {return Int((Double(count-1)*fraction).rounded())}
+            return min(count-1,max(0,(offset+origin.anchor-base)/step))
+        }
+        let nextA=place(anchors?.a,1.0/3),nextB=place(anchors?.b,2.0/3)
+        var pending=displayed
+        pending.id=next.id
+        pending.range=activeGate == .cursors ? min(nextA,nextB)..<(max(nextA,nextB)+1):0..<count
+        pending.logicOffset=0
+        pending.signalOffset=0
+        let prepared=await computeAnalysis(next,pending)
+        guard valid(),key==displayed,oldA==a,oldB==b else {return false}
+
+        let initial=serial==1
+        if initial {
+            history.removeAll()
+            self.request.source = .device
+        }
+        if let first {
+            let resume=previous==nil ? request:origin.carry(historyView)
+            // Follow the signal, but not the noise of its extrema.
+            let levels=liveLevels.filter { name,old in
+                guard let span=first.overview.levels(name) else {return false}
+                return 2*(span.upperBound-span.lowerBound)>=old.upperBound-old.lowerBound
+            }
+            resetHistory()
+            liveLevels=levels
+            deepOrigin=origin
+            deepResume=nil
+            deepReplaced=nil
+            historyEnd=UInt64(record.points)
+            retainedSamples=record.points
+            historyView=resume
+            armed=false
+        }
+        deepFailure=nil
+        loadedWindow=view
+        historyTrace=part.window
+        if let detail=part.detail ?? first?.detail {deepDetail=detail}
+        deepPage=DeepPage(id:next.id,math:math,corrected:corrected,first:base,width:step)
+        referenceOverlay=(next.id,part.guide)
+        install(next,remember:false,preserve:!initial,resetRadio:initial,scales:record.arm.scales,deep:true)
+        if let first {
+            memoryOverview=first.overview
+            updateLiveLevels(first.overview)
+        }
+        viewport=ScopeViewport(0..<count)
+        a=nextA
+        b=nextB
+        deepCursors=anchors.map {($0.a,$0.b,(nextA,nextB))}
+        lastRequest=self.request
+        if let first {rememberInput(first.saved)}
+        if pending==key {publishAnalysis(prepared,pending)}
+        else {
+            liveQuery=key
+            await refreshAnalysis()
+            liveQuery=nil
+        }
+        if deepScalePending,step==1 {
+            deepScalePending=false
+            autoScale()
+        }
+        return true
+    }
+    /// Distance of both cursors from the trigger, in samples.
+    private func cursorAnchors(_ origin:DeepBufferView.Origin,_ previous:DeepBufferView.Origin?)->(a:Int,b:Int)? {
+        guard cursors,let previous,let shown=deepPage,shown.id==page.id else {return nil}
+        var next=(a:shown.first+a*shown.width-previous.anchor,b:shown.first+b*shown.width-previous.anchor)
+        // A cursor drawn at the edge of the plot has not moved.
+        if let saved=deepCursors {
+            if saved.shown.0==a {next.a=saved.a}
+            if saved.shown.1==b {next.b=saved.b}
+        }
+        return next
+    }
+    /// Another page is about to replace the record. Leave that page alone
+    /// until the next capture or an explicit return to the trigger.
+    private func coverDeep() {
+        guard let deepOrigin else {return}
+        deepReplaced=deepOrigin.identity
+        resetHistory()
+    }
+    func showDeepTrigger() {
+        guard let origin=deepOrigin else {
+            if inputs.isEmpty {deepReplaced=nil}
+            return
+        }
+        var view=horizontalView
+        let count=view.travel==0 ? DeepBufferView.detailLimit:view.range.count
+        view.set(first:origin.points/2-count/2,count:count)
+        moveHorizontal(view,panning:false)
+    }
+    func resetTime() {
+        if retainedSamples>0 {historyView=ScopeViewport(0..<retainedSamples)}
+        viewport=ScopeViewport(timeBounds)
+        placeCursors()
+        // Spread them over the whole record, not over the part on screen.
+        if deepOrigin != nil {
+            let n=retainedSamples,middle=n/2
+            deepCursors=(n/3-middle,2*n/3-middle,(a,b))
+        }
     }
     @Published var cursors = false
     @Published var a = 0
@@ -1148,7 +1340,17 @@ final class DeskModel: ObservableObject {
         b = viewport.index(at: 2.0 / 3)
     }
 
-    func zoomCursors() { viewport.set(first: min(a, b), count: abs(a - b) + 1) }
+    func zoomCursors() {
+        if let origin=deepOrigin,let anchors=cursorAnchors(origin,origin) {
+            // One column may combine many samples. Include all of the last.
+            let first=min(anchors.a,anchors.b),count=abs(anchors.a-anchors.b)+(deepPage?.width ?? 1)
+            var view=horizontalView
+            view.set(first:origin.points/2+first,count:count)
+            moveHorizontal(view,panning:false)
+            return
+        }
+        viewport.set(first: min(a, b), count: abs(a - b) + 1)
+    }
 
     func setGate(_ next: DeskGate) {
         if gate != next { signalPage = nil; heldMeter = nil }
@@ -1373,7 +1575,8 @@ final class DeskModel: ObservableObject {
                          remember: Bool = true,
                          preserve: Bool = false, resetRadio: Bool = true,
                          preserveFeedView: Bool = false,
-                         scales: [CenteredLevels.Scale]? = nil) {
+                         scales: [CenteredLevels.Scale]? = nil, deep: Bool = false) {
+        if !deep {coverDeep()}
         devices.displaying = false
         devices.back = nil
         devices.followStartup = false
@@ -1571,13 +1774,25 @@ final class DeskModel: ObservableObject {
     #endif
 
     func autoScale() {
+        // Skipped samples cannot tell the period of the signal.
+        if let origin=deepOrigin,frame.metadata.details["liveStride"] != nil {
+            deepScalePending=true
+            moveHorizontal(origin.detail(horizontalView),panning:false)
+            return
+        }
         guard let index = page.index(primary), let metrics = page.metrics[primary] else { return }
         let scale = ScopeAutoScale(index: index, metrics: metrics, intervalS: frame.intervalS, bounds: recordRange)
         vertical = [:]
         plot = .time
-        viewport = ScopeViewport(timeBounds)
-        viewport.set(first: scale.range.lowerBound, count: scale.range.count)
-        placeCursors()
+        if let origin=deepOrigin,let shown=deepPage {
+            var view=horizontalView
+            view.set(first:shown.first+scale.range.lowerBound-origin.anchor+origin.points/2,count:scale.range.count)
+            moveHorizontal(view,panning:false)
+        } else {
+            viewport = ScopeViewport(timeBounds)
+            viewport.set(first: scale.range.lowerBound, count: scale.range.count)
+            placeCursors()
+        }
         if !locked && frame.channels.contains(primary) {
             triggerChannel = primary
             trigger.level = scale.level
@@ -2432,7 +2647,11 @@ final class DeskModel: ObservableObject {
     // Reserve the same trailing space so changing acquisition modes does
     // not reflow the plot tabs or shift the language and export menus.
     var liveActionsWidth:CGFloat=0
+    // The part after the trigger switch, so the switch does not move either.
+    var liveRunWidth:CGFloat=0
     var triggerPlot:DeskPlot?
+    // Keep the open inspector tab when changing the trigger mode.
+    var triggerTab:Int?
     func resumeLiveAfterTrigger(binding:DeskBinding?) {
         hardwareCanvas=false
         presentLive()
@@ -4536,6 +4755,7 @@ extension DeskModel {
         let parents = Array(inputs.dropLast())
         install(state.page, remember: false)
         inputs = parents
+        if parents.isEmpty {deepReplaced=nil}
         lastRequest = state.lastRequest
         primary = state.primary
         secondary = state.secondary

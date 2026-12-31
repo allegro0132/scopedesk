@@ -39,6 +39,27 @@ private struct LiveProbeButton:View {
 
 /// Observe the displayed analysis directly. A GeometryReader can retain its
 /// toolbar closure across plot changes even as the Live page advances.
+private struct ToolbarWidthKey:EnvironmentKey {
+    static let defaultValue=CGFloat.infinity
+}
+
+extension EnvironmentValues {
+    /// Controls in a narrow toolbar use short labels or only their icons.
+    var toolbarWidth:CGFloat {
+        get {self[ToolbarWidthKey.self]}
+        set {self[ToolbarWidthKey.self]=newValue}
+    }
+}
+
+/// Leaves the room to the plot tabs and the trigger switch.
+struct ToolbarLabelStyle:LabelStyle {
+    @Environment(\.toolbarWidth) private var width
+    func makeBody(configuration:Configuration)->some View {
+        if width<1700 {Label(configuration).labelStyle(.iconOnly)}
+        else {Label(configuration).labelStyle(.titleAndIcon)}
+    }
+}
+
 private struct DeskPlotTabs:View {
     @ObservedObject var desk:DeskModel
 
@@ -456,10 +477,12 @@ struct DeskWorkspace: View {
             DeskDivider(vertical: true).frame(height: 13)
             let count=sampleCountText(desk.historyTrace?.span ?? frame.count)
             if let analysisMenu {analysisMenu} else {Text(count).font(mono())}
+            // Onboard records keep one rate. Only the display skips samples.
+            let stride=desk.deepOrigin == nil ? 1:Double(frame.metadata.details["liveStride"] ?? "") ?? 1
             if let sampleRateMenu {sampleRateMenu} else if frame.nominalClock, let dt=frame.intervalS {
                 Text(L("Nominal · {0}",compact(1/dt,"S/s"))).font(mono()).foregroundStyle(DeskColor.amber)
             } else {
-                Text(frame.intervalS.map { compact(1 / $0, "S/s") } ?? L("Unknown clock")).font(mono())
+                Text(frame.intervalS.map { compact(stride / $0, "S/s") } ?? L("Unknown clock")).font(mono())
             }
             if let width=frame.metadata.details["liveStride"] {
                 Text(L("1 in {0} samples",width)).foregroundStyle(DeskColor.accent)
@@ -610,7 +633,11 @@ struct DeskWorkspace: View {
                     Label(desk.stacked ? L("Stack") : L("Overlay"), systemImage: desk.stacked ? "square.stack.3d.up" : "square.on.square")
                 }.buttonStyle(.plain).help(L("Switch between stacked and overlaid traces"))
                 DeskDivider(vertical: true).frame(height: 16)
-                if desk.historyView != nil {
+                if desk.canShowDeepTrigger {
+                    Button {desk.showDeepTrigger()} label:{Image(systemName:"smallcircle.fill.circle")}
+                        .help(L("Trigger point")).accessibilityLabel(L("Trigger point"))
+                        .accessibilityIdentifier("desk.buffer.trigger")
+                } else if desk.historyView != nil {
                     Button {desk.followLatest()} label:{Image(systemName:"forward.end.fill")}
                         .help(L("Follow latest samples"))
                 }
@@ -622,11 +649,7 @@ struct DeskWorkspace: View {
                 ZoomReadout(value: zoom >= 1000 ? String(format: "%.0f", zoom) : compact(zoom, digits: 3))
                 Button { desk.zoomTime(2) } label: { Image(systemName: "plus.magnifyingglass") }
                     .disabled(desk.horizontalView.range.count==1)
-                Button {
-                    if desk.retainedSamples>0 {desk.historyView=ScopeViewport(0..<desk.retainedSamples)}
-                    desk.viewport = ScopeViewport(desk.timeBounds)
-                    desk.placeCursors()
-                } label: { Image(systemName: "arrow.counterclockwise") }.help(L("Reset horizontal view")).keyboardShortcut("0")
+                Button { desk.resetTime() } label: { Image(systemName: "arrow.counterclockwise") }.help(L("Reset horizontal view")).keyboardShortcut("0")
             } else {
                 Text(desk.plot.label + "  /  " + desk.inputLabel(desk.primary)).foregroundStyle(DeskColor.trace(desk.primary))
                 Text("·  " + sampleCountText(desk.gateRange.count)).foregroundStyle(DeskColor.muted)

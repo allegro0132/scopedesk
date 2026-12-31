@@ -859,6 +859,21 @@ enum DeskDevicePanels {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(nanoseconds:key.contains("-analysis-") ? 800_000_000:180_000_000)
             host.layoutSubtreeIfNeeded()
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if key.contains("rolling-active-") && key.contains("-analysis-") && !key.contains("-clip-") {
+                // The trigger switch is in the toolbar, and the buttons to
+                // its right still fit in the window.
+                func modes(_ view:NSView)->[NSRect] {
+                    if let mode=view as? NSSegmentedControl {return [mode.convert(mode.bounds,to:host)]}
+                    return view.subviews.flatMap(modes)
+                }
+                let bar=modes(host).filter {$0.maxY<=90 && $0.height<40}
+                guard let area=bar.first,bar.count==1,model.liveRunWidth>100,
+                      area.maxX+10+model.liveRunWidth+8<=CGFloat(w) else {
+                    throw ScopeError(key+" toolbar \(bar) \(model.liveRunWidth)")
+                }
+            }
+            #endif
             if key.contains("-tab-test-") {
                 window.isOpaque=false
                 window.ignoresMouseEvents=true
@@ -1208,6 +1223,11 @@ enum DeskDevicePanels {
         _=try await snapshot("live-rolling-active-clip-analysis-zh",F.prepared(front:true))
         _=try await snapshot("live-rolling-active-analysis-zh",F.prepared(front:true))
         _=try await snapshot("live-rolling-paired-active-analysis-zh",F.prepared(front:true))
+        // The English labels in the toolbar are longer.
+        language.choose(.english)
+        _=try await snapshot("live-rolling-active-narrow-analysis-en",F.prepared(front:true))
+        _=try await snapshot("live-rolling-active-analysis-en",F.prepared(front:true))
+        language.choose(.system)
         _=try await snapshot("pipe-live-analysis-zh",F.prepared(front:true),wide:true,
                              action:.stream("A",4,1,BulkRate.large500.token),waiting:true)
         if ProcessInfo.processInfo.environment["SCOPE_TEST_FEED_ONLY"]=="1" {return}

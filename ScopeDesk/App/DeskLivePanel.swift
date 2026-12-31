@@ -325,8 +325,8 @@ struct DeskLivePanel:View {
             if let url=desk.lastContinuous {Button(L("Open last recording")) {desk.reviewContinuous(url)}}
             if desk.streamClip != nil {Button(L("Last clip")) {showClip=true}}
         } label:{
-            Label(L("Record Live"),systemImage:"record.circle")
-        }.fixedSize().disabled(desk.sdStopping).accessibilityIdentifier("desk.recordLive")
+            Label(L("Record Live"),systemImage:"record.circle").labelStyle(ToolbarLabelStyle())
+        }.help(L("Record Live")).fixedSize().disabled(desk.sdStopping).accessibilityIdentifier("desk.recordLive")
     }
 
     private var clipSettings:some View {
@@ -431,12 +431,35 @@ struct DeskLivePanel:View {
         HStack(spacing:10) {
             recordMenu
             Button {overview=true} label:{
-                Label(L("History"),systemImage:"waveform")
+                Label(L("History"),systemImage:"waveform").labelStyle(ToolbarLabelStyle())
+            }.help(L("History"))
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if recording?.replay != true {
+                DeskTriggerModePicker(hardware:false) {
+                    desk.triggerPlot=analysis.plot
+                    desk.triggerTab=analysis.inspector
+                    desk.enterHardwareCanvas()
+                }.disabled(desk.sdStopping || desk.liveSaving || desk.continuous != nil)
             }
+            #endif
+            runActions
+        }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onAppear {desk.liveActionsWidth=geometry.size.width}
+                .onChange(of:geometry.size.width) {desk.liveActionsWidth=$0}
+        })
+        #endif
+    }
+
+    private var runActions:some View {
+        HStack(spacing:10) {
             if active {
                 Button {held.toggle()} label:{
                     Label(held ? L("Resume display"):L("Hold display"),systemImage:held ? "play":"pause")
-                }.disabled(desk.sdStopping || analysis.serial==1)
+                        .labelStyle(ToolbarLabelStyle())
+                }.help(held ? L("Resume display"):L("Hold display")).disabled(desk.sdStopping || analysis.serial==1)
                 Button {desk.stop()} label:{
                     Label(L("Stop Live"),systemImage:"stop.fill")
                 }.buttonStyle(.borderedProminent).tint(DeskColor.amber)
@@ -448,8 +471,8 @@ struct DeskLivePanel:View {
         #if PXIE_NATIVE_DESK && os(macOS)
         .background(GeometryReader { geometry in
             Color.clear
-                .onAppear {desk.liveActionsWidth=geometry.size.width}
-                .onChange(of:geometry.size.width) {desk.liveActionsWidth=$0}
+                .onAppear {desk.liveRunWidth=geometry.size.width}
+                .onChange(of:geometry.size.width) {desk.liveRunWidth=$0}
         })
         #endif
     }

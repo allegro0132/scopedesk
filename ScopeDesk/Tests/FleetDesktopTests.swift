@@ -251,11 +251,13 @@ enum FleetDesktopTests {
             if pane == .clock {receiver.clockSource = .sample}
             let details=DeskLiveRefDetails(rx:receiver,console:console)
             content=pane.map {AnyView(details.hardwarePanel($0))} ?? AnyView(details)
-        } else if name=="deep-buffer" || name=="deep-replay" {
+        } else if ["deep-buffer","deep-replay","deep-acquire","acquire"].contains(name) {
             let port=name=="deep-replay" ? Int(ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_PORT"] ?? "9")!:9
             let receiver=DeskLiveReceiver(console.rows.first(where:{$0.id.port==port})!.id)
             desk.hardwareCanvas=true
-            receiver.selectPoints(DeepBuffer.points)
+            if name != "acquire" {receiver.selectPoints(DeepBuffer.points)}
+            // Changing the trigger mode keeps the tab.
+            if name.hasSuffix("acquire") {desk.triggerTab=0}
             receiver.steps=60
             if name=="deep-replay" {
                 let path=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_RECORD"]!
@@ -266,27 +268,33 @@ enum FleetDesktopTests {
                 guard !receiver.running,let capture=receiver.deepCapture else {
                     fatalError(receiver.message ?? "Deep Buffer replay did not finish")
                 }
-                try await awaitState {receiver.canExport}
                 precondition(receiver.replayingDeep && receiver.settings==original &&
-                    receiver.showing?.settings.id==capture.receipt.binding && receiver.history.frames.isEmpty)
-                for start in [0,capture.points-DeepBuffer.detail,capture.triggerStart] {
-                    receiver.selectDeep(start)
-                    try await awaitState {receiver.deepFirst==start && receiver.canExport}
-                    precondition(receiver.preview?.frame.zero==capture.triggerSample-Double(start))
-                    let clip=try DeskFeed.Clip(reference:receiver.preview!)
-                    guard let guide=clip.reference else {fatalError("missing hardware trigger marker")}
-                    let fraction=guide.fraction(in:0..<clip.frame.count)
-                    precondition(guide.band?.channels==[clip.frame.channels[capture.arm.settings.input]] &&
+                    capture.receipt.binding.port==port && receiver.history.frames.isEmpty && receiver.showing==nil)
+                // Every part of the real record, straight from its file.
+                let canvas=DeskModel()
+                _=try await canvas.refreshDeep(capture,corrected:false)
+                precondition(canvas.retainedSamples==capture.points && canvas.historyTrace?.span==capture.points)
+                for start in [0,capture.points,capture.points/2] {
+                    var view=canvas.horizontalView
+                    view.set(first:start-1000,count:2000)
+                    canvas.moveHorizontal(view)
+                    let loaded=try await canvas.refreshDeep(capture,corrected:false)
+                    guard loaded,let window=canvas.historyTrace,let guide=canvas.liveReferenceGuide else {
+                        fatalError("missing part of the onboard record")
+                    }
+                    let first=capture.points-window.behind-window.span
+                    let raw=try capture.frame(first:first/2*2,count:min(2002,capture.points-first/2*2))
+                    for (i,name) in canvas.frame.channels.enumerated() {
+                        precondition(canvas.frame.values[name]!.elementsEqual(raw.millivolts(i).dropFirst(first%2).prefix(2000)))
+                    }
+                    precondition(guide.band?.channels==[canvas.frame.channels[capture.arm.settings.input]] &&
                                  guide.rising==capture.arm.settings.rising && guide.band?.activeMV==capture.arm.activeMV)
-                    if start==capture.triggerStart {precondition(abs((fraction ?? 0)-0.5)<0.0001)}
-                    else {precondition(fraction==nil)}
-                    precondition(DeskFeed.Clip(clip.frame).reference==nil)
+                    precondition(abs(guide.edge+Double(first)-capture.triggerSample)<1e-6)
                 }
                 receiver.selectPoints(receiver.points)
                 precondition(receiver.preview==nil && receiver.showing==nil && receiver.settings==original)
                 receiver.selectPoints(DeepBuffer.points)
-                try await awaitState {receiver.canExport}
-                print("Deep replay: restored original reference, first/last windows, independent Live state and zero hardware leases passed")
+                print("Deep replay: restored original reference, first, middle and last samples, independent Live state and zero hardware leases passed")
             }
             content=AnyView(DeskLiveRefDetails(rx:receiver,console:console,
                 deepReady:true,owner:desk,softwareTrigger:{}).background(DeskColor.background))
@@ -339,6 +347,32 @@ enum FleetDesktopTests {
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(nanoseconds:300_000_000)
         host.layoutSubtreeIfNeeded()
+        if name=="deep-replay" {
+            // The view itself has to put the whole record on its canvas.
+            func canvas(_ view:NSView)->DeskModel? {
+                if let plot=view as? PlotTrackpad.Receiver {return plot.desk}
+                return view.subviews.lazy.compactMap(canvas).first
+            }
+            let began=ProcessInfo.processInfo.systemUptime
+            while canvas(host)?.deepOrigin==nil {
+                guard ProcessInfo.processInfo.systemUptime-began<20 else {fatalError("The onboard record never reached the canvas")}
+                try await Task.sleep(nanoseconds:50_000_000)
+                host.layoutSubtreeIfNeeded()
+            }
+            precondition(canvas(host)?.retainedSamples==DeepBuffer.points)
+            print("Deep replay on the canvas after",String(format:"%.2f s",0.3+ProcessInfo.processInfo.systemUptime-began))
+            try await Task.sleep(nanoseconds:300_000_000)
+            host.layoutSubtreeIfNeeded()
+        }
+        if name.hasSuffix("acquire") || name.hasPrefix("deep-") {
+            func controls(_ view:NSView)->[NSSegmentedControl] {
+                (view as? NSSegmentedControl).map {[$0]} ?? view.subviews.flatMap(controls)
+            }
+            let bar=controls(host).filter {$0.segmentCount==2 && $0.convert($0.bounds,to:host).maxY<=60}
+            guard bar.count==1,let mode=bar.first,mode.selectedSegment==1 else {fatalError("Trigger switch is not in the toolbar")}
+            let area=mode.convert(mode.bounds,to:host)
+            precondition(area.minX>300 && area.maxX<size.width-100)
+        }
         guard let rep=host.bitmapImageRepForCachingDisplay(in:bounds) else {throw SD200Plan.changed}
         host.cacheDisplay(in:bounds,to:rep)
         guard let png=rep.representation(using:.png,properties:[:]),png.count>13000 else {throw SD200Plan.changed}
@@ -348,6 +382,7 @@ enum FleetDesktopTests {
     }
     static func main() async throws {
         let testID=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
+        try await DeepViewTests.run()
         try sharedBus(testID)
         try await desktopPairLaunch(testID)
         let sharedPanel=try await sharedConsole(testID)
@@ -837,7 +872,10 @@ enum FleetDesktopTests {
             }
             let depth=DeskFleetConsole(inventory:{_ in depthRows},prepare:{_ in fatalError("No hardware operation")})
             await depth.refresh()
-            try await render(depth,name:"deep-buffer",size:NSSize(width:1100,height:680),folder:folder)
+            try await DeepViewTests.render(folder)
+            for name in ["deep-buffer","deep-acquire","acquire"] {
+                try await render(depth,name:name,size:NSSize(width:1100,height:680),folder:folder)
+            }
             if ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_RECORD"] != nil {
                 try await render(depth,name:"deep-replay",size:NSSize(width:1440,height:900),folder:folder)
             }

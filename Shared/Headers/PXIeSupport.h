@@ -17,4 +17,5 @@
 #include "PreviewFeed.h"
 #include "StreamRing.h"
 #include "RollingRing.h"
+#include "DeepEnvelope.h"
 #include "RecordRing.h"

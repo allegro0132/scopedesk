@@ -6,7 +6,7 @@ product=$(mktemp -d "$out/fleet-ui.XXXXXX")
 echo "$product"
 export SCOPEDESK_TEST_CAL_REPLAY="$product"
 "${compiler[@]}" -whole-module-optimization "${testNativeFlags[@]}" "${appSources[@]}" \
-    "${testNativeSources[@]}" ScopeDesk/Tests/{DeskDeviceTests,FleetDesktopTests,LiveBusDesktopTests,BandCalibrationTests}.swift -o "$product/test"
+    "${testNativeSources[@]}" ScopeDesk/Tests/{DeskDeviceTests,FleetDesktopTests,DeepViewTests,LiveBusDesktopTests,BandCalibrationTests}.swift -o "$product/test"
 if [[ "${1:-}" == --render ]]; then
     "$product/test" "$product" -AppleLanguages '(zh-Hans, en)'
 else
