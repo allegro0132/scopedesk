@@ -2426,7 +2426,6 @@ final class DeskModel: ObservableObject {
 
     @Published var showingLive=false
     @Published var hardwareCanvas=false
-    @Published var finiteCanvas=false
     #if PXIE_NATIVE_DESK && os(macOS)
     var triggerReceivers=[FleetBinding:DeskLiveReceiver]()
     var showSoftwareTriggerOnReturn=false
@@ -2436,7 +2435,6 @@ final class DeskModel: ObservableObject {
     var triggerPlot:DeskPlot?
     func resumeLiveAfterTrigger(binding:DeskBinding?) {
         hardwareCanvas=false
-        finiteCanvas=false
         presentLive()
         // Only this explicit return replaces the frozen rolling buffer.
         // Manual restarts still use the unsaved-history confirmation.
@@ -2450,7 +2448,7 @@ final class DeskModel: ObservableObject {
         }
     }
 
-    func enterHardwareCanvas(finite:Bool=false) {
+    func enterHardwareCanvas() {
         guard !sdStopping,playback==nil,!readingTables,!fleet.usingHardware,
               !locked || liveActive != nil else {return}
         guard continuous==nil else {error=L("Stop recording");return}
@@ -2461,12 +2459,11 @@ final class DeskModel: ObservableObject {
         }
         devices.followStartup=false
         if liveActive != nil {
-            settingsAfterLive=finite ? .triggerBuffer:.triggerLive
+            settingsAfterLive = .triggerLive
             stop()
             return
         }
         showingFleet=false
-        finiteCanvas=finite
         hardwareCanvas=true
     }
     #endif
@@ -2647,7 +2644,7 @@ final class DeskModel: ObservableObject {
     @Published var clipSamples=0
     private enum LiveDestination {case hardware,buffer
         #if PXIE_NATIVE_DESK && os(macOS)
-        case triggerLive,triggerBuffer
+        case triggerLive
         #endif
     }
     private var settingsAfterLive:LiveDestination?
@@ -2677,7 +2674,6 @@ final class DeskModel: ObservableObject {
             case .hardware: openHardwareSettings()
             #if PXIE_NATIVE_DESK && os(macOS)
             case .triggerLive: enterHardwareCanvas()
-            case .triggerBuffer: enterHardwareCanvas(finite:true)
             #endif
             }
         }

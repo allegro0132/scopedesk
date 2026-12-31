@@ -44,7 +44,6 @@ struct DeskNavigation: View {
     @ObservedObject var desk: DeskModel
     var hardware: (() -> Void)? = nil
     var live: (() -> Void)? = nil
-    var buffer: (() -> Void)? = nil
     var navigationLocked=false
 
     private func tab(_ name: String, _ icon: String, _ id: String, _ selected: Bool,
@@ -61,7 +60,7 @@ struct DeskNavigation: View {
     }
 
     var body: some View {
-        let inLive = desk.hardwareCanvas ? !desk.finiteCanvas : desk.showingLive && desk.playback == nil
+        let inLive = desk.hardwareCanvas || (desk.showingLive && desk.playback == nil)
         let device = !desk.hardwareCanvas && desk.devices.displaying && !inLive && desk.playback == nil
         HStack(spacing: 2) {
             #if PXIE_NATIVE_DESK && os(macOS)
@@ -79,9 +78,6 @@ struct DeskNavigation: View {
                     if !desk.showingLive { desk.presentLive() }
                 }
             }.disabled(live == nil && (desk.readingTables || (desk.locked && desk.liveActive == nil)))
-            tab("Buffer", "memorychip", "openBuffer", desk.hardwareCanvas ? desk.finiteCanvas : (device && desk.devices.bufferMode) || (!inLive && desk.playback == nil && !device && desk.frame.metadata.format=="buffer")) {
-                if let buffer { buffer() } else { leaveResult(); desk.openBuffer() }
-            }.disabled(buffer == nil && desk.locked)
             #if PXIE_NATIVE_DESK
             if desk.hardwareCanvas || desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
                 (inLive || !desk.devices.bufferMode)) {
@@ -136,7 +132,6 @@ struct DeskLivePanel:View {
     @State private var release=false
     @State private var restart=false
     @State private var confirmSettings=false
-    @State private var switchingBuffer=false
     @State private var showClip=false
     @State private var copying=false
     @State private var resizing=false
@@ -423,25 +418,11 @@ struct DeskLivePanel:View {
 
     private var navigation:some View {
         DeskNavigation(desk:desk, hardware:{
-            switchingBuffer=false
             if active {confirmSettings=true} else {desk.openHardwareSettings()}
         },live:{
             showClip=false
             overview=false
             analysis.showAcquisition()
-        },buffer:{
-            let index = analysis.serial>1 ? (analysis.frame.channels.firstIndex(of:analysis.primary) ?? 0):0
-            let aligned = showPoints && edge != .free
-            let source = paired ? (aligned ? (edgeOnB ? "B":"A") : (index>=2 ? "B":"A")) : board
-            let input = aligned ? edge.input : index%2
-            if recording?.replay != true {
-                let lane=(paired && source=="B" ? 2:0)+input
-                let mv=aligned ? scales.flatMap { $0.indices.contains(lane) ? $0[lane].mv(Int(level)):nil }:nil
-                desk.bufferReference = DeskBufferReference(card:source,input:input,rising:aligned ? edge.rising:nil,levelMV:mv)
-            }
-            if !active {desk.openBuffer()}
-            else if desk.continuous == nil {desk.stopForSettings(buffer:true)}
-            else {switchingBuffer=true;confirmSettings=true}
         }).disabled(desk.sdStopping || desk.liveSaving || copying)
     }
 
@@ -580,12 +561,8 @@ struct DeskLivePanel:View {
                  (held ? L("The held view will be released. Live triggering will resume with the same settings."):""))
         }
         .confirmationDialog(L("Stop Live and keep this recording in RAM?"),isPresented:$confirmSettings) {
-            Button(switchingBuffer ? L("Stop and open Buffer"):L("Stop and open settings")) {
-                desk.stopForSettings(buffer:switchingBuffer)
-            }
-            Button(L("Cancel"),role:.cancel) {desk.bufferReference=nil}
-        } message:{
-            if switchingBuffer {Text(L("Live will stop and keep its history in memory. Active recording will finish."))}
+            Button(L("Stop and open settings")) {desk.stopForSettings()}
+            Button(L("Cancel"),role:.cancel) {}
         }
         .confirmationDialog(L("Replace the unsaved recording with a new Live capture?"),isPresented:$restart) {
             Button(L("Restart Live"),role:.destructive) {desk.startLive(replacing:true)}

@@ -255,8 +255,7 @@ enum FleetDesktopTests {
             let port=name=="deep-replay" ? Int(ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_PORT"] ?? "9")!:9
             let receiver=DeskLiveReceiver(console.rows.first(where:{$0.id.port==port})!.id)
             desk.hardwareCanvas=true
-            desk.finiteCanvas=true
-            receiver.deepMode=true
+            receiver.selectPoints(DeepBuffer.points)
             receiver.steps=60
             if name=="deep-replay" {
                 let path=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_RECORD"]!
@@ -283,14 +282,14 @@ enum FleetDesktopTests {
                     else {precondition(fraction==nil)}
                     precondition(DeskFeed.Clip(clip.frame).reference==nil)
                 }
-                receiver.deepMode=false
+                receiver.selectPoints(receiver.points)
                 precondition(receiver.preview==nil && receiver.showing==nil && receiver.settings==original)
-                receiver.deepMode=true
+                receiver.selectPoints(DeepBuffer.points)
                 try await awaitState {receiver.canExport}
                 print("Deep replay: restored original reference, first/last windows, independent Live state and zero hardware leases passed")
             }
             content=AnyView(DeskLiveRefDetails(rx:receiver,console:console,
-                bufferMode:true,bufferReady:true,owner:desk).background(DeskColor.background))
+                deepReady:true,owner:desk,softwareTrigger:{}).background(DeskColor.background))
         } else if name=="live-ref" {
             content=AnyView(DeskLiveReference(desk:desk,console:console))
         } else if name=="interleave",case .buffer(let group)=console.recording?.capture {
@@ -420,27 +419,25 @@ enum FleetDesktopTests {
             axes.setQuarter?(HardwareTriggerAxes.quarter(at:fraction))
             precondition(axesRx.settings.visibleBefore==axesRx.points*expected/4)
         }
-        axesRx.deepMode=true
+        axesRx.selectPoints(DeepBuffer.points)
         axesRx.adjustAxes(quarter:1)
         precondition(axesRx.deepRequest.quarter==2 && axesRx.quarter==3)
         // A Live profile and an edge pair must not leak into the resident
         // one-shot request. Switching back must leave the Live profile intact.
         let chooser=DeskLiveReceiver(armRows[0].id)
-        chooser.configureDepth(buffer:true)
-        precondition(chooser.recordPoints==DeepBuffer.points)
+        precondition(chooser.recordPoints==16384 && !chooser.deepMode)
         for count in LiveRefSettings.sizes+DeepBuffer.sizes {
             chooser.selectPoints(count)
-            for buffer in [false,true] {
-                chooser.configureDepth(buffer:buffer)
-                precondition(chooser.recordPoints==count)
-                if count>DeepBuffer.detail {
-                    precondition(chooser.deepMode && chooser.deepRequest.isDeepArm &&
-                                 chooser.deepRequest.residentPoints==count && chooser.deepRequest.quarter==2)
-                } else {precondition(!chooser.deepMode && chooser.settings.points==count)}
-            }
+            precondition(chooser.recordPoints==count)
+            if count>DeepBuffer.detail {
+                precondition(chooser.deepMode && chooser.deepRequest.isDeepArm &&
+                             chooser.deepRequest.residentPoints==count && chooser.deepRequest.quarter==2)
+            } else {precondition(!chooser.deepMode && chooser.settings.points==count)}
         }
         chooser.selectPoints(131072)
         precondition(chooser.recordPoints==DeepBuffer.points)
+        chooser.selectPoints(65536)
+        precondition(!chooser.deepMode && chooser.settings.points==65536)
         let depthRx=DeskLiveReceiver(armRows[0].id)
         depthRx.io.divider=50
         depthRx.quarter=3
@@ -450,7 +447,7 @@ enum FleetDesktopTests {
         depthRx.rising=false
         depthRx.steps=60
         let previousLive=depthRx.settings
-        depthRx.deepMode=true
+        depthRx.selectPoints(DeepBuffer.points)
         let singleDeep=depthRx.deepRequest
         let viewport=LiveRefAxis(depthRx.deepViewport,frame:nil,zoom:1)
         precondition(viewport.width==Double(DeepBuffer.detail) && viewport.sampleNS==0.4 && viewport.marker==0.5)
@@ -461,33 +458,34 @@ enum FleetDesktopTests {
         await legacyLive.refresh()
         let sources=armRows.map {DeskLiveReceiver($0.id)}
         let a=sources[0],b=sources[1]
-        let options=HardwareTriggerSource.choices(sources,console:legacyLive,buffer:false,current:a)
+        let options=HardwareTriggerSource.choices(sources,console:legacyLive,current:a)
         precondition(options.prefix(4).map(\.card)==[a.id,a.id,b.id,b.id])
         precondition(options.prefix(4).map(\.connector)==[0,1,0,1])
-        precondition(options[3].select(in:sources,console:legacyLive,buffer:false,current:a)==b.id)
+        precondition(options[3].select(in:sources,console:legacyLive,current:a)==b.id)
         precondition(b.input==1 && a.input==0)
         legacyLive.squareModule=b.id
-        precondition(options[2].select(in:sources,console:legacyLive,buffer:false,current:a)==nil && b.input==1)
+        precondition(options[2].select(in:sources,console:legacyLive,current:a)==nil && b.input==1)
         legacyLive.squareModule=nil
-        a.configureDepth(buffer:true)
-        let local=HardwareTriggerSource.choices(sources,console:legacyLive,buffer:true,current:a)
+        a.selectPoints(DeepBuffer.points)
+        b.selectPoints(DeepBuffer.points)
+        let local=HardwareTriggerSource.choices(sources,console:legacyLive,current:a)
         precondition(local==Array(options.prefix(4)))
-        precondition(local[2].select(in:sources,console:legacyLive,buffer:true,current:a)==b.id)
+        precondition(local[2].select(in:sources,console:legacyLive,current:a)==b.id)
         precondition(b.deepMode && b.input==0)
         depthRx.startDeep(legacyLive)
         precondition(!depthRx.running && depthRx.deepProgress==nil && !armRows[0].deepBuffer)
-        depthRx.deepMode=false
+        depthRx.selectPoints(depthRx.points)
         precondition(depthRx.settings==previousLive)
         for pin in [2,3,4,5] {
             depthRx.selectConnector(pin)
             let live=depthRx.settings
-            depthRx.deepMode=true
+            depthRx.selectPoints(DeepBuffer.points)
             precondition(depthRx.deepRequest.isDeepArm && depthRx.deepRequest.levelMV==40)
             depthRx.input=1
             depthRx.rising.toggle()
             depthRx.steps=60
             precondition(depthRx.deepRequest.isDeepArm && depthRx.deepRequest.levelMV==150)
-            depthRx.deepMode=false
+            depthRx.selectPoints(depthRx.points)
             precondition(depthRx.settings==live && depthRx.connector==pin)
         }
         print("Deep Buffer: isolated single shot, trigger settings, legacy driver gate and retained Live profile passed")

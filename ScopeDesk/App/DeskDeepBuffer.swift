@@ -24,7 +24,7 @@ struct DeskDeepBufferStatus:View {
                 Text(verbatim:DeepBuffer.capacity(rx.deepPoints)+" · 2.5 GS/s").monospacedDigit()
                 Button {chooseRecord()} label:{Image(systemName:"folder")}
                     .buttonStyle(.plain).foregroundStyle(DeskColor.accent).disabled(rx.running)
-                    .help(L("Open saved Buffer record…")).accessibilityLabel(L("Open saved Buffer record…"))
+                    .help(L("Open saved deep record…")).accessibilityLabel(L("Open saved deep record…"))
                     .accessibilityIdentifier("desk.buffer.open")
             }
             if rx.stopping {Text(L("Stopping…"))}
@@ -108,7 +108,7 @@ struct DeskDeepBufferStatus:View {
         panel.canChooseDirectories=true
         panel.canChooseFiles=false
         panel.allowsMultipleSelection=false
-        panel.message=L("Choose the Buffer folder containing capture.json and samples.i16le.")
+        panel.message=L("Choose the deep record folder containing capture.json and samples.i16le.")
         panel.directoryURL=try? SD200Plan.root().appendingPathComponent("Buffer",isDirectory:true)
         if panel.runModal() == .OK,let url=panel.url {rx.openDeep(url)}
     }

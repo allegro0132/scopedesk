@@ -957,7 +957,7 @@ extension DeskModel {
         #if PXIE_NATIVE_DESK && os(macOS)
         if let hardware,let target=try? SD200Target(hardware),target.passiveLive,
            target.cards.allSatisfy({$0.probe["PassiveTriggerProtocol"]==1}) {
-            enterHardwareCanvas(finite:true)
+            enterHardwareCanvas()
         }
         #endif
         devices.jump=DeskDeviceJump(place:.overview)
