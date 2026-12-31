@@ -239,8 +239,6 @@ enum LiveRefRun {
                      progress:(DeepBuffer.Progress)->Void) throws -> DeepBuffer.Capture? {
         try SD200Plan.checkedHost()
         guard settings.isDeepArm else {throw DeepBuffer.invalid}
-        let root=try SD200Plan.root().appendingPathComponent("Buffer",isDirectory:true)
-        try DeepBuffer.prepare(at:root)
         let id=settings.id,owner=FleetNative.coordinator
         let lease=try owner.begin(.liveReference,on:id,inventory:Chassis.scan().fleetDevices(),generation:generation)
         var failures=[FleetBinding:String]()
@@ -251,7 +249,7 @@ enum LiveRefRun {
                                                           reason:"ScopeDesk deep Buffer")
         defer {ProcessInfo.processInfo.endActivity(activity)}
         do {
-            return try TopazClient(module:id).deepBuffer(settings,lease:lease,stop:stop,root:root,progress:progress)
+            return try TopazClient(module:id).deepBuffer(settings,lease:lease,stop:stop,progress:progress)
         } catch {
             // Cancelling after STOP releases the session without another
             // transfer. Local disk failures must not quarantine the board.
@@ -418,14 +416,17 @@ enum LiveRefCLI {
         let receipt:DeepBuffer.Manifest?
         let status:String
     }
-    static func deep(_ args:[String],stop:StreamStop)throws->DeepResult {
+    static func deep(_ arguments:[String],stop:StreamStop)throws->DeepResult {
+        let save=arguments.last=="--save"
+        let args=save ? Array(arguments.dropLast()):arguments
         guard (7...8).contains(args.count),["0","1"].contains(args[4]),
               args.count==7 || ["h1","h5","h10"].contains(args[7]) else {throw DeepBuffer.invalid}
         let id=try pin(args)
         let options=["live-ref-fast"]+Array(args[1...6])+["16384","1","pre50"]+Array(args.dropFirst(7))
         let (s,_)=try settings(options,id:id)
         let result=try LiveRefRun.deep(s,stop:stop,generation:FleetNative.coordinator.generation) {_ in}
-        return DeepResult(directory:result?.directory.path,receipt:result?.receipt,
+        let folder=try save ? result?.save(in:SD200Plan.root().appendingPathComponent("Buffer",isDirectory:true)):nil
+        return DeepResult(directory:folder?.path,receipt:result?.receipt,
                           status:result==nil ? "timeout":"verified")
     }
 

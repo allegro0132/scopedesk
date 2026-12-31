@@ -11,10 +11,7 @@ from pathlib import Path
 import statistics
 import struct
 
-SIZE = 1 << 31
-POINTS = SIZE // 4
 WINDOW = 491776
-PAGES = 4370
 MASK = (1 << 32) - 1
 TAG = (1 << 61) - 1
 HEADER = struct.Struct("<48Q")
@@ -54,6 +51,11 @@ def check_handoff(meta, epoch):
 def inspect_record(path):
     manifest = (path / "capture.json").read_bytes()
     meta = json.loads(manifest)
+    POINTS = meta["pointsPerChannel"]
+    require(type(POINTS) is int and POINTS in [1 << n for n in range(18, 30)] and
+            (meta["format"] != V1 or POINTS == 1 << 29), "invalid resident depth")
+    SIZE = POINTS * 4
+    PAGES = (SIZE - 257) // (WINDOW - 256) + 1
     proof = json.loads((path / "evidence.json").read_bytes())
     table = proof["table"]
     numeric = base64.b64decode(table["numeric"], validate=True)
@@ -96,8 +98,8 @@ def inspect_record(path):
             a[14] < tags[2] < a[15] == tags[3] == tags[7], "tag order or identity")
     dt = tags[3] - tags[2]
     stop = tags[4]
-    require((1 << 24) <= dt <= 4000000 * 157 + 512 and
-            0 <= stop - dt - (1 << 24) <= 8 and a[32] == stop * 64, "stopped length")
+    require((POINTS // 32) <= dt <= 4000000 * 157 + 512 and
+            0 <= stop - dt - (POINTS // 32) <= 8 and a[32] == stop * 64, "stopped length")
     # Independent integer calculation, including the actual fine timing code.
     low, high = a[6] & 65535, (a[6] >> 16) & 65535
     require(60 <= low < high <= 200, "TDC range")
@@ -124,7 +126,7 @@ def inspect_record(path):
         start = ((i - 1) * ((SIZE - WINDOW) // 128) // (PAGES - 1) * 128
                  if i else max(0, min(SIZE - WINDOW, witness - WINDOW // 2)))
         skip = end - start if i else 0
-        require(skip in ((256, 384) if i > 1 else (0,)), f"page {i} overlap")
+        require((256 <= skip < WINDOW if i > 1 else skip == 0), f"page {i} overlap")
         if i:
             shared += skip
             end = start + WINDOW
@@ -160,9 +162,10 @@ def inspect_record(path):
     with raw.open("rb") as f:
         for _ in range(8):
             part = hashlib.sha256()
-            for _ in range(64):
-                chunk = f.read(4 << 20)
-                require(len(chunk) == 4 << 20, "short read")
+            size = min(SIZE // 8, 4 << 20)
+            for _ in range(SIZE // 8 // size):
+                chunk = f.read(size)
+                require(len(chunk) == size, "short read")
                 require(not (int.from_bytes(chunk, "little") & padding), "non-ADC word in payload")
                 part.update(chunk)
                 digest.update(chunk)
@@ -178,7 +181,8 @@ def inspect_record(path):
             digest.hexdigest() == meta["sha256"], "data checksum or duplicate banks")
     return meta, dict(raw_bytes=SIZE, samples_per_channel=POINTS, sample_rate_hz=2500000000,
                       transfer_count=PAGES + 1, overlap_checks=PAGES - 1, covered_bytes=end,
-                      distinct_256_MiB_blocks=len(set(blocks)), sha256=digest.hexdigest(),
+                      block_bytes=SIZE // 8, distinct_blocks=len(set(blocks)), sha256=digest.hexdigest(),
+                      **({"distinct_256_MiB_blocks": len(set(blocks))} if SIZE == 1 << 31 else {}),
                       distinct_64KiB_chunks=len(unique_pages), zero_64KiB_chunks=zero_pages,
                       trigger_sample=trigger, pretrigger_percent=trigger * 100 / POINTS,
                       duration_ms=POINTS / 2.5e6, physical_start_byte=meta["physicalStartByte"],
@@ -189,6 +193,7 @@ def inspect_record(path):
 def check_square(path, meta):
     """Verify a 1 kHz PFI square via a 10x probe. The other input must be quiet."""
     require(meta["input"] == 0 and meta["rising"], "expected rising CH0")
+    POINTS = meta["pointsPerChannel"]
     shift = legacy_shift(meta) // 4
     origin = round(meta["triggerSample"] - shift)
     with (path / "samples.i16le").open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
@@ -217,8 +222,10 @@ def check_square(path, meta):
                         (edges if high else falls).append(j)
                         changes.append(j)
                     state = high
-        require(213 <= len(edges) <= 216, f"unexpected 1 kHz edge count {len(edges)}")
-        require(213 <= len(falls) <= 216, f"unexpected falling edge count {len(falls)}")
+        periods = POINTS / 2500000
+        require(periods >= 2, "use at least 8,388,608 points per channel for a 1 kHz period check")
+        require(abs(len(edges) - periods) <= 1.75, f"unexpected 1 kHz edge count {len(edges)}")
+        require(abs(len(falls) - periods) <= 1.75, f"unexpected falling edge count {len(falls)}")
         gaps = [b - a for a, b in zip(edges, edges[1:])]
         low_gaps = [b - a for a, b in zip(falls, falls[1:])]
         require(max(abs(n - 2500000) for n in gaps + low_gaps) < 5000, "missing or repeated time interval")

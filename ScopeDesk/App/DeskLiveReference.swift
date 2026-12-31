@@ -86,6 +86,26 @@ struct DeskLiveReferenceButton:View {
     @Published var steps=16 {didSet {checkLevel()}}
     @Published var points=16384
     @Published var quarter=2
+    @Published private(set) var deepPoints=DeepBuffer.points
+    private var selectedPoints:Int?
+    var recordPoints:Int {deepMode ? deepPoints:points}
+    func selectPoints(_ count:Int) {
+        guard !running else {return}
+        if DeepBuffer.sizes.contains(count) {
+            guard listenerID==nil else {return}
+            deepPoints=count
+            deepMode=true
+        } else if LiveRefSettings.sizes.contains(count) {
+            points=count
+            deepMode=false
+        } else {return}
+        selectedPoints=count
+    }
+    func configureDepth(buffer:Bool) {
+        guard !running else {return}
+        if let selectedPoints {selectPoints(selectedPoints)}
+        else {deepMode=buffer && listenerID==nil}
+    }
     // Keep the user's rolling rate, short depth, edge-pair options and
     // previous Live history independent of the fixed single-shot profile.
     private var externalTrigger:(input:Int,rising:Bool,steps:Int,width:InputHysteresis)?
@@ -120,7 +140,14 @@ struct DeskLiveReferenceButton:View {
     private var deepSelection:Task<Void,Never>?
     // The canonical arm token and the detail viewport are independent.
     // Neither changes the number of points stored on the card.
-    var deepRequest:LiveRefSettings {localProfile(points:16384)}
+    var deepRequest:LiveRefSettings {
+        var arm=localProfile(points:16384)
+        arm.residentPoints=deepPoints
+        return arm
+    }
+    @Published private(set) var deepHits=0
+    @Published private(set) var deepHz=0.0
+    var browsingDeep:Bool { !running || (!single && deepProgress != nil && !stopping) }
     var deepViewport:LiveRefSettings {localProfile(points:DeepBuffer.detail)}
     private func localProfile(points:Int)->LiveRefSettings {
         LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,
@@ -128,65 +155,74 @@ struct DeskLiveReferenceButton:View {
             quarter:2,hysteresis:hysteresis)
     }
     func selectDeep(_ first:Int) {
-        guard let record=deepCapture,!running else {return}
-        let start=max(0,min(DeepBuffer.points-DeepBuffer.detail,first))/2*2
+        guard let record=deepCapture,browsingDeep else {return}
+        let start=max(0,min(record.points-DeepBuffer.detail,first))/2*2
         deepSelection?.cancel()
         deepSelection=Task {
             do {
                 let frame=try await Task.detached(priority:.userInitiated) {try record.frame(first:start)}.value
                 try Task.checkCancellation()
+                guard deepCapture?.identity==record.identity else {return}
                 deepFrame=frame
                 deepFirst=start
                 scheduleDisplay()
             } catch is CancellationError {} catch {message=error.scopeDescription}
         }
     }
-    func startDeep(_ console:DeskFleetConsole) {
+    func startDeep(_ console:DeskFleetConsole,once:Bool=true) {
         let request=deepRequest
         guard !running,request.isDeepArm,!console.reserved.contains(id),listenerID==nil,
-              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.deepBuffer}) else {return}
-        launchDeep(request,console:console,directory:nil)
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.deepBuffer && ($0.selectableDepth || deepPoints==DeepBuffer.points)}) else {return}
+        launchDeep(request,console:console,directory:nil,once:once)
     }
     func openDeep(_ directory:URL) {
         guard deepMode,!running else {return}
         launchDeep(deepRequest,console:nil,directory:directory)
     }
-    private func launchDeep(_ request:LiveRefSettings,console:DeskFleetConsole?,directory:URL?) {
+    private func launchDeep(_ request:LiveRefSettings,console:DeskFleetConsole?,directory:URL?,once:Bool=true) {
         let cancel=StreamStop(),generation=FleetNative.coordinator.generation
         deepSelection?.cancel()
         stop=cancel
-        single=true
+        single=once
+        deepHits=0
+        deepHz=0
         stopping=false
         message=nil
         deepProgress = directory==nil ? .armed:.checking(0)
         Task {
             do {
                 try await console?.ownReference(id,stop:cancel,label:L("Onboard memory"))
-                let (stream,relay)=AsyncStream<DeepBuffer.Progress>.makeStream(bufferingPolicy:.bufferingNewest(1))
-                let worker=Task.detached(priority:.userInitiated) { () throws -> (DeepBuffer.Capture,LiveRefFrame)? in
-                    defer {relay.finish()}
-                    let record:DeepBuffer.Capture?
-                    if let directory {
-                        record=try DeepBuffer.reopen(directory,port:request.id.port,
-                            cancelled:{cancel.requested}) {relay.yield($0)}
-                    } else {
-                        record=try LiveRefRun.deep(request,stop:cancel,generation:generation) {relay.yield($0)}
+                let began=ProcessInfo.processInfo.systemUptime
+                repeat {
+                    let (stream,relay)=AsyncStream<DeepBuffer.Progress>.makeStream(bufferingPolicy:.bufferingNewest(1))
+                    let worker=Task.detached(priority:.userInitiated) { () throws -> (DeepBuffer.Capture,LiveRefFrame)? in
+                        defer {relay.finish()}
+                        let record:DeepBuffer.Capture?
+                        if let directory {
+                            record=try DeepBuffer.reopen(directory,port:request.id.port,
+                                cancelled:{cancel.requested}) {relay.yield($0)}
+                        } else {
+                            record=try LiveRefRun.deep(request,stop:cancel,generation:generation) {relay.yield($0)}
+                        }
+                        guard let record else {return nil}
+                        return (record,try record.frame(first:record.triggerStart))
                     }
-                    guard let record else {return nil}
-                    return (record,try record.frame(first:record.triggerStart))
-                }
-                for await step in stream {deepProgress=step}
-                if let (capture,frame)=try await worker.value {
-                    replayingDeep=directory != nil
-                    deepCapture=capture
-                    deepFirst=capture.triggerStart
-                    deepFrame=frame
-                    presentationEpoch &+= 1
-                    presentation=nil
-                    scheduleDisplay()
-                } else {
-                    message=L("No trigger in 4 s. Check the source, edge and level.")
-                }
+                    for await step in stream {deepProgress=step}
+                    if let (capture,frame)=try await worker.value {
+                        deepSelection?.cancel()
+                        replayingDeep=directory != nil
+                        deepCapture=capture
+                        deepFirst=capture.triggerStart
+                        deepFrame=frame
+                        presentationEpoch &+= 1
+                        presentation=nil
+                        scheduleDisplay()
+                        deepHits+=1
+                        deepHz=Double(deepHits)/max(0.000001,ProcessInfo.processInfo.systemUptime-began)
+                    } else if once && !cancel.requested {
+                        message=L("No trigger in 4 s. Check the source, edge and level.")
+                    }
+                } while !once && !cancel.requested && !stopping
             } catch is CancellationError {
                 message=directory==nil ? L("Capture stopped."):nil
             } catch {message=error.scopeDescription}
@@ -758,7 +794,7 @@ struct DeskLiveReferenceButton:View {
         stopping=true
         stop.request()
     }
-    func start(_ console:DeskFleetConsole,once:Bool,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
+    func start(_ console:DeskFleetConsole,once:Bool,oneEdge:Bool=false,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
         if let requiredPhase {
             guard !once,clock==nil,listenerID != nil,requiredPhase==pilotReport?.sessionUS,
                   pilotReport?.detector?.held==true else {return}
@@ -770,6 +806,12 @@ struct DeskLiveReferenceButton:View {
             guard once,let s=clockedSettings,s.io.clockInput==clock,
                   console.rows.contains(where:{$0.id==id && $0.supportsLiveClock}) else {return}
             request=s
+        } else if oneEdge {
+            guard once,listenerID==nil else {return}
+            var profile=settings
+            profile.dual=false
+            profile.holdoff = .off
+            request=profile
         } else {request=settings}
         guard !running,request.choice != nil,!console.reserved.contains(id),
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.front==request.io.frontPreset}) else {return}
@@ -1346,7 +1388,7 @@ struct DeskLiveRefDetails:View {
     @State private var frozen=false
     @State private var displayed:UUID?
     @State private var displayedDeep=false
-    private var canvasReady:Bool {analysis.serial>1 && displayedDeep==bufferMode}
+    private var canvasReady:Bool {analysis.serial>1 && displayedDeep==rx.deepMode}
 
     init(rx:DeskLiveReceiver,console:DeskFleetConsole,bufferMode:Bool=false,bufferReady:Bool=false,
          owner:DeskModel?=nil,language:DeskLanguage?=nil,modules:AnyView?=nil,
@@ -1376,7 +1418,7 @@ struct DeskLiveRefDetails:View {
     private var blocked:String? {
         if rx.running {return nil}
         guard let row else {return L("Driver service disconnected.")}
-        if bufferMode && row.passiveTrigger && !row.deepBuffer {return L("This module needs the 2 GiB Buffer driver.")}
+        if rx.deepMode && row.passiveTrigger && !row.deepBuffer {return L("This module needs the 2 GiB Buffer driver.")}
         if console.reserved.contains(rx.id) {return L("{0} is busy.",rx.id.label)}
         if row.liveRefAvailable {
             if rx.listenerID != nil {
@@ -1415,21 +1457,21 @@ struct DeskLiveRefDetails:View {
         let card=rx.id.port==2 ? "A":rx.id.port==3 ? "B":rx.id.label
         let joint=ScopeFrame.jointStreamDivisor(for:frame.channels) != nil
         let inputs=joint ? frame.channels.filter {$0.hasPrefix(card)} : frame.channels
-        let local=bufferMode || rx.io.source == .local
+        let local=rx.deepMode || rx.io.source == .local
         let matches=joint || frame.metadata.details["card"]==card
         let channel=local && matches && frame.unit==ScopeFrame.estimatedMV && inputs.indices.contains(rx.input)
             ? inputs[rx.input]:nil
         let editable=controlsEnabled && row?.adcCheckNotice==nil && rx.canAdjustAxes
         return HardwareTriggerAxes(channel:channel,steps:rx.steps,limits:rx.levelRange,
-            quarter:bufferMode ? 2:rx.quarter,
+            quarter:rx.deepMode ? 2:rx.quarter,
             setSteps:editable && channel != nil ? {rx.adjustAxes(steps:$0)}:nil,
-            setQuarter:editable && !bufferMode ? {rx.adjustAxes(quarter:$0)}:nil)
+            setQuarter:editable && !rx.deepMode ? {rx.adjustAxes(quarter:$0)}:nil)
     }
 
     var body:some View {
         let workspace=DeskWorkspace(desk:analysis,language:language)
         VStack(spacing:0) {
-            if canvasReady || (!bufferMode && !displayedDeep && owner?.liveRecording != nil) {
+            if canvasReady || (!rx.deepMode && !displayedDeep && owner?.liveRecording != nil) {
                 GeometryReader {size in
                     workspace.toolbar(dense:size.size.width<1350,feedActions:AnyView(toolbarActions),
                         feedName:bufferMode ? "Buffer":"Live",hardwareButton:AnyView(navigation))
@@ -1439,7 +1481,7 @@ struct DeskLiveRefDetails:View {
             }
             DeskDivider()
             HStack(spacing:0) {
-                if canvasReady && (bufferMode || rx.busHistory==nil) {
+                if canvasReady && (rx.deepMode || rx.busHistory==nil) {
                     workspace.signalWorkspace(receiving:rx.running && !frozen,hardwareAxes:hardwareAxes,
                                               analysisMenu:AnyView(triggerPointMenu),
                                               sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil)
@@ -1461,13 +1503,14 @@ struct DeskLiveRefDetails:View {
         .onAppear {
             if let plot=owner?.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
             analysis.inspector=1
-            rx.deepMode=bufferMode
+            rx.configureDepth(buffer:bufferMode)
             syncRate()
         }
         .onChange(of:rateAvailable) {_ in syncRate()}
         .onChange(of:owner?.liveRate) {_ in syncRate()}
-        .onChange(of:bufferMode) {_ in rx.deepMode=bufferMode;syncRate();analysis.inspector=1}
-        .task(id:bufferMode) {await followFrames()}
+        .onChange(of:bufferMode) {_ in rx.configureDepth(buffer:bufferMode);syncRate();analysis.inspector=1}
+        .onChange(of:rx.deepMode) {_ in syncRate();displayed=nil}
+        .task(id:rx.deepMode) {await followFrames()}
         .task(id:analysis.key) {
             if analysis.serial>1 && analysis.current==nil {await analysis.refreshForView()}
         }
@@ -1477,7 +1520,7 @@ struct DeskLiveRefDetails:View {
     // cancels the frame already being analyzed or queues an unbounded backlog.
     @MainActor private func followFrames() async {
         do {
-            if !bufferMode,rx.preview==nil,let recording=owner?.liveRecording,!recording.replay,recording.groups>0 {
+            if !rx.deepMode,rx.preview==nil,let recording=owner?.liveRecording,!recording.replay,recording.groups>0 {
                 let source=DeskFeed.saved(recording,recording.groups-1)
                 analysis.prepareHistory(source,wiring:owner?.devices.liveConnections)
                 frozen=try await analysis.updateFeed(source,samples:min(65536,recording.groups*2),estimate:true,after:nil) != nil
@@ -1486,8 +1529,8 @@ struct DeskLiveRefDetails:View {
         } catch {rx.message=error.scopeDescription}
         var prepared=false
         while !Task.isCancelled {
-            if let item=rx.presentation,item.revision != displayed,bufferMode || rx.busHistory==nil,
-               (item.source.frame.deepZero != nil)==bufferMode {
+            if let item=rx.presentation,item.revision != displayed,rx.deepMode || rx.busHistory==nil,
+               (item.source.frame.deepZero != nil)==rx.deepMode {
                 do {
                     let clip=try await Task.detached(priority:.userInitiated) {try DeskFeed.Clip(reference:item.source)}.value
                     try Task.checkCancellation()
@@ -1495,7 +1538,7 @@ struct DeskLiveRefDetails:View {
                     if !prepared {analysis.prepareHistory(source);prepared=true}
                     if try await analysis.updateFeed(source,samples:clip.frame.count,estimate:true,after:nil) != nil {
                         displayed=item.revision
-                        displayedDeep=bufferMode
+                        displayedDeep=rx.deepMode
                         frozen=false
                     }
                 } catch is CancellationError {return}
@@ -1515,7 +1558,7 @@ struct DeskLiveRefDetails:View {
     private var triggerSettings:some View {
         VStack(alignment:.leading,spacing:10) {
                 modules
-                if bufferMode {DeskDeepBufferStatus(rx:rx)} else {triggerStatus}
+                if rx.deepMode {DeskDeepBufferStatus(rx:rx)} else {triggerStatus}
                 if !simpleTrigger {
                     hardwareHeader
                     Picker(L("Hardware controls"),selection:Binding(get:{pane},set:{rx.pane=$0})) {
@@ -1536,12 +1579,12 @@ struct DeskLiveRefDetails:View {
                         paneControls
                         if simpleTrigger {
                             DisclosureGroup(L("Display")) {display}
-                            if !bufferMode && row?.passiveSquare==true {
+                            if !rx.deepMode && row?.passiveSquare==true {
                                 DisclosureGroup(L("Test an output")) {outputPanel}
                             }
                         }
                 }.id(pane)
-                if !bufferMode && (rx.preview != nil || !rx.history.frames.isEmpty) {
+                if !rx.deepMode && (rx.preview != nil || !rx.history.frames.isEmpty) {
                     Divider()
                     playback
                     readings
@@ -1559,7 +1602,7 @@ struct DeskLiveRefDetails:View {
                 } else if let test=rx.testingOutput {
                     Label(test.label,systemImage:"bolt.fill")
                         .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
-                } else if !bufferMode && rx.io.drives {
+                } else if !rx.deepMode && rx.io.drives {
                     Text(verbatim:[rx.io.event == .off ? nil:"PFI \(rx.io.pin) · "+eventName(rx.io.event),
                                    rx.io.clockOut ? "CLK OUT":nil].compactMap{$0}.joined(separator:"  •  "))
                         .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
@@ -1578,7 +1621,7 @@ struct DeskLiveRefDetails:View {
         }
     }
 
-    private var simpleTrigger:Bool {bufferMode || row?.passiveTrigger==true}
+    private var simpleTrigger:Bool {rx.deepMode || row?.passiveTrigger==true}
     private var panes:[DeskLiveReceiver.Pane] {
         if simpleTrigger {return [.trigger]}
         var items:[DeskLiveReceiver.Pane]=[.trigger,.outputs]
@@ -1604,7 +1647,7 @@ struct DeskLiveRefDetails:View {
                 } else if rateAvailable && analysis.serial<=1 {
                     triggerRateMenu
                 } else {
-                    Text(verbatim:bufferMode ? "2.5 GS/s":compact(1e9/rx.io.sampleNS,"S/s")).font(mono(11)).foregroundStyle(DeskColor.muted)
+                    Text(verbatim:rx.deepMode ? "2.5 GS/s":compact(1e9/rx.io.sampleNS,"S/s")).font(mono(11)).foregroundStyle(DeskColor.muted)
                 }
             }
             if let check=row?.adcCheckNotice {
@@ -1628,7 +1671,7 @@ struct DeskLiveRefDetails:View {
         switch pane {
         case .trigger:
             setup.disabled(rx.running || row?.adcCheckNotice != nil)
-            if !bufferMode {
+            if !bufferMode && !rx.deepMode {
                 Text(rx.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
                                L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
                     .foregroundStyle(DeskColor.muted).font(.caption)
@@ -1688,7 +1731,7 @@ struct DeskLiveRefDetails:View {
         }
     }
     @ViewBuilder private var scopes:some View {
-        if !bufferMode,let info=rx.busHistory,rx.preview != nil || rx.running || info.source.attempts>0 {
+        if !rx.deepMode,let info=rx.busHistory,rx.preview != nil || rx.running || info.source.attempts>0 {
             HStack(spacing:8) {
                 Text(verbatim:info.plan.source.id.label+" → PXI_Trig0 → "+info.plan.listener.id.label)
                     .font(mono(12,.semibold)).foregroundStyle(DeskColor.accent)
@@ -1716,9 +1759,9 @@ struct DeskLiveRefDetails:View {
                          shared:$pairCursor,peer:canLink ? info.plan.source.id:nil)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         } else {
-            LiveRefScope(display:rx.preview,setup:bufferMode ? rx.deepViewport:rx.settings,
-                         zoom:bufferMode ? 1:rx.zoom,span:rx.span,waiting:rx.running,
-                         progress:bufferMode ? rx.deepProgress:nil)
+            LiveRefScope(display:rx.preview,setup:rx.deepMode ? rx.deepViewport:rx.settings,
+                         zoom:rx.deepMode ? 1:rx.zoom,span:rx.span,waiting:rx.running,
+                         progress:rx.deepMode ? rx.deepProgress:nil)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         }
     }
@@ -1752,17 +1795,17 @@ struct DeskLiveRefDetails:View {
         }.font(.caption.monospacedDigit())
     }
     private var differentTrigger:Bool {
-        guard bufferMode,let saved=rx.deepCapture?.arm.settings else {return false}
+        guard rx.deepMode,let saved=rx.deepCapture?.arm.settings else {return false}
         return saved.input != rx.input || saved.rising != rx.rising || saved.steps != rx.steps ||
             saved.hysteresis != rx.hysteresis
     }
     private var setup:some View {
         VStack(alignment:.leading,spacing:10) {
-            if !bufferMode {sharing}
-            Picker(differentTrigger ? L("Next trigger source"):L("Trigger source"),selection:bufferMode ? $rx.input:Binding(get:{rx.connector},set:rx.selectConnector)) {
+            if !rx.deepMode && !bufferMode {sharing}
+            Picker(differentTrigger ? L("Next trigger source"):L("Trigger source"),selection:rx.deepMode ? $rx.input:Binding(get:{rx.connector},set:rx.selectConnector)) {
                 Text(verbatim:"CH 0").tag(0)
                 Text(verbatim:"CH 1").tag(1)
-                if !bufferMode {
+                if !rx.deepMode {
                     Text(verbatim:"TRIG · BNC").tag(2)
                     Text(verbatim:"PFI 0").tag(3)
                     Text(verbatim:"PFI 1").tag(4)
@@ -1773,7 +1816,7 @@ struct DeskLiveRefDetails:View {
                 Text(L("Rising")).tag(true)
                 Text(L("Falling")).tag(false)
             }.labelsHidden().pickerStyle(.segmented)
-            if bufferMode {
+            if rx.deepMode {
                 triggerLevel
             } else if rx.io.source == .pfi0Fine {
                 Text(L("TTL · Fine timing on PFI 0. Both inputs are recorded. Cable delay is not subtracted."))
@@ -1784,21 +1827,27 @@ struct DeskLiveRefDetails:View {
             } else {
                 triggerLevel
             }
-            if bufferMode {
-                LabeledContent(L("Points per input")) {Text(verbatim:"536,870,912").monospacedDigit()}
+            Picker(L("Points per input"),selection:Binding(get:{rx.recordPoints},set:rx.selectPoints)) {
+                ForEach(pointChoices,id:\.self) {n in Text(verbatim:pointLabel(n)).tag(n)}
+            }.pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.points")
+            if rx.deepMode {
                 LabeledContent(L("Pretrigger")) {Text(verbatim:"50%")}
-                Text(L("CH 0 + CH 1 · single shot · 214.748 ms"))
+                Text(verbatim:"CH 0 + CH 1 · 2.5 GS/s · "+compact(Double(rx.deepPoints)/2.5e9,"s"))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+                Text(bufferMode ? L("Held in memory until saved."):L("Only the latest complete record stays in memory. Longer records refresh more slowly."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             } else {
                 timingOptions
+                if !bufferMode {
                 Picker(L("Records per arm"),selection:$rx.dual) {
                     Text(L("One edge")).tag(false)
                     Text(L("Edge pair")).tag(true)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("desk.liveRef.pair")
+                }
             }
-            if !bufferMode && rx.dual {
+            if !bufferMode && !rx.deepMode && rx.dual {
                 Picker(L("Hardware trigger holdoff"),selection:$rx.pairHoldoff) {
                     ForEach(InputHoldoff.allCases,id:\.rawValue) {value in
                         Text(verbatim:value == .off ? L("Off"):String(format:"%g ms",Double(value.us)/1000))
@@ -1810,26 +1859,26 @@ struct DeskLiveRefDetails:View {
                 Text(L("Two edges in 4 s. Incomplete pairs are counted and discarded."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             }
-            if bufferMode || !rx.io.digital {
+            if rx.deepMode || !rx.io.digital {
                 DisclosureGroup(L("Advanced options")) {
                     VStack(alignment:.leading,spacing:10) {
-                        if bufferMode {width} else {analogOptions}
+                        if rx.deepMode {width} else {analogOptions}
                     }.padding(.top,6)
                 }
             }
         }
     }
     @ViewBuilder private var triggerLevel:some View {
-        let scale=bufferMode ? 1:rx.io.levelScale
-        if !bufferMode && rx.io.source == .trig {
+        let scale=rx.deepMode ? 1:rx.io.levelScale
+        if !rx.deepMode && rx.io.source == .trig {
             Text(L("TRIG · 10 Vpp · DC · 1 MΩ. The external input has no trace."))
                 .font(.caption).foregroundStyle(DeskColor.muted)
         }
         HStack {
             Text(differentTrigger ? L("Next level"):L("Level"))
             Spacer()
-            Text(verbatim:SenseChoice.text(mv:(bufferMode ? rx.deepRequest:rx.settings).levelMV)+" mV").font(mono(14,.semibold))
-                .foregroundStyle(bufferMode || rx.io.source == .local ? DeskColor.trace("A\(rx.input)"):DeskColor.accent)
+            Text(verbatim:SenseChoice.text(mv:(rx.deepMode ? rx.deepRequest:rx.settings).levelMV)+" mV").font(mono(14,.semibold))
+                .foregroundStyle(rx.deepMode || rx.io.source == .local ? DeskColor.trace("A\(rx.input)"):DeskColor.accent)
             Stepper(L("Level"),value:$rx.steps,in:rx.levelRange).labelsHidden()
         }
         Slider(value:Binding(get:{Double(rx.steps)},set:{rx.steps=Int($0.rounded())}),
@@ -1844,11 +1893,11 @@ struct DeskLiveRefDetails:View {
         }.font(mono(11)).foregroundStyle(DeskColor.muted)
     }
     private var rateAvailable:Bool {
-        !bufferMode && owner != nil && row?.passiveRate==true && rx.io.bandwidth==20 && !rx.io.drives &&
+        !rx.deepMode && owner != nil && row?.passiveRate==true && rx.io.bandwidth==20 && !rx.io.drives &&
             rx.listenerID==nil && rx.io.clockInput==nil
     }
     private func syncRate() {
-        guard !bufferMode,!rx.running,let owner else {return}
+        guard !rx.deepMode,!rx.running,let owner else {return}
         let d=rateAvailable && !owner.triggerFullRate ? owner.liveRate.divisor:1
         if rx.io.divider != d {rx.io.divider=d}
     }
@@ -1887,32 +1936,29 @@ struct DeskLiveRefDetails:View {
             }
         }
     }
-    @ViewBuilder private var triggerPointMenu:some View {
-        if bufferMode {
-            Text(sampleCountText(DeepBuffer.points)).font(mono())
-                .help(L("Points per input"))
-        } else {
-            livePointMenu
-        }
+    private var pointChoices:[Int] {
+        guard row?.deepBuffer==true,rx.listenerID==nil else {return LiveRefSettings.sizes}
+        return LiveRefSettings.sizes + (row?.selectableDepth==true ? DeepBuffer.sizes:[DeepBuffer.points])
     }
-    private var livePointMenu:some View {
-        let displayedCount=analysis.historyTrace?.span ?? analysis.frame.count
+    private func pointLabel(_ n:Int)->String {
+        let count=n.formatted(.number.grouping(.automatic))
+        return n<=DeepBuffer.detail ? count:count+" · "+DeepBuffer.capacity(n)
+    }
+    private var triggerPointMenu:some View {
+        let displayedCount=analysis.frame.metadata.details["onboardSamplesPerInput"].flatMap(Int.init)
+            ?? analysis.historyTrace?.span ?? analysis.frame.count
         return HStack(spacing:6) {
-            // A frozen frame keeps its original length until the next acquisition.
-            if displayedCount != rx.points {Text(sampleCountText(displayedCount)).font(mono())}
+            if displayedCount != rx.recordPoints {Text(sampleCountText(displayedCount)).font(mono())}
             Menu {
                 Text(L("Points per input"))
-                ForEach(LiveRefSettings.sizes,id:\.self) {n in
-                    Button {
-                        guard !rx.running,controlsEnabled,row?.adcCheckNotice==nil else {return}
-                        rx.points=n
-                    } label:{
-                        if n==rx.points {Label(sampleCountText(n),systemImage:"checkmark")}
-                        else {Text(verbatim:sampleCountText(n))}
+                ForEach(pointChoices,id:\.self) {n in
+                    Button {rx.selectPoints(n)} label:{
+                        if n==rx.recordPoints {Label(pointLabel(n),systemImage:"checkmark")}
+                        else {Text(verbatim:pointLabel(n))}
                     }
                 }
             } label:{
-                Text(verbatim:(displayedCount==rx.points ? "":L("Next record")+" · ")+sampleCountText(rx.points))
+                Text(verbatim:(displayedCount==rx.recordPoints ? "":L("Next record")+" · ")+sampleCountText(rx.recordPoints))
                     .font(mono())
             }.menuStyle(.borderlessButton).fixedSize()
                 .help(L("Points per input"))
@@ -1921,11 +1967,6 @@ struct DeskLiveRefDetails:View {
         }
     }
     @ViewBuilder private var timingOptions:some View {
-            Picker(L("Points per input"),selection:$rx.points) {
-                ForEach(LiveRefSettings.sizes,id:\.self) {n in
-                    Text(verbatim:String(n)).tag(n)
-                }
-            }.pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.points")
             Picker(L("Pretrigger"),selection:$rx.quarter) {
                 ForEach(1...3,id:\.self) {q in Text(verbatim:"\(q*25)%").tag(q)}
             }
@@ -2121,7 +2162,7 @@ struct DeskLiveRefDetails:View {
             .labelsHidden().pickerStyle(.segmented)
             .accessibilityIdentifier("desk.liveRef.hysteresis")
             Text(L("{0} mV requested plus calibrated margin. Only the reset threshold moves.",
-                   (rx.hysteresis == .automatic ? 25:rx.hysteresis.percent*10)*(bufferMode ? 1:rx.io.levelScale)))
+                   (rx.hysteresis == .automatic ? 25:rx.hysteresis.percent*10)*(rx.deepMode ? 1:rx.io.levelScale)))
                 .font(.caption).foregroundStyle(DeskColor.muted)
             if let notice=rx.widthNotice {
                 Text(verbatim:notice).font(.caption).foregroundStyle(DeskColor.amber)
@@ -2287,6 +2328,18 @@ struct DeskLiveRefDetails:View {
                 Text(L("Disconnect all cables on this module. This runs {0} internal offset steps. Only verified settings for this connection are saved. PFI stays off. This does not verify external voltage accuracy.",LiveRefAlignment.count(rx.source,rx.io.bandMHz)))
             }
     }
+    private var recordReady:Bool {
+        guard row?.adcCheckNotice==nil else {return false}
+        if !rx.deepMode {return canStart && (!bufferMode || rx.listenerID==nil)}
+        return bufferReady && row?.deepBuffer==true && row?.liveRefAvailable==true &&
+            pointChoices.contains(rx.deepPoints) && rx.deepRequest.isDeepArm &&
+            !console.reserved.contains(rx.id) && rx.listenerID==nil
+    }
+    private func startRecord(once:Bool) {
+        guard recordReady else {return}
+        if rx.deepMode {rx.startDeep(console,once:once)}
+        else {rx.start(console,once:once,oneEdge:bufferMode)}
+    }
     @ViewBuilder private var actions:some View {
         if rx.running {
             Button {rx.halt()} label:{
@@ -2296,23 +2349,22 @@ struct DeskLiveRefDetails:View {
                 .keyboardShortcut(.space,modifiers:[]).controlSize(.regular)
                 .accessibilityIdentifier("desk.liveRef.stop")
         } else if bufferMode {
-            Button {rx.startDeep(console)} label:{
+            Button {startRecord(once:true)} label:{
                 Label(L("Start capture"),systemImage:"play.fill")
             }.buttonStyle(Chip(color:DeskColor.accent,active:true)).keyboardShortcut(.space,modifiers:[])
-                .disabled(!bufferReady || row?.deepBuffer != true || row?.liveRefAvailable != true || !rx.deepRequest.isDeepArm ||
-                          console.reserved.contains(rx.id) || rx.listenerID != nil || row?.adcCheckNotice != nil)
+                .disabled(!recordReady)
                 .accessibilityIdentifier("desk.startBuffer")
         } else {
             HStack {
-                Button {rx.start(console,once:false)} label:{
+                Button {startRecord(once:false)} label:{
                     Label(L("Continuous"),systemImage:"play.fill")
                 }.keyboardShortcut(.space,modifiers:[])
                     .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.liveRef.run")
                     .help(rx.dual ? L("Rearm after each complete pair."):L("Rearm after each edge. Hold the last trace while waiting."))
-                Button(L("Single")) {rx.start(console,once:true)}
+                Button(L("Single")) {startRecord(once:true)}
                     .help(rx.dual ? L("Wait for one complete pair, then stop."):L("Wait for one verified edge, then stop."))
                     .accessibilityIdentifier("desk.liveRef.single")
-            }.controlSize(.regular).disabled(!canStart)
+            }.controlSize(.regular).disabled(!recordReady)
         }
     }
     @ViewBuilder private func duration(_ label:String,_ values:LiveBusHistory.Durations,_ hint:String)->some View {

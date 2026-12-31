@@ -84,7 +84,7 @@ struct LiveRefDisplay:Sendable {
                      "timebaseVerified":"false","voltageVerified":"false",
                      "physicalChannelsVerified":"false","calibrated":"false"]
         if let window=frame.deepWindow {
-            details["onboardSamplesPerInput"]=String(DeepBuffer.points)
+            details["onboardSamplesPerInput"]=String(frame.settings.residentPoints)
             details["onboardFirstSample"]=String(window.first+first)
         }
         if d != 1 {

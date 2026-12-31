@@ -96,8 +96,12 @@ struct LiveRefSettings: Equatable, Sendable {
         return TomicFrontPreset(snapshot:row)==preset
     }
 
+    // The REF command retains its 16K control profile. The resident ring
+    // length is negotiated separately and echoed in the sealed arm.
+    var residentPoints=PXIeDeepGroups*2
     var isDeepArm:Bool {
-        points==16384 && quarter==2 && hold && batch && !dual && !diagnostic && !traverse &&
+        (PXIeDeepMinGroups*2...PXIeDeepGroups*2).contains(residentPoints) &&
+        residentPoints.nonzeroBitCount==1 && points==16384 && quarter==2 && hold && batch && !dual && !diagnostic && !traverse &&
         io==LiveRefIO() && choice != nil
     }
     let id:FleetBinding
@@ -483,7 +487,7 @@ struct LiveRefDecoder {
         let ticket=try settings.request(ordinal)
         let deadline=settings.deadline
         let hold=settings.hold
-        let post=resident ? PXIeDeepHalfTicks:settings.trailTicks
+        let post=resident ? settings.residentPoints/32:settings.trailTicks
         let reserve=settings.io.divider==1 && !resident ? 0:(post*4+624)/625
         let armUS=hold ? PXIeLiveRefHoldUS-reserve-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:0):deadline.us
         let period=hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
@@ -518,7 +522,7 @@ struct LiveRefDecoder {
               lo(0)==(resident ? PXIeDeepSignature:PXIeLiveRefSignature),
               hi(0)==(resident ? PXIeDeepVersion:PXIeLiveRefVersion),
               v[1]==settings.id.registryID,v[2]==ticket,v[14]==prior,prior<(1<<61),
-              lo(3)==(hit ? (resident ? PXIeDeepGroups:settings.points/2):0),
+              lo(3)==(hit ? (resident ? settings.residentPoints/2:settings.points/2):0),
               page.count==offset+(resident ? 0:lo(3)*8*settings.segments),
               !resident || (hi(3)==0 && (hit || (v[32]==0 && v[33]==0))),
               half(5,0)==lowDAC,half(5,1)==highDAC,
@@ -574,7 +578,7 @@ struct LiveRefDecoder {
                 guard let segment=Self.segment(v[16...20],digital:io.coarse) else {throw bad}
                 let point:AnalogTiming
                 if resident {
-                    let half=UInt64(PXIeDeepHalfTicks)
+                    let half=UInt64(settings.residentPoints/32)
                     guard let start=UInt64(segment.start),let ref=UInt64(segment.reference),
                           let stop=UInt64(segment.stopCount),let fine=segment.tdc.flatMap({UInt64($0)}),
                           start>0,ref>start,ref-start>=half,ref-start<=UInt64(PXIeLiveRefHoldUS)*157+512,
@@ -582,7 +586,7 @@ struct LiveRefDecoder {
                           segment.sync==segment.reference,(ref-start+half...ref-start+half+8).contains(stop),
                           let t=AnalogTiming(start:start,reference:ref,fine:fine,bounds:tdc,divisor:1,triggered:true),
                           v[32]==stop*64,v[33]==UInt64(t.referenceGroup),
-                          abs(t.referenceGroup-Int(stop)*8+PXIeDeepGroups/2)<=65 else {throw bad}
+                          abs(t.referenceGroup-Int(stop)*8+settings.residentPoints/4)<=65 else {throw bad}
                     point=t
                 } else if settings.quarter==0 {
                     let record=try FullAnalogRecord(segment,after:prior==0 ? nil:prior,tdc:tdc,depth:.one,deadline:deadline,heldReference:hold)
@@ -761,8 +765,8 @@ struct LiveRefFrame: Sendable, Identifiable {
               p["LiveRefSecondBiasUS"]==(settings.dual ? Int(header[39]>>32):0),
               p["LiveRefSecondProgress"]==(settings.dual ? Int(header[38]):0) else {return false}
         return p["LiveRefProtocol"]==PXIeLiveRefVersion && p["LiveRefEpoch"]==epoch &&
-        p["LiveRefPosition"]==settings.quarter*25 && p["LiveRefPreTicks"]==(resident ? PXIeDeepHalfTicks:settings.leadTicks) &&
-        p["LiveRefPostTicks"]==(resident ? PXIeDeepHalfTicks:settings.trailTicks) &&
+        p["LiveRefPosition"]==settings.quarter*25 && p["LiveRefPreTicks"]==(resident ? settings.residentPoints/32:settings.leadTicks) &&
+        p["LiveRefPostTicks"]==(resident ? settings.residentPoints/32:settings.trailTicks) &&
         p["LiveRefInFlight"]==0 && p["LiveRefFrontReleased"]==1 &&
         p["LiveRefBatch"]==(settings.batch ? 1:0) && p["LiveRefAbandoned"]==0 &&
         p["LiveRefBatchFirst"]==(cycle?.firstOrdinal ?? ordinal) &&

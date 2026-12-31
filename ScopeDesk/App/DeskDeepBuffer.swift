@@ -2,16 +2,26 @@
 import AppKit
 import SwiftUI
 
+extension DeepBuffer {
+    static func capacity(_ samples:Int)->String {
+        let mib=samples/(1<<18)
+        return mib>=1024 ? String(mib/1024)+" GiB":String(mib)+" MiB"
+    }
+}
+
 /// A narrow overview of the whole record. The main workspace always uses
 /// a contiguous, full-rate slice. No interpolated samples enter analysis.
 struct DeskDeepBufferStatus:View {
     @ObservedObject var rx:DeskLiveReceiver
+    @State private var saving=false
+    @State private var saved:URL?
+    @State private var saveError:String?
     var body:some View {
         VStack(alignment:.leading,spacing:8) {
             HStack {
                 Text(L("Onboard memory")).fontWeight(.semibold)
                 Spacer()
-                Text(verbatim:"2 GiB · 2.5 GS/s").monospacedDigit()
+                Text(verbatim:DeepBuffer.capacity(rx.deepPoints)+" · 2.5 GS/s").monospacedDigit()
                 Button {chooseRecord()} label:{Image(systemName:"folder")}
                     .buttonStyle(.plain).foregroundStyle(DeskColor.accent).disabled(rx.running)
                     .help(L("Open saved Buffer record…")).accessibilityLabel(L("Open saved Buffer record…"))
@@ -27,12 +37,17 @@ struct DeskDeepBufferStatus:View {
                 case .checking(let n):
                     progress(L("Verifying saved data"),n)
                 }
-            } else if let capture=rx.deepCapture {
+            }
+            if let capture=rx.deepCapture {
                 HStack {
-                    Label(rx.replayingDeep ? L("Replay · 2 GiB verified"):L("Full 2 GiB verified"),systemImage:"checkmark.circle.fill")
+                    Label((rx.replayingDeep ? L("Replay"):L("In memory"))+" · "+DeepBuffer.capacity(capture.points),systemImage:"checkmark.circle.fill")
                         .foregroundStyle(DeskColor.accent)
                     Spacer()
                     Text(verbatim:"#\(capture.receipt.ordinal)").monospacedDigit()
+                }
+                if !rx.single && rx.deepHits>0 {
+                    Text(verbatim:"#"+String(rx.deepHits)+" · "+compact(rx.deepHz,"Hz"))
+                        .monospacedDigit().foregroundStyle(DeskColor.muted)
                 }
                 let m=capture.receipt
                 Text(verbatim:"CH \(m.input) \(m.rising ? "↑":"↓")  \(SenseChoice.text(mv:Double(m.levelSteps)*2.5)) mV · "+m.created.formatted(date:.numeric,time:.shortened))
@@ -43,18 +58,49 @@ struct DeskDeepBufferStatus:View {
                         .disabled(rx.deepFirst==0).accessibilityLabel(L("Previous window"))
                     Button(L("Trigger point")) {rx.selectDeep(capture.triggerStart)}
                     Button {rx.selectDeep(rx.deepFirst+DeepBuffer.detail)} label:{Image(systemName:"chevron.right")}
-                        .disabled(rx.deepFirst==DeepBuffer.points-DeepBuffer.detail).accessibilityLabel(L("Next window"))
+                        .disabled(rx.deepFirst==capture.points-DeepBuffer.detail).accessibilityLabel(L("Next window"))
                     Spacer()
-                    Button {NSWorkspace.shared.activateFileViewerSelecting([capture.raw])} label:{
-                        Image(systemName:"magnifyingglass")
-                    }.accessibilityLabel(L("Show raw data in Finder")).help(L("Show raw data in Finder"))
+                    if let directory=capture.directory {
+                        reveal(directory)
+                    } else if saving {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button(L("Save full record…")) {save(capture)}
+                            .accessibilityIdentifier("desk.buffer.save")
+                    }
                 }.controlSize(.small)
                 let milliseconds=(Double(rx.deepFirst+DeepBuffer.detail/2)-capture.triggerSample)/2.5e6
                 let position=abs(milliseconds)<0.0000005 ? "0":String(format:"%+.6f",milliseconds)
                 Text(L("Detail · {0} points · {1} ms",String(DeepBuffer.detail),position))
                     .foregroundStyle(DeskColor.muted).monospacedDigit()
             }
+            if let saved {
+                HStack {Text(verbatim:saved.lastPathComponent).lineLimit(1);reveal(saved)}
+            }
+            if let saveError {Text(verbatim:saveError).foregroundStyle(DeskColor.amber)}
         }.font(.caption)
+    }
+    private func reveal(_ directory:URL)->some View {
+        Button {NSWorkspace.shared.activateFileViewerSelecting([directory.appendingPathComponent("samples.i16le")])} label:{
+            Image(systemName:"magnifyingglass")
+        }.accessibilityLabel(L("Show raw data in Finder")).help(L("Show raw data in Finder"))
+    }
+    private func save(_ capture:DeepBuffer.Capture) {
+        let panel=NSOpenPanel()
+        panel.canChooseDirectories=true
+        panel.canChooseFiles=false
+        panel.canCreateDirectories=true
+        panel.allowsMultipleSelection=false
+        panel.message=L("Choose a folder for the full two-channel record.")
+        guard panel.runModal() == .OK,let folder=panel.url else {return}
+        saving=true
+        saveError=nil
+        saved=nil
+        Task {
+            defer {saving=false}
+            do {saved=try await Task.detached(priority:.utility) {try capture.save(in:folder)}.value}
+            catch {saveError=error.scopeDescription}
+        }
     }
     private func chooseRecord() {
         guard !rx.running else {return}
@@ -68,8 +114,8 @@ struct DeskDeepBufferStatus:View {
     }
     private func progress(_ caption:String,_ value:Int)->some View {
         VStack(spacing:4) {
-            HStack {Text(verbatim:caption);Spacer();Text(verbatim:"\(value*100/DeepBuffer.bytes)%").monospacedDigit()}
-            ProgressView(value:Double(value),total:Double(DeepBuffer.bytes)).progressViewStyle(.linear)
+            HStack {Text(verbatim:caption);Spacer();Text(verbatim:"\(value*100/(rx.deepPoints*4))%").monospacedDigit()}
+            ProgressView(value:Double(value),total:Double((rx.deepPoints*4))).progressViewStyle(.linear)
         }
     }
     private func overview(_ record:DeepBuffer.Capture)->some View {
@@ -96,8 +142,11 @@ struct DeskDeepBufferStatus:View {
                     }
                     ctx.stroke(path,with:.color(DeskColor.trace("A\(ch)")),lineWidth:1)
                 }
-                let origin=record.triggerSample/Double(DeepBuffer.points)
-                let cursor=Double(rx.deepFirst+DeepBuffer.detail/2)/Double(DeepBuffer.points)
+                let origin=record.triggerSample/Double(record.points)
+                let cursor=Double(rx.deepFirst+DeepBuffer.detail/2)/Double(record.points)
+                let detailWidth=max(2,size.width*Double(DeepBuffer.detail)/Double(record.points))
+                ctx.fill(Path(CGRect(x:cursor*size.width-detailWidth/2,y:0,width:detailWidth,height:size.height)),
+                         with:.color(DeskColor.accent.opacity(0.15)))
                 for (fraction,color) in [(origin,DeskColor.amber),(cursor,DeskColor.accent)] {
                     let x=CGFloat(fraction)*size.width
                     ctx.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with:.color(color))
@@ -106,7 +155,7 @@ struct DeskDeepBufferStatus:View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0).onChanged {value in
                 let fraction=min(1,max(0,value.location.x/max(1,geometry.size.width)))
-                rx.selectDeep(Int(fraction*CGFloat(DeepBuffer.points))-DeepBuffer.detail/2)
+                rx.selectDeep(Int(fraction*CGFloat(record.points))-DeepBuffer.detail/2)
             })
         }
         .frame(height:72)

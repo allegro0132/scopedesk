@@ -87,32 +87,43 @@ import Foundation
         try DeepBuffer.prepare(at:root)
         defer {try? FileManager.default.removeItem(at:root)}
         reject {
-            _=try DeepBuffer.save(arm,table:table,epoch:41,root:root,cancelled:{true},progress:{_ in},
+            _=try DeepBuffer.collect(arm,table:table,epoch:41,cancelled:{true},progress:{_ in},
                 read:{_ in fatalError()},commit:{_ in fatalError()})
         }
         let empty=try FileManager.default.contentsOfDirectory(atPath:root.path)
         precondition(empty.isEmpty)
-        let saved=try DeepBuffer.save(arm,table:table,epoch:41,root:root,cancelled:{false},progress:{_ in}) {token in
-            var page=try file.read(PXIeDeepHeaderWords*8)
-            let h=FullAnalogAudit.words(page,0,16)
-            precondition(h[2]==token)
-            let origin=UInt64(UInt32(truncatingIfNeeded:h[3]))/8
-            var samples=Data(count:DeepBuffer.window)
-            samples.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
-                let a=raw.bindMemory(to:UInt64.self)
-                for k in a.indices {a[k]=sample(origin+UInt64(k))}
-            }
-            page.append(samples)
-            if token==1<<32 {
-                for i in [0,1,2,3,4,5,6,7,8,9,10,11,15,16,23,32,43,48] {
-                    var bad=page
-                    bad[i*8] ^= 1
-                    var audit=try DeepBuffer.Audit(arm,epoch:41)
-                    reject {_=try audit.append(FullAnalogAudit.words(bad,0,16),page:bad)}
+        func save(_ arm:LiveRefFrame)throws->DeepBuffer.Capture {
+            let memory=try DeepBuffer.collect(arm,table:table,epoch:41,cancelled:{false},progress:{_ in}) {token in
+                var page=try file.read(PXIeDeepHeaderWords*8)
+                let h=FullAnalogAudit.words(page,0,16)
+                precondition(h[2]==token)
+                let origin=UInt64(UInt32(truncatingIfNeeded:h[3]))/8
+                var samples=Data(count:DeepBuffer.window)
+                samples.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                    let a=raw.bindMemory(to:UInt64.self)
+                    for k in a.indices {a[k]=sample(origin+UInt64(k))}
                 }
-            }
-            return (h,page)
-        } commit:{_ in FullAnalogAudit.words(try file.read(128),0,16)}
+                page.append(samples)
+                if token==1<<32 {
+                    for i in [0,1,2,3,4,5,6,7,8,9,10,11,15,16,23,32,43,48] {
+                        var bad=page
+                        bad[i*8] ^= 1
+                        var audit=try DeepBuffer.Audit(arm,epoch:41)
+                        reject {_=try audit.append(FullAnalogAudit.words(bad,0,16),page:bad)}
+                    }
+                }
+                return (h,page)
+            } commit:{_ in FullAnalogAudit.words(try file.read(128),0,16)}
+            let before=try FileManager.default.contentsOfDirectory(atPath:root.path)
+            precondition(memory.directory==nil && !before.contains(where:{$0.hasPrefix(".partial-")}))
+            let inRAM=try memory.frame(first:memory.triggerStart)
+            let folder=try memory.save(in:root)
+            let archive=try DeepBuffer.reopen(folder,port:9,cancelled:{false},progress:{_ in})
+            let onDisk=try archive.frame(first:archive.triggerStart)
+            precondition(inRAM.bytes==onDisk.bytes && inRAM.zero==onDisk.zero)
+            return archive
+        }
+        let saved=try save(arm)
         precondition(saved.receipt.rawBytes==2147483648 && saved.receipt.pointsPerChannel==536870912)
         precondition(saved.receipt.overlapChecks==4369 && saved.envelope.count==8192)
         for ch in 0...1 {precondition(saved.inputSpanMV(ch)==1023*saved.arm.scales[ch].mvPerCode)}
@@ -132,7 +143,7 @@ import Foundation
             }
         }
         func open(_ port:Int=9,_ cancel:()->Bool={false})throws->DeepBuffer.Capture {
-            try DeepBuffer.reopen(saved.directory,port:port,cancelled:cancel,progress:{_ in})
+            try DeepBuffer.reopen(saved.directory!,port:port,cancelled:cancel,progress:{_ in})
         }
         reject {_=try open(8)}
         var polls=0
@@ -144,32 +155,55 @@ import Foundation
         precondition(replay.arm.rolling==stop && replay.receipt.format=="ScopeDesk.DeepBuffer.2" &&
                      shown.bytes==expected.bytes && shown.settings==expected.settings &&
                      shown.zero==expected.zero && replay.receipt.sha256==saved.receipt.sha256)
-        let external=Process()
-        external.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
-        external.arguments=["-B","tools/verify_deep_buffer.py",saved.directory.path]
-        try external.run()
-        external.waitUntilExit()
-        precondition(external.terminationStatus==0)
+        func verify(_ saved:DeepBuffer.Capture)throws {
+            let external=Process()
+            external.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+            external.arguments=["-B","tools/verify_deep_buffer.py",saved.directory!.path]
+            try external.run()
+            external.waitUntilExit()
+            precondition(external.terminationStatus==0)
+        }
+        try verify(saved)
+        for points in [1<<18,1<<22] {
+            let header=try file.read(34*8),reply=FullAnalogAudit.words(header,0,16)
+            var resized=s
+            resized.residentPoints=points
+            let decoder=try LiveRefDecoder(resized,front:config)
+            let capture=try save(decoder.deepArm(reply,header,ordinal:1,prior:0,stopRequested:false))
+            let reopened=try DeepBuffer.reopen(capture.directory!,port:9,cancelled:{false},progress:{_ in})
+            precondition(reopened.points==points && reopened.bytes==points*4 && reopened.envelope.count==points/DeepBuffer.detail)
+            for start in [0,2,reopened.triggerStart,points-DeepBuffer.detail] {
+                let f=try reopened.frame(first:start)
+                let plot=try LiveRefDisplay(f,enabled:false).canvasFrame()
+                precondition(plot.metadata.details["onboardSamplesPerInput"]==String(points))
+                for i in 0..<32768 {
+                    let physical=(reopened.receipt.physicalStartByte/8+start/2+i)%(points/2)
+                    let word=f.bytes.withUnsafeBytes {$0.loadUnaligned(fromByteOffset:i*8,as:UInt64.self)}
+                    precondition(word==sample(UInt64(physical)))
+                }
+            }
+            try verify(reopened)
+        }
         if CommandLine.arguments.dropFirst(3).first=="--render" {
             let ui=Process()
             ui.executableURL=URL(fileURLWithPath:"/bin/bash")
             ui.arguments=["ScopeDesk/Tests/fleet_desktop.sh","--render"]
             var env=ProcessInfo.processInfo.environment
-            env["SCOPEDESK_TEST_BUFFER_RECORD"]=saved.directory.path
+            env["SCOPEDESK_TEST_BUFFER_RECORD"]=saved.directory!.path
             ui.environment=env
             try ui.run()
             ui.waitUntilExit()
             precondition(ui.terminationStatus==0)
         }
         // A validly aligned code changed after open must also be rejected.
-        let writer=try FileHandle(forWritingTo:saved.raw)
+        let writer=try FileHandle(forWritingTo:saved.directory!.appendingPathComponent("samples.i16le"))
         try writer.seek(toOffset:UInt64(DeepBuffer.bytes-2))
         let last=try saved.frame(first:DeepBuffer.points-DeepBuffer.detail).bytes.suffix(2)
         try writer.write(contentsOf:Data([last.first! ^ 64,last.last!]))
         try writer.close()
         reject {_=try saved.frame(first:DeepBuffer.points-DeepBuffer.detail)}
         reject {_=try open()}
-        let log=try FileHandle(forWritingTo:saved.directory.appendingPathComponent("dma.u64le"))
+        let log=try FileHandle(forWritingTo:saved.directory!.appendingPathComponent("dma.u64le"))
         try log.truncate(atOffset:384)
         try log.close()
         reject {_=try open()}

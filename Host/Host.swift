@@ -186,7 +186,7 @@ enum PXIeHost {
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
         help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms> [--levels]    Independent rolling RAM capture. Optional calibrated input levels from the last page."
         help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
-        help += "\nPXIeHost deep-buffer <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> [h1|h5|h10]    One dual-channel 2 GiB REF, 2.5 GS/s, 50% pretrigger. Ctrl-C requests STOP."
+        help += "\nPXIeHost deep-buffer <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> [h1|h5|h10] [--save]    One dual-channel 2 GiB REF, 2.5 GS/s, 50% pretrigger. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre25|pre50|pre75 clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
@@ -353,7 +353,7 @@ enum PXIeHost {
             try interruptibleStream {try LiveRefRun.testSquare(id,stop:$0,generation:FleetNative.coordinator.generation,panel:false)}
             let scan=try Chassis.scanForDesk()
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
-        case ("deep-buffer",7...8):
+        case ("deep-buffer",7...9):
             try emit(interruptibleStream {try LiveRefCLI.deep(args,stop:$0)})
         case ("live-ref-fit-disconnected",6...7):
             try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})

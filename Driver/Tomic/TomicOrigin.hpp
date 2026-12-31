@@ -63,12 +63,15 @@ struct LiveDepth {
     // Deep Buffer reuses only the local REF sequencer. Its single slot
     // stores the entire stopped ring, independent of the Live tile size.
     bool resident=false;
+    unsigned residentGroups=PXIeDeepGroups;
     constexpr bool allowedRate() const {
         return pxieTriggerDivider(divider);
     }
     constexpr bool enabled() const { return tiles || quarter; }
     constexpr bool valid() const {
-        if (resident) return tiles==4 && quarter==2 && divider==1;
+        if (resident) return tiles==4 && quarter==2 && divider==1 &&
+            residentGroups>=PXIeDeepMinGroups && residentGroups<=PXIeDeepGroups &&
+            !(residentGroups&(residentGroups-1));
         return !enabled() ? divider==1 : allowedRate() && ((tiles==1 || tiles==4 || tiles==16) && quarter>=1 && quarter<=3);
     }
     constexpr bool supports(unsigned slots) const {
@@ -81,10 +84,10 @@ struct LiveDepth {
     constexpr unsigned visibleBefore() const {return groups()*quarter/4;}
     constexpr unsigned before() const {return resident ? 0:transfer()+visibleBefore();}
     constexpr unsigned after() const {return 2*transfer()-visibleBefore();}
-    constexpr unsigned lead() const {return resident ? unsigned(PXIeDeepHalfTicks):before()/8*divider;}
-    constexpr unsigned trail() const {return resident ? unsigned(PXIeDeepHalfTicks):(after()/8+8)*divider+1;}
+    constexpr unsigned lead() const {return resident ? residentGroups/16:before()/8*divider;}
+    constexpr unsigned trail() const {return resident ? residentGroups/16:(after()/8+8)*divider+1;}
     constexpr bool operator==(LiveDepth other) const {
-        return tiles==other.tiles && quarter==other.quarter && divider==other.divider && resident==other.resident;
+        return tiles==other.tiles && quarter==other.quarter && divider==other.divider && resident==other.resident && residentGroups==other.residentGroups;
     }
 };
 static_assert(LiveDepth{1,1}.lead()==548 && LiveDepth{1,3}.trail()==785 &&

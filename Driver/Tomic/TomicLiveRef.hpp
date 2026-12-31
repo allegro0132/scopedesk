@@ -173,6 +173,7 @@ struct Choice {
     uint32_t io=0;
     unsigned divider=1;
     bool resident=false;
+    unsigned residentGroups=PXIeDeepGroups;
     uint64_t route() const {
         return divider==1 ? io:((uint64_t(0x52460000u|divider)<<32)|io);
     }
@@ -199,7 +200,7 @@ struct Choice {
     uint32_t frontCode() const {return clockSource() ? 0:io;}
     uint32_t presetKey() const {return pxieLiveIOPreset(frontCode());}
     record::LiveDepth depth() const {
-        return quarter ? record::LiveDepth{tiles,quarter,divider,resident}:record::LiveDepth{};
+        return quarter ? record::LiveDepth{tiles,quarter,divider,resident,residentGroups}:record::LiveDepth{};
     }
     uint64_t baseToken() const {
         if (batch) return traverse || test==hold ? 0:PXIeLiveRefBatch(ordinal,key,tiles,test);
@@ -583,6 +584,7 @@ template<unsigned N> struct Series {
     bool start(const Journal &book,uint64_t rollingStop,Choice c) {
         if (stage || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice,c.route())) return false;
         choice.resident=c.resident;
+        choice.residentGroups=c.residentGroups;
         result.frontend.edge.io.code=c.frontCode();
         result.frontend.edge.io.baseClock=c.baseClock();
         auto &h=result.frontend.edge.control.handoff;
@@ -741,7 +743,7 @@ template<unsigned N> struct Series {
         header[0]=choice.resident ? pair(PXIeDeepSignature,PXIeDeepVersion):pair(PXIeLiveRefSignature,PXIeLiveRefVersion);
         header[1]=id;
         header[2]=choice.token();
-        header[3]=pair(choice.resident && hit() ? unsigned(PXIeDeepGroups):n,reader.transfers);
+        header[3]=pair(choice.resident && hit() ? choice.residentGroups:n,reader.transfers);
         header[4]=pair(result.doneUS,r.elapsed);
         header[5]=pair(packed(p.low[e.channel],p.high[e.channel]),packed(p.bias[0][center],p.bias[1][center]));
         header[6]=pair(packed(e.bounds.minCode,e.bounds.maxCode),r.flags);

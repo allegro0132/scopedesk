@@ -1,4 +1,8 @@
 {
+  "Choose a folder for the full two-channel record.": "选择保存双通道完整记录的文件夹。",
+  "Save full record…": "保存完整记录…",
+  "Only the latest complete record stays in memory. Longer records refresh more slowly.": "内存仅保留最新完整记录。点数越多，刷新越慢。",
+  "Held in memory until saved.": "采集结果保留在内存中，手动保存后写入磁盘。",
   "Waiting for one edge · 4 s": "等待单次触发 · 4 秒",
   "Reading onboard memory": "正在读回板载数据",
   "Verifying saved data": "正在校验已保存的数据",

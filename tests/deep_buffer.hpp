@@ -37,12 +37,12 @@ static void deepFixture(std::ofstream &file,topaz::analog::deep::Reader reader,l
     page.contents[32]=reader.written;
     page.contents[33]=reader.center;
     file.write(reinterpret_cast<char *>(page.contents),34*8);
-    for (unsigned i=0;i<=PXIeDeepPages;++i) {
+    for (unsigned i=0;i<=reader.pages;++i) {
         auto bus=std::make_unique<DeepBus>();
         auto w=std::make_unique<deep::Wave>();
         auto &d=*bus;
         d.initial=d.payloadBytes=deep::bytes;
-        d.stride=deep::span;
+        d.stride=reader.length;
         d.extent=deep::Wave::extent;
         d.input=0x31000000u+(i%256)*0x100000u;
         d.list=0x42000000u+i*0x8000u;
@@ -81,7 +81,13 @@ static void deepTests(const AnalogCal &cal,const analog::Sweep &s,std::ofstream 
         if (i==7) bad.hold=false;
         assert(!bad.valid());
     }
-    for (unsigned mode:{0u,1u,2u,3u}) {
+    for (auto groups:{0u,65536u,131073u,536870912u}) {
+        auto bad=c; bad.residentGroups=groups;
+        assert(!bad.valid());
+    }
+    for (unsigned run=0;run<15;++run) {
+        const unsigned mode=run<4 ? run:0;
+        c.residentGroups=run<4 ? 1u<<28:1u<<(run+13);
         lr::Journal book{};
         analog::sense::HeldFront front{};
         auto sweep=std::make_unique<lr::Sweep>();
@@ -100,24 +106,25 @@ static void deepTests(const AnalogCal &cal,const analog::Sweep &s,std::ofstream 
         uint64_t reply[16]{};
         assert(sweep->finish(book,456,*page,reply) && book.pending);
         assert(front.active && front.release(&b,7,b,&b.board.available) && !front.active && !b.cmd);
-        assert(reply[0]==lr::pair(PXIeDeepSignature,1) && reply[3]==(mode<2 ? 268435456:0));
+        assert(reply[0]==lr::pair(PXIeDeepSignature,1) && reply[3]==(mode<2 ? c.residentGroups:0));
         deep::Reader reader;
         assert(reader.bind(*sweep,41)==b.incoming);
         if (!b.incoming) {
             assert(!b.grants && !b.masterStarts && !reader.ready());
             continue;
         }
-        assert(reader.written>deep::span && reader.written%64==0);
-        if (!mode && fixture) deepFixture(*fixture,reader,*page);
+        assert(reader.written>=reader.length && reader.written%64==0);
+        if ((!run || run==4 || run==8) && fixture) deepFixture(*fixture,reader,*page);
         assert(book.permits(PXIeDeepArm) && book.permits(PXIeDeepNext) && book.permits(PXIeDeepCommit));
         auto w=std::make_unique<deep::Wave>();
-        for (unsigned i=0;i<=PXIeDeepPages;++i) {
+        for (unsigned i=0;i<=reader.pages;++i) {
             const auto token=lr::pair(i,1);
             assert(!reader.ready() && reader.accepts(token,book,41,false));
             assert(!reader.accepts(token,book,42,false) && !reader.accepts(token,book,41,true));
             assert(!reader.accepts(token+1,book,41,false) && !reader.accepts(lr::pair(i,2),book,41,false));
             const auto at=reader.seek();
-            assert(!(at%128) && uint64_t(at)+deep::bytes<=2147483648ull);
+            assert(!(at%128) && uint64_t(at)+deep::bytes<=reader.length);
+            w->residentSpan=reader.length;
             w->seek=at;
             w->liveRefWindow=true;
             w->resuming=i!=0;
@@ -136,13 +143,13 @@ static void deepTests(const AnalogCal &cal,const analog::Sweep &s,std::ofstream 
             assert(!reader.append(at+128,w->payload) && reader.append(at,w->payload));
             assert(!reader.accepts(token,book,41,false));
         }
-        assert(reader.ready() && reader.covered==2147483648u && reader.next==4371 && reader.verified==1);
-        assert(!reader.accepts(lr::pair(4371,1),book,41,false));
-        assert(reader.accepts(lr::pair(4371,1),book,41,true));
+        assert(reader.ready() && reader.covered==c.residentGroups*8u && reader.next==reader.pages+1 && reader.verified==1);
+        assert(!reader.accepts(lr::pair(reader.pages+1,1),book,41,false));
+        assert(reader.accepts(lr::pair(reader.pages+1,1),book,41,true));
         book.pending=false;
-        assert(!reader.accepts(lr::pair(4371,1),book,41,true));
-        w->seek=deep::span-deep::bytes+128;
+        assert(!reader.accepts(lr::pair(reader.pages+1,1),book,41,true));
+        w->seek=reader.length-deep::bytes+128;
         assert(!w->validSeek());
     }
-    puts("Deep Buffer: 2 GiB geometry, 4370 windows, multi-wrap, corrupt overlap/witness, timeout, cancel, stale tickets passed");
+    puts("Deep Buffer: 12 ring depths from 1 MiB to 2 GiB, multi-wrap, corrupt overlap/witness, timeout, cancel, stale tickets passed");
 }

@@ -149,12 +149,12 @@ struct Record {
         if (depth.resident) {
             // STOP counts all produced 64-byte ticks, even after wrap.
             // Do not pad, crop, or round away the measured TDC/STOP skew.
-            constexpr uint64_t ringBytes=uint64_t(PXIeDeepGroups)*8;
+            const uint64_t ringBytes=uint64_t(depth.residentGroups)*8;
             if (!heldReference || span!=2*slot || next.written<ringBytes ||
                 center*8<next.written-ringBytes || center*8>=next.written)
                 return PlanIssue::window;
             const auto relative=center-(next.written-ringBytes)/8;
-            if (relative>PXIeDeepGroups/2+8 || relative+65<PXIeDeepGroups/2)
+            if (relative>depth.residentGroups/2+8 || relative+65<depth.residentGroups/2)
                 return PlanIssue::center;
         } else if (depth.enabled()) {
             Request witness,frame;

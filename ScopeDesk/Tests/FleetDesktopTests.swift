@@ -270,7 +270,7 @@ enum FleetDesktopTests {
                 try await awaitState {receiver.canExport}
                 precondition(receiver.replayingDeep && receiver.settings==original &&
                     receiver.showing?.settings.id==capture.receipt.binding && receiver.history.frames.isEmpty)
-                for start in [0,DeepBuffer.points-DeepBuffer.detail,capture.triggerStart] {
+                for start in [0,capture.points-DeepBuffer.detail,capture.triggerStart] {
                     receiver.selectDeep(start)
                     try await awaitState {receiver.deepFirst==start && receiver.canExport}
                     precondition(receiver.preview?.frame.zero==capture.triggerSample-Double(start))
@@ -425,6 +425,22 @@ enum FleetDesktopTests {
         precondition(axesRx.deepRequest.quarter==2 && axesRx.quarter==3)
         // A Live profile and an edge pair must not leak into the resident
         // one-shot request. Switching back must leave the Live profile intact.
+        let chooser=DeskLiveReceiver(armRows[0].id)
+        chooser.configureDepth(buffer:true)
+        precondition(chooser.recordPoints==DeepBuffer.points)
+        for count in LiveRefSettings.sizes+DeepBuffer.sizes {
+            chooser.selectPoints(count)
+            for buffer in [false,true] {
+                chooser.configureDepth(buffer:buffer)
+                precondition(chooser.recordPoints==count)
+                if count>DeepBuffer.detail {
+                    precondition(chooser.deepMode && chooser.deepRequest.isDeepArm &&
+                                 chooser.deepRequest.residentPoints==count && chooser.deepRequest.quarter==2)
+                } else {precondition(!chooser.deepMode && chooser.settings.points==count)}
+            }
+        }
+        chooser.selectPoints(131072)
+        precondition(chooser.recordPoints==DeepBuffer.points)
         let depthRx=DeskLiveReceiver(armRows[0].id)
         depthRx.io.divider=50
         depthRx.quarter=3

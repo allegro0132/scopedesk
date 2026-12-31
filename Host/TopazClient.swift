@@ -3793,7 +3793,7 @@ extension TopazClient {
         return receipt
     }
 
-    func deepBuffer(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,root:URL,
+    func deepBuffer(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
                     progress:(DeepBuffer.Progress)->Void) throws -> DeepBuffer.Capture? {
         guard let module,settings.isDeepArm,settings.id==module,lease.operation == .liveReference,
               lease.devices==[module] else {throw SD200Plan.changed}
@@ -3837,14 +3837,17 @@ extension TopazClient {
         let ordinal=previous+1,ticket=try settings.request(ordinal)
         try lease.beginTransfer(module)
         progress(.armed)
-        let reply=try call(conn,card,PXIeDeepArm,count:16,sequence:ticket)
+        let size=try DeepBuffer.Geometry(settings.residentPoints)
+        guard size.points==DeepBuffer.points || p["DeepSelectable"]==1 else {throw SD200Plan.changed}
+        let reply=try call(conn,card,PXIeDeepArm,count:16,sequence:ticket,
+                           route:size.points==DeepBuffer.points ? nil:UInt64(size.points))
         let arm=try decoder.deepArm(reply,Data(bytes:address,count:34*8),
                                     ordinal:ordinal,prior:prior,stopRequested:stopped())
         func check(_ complete:Bool)throws {
             let now=try Chassis.scan().fleetEndpoint(module).probe
             guard arm.verified(now,epoch:epoch),now["DeepBufferProtocol"]==PXIeDeepVersion,
-                  now["DeepOrdinal"]==ordinal,now["DeepVerifiedBytes"]==(complete ? DeepBuffer.bytes:0),
-                  now["DeepTransfers"]==(complete ? DeepBuffer.pages+1:0),
+                  now["DeepOrdinal"]==ordinal,now["DeepVerifiedBytes"]==(complete ? size.bytes:0),
+                  now["DeepTransfers"]==(complete ? size.pages+1:0),
                   now["DeepWitness"]==(complete ? 1:0),
                   !complete || (now["DeepLink"]==0 && now["DeepRestored"]==1),
                   FleetNative.failure(now)==nil,try Chassis.driverBinding(module.registryID)==module.serviceID
@@ -3853,7 +3856,7 @@ extension TopazClient {
         try check(false)
         if stopped() {throw CancellationError()}
         guard arm.hit else {return nil}
-        return try DeepBuffer.save(arm,table:table,epoch:epoch,root:root,cancelled:stopped,progress:progress) {key in
+        return try DeepBuffer.collect(arm,table:table,epoch:epoch,cancelled:stopped,progress:progress) {key in
             let response=try self.call(conn,card,PXIeDeepNext,count:16,sequence:key)
             return (response,Data(bytes:address,count:PXIeDeepHeaderWords*8+DeepBuffer.window))
         } commit:{key in

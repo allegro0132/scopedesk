@@ -59,7 +59,7 @@ struct RefBus:Bus {
     // samples pending, 7 stalled posttrigger, 8 complete and stop together.
     unsigned longMode=0;
     uint64_t baselineRaw=0,waited=0;
-    bool observedFill=false;
+    bool observedFill=false,resident=false;
     unsigned transitions=0;
     PXIeLiveRefControl stop{};
     void delayUS(unsigned us) {
@@ -68,7 +68,7 @@ struct RefBus:Bus {
             board.time=time+=us;
             return;
         }
-        if (board.arm && ((board.referenceDivider>1 || board.sharedBytes==2147483648u) ? !observedFill:(us<47 && board.expectedPre<160000))) {
+        if (board.arm && ((board.referenceDivider>1 || resident) ? !observedFill:(us<47 && board.expectedPre<160000))) {
             assert(!observedFill && us && us*625>=board.expectedPre*4 &&
                    (us-1)*625<board.expectedPre*4 && cmd==2 && !grants && !masterStarts);
             observedFill=true;
@@ -98,8 +98,9 @@ struct RefBus:Bus {
             board.expectedPost=((2*length-c.tiles*512*c.quarter)/8+8)*c.divider+1;
         }
         if (c.resident) {
-            board.expectedPre=board.expectedPost=16777216;
-            board.sharedBytes=2147483648u;
+            resident=true;
+            board.expectedPre=board.expectedPost=c.residentGroups/16;
+            board.sharedBytes=c.residentGroups*8u;
         }
         diagnostic=c.test;
         armedBias=diagnostic && c.batch;

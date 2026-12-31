@@ -86,7 +86,12 @@ struct WaveTransfer : WaveState {
     };
     static constexpr uint32_t success=(copied<<1)-1;
     bool afterReadout() const { return slot>0 || resuming; }
+    uint32_t residentSpan=slotSpan;
     bool validSeek() const {
+        if constexpr (resident) {
+            if (residentSpan<PXIeDeepMinGroups*8u || residentSpan>slotSpan ||
+                (residentSpan&(residentSpan-1)) || seek>residentSpan-limit) return false;
+        }
         if (slot>=slots || (multiTurn && !circular) ||
             (rollingWindow && !(bulk && ring && activeWindow && circular && !multiTurn))) return false;
         if constexpr (bulk && ring) {
@@ -290,7 +295,7 @@ struct WaveTransfer : WaveState {
         // k734 -> k1177 -> k1186. Fixed slot and 128-byte aligned seek.
         const uint32_t base=slot*slotSpan;
         io.put(0x2101c,base);
-        io.put(0x21020,base+slotSpan);
+        io.put(0x21020,base+(resident ? residentSpan:slotSpan));
         io.put(0x21018,base+seek);
         const auto start=io.timer.nowUS();
         while (seekPolls<256 && io.timer.nowUS()-start<10000) {

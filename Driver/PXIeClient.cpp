@@ -1321,7 +1321,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (args->structureOutput || args->structureOutputMaximumSize!=(diagnostic?sizeof(topaz::tomic::CoreData):0u) ||
         args->scalarOutputCount!=16 || (args->scalarInputCount==4 && !extra) ||
         !s->liveRef.select(args->scalarInput[2],diagnostic || selector==PXIeLiveRefSelfTest,request,
-                          diagnostic ? 0:extra) ||
+                          (diagnostic || selector==PXIeDeepArm) ? 0:extra) ||
         (diagnostic && (point.token()!=extra || !point.accepts(request))) ||
         (request.clockSource() && s->livePhase.active()) ||
         ((request.io==PXIeLivePilotRoute || pxieLiveStepPilot(request.io)) && (!s->livePhase.active() || s->livePhase.role!=PXIeLiveBusSource ||
@@ -1332,7 +1332,13 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
     const bool automatic=!s->analog;
     if (client->deep) return kIOReturnBusy;
     request.resident=selector==PXIeDeepArm;
-    if (request.resident && (args->scalarInputCount!=3 || !automatic || !request.passiveInput() ||
+    // Old three-word requests always mean the entire board. The optional
+    // fourth word is a validated point count per input, never an address.
+    if (request.resident && extra) {
+        if (extra>uint64_t(PXIeDeepGroups)*2 || extra%2) return kIOReturnBadArgument;
+        request.residentGroups=unsigned(extra/2);
+    }
+    if (request.resident && (!request.valid() || !automatic || !request.passiveInput() ||
         PXIeLiveRefCancelled(client->refStop))) return kIOReturnBadArgument;
     if (request.divider!=1 && (!automatic || !request.passiveInput())) return kIOReturnBadArgument;
     if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,automatic) ||

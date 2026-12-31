@@ -477,7 +477,7 @@ enum {
     // is the published arm ordinal plus the next sequential page number.
     PXIeDeepArm = 0x3ef1b, PXIeDeepNext = 0x3ef1c, PXIeDeepCommit = 0x3ef1d,
     PXIeDeepSignature = 0x44425031u, PXIeDeepVersion = 1,
-    PXIeDeepGroups = 1u<<28, PXIeDeepHalfTicks = PXIeDeepGroups/16,
+    PXIeDeepMinGroups = 1u<<17, PXIeDeepGroups = 1u<<28, PXIeDeepHalfTicks = PXIeDeepGroups/16,
     PXIeDeepPages = (PXIeDeepGroups*8u-PXIeStreamOverlap+PXIeBulkBlockBytes-1)/PXIeBulkBlockBytes,
     PXIeDeepHeaderWords = 48,
     PXIeClockInput = 0x3ef12, PXIeClockInputTag = 0x434c4b00u,
