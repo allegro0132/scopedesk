@@ -79,7 +79,7 @@ struct DeskSignalPanel:View {
         }
         .font(.system(size:13))
         .foregroundStyle(DeskColor.ink)
-        .padding(22).frame(width:760)
+        .padding(22).frame(width:840)
         .background(DeskColor.panel).tint(DeskColor.accent)
         .sheet(item:$auxiliary) { item in DeskJackPanel(desk:desk,selection:item) }
         .onChange(of:current) { valid in if !valid {auxiliary=nil;dismiss()} }
