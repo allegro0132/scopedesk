@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only check of a ScopeDesk.DeepBuffer.1 directory. No hardware access."""
+"""Read-only check of ScopeDesk Deep Buffer v1 and v2 files. No hardware access."""
 import argparse
 import base64
 import hashlib
+import itertools
 import json
 import math
 import mmap
@@ -17,11 +18,37 @@ PAGES = 4370
 MASK = (1 << 32) - 1
 TAG = (1 << 61) - 1
 HEADER = struct.Struct("<48Q")
+V1, V2 = "ScopeDesk.DeepBuffer.1", "ScopeDesk.DeepBuffer.2"
 
 
 def require(ok, label):
     if not ok:
         raise ValueError(label)
+
+
+def legacy_shift(meta):
+    """v1 began at the STOP tick. v2 already begins after the final DRAM line."""
+    return (-meta["physicalStartByte"]) % 128 if meta.get("format") == V1 else 0
+
+
+def check_handoff(meta, epoch):
+    raw, records = meta["arm"][24:26]
+    prior = meta.get("rolling")
+    ring = 1 << 28
+    if raw < 152 * ring:
+        require(prior is None, "unexpected rolling handoff")
+        return
+    require(meta["format"] == V2 and records == 0 and raw % 64 == 0 and prior and
+            prior["stop"] == raw and prior["ordinal"] == meta["ordinal"] and
+            prior["epoch"] == epoch and 1 <= epoch <= 65535, "unverified rolling handoff")
+    method, frames = prior["method"], prior["frames"]
+    require((0x3ee00 <= method <= 0x3ee0f or 0x3ee20 <= method <= 0x3ee27)
+            and 1 <= frames <= 0x3fffff00, "invalid rolling selector or frame count")
+    block = 491520 if method < 0x3ee04 or 0x3ee20 <= method < 0x3ee23 else 7864320
+    lap, index = divmod(frames - 1, ring // block + 3)
+    start = lap * ring + index * block
+    require(index < ring // block and block + 256 + 64 + 4096 <= raw - start < ring - 4096,
+            "rolling cursor outside final DMA window")
 
 
 def inspect_record(path):
@@ -41,9 +68,9 @@ def inspect_record(path):
     for index, section in [(3, numeric[388:7816]), (5, numeric[8040:])]:
         require(len(set(section)) > 1 and sum(section) % 65536 == table["actual"][index],
                 "calibration section checksum")
-    require((meta["format"], meta["sampleRateHz"], meta["rawBytes"],
+    require(meta["format"] in (V1, V2) and (meta["sampleRateHz"], meta["rawBytes"],
              meta["pointsPerChannel"], meta["pretriggerPercent"]) ==
-            ("ScopeDesk.DeepBuffer.1", 2500000000, SIZE, POINTS, 50), "wrong acquisition profile")
+            (2500000000, SIZE, POINTS, 50), "wrong acquisition profile")
     a = meta["arm"]
     require(len(a) == 34 and a[0] == 0x144425031 and a[3] == SIZE // 8 and
             a[1] == meta["binding"]["registryID"] and a[2] >> 48 == 0x59a4 and
@@ -78,16 +105,20 @@ def inspect_record(path):
     code = min(high, max(low, tags[5] & 255))
     ticks = ((dt * 16 + phase) * (high - low) - code + low)
     center, remainder = divmod(ticks, 2 * (high - low))
-    trigger = 2 * (center - (stop * 8 - SIZE // 8)) + remainder / (high - low)
-    require(center == a[33] and abs(meta["triggerSample"] - trigger) < 1e-6
-            and abs(trigger - POINTS / 2) <= 132, "trigger coordinate")
-    require(a[32] % SIZE == meta["physicalStartByte"], "ring rotation")
+    reported = 2 * (center - (stop * 8 - SIZE // 8)) + remainder / (high - low)
+    end_byte = ((stop + 1) // 2) * 128
+    stored = a[32] if meta["format"] == V1 else end_byte
+    require(stored % SIZE == meta["physicalStartByte"], "ring rotation")
+    trigger = reported - (end_byte - a[32]) // 4
+    require(center == a[33] and abs(reported - POINTS / 2) <= 132 and
+            abs(meta["triggerSample"] - legacy_shift(meta) // 4 - trigger) < 1e-6, "trigger coordinate")
     witness = ((center * 8) % SIZE) // 128 * 128
     require(witness == meta["witnessByte"], "trigger witness")
     log = (path / "dma.u64le").read_bytes()
     require(len(log) == HEADER.size * (PAGES + 1) and
             proof["logSHA256"] == hashlib.sha256(log).hexdigest(), "wrong DMA log length or checksum")
     epoch = HEADER.unpack_from(log)[9] >> 32
+    check_handoff(meta, epoch)
     end = shared = matched = peak = 0
     for i, w in enumerate(HEADER.iter_unpack(log)):
         start = ((i - 1) * ((SIZE - WINDOW) // 128) // (PAGES - 1) * 128
@@ -151,15 +182,18 @@ def inspect_record(path):
                       distinct_64KiB_chunks=len(unique_pages), zero_64KiB_chunks=zero_pages,
                       trigger_sample=trigger, pretrigger_percent=trigger * 100 / POINTS,
                       duration_ms=POINTS / 2.5e6, physical_start_byte=meta["physicalStartByte"],
+                      chronological_start_byte=end_byte % SIZE, legacy_shift_bytes=legacy_shift(meta),
                       checked_adc_words=SIZE // 2, max_master_us=peak, calibration_sha256=table["sha256"])
 
 
 def check_square(path, meta):
     """Verify a 1 kHz PFI square via a 10x probe. The other input must be quiet."""
     require(meta["input"] == 0 and meta["rising"], "expected rising CH0")
-    origin = round(meta["triggerSample"])
+    shift = legacy_shift(meta) // 4
+    origin = round(meta["triggerSample"] - shift)
     with (path / "samples.i16le").open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
         def value(i, ch=0):
+            i = (i + shift) % POINTS
             v, = struct.unpack_from("<h", m, 8 * (i // 2) + 4 * ch + 2 * (i & 1))
             require(v & 63 == 0, "sample alignment")
             scale = meta["scales"][ch]
@@ -168,7 +202,9 @@ def check_square(path, meta):
         lo, hi = [float("inf")] * 2, [-float("inf")] * 2
         edges, falls, changes = [], [], []
         state = None
-        for i in range(0, POINTS, 2048):
+        # Check both endpoints even when only a fraction of a line is
+        # displaced at the wrap. Refine observed edges at full resolution.
+        for i in itertools.chain(range(0, POINTS, 2048), [POINTS - 1]):
             for ch in (0, 1):
                 v = value(i, ch)
                 lo[ch], hi[ch] = min(v, lo[ch]), max(v, hi[ch])
@@ -194,13 +230,25 @@ def check_square(path, meta):
         require(len(highs) == len(gaps), "incomplete pulse pairs")
         nearest = min(edges, key=lambda i: abs(i - origin))
         require(abs(nearest - origin) < 1024, "edge too far from hardware reference")
+        crossing = {}
+        if "activeMV" in meta:
+            level = meta["activeMV"]
+            target = meta["triggerSample"] - shift
+            for i in range(nearest - 64, nearest + 65):
+                left, right = value(i-1), value(i)
+                if left < level <= right:
+                    sample = i - 1 + (level-left) / (right-left)
+                    crossing = dict(active_level_mV=round(level, 3),
+                                    crossing_minus_ref_ns=round((sample-target)*0.4, 3))
+                    break
         vpp = [round(b - a, 3) for a, b in zip(lo, hi)]
         require(250 < vpp[0] < 470 and vpp[1] < 100, f"check inputs, sampled mVpp {vpp}")
         return dict(sampled_input_mVpp=vpp, rising_edges=len(edges), falling_edges=len(falls),
                     duty_percent=100 * sum(highs) / sum(gaps),
                     frequency_hz=2.5e9/statistics.mean(gaps), min_period_samples=min(gaps),
                     max_period_samples=max(gaps), nearest_160mV_edge_minus_trigger_samples=nearest-origin,
-                    before_trigger_mV=round(value(origin-1024), 3), after_trigger_mV=round(value(origin+1024), 3))
+                    before_trigger_mV=round(value(origin-1024), 3), after_trigger_mV=round(value(origin+1024), 3),
+                    **crossing)
 
 
 if __name__ == "__main__":

@@ -343,6 +343,27 @@ class TestLiveReference(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "sequence"):
             session([before, roll, bad])
 
+    def test_long_rolling_handoff_requires_matching_stop(self):
+        before, roll, after = mixed_session()
+        total = 121395740672
+        retained = 1 << 27
+        elapsed = 606978704
+        roll.update(rate=200, capacityBytes=retained, retainedBytes=retained, acquiredBytes=total,
+                    firstGroup=(total-retained)//8, droppedFromHistory=total-retained,
+                    frames=16732, laps=452, finalCursor=121400783872, stopCursor=121400799552,
+                    elapsedUS=elapsed, elapsedHostUS=elapsed+1000, nominalBytesPerSecond=200000000,
+                    measuredBytesPerSecond=total*1e6/elapsed, sampleIntervalNS=20)
+        p = after["receipts"][0]["proof"]
+        p[24] = hex(roll["stopCursor"])
+        self.assertEqual(session([before, roll, after])["rollingTransitions"], 1)
+        with self.assertRaises(ValueError):
+            quiet(after)
+        for index, delta in [(24, 64), (25, 1), (25, 2 << 32)]:
+            bad = deepcopy(after)
+            bad["receipts"][0]["proof"][index] = hex(int(p[index], 16) + delta)
+            with self.assertRaisesRegex(ValueError, "rolling STOP handoff"):
+                session([before, roll, bad])
+
     def test_session_pair_handoff(self):
         before, _, after = mixed_session()
         p = after["receipts"][0]["proof"]

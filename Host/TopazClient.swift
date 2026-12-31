@@ -3813,7 +3813,8 @@ extension TopazClient {
             guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,
                 bandMHz:nil,steps:settings.steps)==correction else {throw LiveRefAlignment.invalid}
         }
-        let decoder=try LiveRefDecoder(settings,profile:profile,binding:module.serviceID)
+        let decoder=try LiveRefDecoder(settings,profile:profile,binding:module.serviceID,
+            rolling:LiveRefRollingStop.preceding(p,version:Self.version))
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw SD200Plan.changed}
@@ -4071,7 +4072,8 @@ extension TopazClient {
         if let calibration {
             guard calibration.first==settings else {throw LiveRefAlignment.invalid}
         }
-        var decoder=try LiveRefDecoder(settings,profile:profile,binding:module.serviceID)
+        var decoder=try LiveRefDecoder(settings,profile:profile,binding:module.serviceID,
+            rolling:LiveRefRollingStop.preceding(p,version:Self.version))
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw SD200Plan.changed}

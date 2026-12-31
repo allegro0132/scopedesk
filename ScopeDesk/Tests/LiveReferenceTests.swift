@@ -1056,7 +1056,28 @@ import Foundation
                 precondition(monitor.waits==1 && monitor.waitingRatio!>0.88 && monitor.waitingRatio!<0.95)
             } else {reject {try monitor.append(frame,seconds:8.0)}}
             precondition(frame.cancelled==(mode==2) && frame.hit==hit)
-            if mode==1 {precondition(frame.header[13]>UInt32.max && frame.waitUS>=PXIeLiveRefHoldUS)}
+            if mode==1 {
+                precondition(frame.header[13]>UInt32.max && frame.waitUS>=PXIeLiveRefHoldUS)
+                // A long rolling run can precede a quiet hardware arm. Its
+                // cursor is never a valid timeout cursor for this new arm.
+                let long=LiveRefRollingStop(epoch:6,ordinal:ordinal,method:RollingRate.mb200.pairSelector!,
+                                            stop:121400799552,frames:16732)
+                let next=try LiveRefDecoder(held,profile:config.qualified(),binding:id.serviceID,rolling:long)
+                var words=frame.header
+                words[24]=long.stop
+                words[25]=0
+                func quiet(_ d:LiveRefDecoder)throws->LiveRefFrame {
+                    let page=words.withUnsafeBytes {Data($0)}
+                    return try d.decode(Array(words.prefix(16)),page,ordinal:ordinal,prior:prior)
+                }
+                reject {_=try quiet(decoder)}
+                let accepted=try quiet(next)
+                precondition(accepted.rolling==long && !accepted.hit)
+                words[13]=long.stop
+                reject {_=try quiet(next)}
+                words[29]=long.stop
+                reject {_=try quiet(next)}
+            }
             if mode==2 {
                 precondition(frame.header[24]>UInt32.max && frame.waitUS<25000)
                 reject {_=try decoder.decode(reply,data,ordinal:ordinal,prior:prior)}

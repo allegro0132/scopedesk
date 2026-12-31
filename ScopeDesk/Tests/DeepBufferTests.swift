@@ -31,12 +31,57 @@ import Foundation
         let s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:16384,hold:true,batch:true,quarter:2)
         let decoder=try LiveRefDecoder(s,front:config)
         let sealed=try file.read(34*8),reply=FullAnalogAudit.words(sealed,0,16)
-        let arm=try decoder.deepArm(reply,sealed,ordinal:1,prior:0,stopRequested:false)
+        let short=try decoder.deepArm(reply,sealed,ordinal:1,prior:0,stopRequested:false)
+        precondition(short.rolling==nil)
         reject {_=try decoder.decode(reply,sealed,ordinal:1,prior:0)}
         for i in [0,1,2,3,5,6,7,16,20,32,33] {
             var bad=sealed
             bad[i*8] ^= 64
             reject {_=try decoder.deepArm(FullAnalogAudit.words(bad,0,16),bad,ordinal:1,prior:0,stopRequested:false)}
+        }
+        // Actual 50 MS/s rolling handoff after ~607 seconds on two boards.
+        // Only the exact next ordinal can inherit this oversized cursor.
+        let stop=LiveRefRollingStop(epoch:41,ordinal:1,method:RollingRate.mb200.pairSelector!,
+                                    stop:121400799552,frames:16732)
+        let stopped=["PCICommand":0,"Recheck":2,"RecheckRestored":1,"PatternMatched":1,"PatternRestored":1,
+                     "AnalogRangeMV":1000,"AnalogBandwidthMHz":20,"RollingMethod":Int(stop.method),
+                     "RollingFrames":16732,"RollingHighWater":1,"RollingRound":41,"RollingFront":1000,
+                     "RollingStop":Int(stop.stop),"RollingPrevious":2175756864,"RollingRaw":121400783872,
+                     "RollingBytes":121395740672,"RollingRatio":0x02000032,"RollingClock":31,
+                     "RollingRestored":1,"RollingReturned":1,"RollingReady":1,"RollingFailure":0,
+                     "RollingRetained":0,"RollingIssue":0]
+        precondition(LiveRefRollingStop.preceding(stopped,version:309)==stop)
+        for (key,bad) in [("RollingStop",0),("RollingFrames",16733),("RollingFailure",1),("RollingReady",0),
+                          ("LiveRefEpoch",41),("PCICommand",1),("RollingStop",Int(stop.stop)+1)] {
+            var stale=stopped
+            stale[key]=bad
+            precondition(LiveRefRollingStop.preceding(stale,version:309)==nil)
+        }
+        let afterLive=try LiveRefDecoder(s,profile:config.qualified(),binding:id.serviceID,rolling:stop)
+        func incoming(_ receiver:LiveRefDecoder,_ raw:UInt64,_ count:UInt64=0)throws->LiveRefFrame {
+            var words=FullAnalogAudit.words(sealed,0,34)
+            words[24]=raw
+            words[25]=count
+            return try receiver.deepArm(reply,words.withUnsafeBytes {Data($0)},ordinal:1,prior:0,stopRequested:false)
+        }
+        reject {_=try incoming(decoder,stop.stop)}
+        reject {_=try incoming(afterLive,stop.stop+64)}
+        reject {_=try incoming(afterLive,stop.stop,2<<32)}
+        precondition(!stop.matches(stop.stop,ordinal:2))
+        for frames:UInt32 in [0,1,16733,UInt32.max] {
+            let stale=LiveRefRollingStop(epoch:41,ordinal:1,method:stop.method,stop:stop.stop,frames:frames)
+            precondition(!stale.matches(stop.stop,ordinal:1))
+        }
+        let arm=try incoming(afterLive,stop.stop)
+        precondition(arm.rolling==stop)
+        reject {_=try DeepBuffer.Audit(arm,epoch:42)}
+        let legacy=try DeepBuffer.Audit(short,epoch:41,legacy:true)
+        let aligned=try DeepBuffer.Audit(arm,epoch:41)
+        precondition(legacy.rotation%128==64 && aligned.rotation==legacy.rotation+64 &&
+                     aligned.trigger==legacy.trigger-16 && aligned.witness==legacy.witness)
+        for offset in [0,64,128,DeepBuffer.bytes-64] {
+            let next=(offset+DeepBuffer.lineRemainder(offset))%DeepBuffer.bytes
+            precondition(next==((offset+127)/128*128)%DeepBuffer.bytes)
         }
         let root=URL(fileURLWithPath:CommandLine.arguments[2]).appendingPathComponent("simulated-\(UUID())")
         try DeepBuffer.prepare(at:root)
@@ -72,12 +117,12 @@ import Foundation
         precondition(saved.receipt.overlapChecks==4369 && saved.envelope.count==8192)
         for ch in 0...1 {precondition(saved.inputSpanMV(ch)==1023*saved.arm.scales[ch].mvPerCode)}
         let r=saved.receipt.physicalStartByte
-        precondition(r>0)
+        precondition(r==aligned.rotation && r>0 && r%128==0 && saved.receipt.rolling==stop)
         for start in [0,saved.triggerStart,(DeepBuffer.bytes-r)/4-32768,DeepBuffer.points-DeepBuffer.detail] {
             let f=try saved.frame(first:start)
             let display=try LiveRefDisplay(f,enabled:false)
             let frame=try display.canvasFrame()
-            precondition(frame.count==65536 && abs(f.zero+Double(start)-saved.receipt.triggerSample)<0.001)
+            precondition(frame.count==65536 && abs(f.zero+Double(start)-saved.triggerSample)<0.001)
             precondition(frame.metadata.details["onboardFirstSample"]==String(start) &&
                          frame.metadata.details["onboardSamplesPerInput"]==String(DeepBuffer.points))
             for i in 0..<32768 {
@@ -96,7 +141,8 @@ import Foundation
         let replay=try open()
         let expected=try saved.frame(first:saved.triggerStart)
         let shown=try replay.frame(first:replay.triggerStart)
-        precondition(shown.bytes==expected.bytes && shown.settings==expected.settings &&
+        precondition(replay.arm.rolling==stop && replay.receipt.format=="ScopeDesk.DeepBuffer.2" &&
+                     shown.bytes==expected.bytes && shown.settings==expected.settings &&
                      shown.zero==expected.zero && replay.receipt.sha256==saved.receipt.sha256)
         let external=Process()
         external.executableURL=URL(fileURLWithPath:"/usr/bin/python3")

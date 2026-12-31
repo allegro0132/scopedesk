@@ -273,7 +273,7 @@ enum FleetDesktopTests {
                 for start in [0,DeepBuffer.points-DeepBuffer.detail,capture.triggerStart] {
                     receiver.selectDeep(start)
                     try await awaitState {receiver.deepFirst==start && receiver.canExport}
-                    precondition(receiver.preview?.frame.zero==capture.receipt.triggerSample-Double(start))
+                    precondition(receiver.preview?.frame.zero==capture.triggerSample-Double(start))
                     let clip=try DeskFeed.Clip(reference:receiver.preview!)
                     guard let guide=clip.reference else {fatalError("missing hardware trigger marker")}
                     let fraction=guide.fraction(in:0..<clip.frame.count)

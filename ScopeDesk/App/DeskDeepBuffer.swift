@@ -49,7 +49,7 @@ struct DeskDeepBufferStatus:View {
                         Image(systemName:"magnifyingglass")
                     }.accessibilityLabel(L("Show raw data in Finder")).help(L("Show raw data in Finder"))
                 }.controlSize(.small)
-                let milliseconds=(Double(rx.deepFirst+DeepBuffer.detail/2)-capture.receipt.triggerSample)/2.5e6
+                let milliseconds=(Double(rx.deepFirst+DeepBuffer.detail/2)-capture.triggerSample)/2.5e6
                 let position=abs(milliseconds)<0.0000005 ? "0":String(format:"%+.6f",milliseconds)
                 Text(L("Detail · {0} points · {1} ms",String(DeepBuffer.detail),position))
                     .foregroundStyle(DeskColor.muted).monospacedDigit()
@@ -96,7 +96,7 @@ struct DeskDeepBufferStatus:View {
                     }
                     ctx.stroke(path,with:.color(DeskColor.trace("A\(ch)")),lineWidth:1)
                 }
-                let origin=record.receipt.triggerSample/Double(DeepBuffer.points)
+                let origin=record.triggerSample/Double(DeepBuffer.points)
                 let cursor=Double(rx.deepFirst+DeepBuffer.detail/2)/Double(DeepBuffer.points)
                 for (fraction,color) in [(origin,DeskColor.amber),(cursor,DeskColor.accent)] {
                     let x=CGFloat(fraction)*size.width

@@ -275,10 +275,40 @@ struct LiveRefCycle:Codable,Sendable,Equatable {
     }
 }
 
+/// The incoming cursor can belong to a rolling capture lasting minutes or
+/// hours. Only admit a cursor above the REF limit for the very next ordinal
+/// and the final, verified rolling DMA window on this module.
+struct LiveRefRollingStop:Codable,Sendable,Equatable {
+    static let refLimit=UInt64(PXIeLiveRefStrideLimit)*UInt64(PXIeCrossStride)
+    let epoch,ordinal:Int
+    let method,stop:UInt64
+    let frames:UInt32
+
+    static func preceding(_ p:[String:Int],version:Int)->Self? {
+        guard let raw=p["RollingStop"],raw>=0,UInt64(raw)>=refLimit,
+              let epoch=p["RollingRound"],(1...65535).contains(epoch),
+              (p["LiveRefEpoch"] ?? 0)<epoch,
+              SD200Target.nextRollingRound(p,version:version)==epoch+1,
+              let method=UInt64(exactly:p["RollingMethod"] ?? -1),
+              let frames=UInt32(exactly:p["RollingFrames"] ?? -1),
+              let prior=UInt32(exactly:p["LiveRefOrdinal"] ?? 0) else {return nil}
+        return Self(epoch:epoch,ordinal:Int(prior)+1,method:method,stop:UInt64(raw),frames:frames)
+    }
+    func matches(_ raw:UInt64,ordinal:Int)->Bool {
+        var last=PXIeRollingPath()
+        return self.ordinal==ordinal && (1...65535).contains(epoch) && raw==stop && raw>=Self.refLimit &&
+            frames>0 && frames<=PXIeRollingMaxFrames &&
+            RollingRate.allCases.contains(where:{$0.selector==method || $0.pairSelector==method}) &&
+            PXIeRollingBoundary(method,frames)==1 && PXIeRollingAt(method,frames-1,&last)==1 &&
+            PXIeRollingWithin(&last,raw)==1
+    }
+}
+
 /// Calibration is taken from the bound card and checked once per session.
 /// The receiver returns a new, read-only CPU copy for each accepted ordinal.
 struct LiveRefDecoder {
     let settings:LiveRefSettings
+    let rolling:LiveRefRollingStop?
     let scales:[CenteredLevels.Scale]
     let tdc:ClosedRange<Int>
     let commands,waitUS,lowDAC,highDAC,entryCommands,entryWaitUS:Int
@@ -288,7 +318,8 @@ struct LiveRefDecoder {
     init(_ settings:LiveRefSettings,front:StreamFrontPlan) throws {
         try self.init(settings,profile:front.qualified(),binding:front.binding)
     }
-    init(_ settings:LiveRefSettings,profile p:TomicProfile,binding:UInt64) throws {
+    init(_ settings:LiveRefSettings,profile p:TomicProfile,binding:UInt64,rolling:LiveRefRollingStop?=nil) throws {
+        self.rolling=rolling
         guard binding==settings.id.serviceID,
               p.registryID=="0x"+String(settings.id.registryID,radix:16),
               p.testPresetField==settings.io.frontPreset?.field,let t=p.tdc,
@@ -504,7 +535,8 @@ struct LiveRefDecoder {
               // Wide single steps settle the first DAC move before ARM.
               duration>=hi(31)+done-armMoves*30000,
               duration<=PXIeStreamDeadlineUS+200000+(hold ? done:0),hi(30)==0,
-              v[24]<UInt64(PXIeLiveRefStrideLimit)*UInt64(PXIeCrossStride),
+              v[24]<LiveRefRollingStop.refLimit ||
+                  (cycle?.firstOrdinal ?? ordinal)==ordinal && v[25]==0 && rolling?.matches(v[24],ordinal:ordinal)==true,
               [0,2,6].contains(hi(25)),lo(25)<=(hi(25)==0 ? 1:2),
               v[24]%8==0,(v[24]==0 || (v[24]>=64 && lo(25)<(hi(25)==0 ? 1:2))),
               hi(25) != 6 || (v[24] != 0 && lo(25)==0),
@@ -584,7 +616,8 @@ struct LiveRefDecoder {
         let payload=page.subdata(in:split..<page.count)
         return LiveRefFrame(settings:settings,ordinal:ordinal,scales:scales,activeMV:activeMV,rearmMV:rearmMV,
                             timing:time,header:v,bytes:payload,cycle:cycle,pair:leading,segment:leading==nil ? 0:1,
-                            tableSHA256:tableSHA256,dcModelMV:dcModelMV)
+                            tableSHA256:tableSHA256,dcModelMV:dcModelMV,
+                            rolling:v[24]>=LiveRefRollingStop.refLimit ? rolling:nil)
     }
 }
 
@@ -610,6 +643,7 @@ struct LiveRefFrame: Sendable, Identifiable {
     var segment=0
     var tableSHA256:String?=nil
     var dcModelMV:Double?=nil
+    var rolling:LiveRefRollingStop?=nil
     var id:Int {settings.dual ? ordinal*2+segment:ordinal}
     var label:String {settings.dual && hit ? "\(ordinal).\(segment+1)":"\(ordinal)"}
     var firstFrame:LiveRefFrame? {
@@ -709,6 +743,12 @@ struct LiveRefFrame: Sendable, Identifiable {
         }
         if let q=settings.io.clockInput,!q.verifiedCapture(p) {return false}
         let cleared=header[25]>>32==6
+        if let rolling {
+            guard rolling.epoch==epoch,rolling.matches(header[24],ordinal:ordinal),header[25]==0,
+                  p["RollingStop"]==Int(rolling.stop),p["RollingFrames"]==Int(rolling.frames),
+                  p["RollingMethod"]==Int(rolling.method),p["LiveRefPriorRaw"]==Int(rolling.stop),
+                  p["LiveRefPriorRecords"]==0 else {return false}
+        }
         guard p["LiveRefInitialRaw"]==Int(header[24]),
               p["LiveRefInitialRecords"]==Int(header[25]&0xffffffff),
               p["LiveRefClearedRecord"]==(cleared ? 1:0),

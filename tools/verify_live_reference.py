@@ -348,7 +348,7 @@ def events(document):
     return _passive(document, True)
 
 
-def _passive(document, expect_hits):
+def _passive(document, expect_hits, *, rolling_stop=None):
     d, rows, m = document, document["receipts"], document["module"]
     hold = d.get("hold", False)
     batch = d.get("batch", False)
@@ -432,7 +432,12 @@ def _passive(document, expect_hits):
         require(lo[8] == 0xc03 and
                 lo[9] in (2, 0x3c076) and hi[9] == (3 if source in (2, 3) else 0x46) and
                 p[10] == (base_clock << 32 | 0x3c076) and hi[26] == clock and lo[26] == base_clock, "receiver")
-        _baseline(p, rows[i-1] if i else None)
+        if i == 0 and rolling_stop is not None:
+            # session() checked this rolling run independently. Its final
+            # cursor can exceed a four-second REF arm's transfer limit.
+            require(p[24] == rolling_stop and p[25] == 0, "rolling STOP handoff")
+        else:
+            _baseline(p, rows[i-1] if i else None)
         cancelled = row.get("cancelled", False)
         if hit:
             require(cancelled is False and p[21] == 0 and lo[4] < limit+grace, "event after timeout")
@@ -1146,7 +1151,7 @@ def session(documents):
                 fits[source] = {}
             fits.setdefault(source, {})[checked.get("exactMV")] = (d["correction"], codes)
         elif kind == "quiet":
-            quiet(d)
+            _passive(d, False, rolling_stop=stop)
             known = fits.get((d["input"], d["rising"]), {})
             fit = known.get(d["levelMV"], known.get(None))
             if fit and d.get("correction") is not None:

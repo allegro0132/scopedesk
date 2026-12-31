@@ -1,0 +1,197 @@
+{
+  "scopeDesk": 405,
+  "driver": 400,
+  "source": "ScopeDesk Buffer",
+  "module": "PXIe-5160",
+  "port": 2,
+  "channel_count": 2,
+  "record": 10,
+  "handoff": {
+    "rolling_stop_bytes": 46238980032,
+    "rolling_frames": 6372,
+    "round": 9,
+    "mode": "AB",
+    "input_rate_hz": 50000000,
+    "old_ref_limit_bytes": 40802189312,
+    "prior_records": 0
+  },
+  "trigger": {
+    "source": "CH0",
+    "slope": "rising",
+    "level_mV": 150.0,
+    "stimulus": "P3 PFI 1 via 10x probe to P2 CH0",
+    "pre_ticks": 16777216,
+    "post_ticks": 16777216,
+    "ref_minus_start_ticks": 16791916,
+    "stop_ticks": 33569134,
+    "produced_bytes": 2148424576,
+    "trigger_witness_byte": 1074682624,
+    "wait_us": 219533,
+    "driver_failure": 0,
+    "pfi_lease_limit_seconds": 4,
+    "pfi_drive_stopped": true
+  },
+  "readback": {
+    "raw_bytes": 2147483648,
+    "samples_per_channel": 536870912,
+    "sample_rate_hz": 2500000000,
+    "transfer_count": 4371,
+    "overlap_checks": 4369,
+    "covered_bytes": 2147483648,
+    "distinct_256_MiB_blocks": 8,
+    "sha256": "77e8b43b4641029bf6ceeece9c2c0c2fb5c228f2846332d9807bcffda8a94ad5",
+    "distinct_64KiB_chunks": 32768,
+    "zero_64KiB_chunks": 0,
+    "trigger_sample": 268435429.1530612,
+    "pretrigger_percent": 49.99999499936797,
+    "duration_ms": 214.7483648,
+    "physical_start_byte": 940928,
+    "chronological_start_byte": 940928,
+    "legacy_shift_bytes": 0,
+    "checked_adc_words": 1073741824,
+    "max_master_us": 1190,
+    "signal": {
+      "sampled_input_mVpp": [
+        340.302,
+        12.107
+      ],
+      "rising_edges": 215,
+      "falling_edges": 214,
+      "duty_percent": 49.99996280373832,
+      "frequency_hz": 1000.0,
+      "min_period_samples": 2499999,
+      "max_period_samples": 2500001,
+      "nearest_160mV_edge_minus_trigger_samples": -163,
+      "before_trigger_mV": 1.06,
+      "after_trigger_mV": 326.52,
+      "active_level_mV": 150.037,
+      "crossing_minus_ref_ns": -66.135
+    }
+  },
+  "all_samples": {
+    "adc_words": 1073741824,
+    "rising": 215,
+    "falling": 214,
+    "duty_percent": 49.99999832,
+    "period_bounds_samples": [
+      2499999,
+      2500001
+    ],
+    "max_256MiB_span_mVpp": [
+      343.4826,
+      15.4095
+    ]
+  },
+  "plateaus_mV": {
+    "low": [
+      1.06,
+      0.0
+    ],
+    "high": [
+      329.701,
+      0.0
+    ],
+    "step": [
+      328.641,
+      0.0
+    ]
+  },
+  "quiet_control": {
+    "ordinal": 9,
+    "rolling_stop_bytes": 43064854528,
+    "triggered": false,
+    "transfers": 0,
+    "driver_failure": 0
+  },
+  "previous_v1_replayed": [
+    {
+      "ordinal": 6,
+      "stop_ticks": 33657385,
+      "shift_bytes": 64,
+      "crossing_minus_ref_ns": -65.945,
+      "frequency_hz": 1000.0,
+      "sha256": "c03708363ec30b93f6cc1af132997b023c3d0e230c74068853d921aed6242f27",
+      "span_input_step_mV": [
+        328.641,
+        0.0
+      ],
+      "adc_words": 1073741824,
+      "rising": 215,
+      "falling": 214,
+      "duty_percent": 50.00000503,
+      "period_bounds_samples": [
+        2499999,
+        2500001
+      ],
+      "max_256MiB_span_mVpp": [
+        344.5427,
+        14.3088
+      ]
+    },
+    {
+      "ordinal": 7,
+      "stop_ticks": 33672203,
+      "shift_bytes": 64,
+      "crossing_minus_ref_ns": -66.098,
+      "frequency_hz": 1000.0000018691588,
+      "sha256": "5d6761520a01625680aaea93bca12add118991f239eee2c9e4562b2d7a4d19c7",
+      "span_input_step_mV": [
+        328.641,
+        0.0
+      ],
+      "adc_words": 1073741824,
+      "rising": 215,
+      "falling": 214,
+      "duty_percent": 50.00000391,
+      "period_bounds_samples": [
+        2499999,
+        2500001
+      ],
+      "max_256MiB_span_mVpp": [
+        343.4826,
+        15.4095
+      ]
+    },
+    {
+      "ordinal": 8,
+      "stop_ticks": 33640154,
+      "shift_bytes": 0,
+      "crossing_minus_ref_ns": -65.929,
+      "frequency_hz": 1000.0,
+      "sha256": "7fa3cb47fd5ef81d6f751fdc19a0c6117a1bb73f13e7347f8c20ec7b8f228646",
+      "span_input_step_mV": [
+        328.641,
+        0.0
+      ],
+      "adc_words": 1073741824,
+      "rising": 215,
+      "falling": 214,
+      "duty_percent": 50.0000013,
+      "period_bounds_samples": [
+        2499999,
+        2500001
+      ],
+      "max_256MiB_span_mVpp": [
+        343.4826,
+        15.4095
+      ]
+    }
+  ],
+  "distinct_64KiB_across_four": 131072,
+  "desktop": {
+    "reopened_from_disk": true,
+    "replayed_level_mV": 150,
+    "next_capture_level_mV": 40,
+    "next_window_ms": 0.026214,
+    "return_to_reference_ms": 0,
+    "automatic_return_to_live": true,
+    "live_modules": [
+      "A",
+      "B"
+    ],
+    "live_samples_per_second_per_channel": 50000000,
+    "live_ch0_input_mVpp_before": 10.6,
+    "live_ch0_input_mVpp_after": 10.6
+  },
+  "measurement_note": "Input voltages use the saved calibration table. Timing assumes the nominal sample rate. The crossing is interpolated against the modeled comparator level. No REF delay correction is applied."
+}
