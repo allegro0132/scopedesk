@@ -91,6 +91,7 @@ enum RecordFile {
         let tableSHA256:String?
         let counters:RecordRing.Counters?
         let quad:QuadCalibration?
+        let internalReferenceHz:Double?
         let sha256:String
         let records:[Record]
     }
@@ -132,8 +133,49 @@ enum RecordFile {
         return slot.trigger*Double(s.density)
     }
 
+    private static func quadScales(_ s:LiveRefSettings,_ scales:[CenteredLevels.Scale],_ digest:String?)->Bool {
+        guard let one=s.io.oneChannel else {return true}
+        guard scales.count==2,scales[one.input].columns==OneChannel.order,
+              let digest,digest.utf8.count==64,
+              digest.utf8.allSatisfy({(48...57).contains($0) || (97...102).contains($0)}) else {return false}
+        return scales.enumerated().allSatisfy {i,scale in
+            scale.input==i && (24576...40960).contains(scale.offsetDAC) &&
+            scale.mvPerCode>0 && scale.mvPerCode<10 && abs(scale.zeroMV)<500
+        }
+    }
+
+    /// Use the live decoder's 10-bit alignment rule even if an external
+    /// writer recomputed the file checksum after changing the packing.
+    private static func checkWords(_ bytes:Data)throws {
+        try bytes.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            guard let p=raw.bindMemory(to:UInt8.self).baseAddress,raw.count>0 else {throw invalid}
+            let packet=Int(PXIeRecordRingPacketBytes)
+            for at in stride(from:0,to:raw.count,by:packet) {
+                try Task.checkCancellation()
+                guard PXIeRecordRingCodes(p+at,UInt32(min(packet,raw.count-at))) != 0 else {throw invalid}
+            }
+        }
+    }
+
     private static func check(_ history:LiveRefHistory)throws {
-        guard let s=history.frames.first?.settings else {throw invalid}
+        guard let first=history.frames.first else {throw invalid}
+        let s=first.settings
+        if s.io.oneChannel != nil {
+            let tag=first.internalQuadReference ? UInt64(PXIeQuadReferenceTag):0
+            guard quadScales(s,first.scales,first.tableSHA256),first.quad?.qualified ?? true,
+                  history.frames.allSatisfy({$0.header.count==PXIeLiveRefWords && $0.header[23]==tag})
+            else {throw invalid}
+            if first.internalQuadReference {
+                guard QuadReference.accepts(s),history.frames.count<=QuadReference.buffer.limit,
+                      let totals=history.stream,totals.arms==1,totals.received==history.frames.count,
+                      totals.triggers==totals.received,totals.discarded==0,totals.overwritten==0,
+                      totals.restarts==0 else {throw invalid}
+                for (i,frame) in history.frames.enumerated() {
+                    guard frame.quad==nil,frame.ordinal==first.ordinal,frame.event?.run==0,
+                          frame.event?.number==i+1,frame.event?.record==i,frame.event?.missed==0 else {throw invalid}
+                }
+            }
+        }
         guard s.grouped else {
             guard history.frames.allSatisfy({$0.recordArm==nil}) else {throw invalid}
             return
@@ -223,6 +265,7 @@ enum RecordFile {
             let info=Manifest(format:Self.tag(s),created:Date(),sampleRateHz:rate(s),
                 layout:layout(s),setup:setup,scales:first.scales,activeMV:first.activeMV,
                 rearmMV:first.rearmMV,tableSHA256:first.tableSHA256,counters:history.stream,quad:first.quad,
+                internalReferenceHz:first.internalQuadReference ? QuadReference.nominalHz:nil,
                 sha256:RecordStorage.hex(hash.finalize()),records:list)
             let json=JSONEncoder()
             json.outputFormatting=[.sortedKeys]
@@ -266,9 +309,8 @@ enum RecordFile {
         let settings=try info.setup.settings(grouped:info.format==groups),size=settings.points*4
         guard info.format==tag(settings),info.scales.count==2,!info.records.isEmpty,
               info.quad?.matches(settings,digest:info.tableSHA256,ordinal:info.records[0].ordinal,scales:info.scales) ?? true,
-              settings.io.oneChannel==nil || (info.scales.enumerated().allSatisfy {i,scale in
-                  scale.input==i && scale.mvPerCode>0 && scale.mvPerCode<10 && abs(scale.zeroMV)<500
-              } && info.records.allSatisfy {$0.event != nil && $0.continuedTrigger==nil && $0.cycle==nil}),
+              quadScales(settings,info.scales,info.tableSHA256),info.quad?.qualified ?? true,
+              settings.io.oneChannel==nil || info.records.allSatisfy({$0.event != nil && $0.continuedTrigger==nil && $0.cycle==nil}),
               info.records.count<=(settings.grouped ? RecordGroupPlan.capacity(settings):RecordRing.Memory.mib2048.slots(settings.points)),
               info.sampleRateHz==rate(settings),
               info.layout==layout(settings) else {throw invalid}
@@ -300,12 +342,15 @@ enum RecordFile {
                 hash.update(data:part)
                 bytes.append(part)
             }
+            if settings.io.oneChannel != nil {try checkWords(bytes)}
             var frame=LiveRefFrame(settings:settings,ordinal:record.ordinal,scales:info.scales,activeMV:info.activeMV,
                 rearmMV:info.rearmMV,timing:t,header:record.header,bytes:bytes,
                 cycle:record.cycle,segment:record.segment,tableSHA256:info.tableSHA256)
             frame.event=record.event
             frame.recordArm=record.arm
             frame.quad=info.quad
+            guard info.internalReferenceHz==(frame.internalQuadReference ? QuadReference.nominalHz:nil)
+            else {throw invalid}
             if let number=record.continuedTrigger {
                 guard let totals=info.counters,!settings.paged,RecordRing.supports(settings),
                       record.event==nil,number>0,number<=totals.triggers,

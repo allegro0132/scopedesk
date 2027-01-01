@@ -400,7 +400,7 @@ struct DeskFleetPanel:View {
             }
             #if PXIE_NATIVE_DESK
             if let rx=desk.scopeGroup.receivers[id],member != nil,row.supportsOneRecord {
-                DeskQuadPicker(rx:rx,row:row,shared:desk.scopeGroup.mode(draft) != .independent)
+                DeskQuadPicker(rx:rx,console:console,row:row,shared:desk.scopeGroup.mode(draft) != .independent)
                     .disabled(running || occupied || desk.devicesSleeping || desk.replacingDriver)
             }
             #endif

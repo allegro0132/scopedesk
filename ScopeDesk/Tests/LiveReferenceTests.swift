@@ -956,6 +956,17 @@ import Foundation
             long["OneChannelStreaming"]=1;long["MultiRecordIO"]=Int(io.key)
             long["OneChannelCaptureUS"]=7_000_000_000;long["OneChannelElapsed"]=7_001_800_000
             precondition(one.verifiedCapture(long,io.key,streaming:true) && !one.verifiedCapture(long,io.key))
+            var early=long
+            early["OneChannelElapsed"]=1_800_000;early["OneChannelCaptureUS"]=0
+            precondition(!one.verifiedCapture(early,io.key,streaming:true))
+            let proofFields=["End":1,"Proof":Int(PXIeRecordRingIdleProof),"Restored":1,"Fault":0,"Arms":0,
+                             "Triggers":0,"Published":0,"Overwritten":0,"Discarded":0]
+            for (key,value) in proofFields {early["MultiRecord"+key]=value}
+            precondition(one.verifiedCapture(early,io.key,streaming:true))
+            for (key,value) in proofFields {
+                var stale=early;stale["MultiRecord"+key]=value+1
+                precondition(!one.verifiedCapture(stale,io.key,streaming:true))
+            }
             for key in ["OneChannelLanes","OneChannelStreaming","MultiRecordIO","OneChannelElapsed"] {
                 var bad=long;bad[key]=Int.min
                 precondition(!one.verifiedCapture(bad,io.key,streaming:true))

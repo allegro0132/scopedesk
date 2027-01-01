@@ -37,8 +37,11 @@ struct OneChannel:Equatable,Sendable,Encodable {
             RecordRing.Memory(p) == .mib2048
     }
     func verifiedCapture(_ p:[String:Int],_ key:UInt32,streaming:Bool=false)->Bool {
+        let stopped=streaming && p["MultiRecordEnd"]==RecordRing.Summary.End.cancelled.rawValue &&
+            p["MultiRecordFault"]==0 && p["MultiRecordProof"]==PXIeRecordRingIdleProof && p["MultiRecordRestored"]==1 &&
+            ["Arms","Triggers","Published","Overwritten","Discarded"].allSatisfy {p["MultiRecord"+$0]==0}
         guard let elapsed=p["OneChannelElapsed"],let capture=p["OneChannelCaptureUS"],
-              capture>0,elapsed>=capture,(p["OneChannelStreaming"] ?? 0)==(streaming ? 1:0),
+              capture>0 || (capture==0 && stopped),elapsed>0,elapsed>=capture,(p["OneChannelStreaming"] ?? 0)==(streaming ? 1:0),
               streaming ? (elapsed-capture<12_000_000 && p["MultiRecordIO"]==Int(key)):
                   (elapsed<12_000_000 && capture<6_500_000) else {return false}
         return p["OneChannelKey"]==Int(key) && p["OneChannelMode"]==mode && p["PCICommand"]==0 &&
@@ -90,16 +93,24 @@ struct OneChannel:Equatable,Sendable,Encodable {
         return text
     }
 
+    // Internal only. A separate binding and registry check is required
+    // before this result can be described as safe to the user.
+    struct Unarmed:Error {let words:[UInt64]}
+
     enum Failure:LocalizedError,Equatable {
-        case unsupported,lanes(Int),refused(stage:Int,fault:Int)
+        case unsupported,lanes(Int),refused(stage:Int,fault:Int),stopped(String)
+        var restored:Bool {self != .unsupported}
         var errorDescription:String? {
             switch self {
             case .unsupported:
-                return "One-channel 5 GS/s needs a newer driver and an idle, prepared module"
+                return L("Single-input 5 GS/s requires a compatible driver and an idle, prepared module.")
             case .lanes(let code):
-                return "The four ADC cores were not in the same transfer group (0x"+String(code,radix:16)+"). The record was discarded. Two-input mode is restored."
+                return L("ADC columns are in different transfer groups (0x{0}). No record accepted. Both inputs restored.",
+                         String(code,radix:16))
+            case .stopped(let code):
+                return L("5 GS/s acquisition stopped ({0}). Both inputs restored.",code)
             case .refused(let stage,let fault):
-                return "The ADC did not align in one-channel mode (stage \(stage), fault \(fault)). Nothing was armed. Two-input mode is restored."
+                return L("ADC alignment failed at stage {0} (fault {1}). No trigger armed. Both inputs restored.",stage,fault)
             }
         }
     }
@@ -111,9 +122,44 @@ struct OneChannel:Equatable,Sendable,Encodable {
         func lo(_ n:Int)->Int {Int(reply[n]&0xffffffff)}
         func hi(_ n:Int)->Int {Int(reply[n]>>32)}
         guard Self.isRefusal(reply),reply[1]==id.registryID,lo(2)==Int(key),hi(2)==mode,
-              lo(3) != 0,hi(3)==4,reply[11]==0,lo(14)==1,hi(14)==0,reply[12]<12_000_000,
+              (1...8).contains(lo(3)),hi(3)==4,reply[11]==0,lo(14)==1,hi(14)==0,
+              reply[12]>0,reply[12]<12_000_000,reply[12]>=UInt64(lo(5)+hi(5)),lo(7)<=4,
               ClockCheck.Realignment(hi(4),hi(5)) != nil,lo(9)==4,hi(9)==0 else {throw LiveRefFrame.invalid}
         return .refused(stage:lo(7),fault:lo(3))
+    }
+
+    /// A streaming refusal is only clean if neither the record journal
+    /// nor the reference selector was consumed. Match this method's exact
+    /// scalar reply to the post-call properties on the same binding.
+    func restoredRefusal(_ words:[UInt64],id:FleetBinding,key:UInt32,ordinal:Int,
+                         before:[String:Int],after p:[String:Int])throws->Failure {
+        let cause=try refusal(words,id:id,key:key)
+        func lo(_ n:Int)->Int {Int(words[n]&0xffffffff)}
+        func hi(_ n:Int)->Int {Int(words[n]>>32)}
+        guard ordinal>0,(before["LiveRefOrdinal"] ?? 0)==ordinal-1,
+              ["LiveRefReference","LiveRefOrdinal","LiveRefVerifiedThrough","LiveRefIO","LiveRefBatch","RollingRound"]
+                  .allSatisfy({before[$0]==p[$0]}),
+              p["MultiRecordIO"]==Int(key),p["MultiRecordOrdinal"]==ordinal,p["MultiRecordRestored"]==1,
+              p["OneChannelStreaming"]==1,p["OneChannelKey"]==Int(key),p["OneChannelMode"]==mode,
+              p["OneChannelRestored"]==1,p["OneChannelElapsed"]==Int(words[12]),
+              p["OneChannelStatus"]==lo(3),p["OneChannelHomeStage"]==4,
+              p["OneChannelPreAlignment"]==lo(4),p["OneChannelPostAlignment"]==hi(4),
+              p["OneChannelPreAlignUS"]==lo(5),p["OneChannelPostAlignUS"]==hi(5),
+              p["OneChannelLanes"]==lo(6),p["OneChannelHomeLanes"]==hi(6),
+              p["OneChannelStage"]==lo(7),p["OneChannelError"]==hi(7),
+              p["OneChannelAt"]==lo(13),p["OneChannelValue"]==hi(13),
+              ["PCICommand","LiveRefInFlight","MultiRecordInFlight","MultiRecordEnd","MultiRecordFault",
+               "MultiRecordProof","MultiRecordCommitted","MultiRecordArms","MultiRecordTriggers",
+               "MultiRecordPublished","MultiRecordOverwritten","MultiRecordDiscarded","MultiRecordTransfers",
+               "QuadReferenceTag","QuadReferenceSelected","QuadReferenceReleased",
+               "OneChannelVerified","OneChannelCaptureUS","OneChannelHomeError"].allSatisfy({p[$0]==0})
+        else {throw LiveRefFrame.invalid}
+        if lo(7)==4,hi(7)==0,lo(3)==5 {
+            guard ClockCheck.Realignment.valid(p,"OneChannelPre"),!Self.aligned(lo(6))
+            else {throw LiveRefFrame.invalid}
+            return .lanes(lo(6))
+        }
+        return cause
     }
 
     /// Statistics of each core, and its delay when a tone was applied. This

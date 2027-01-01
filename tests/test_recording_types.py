@@ -131,15 +131,21 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "425")
-                self.assertEqual(driver["CFBundleVersion"], override or "420")
+                self.assertEqual(desk["CFBundleVersion"], override or "430")
+                self.assertEqual(driver["CFBundleVersion"], override or "430")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
 
-                # Upgrade stock hosts 420 through 424 with the unchanged extension.
-                # Preserve custom builds where host and extension advanced together.
-                prior = probe.read_bytes()
-                for old in ([override] if override else ["420", "421", "422", "423", "424", "425"]):
+                # A host-only refresh must not imply converter support
+                # on a legacy driver or clobber a local build.
+                pairs = [(driver["CFBundleVersion"], desk["CFBundleVersion"], override or "430")]
+                if not override:
+                    pairs.extend(("420", str(n), "425") for n in range(420, 426))
+                    pairs.extend([("420", "426", "426"), ("430", "501", "501")])
+                for probe_version, old, expected in pairs:
+                    driver["CFBundleVersion"] = probe_version
+                    probe.write_bytes(plistlib.dumps(driver))
+                    prior = probe.read_bytes()
                     desk["CFBundleVersion"] = old
                     (app / "Info.plist").write_bytes(plistlib.dumps(desk))
                     subprocess.run([sys.executable, "-B", "-c",
@@ -147,7 +153,7 @@ class RecordingTypes(unittest.TestCase):
                                     "import bundle; bundle.refresh_desk(pathlib.Path(sys.argv[2]))",
                                     str(ROOT), str(app.parent)], cwd=base, env=env, check=True)
                     updated = plistlib.loads((app / "Info.plist").read_bytes())
-                    self.assertEqual(updated["CFBundleVersion"], override or "425")
+                    self.assertEqual(updated["CFBundleVersion"], expected)
                     self.assertEqual(prior, probe.read_bytes())
 
 

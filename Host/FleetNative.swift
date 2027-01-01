@@ -77,6 +77,7 @@ extension Chassis {
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
                 result.supportsOneRecord=result.liveRefAvailable && OneChannel.supportsRing(p)
+                result.supportsQuadReference=result.supportsOneRecord && p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol)
                 result.passiveSquare=result.liveRefAvailable && SD200Target.passivePFI(p)
                 result.liveRefPending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
                 result.supportsLiveIO2=result.liveRefAvailable && p["LiveIOProtocol"]==2
@@ -136,6 +137,7 @@ extension Chassis {
                 result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==2
                 result.supportsOneChannel=refFront && result.livePhaseStep==0 && OneChannel.supported(p)
                 result.supportsOneRecord=refFront && result.livePhaseStep==0 && OneChannel.supportsRing(p)
+                result.supportsQuadReference=result.supportsOneRecord && p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol)
                 if result.supportsOneRecord {result.recordMemory = .mib2048}
                 result.liveAvailable=live && result.livePhaseStep==0
                 result.manualRound=local
@@ -231,7 +233,10 @@ enum FleetNative {
                 let prior=try role.target(before,cold:step == .load || step == .access)
                 guard !lease.cancelled(id),try Chassis.driverBinding(id.registryID)==id.serviceID,
                       self.failure(prior.probe)==nil else {throw SD200Plan.changed}
-                if step == .load {started=true}
+                if step == .load {
+                    QuadCalibrationCache.shared.invalidate(id)
+                    started=true
+                }
                 let accepted=try NativePrepare.perform(.init(role:role,step:step),id:identity,
                     before:before,program:program) {_,_ in}
                 let after=try role.target(Chassis.scan(),cold:false)
@@ -374,6 +379,7 @@ extension FleetNative {
         let reservation=try FleetReservation([id],shared:false)
         defer {withExtendedLifetime(reservation) {}}
         try TopazClient(module:id).retireModule(lease)
+        QuadCalibrationCache.shared.invalidate(id)
         let deadline=DispatchTime.now()+DispatchTimeInterval.seconds(8)
         while DispatchTime.now()<deadline {
             Thread.sleep(forTimeInterval:0.2)

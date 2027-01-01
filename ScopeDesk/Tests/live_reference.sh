@@ -26,6 +26,7 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
 "${compiler[@]}" -whole-module-optimization "${base[@]}" "${sd200[@]}" ScopeDesk/Acquisition/*.swift \
     ScopeDesk/App/{RecordWindow,RecordFile}.swift ScopeDesk/Tests/RecordRingTests.swift -o "$out/live-ref/ring"
 "$out/live-ref/ring" "$out/live-ref/records.bin"
+"$out/live-ref/records" --quad-full
 "$out/live-ref/records" --quad-fixture "$out/live-ref/quad.bin"
 "$out/live-ref/ring" "$out/live-ref/quad.bin" --quad
 rm -f "$out/live-ref/records.bin" "$out/live-ref/quad.bin"

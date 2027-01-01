@@ -455,10 +455,15 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
 
     private func call(_ connection: io_connect_t, _ card: Endpoint,
                       _ selector: Int, count: Int, sequence: UInt64? = nil,
-                      route: UInt64? = nil, recordPoints:Int? = nil) throws -> [UInt64] {
+                      route: UInt64? = nil, recordPoints:Int? = nil, quadReference:Bool=false) throws -> [UInt64] {
         var input = [Self.api, card.registryID]
         if let sequence { input.append(sequence) }
-        if let recordPoints {
+        if quadReference {
+            guard selector==PXIeMultiRecord,sequence != nil,let route,route != 0,recordPoints==nil
+            else {throw RecordRing.invalid}
+            input.append(route)
+            input.append(UInt64(PXIeQuadReferenceTag))
+        } else if let recordPoints {
             guard selector==PXIeMultiRecord,sequence != nil,let points=UInt32(exactly:recordPoints),
                   PXIeRecordRingPaged(points) != 0 else {throw RecordRing.invalid}
             input.append(route ?? 0)
@@ -3843,7 +3848,7 @@ extension TopazClient {
     /// One multi-record request on its own connection. Returns nil without
     /// contacting the card if this driver or module does not offer it.
     func liveRecords(_ settings:LiveRefSettings,buffer:RecordRing.Buffer,lease:FleetCoordinator.Lease,stop:StreamStop,
-                             first:inout Bool,base:RecordRing.Counters,group:RecordGroupExchange?=nil,
+                             first:inout Bool,base:RecordRing.Counters,group:RecordGroupExchange?=nil,quadReference:Bool=false,
                              receive:([LiveRefFrame],RecordRing.Counters)throws->Bool) throws
         -> (summary:RecordRing.Summary,counters:RecordRing.Counters,again:Bool)? {
         guard let module,module==settings.id,name=="A",settings.grouped==(group != nil),
@@ -3858,7 +3863,9 @@ extension TopazClient {
                   p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol) &&
                   p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol)) else {return nil}
         let passive=SD200Target.passiveReady(p)
-        guard (passive || settings.io.oneChannel != nil),settings.matchesFront(p),memory==buffer.memory,
+        guard !quadReference || (p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol) &&
+                  QuadReference.accepts(settings) && buffer==QuadReference.buffer && group==nil),
+              (passive || settings.io.oneChannel != nil),settings.matchesFront(p),memory==buffer.memory,
               settings.io.divider==1 || p["PassiveRateProtocol"]==1,
               !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
               !settings.io.needsIO2 || p["LiveIOProtocol"]==2,
@@ -3885,7 +3892,7 @@ extension TopazClient {
             else {throw LiveRefAlignment.invalid}
         }
         let decoder=try RecordRing.Decoder(LiveRefDecoder(settings,profile:profile,binding:module.serviceID),
-                                           ordinal:ordinal+1,prior:prior,buffer:buffer,base:base)
+                                           ordinal:ordinal+1,prior:prior,buffer:buffer,base:base,reference:quadReference)
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw SD200Plan.changed}
@@ -3906,25 +3913,47 @@ extension TopazClient {
         guard !stop.requested,!cancellation.requested,!lease.cancelled(module) else {throw CancellationError()}
         try group?.prepare(settings,ordinal:ordinal+1,control:word)
         if first {try lease.beginTransfer(module);first=false}
-        let end=try RecordRing.drain(decoder,ring:memory,control:word,poll:group.map {g in
-            {h,c in try g.poll(settings,h,c)}
-        },call:{
-            try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
-                          route:settings.route,recordPoints:settings.paged ? settings.points:nil)
-        },receive:receive)
+        let end:(summary:RecordRing.Summary,counters:RecordRing.Counters,again:Bool)
+        do {
+            end=try RecordRing.drain(decoder,ring:memory,control:word,poll:group.map {g in
+                {h,c in try g.poll(settings,h,c)}
+            },call:{
+                try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
+                              route:settings.route,recordPoints:settings.paged ? settings.points:nil,quadReference:quadReference)
+            },receive:receive)
+        } catch let unarmed as OneChannel.Unarmed {
+            let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe
+            guard let one=settings.io.oneChannel,group?.plan.bus==nil,settings.matchesFront(new),
+                  FleetNative.failure(new)==nil,
+                  updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+                  try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+            let reason=try one.restoredRefusal(unarmed.words,id:module,key:settings.io.key,ordinal:ordinal+1,
+                                                before:p,after:new)
+            throw reason
+        }
         let after=try Chassis.scan().fleetEndpoint(module).probe
+        guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
+              (after["QuadReferenceTag"] ?? 0)==(quadReference ? Int(PXIeQuadReferenceTag):0),
+              !quadReference || end.summary.stoppedBeforeArm ||
+                  (after["QuadReferenceSelected"]==1 && after["QuadReferenceReleased"]==1),
+              settings.io.oneChannel?.verifiedCapture(after,settings.io.key,streaming:true) ?? true,
+              settings.io.oneChannel==nil || (settings.matchesFront(after) &&
+                  after["MultiRecordProof"]==PXIeRecordRingIdleProof &&
+                  after["MultiRecordEnd"]==end.summary.end.rawValue),
+              !settings.paged || (after["MultiRecordPoints"]==settings.points &&
+                  after["MultiRecordSlots"]==decoder.slots && after["MultiRecordRequested"]==decoder.total),
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        if settings.io.oneChannel != nil,end.summary.end == .failed || end.summary.end == .abandoned {
+            // No automatic converter transition after a failed or abandoned
+            // session. A new user request is needed even after clean release.
+            throw OneChannel.Failure.stopped(end.summary.code)
+        }
         if let group {
             try group.verify(settings,ordinal:ordinal+1,stamp:memory.assumingMemoryBound(to:PXIeRecordRingHeader.self).pointee.group,
                              end:end.summary)
             guard after["MultiRecordGroupRole"]==Int(settings.io.bus?.rawValue ?? 0),
                   after["MultiRecordGroupHoldoff"]==Int(settings.comparatorTicks) else {throw SD200Plan.changed}
         }
-        guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
-              settings.io.oneChannel?.verifiedCapture(after,settings.io.key,streaming:true) ?? true,
-              settings.io.oneChannel==nil || settings.matchesFront(after),
-              !settings.paged || (after["MultiRecordPoints"]==settings.points &&
-                  after["MultiRecordSlots"]==decoder.slots && after["MultiRecordRequested"]==decoder.total),
-              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
         return end
     }
 

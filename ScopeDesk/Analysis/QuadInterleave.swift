@@ -140,6 +140,17 @@ enum QuadInterleave {
         let test=columns.map {Array($0.suffix(n))}
         let f=try InterleaveDSP.carrier(training[0],nominal)
         let model=try estimate(training,hz:f,zero:zero).fit
+        return try verify(model,trainingHz:f,columns:test,near:nominal,zero:zero)
+    }
+
+    /// Apply the frozen model to a second, wholly independent capture.
+    /// No gain or delay is re-fitted to improve the verification result.
+    static func verify(_ model:Fit,trainingHz f:Double,columns test:[[Double]],near nominal:Double,zero:Double)throws->Result {
+        guard model.valid,referenceHz.contains(nominal),referenceHz.contains(f),
+              abs(zero)<128,test.count==4,let n=test.first?.count,
+              (minimumGroups/2...65536).contains(n),test.allSatisfy({$0.count==n})
+        else {throw Failure.geometry}
+        guard test.allSatisfy({$0.allSatisfy {$0 > -512 && $0 < 511}}) else {throw Failure.clipped}
         let g=try InterleaveDSP.carrier(test[0],nominal)
         let before=try estimate(test,hz:g,zero:zero)
         guard before.fit.order==model.order else {throw Failure.unstable}

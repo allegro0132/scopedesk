@@ -30,6 +30,10 @@ struct Report {
     Fault fault=Fault::none;
     Alignment enter{},leave{};
     bool entered=false,completed=false,restored=false,streaming=false,unsafe=false;
+    // STOP can reach the session during alignment. A clean, empty
+    // cancellation can run within one microsecond tick of the timer.
+    bool stoppedBeforeArm=false;
+    bool timed() const {return captureUS || (streaming && stoppedBeforeArm);}
     bool sameGroup() const {
         return (enter.lanes&255u)<11 && enter.lanes==(enter.lanes&255u)*0x01010101u;
     }
@@ -50,7 +54,7 @@ struct Report {
     // a record whose four lanes flash in the same transfer group.
     bool captured() const {
         return clean() && fault==Fault::none && enter.ok() && entered && completed &&
-            captureUS && (streaming ? sameGroup():captureUS<captureLimitUS);
+            timed() && (streaming ? sameGroup():captureUS<captureLimitUS);
     }
     void encode(uint64_t *v,uint64_t id) const {
         v[0]=PXIeStampAPI;v[1]=id;
@@ -144,7 +148,7 @@ template<class PCI,class Timer,class Aligner> struct Scope {
             const auto at=timer.nowUS();
             const bool good=fn(r.mode());
             r.captureUS=timer.nowUS()-at;
-            r.completed=good && command(0) && r.captureUS && (ring || r.captureUS<captureLimitUS);
+            r.completed=good && command(0) && r.timed() && (ring || r.captureUS<captureLimitUS);
             if (!r.completed) r.fail(Fault::capture);
         } else if (ring && r.enter.ok() && !r.sameGroup()) r.fail(Fault::adc);
         // Also after a timeout, a cancelled wait or a refused alignment.

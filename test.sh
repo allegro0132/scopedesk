@@ -7,7 +7,7 @@ if [[ $# == 1 && $1 == --fleet ]]; then
     python3 -B ScopeDesk/Tests/catalog_audit.py
     python3 -B -m unittest discover -s tests -p test_recording_types.py
     python3 -B -m unittest discover -s tests -p test_live_reference.py
-    python3 -B -m unittest tests.test_front_loop tests.test_native_selfcal tests.test_multi_record
+    python3 -B -m unittest tests.test_front_loop tests.test_native_selfcal tests.test_multi_record tests.test_adc_banks tests.test_quad_tone
     bash tests/fleet_driver.sh
     bash ScopeDesk/Tests/live_reference.sh
     bash ScopeDesk/Tests/fleet.sh
@@ -552,6 +552,7 @@ for mode in ${extra[@]+"${extra[@]}"}; do
         cmp docs/temperature-ni.json "$out/temperature-ni.json"
         build/scope-venv/bin/python -B tools/trace_adc_balance.py build/ni-linux
         build/scope-venv/bin/python -B tools/trace_adc_front.py build/ni-linux
+        build/scope-venv/bin/python -B tools/trace_quad_reference.py build/ni-linux
         build/scope-venv/bin/python -B tools/trace_external_clock.py build/ni-linux > "$out/external-clock-ni.json"
         cmp docs/external-clock-ni.json "$out/external-clock-ni.json"
         build/scope-venv/bin/python -B tools/trace_cablesense.py build/ni-linux > "$out/cablesense-ni.json"

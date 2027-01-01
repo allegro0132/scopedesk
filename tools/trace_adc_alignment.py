@@ -13,13 +13,14 @@ from trace_adc_updates import steps, QUERY
 from trace_capture import Board
 
 
-def trial(packed, delays):
+def trial(packed, delays, mode=4):
+    assert type(mode) is int and mode in (4, 8, 10)
     q = Board()
     q.setup_board()
     q.call(7628, q.m, q.status)
     adc, cfg = q.m + 0x710, q.alloc(0x700)
     q.copyfill(cfg, q.m+0x8d0, 0x5b8)
-    q.p(cfg+0x6c, 4, 4)
+    q.p(cfg+0x6c, mode, 4)
     desc = q.alloc(64)
     assert len(packed) == 64
     q.u.mem_write(desc, packed)
@@ -39,8 +40,8 @@ def trial(packed, delays):
     q.ops.clear()
     q.call(11778,adc,cfg+0x4f0,cfg+0x10,0,q.m+0xf6c,q.status)
     assert next(answers,None) is None
-    assert q.g(q.g(adc+0x10)+0x28,2) == 0x184
-    normal = list(steps([0x810184],iter([])))
+    assert q.g(q.g(adc+0x10)+0x28,2) == (0x180 | mode), hex(q.g(q.g(adc+0x10)+0x28,2))
+    normal = list(steps([0x810180 | mode],iter([])))
     start = q.ops.index(normal[1])-1
     assert q.ops[start:start+4] == normal
     tail = q.ops[start+4:]

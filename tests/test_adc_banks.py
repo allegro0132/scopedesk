@@ -45,6 +45,19 @@ class BankTests(unittest.TestCase):
             struct.pack_into('<I',bad,off,1024)
             self.assertRaises(ValueError,compare,bytes(bad))
 
+    def test_single_input_rows(self):
+        positions=set()
+        for mode,base in [(8,17984),(10,18016),(4,18048),(0,18064)]:
+            for field in (90,91,92):
+                for core in range(4):
+                    pos=trim_cell(mode,field,core)
+                    self.assertEqual(pos,base + 96*(field-90) + 4*core)
+                    self.assertNotIn(pos,positions)
+                    positions.add(pos)
+        self.assertEqual(len(positions),48)
+        for invalid in (8., 9, 11, "10"):
+            self.assertRaises(ValueError,trim_cell,invalid,90,0)
+
     def test_independent_centers(self):
         image=synthetic()
         summary=compare(image)

@@ -1772,17 +1772,20 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (!lock.flag) return kIOReturnBusy;
     ref::Choice choice{};
     multi::Geometry geometry{};
+    const bool reference=args->scalarInputCount==5 && args->scalarInput[4]==PXIeQuadReferenceTag;
     const uint64_t route=args->scalarInputCount>=4 ? args->scalarInput[3]:0;
     if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=PXIeRecordRingWords ||
         (args->scalarInputCount==4 && !route) || (args->scalarInputCount==5 && !args->scalarInput[4]) ||
-        !s->liveRef.select(args->scalarInput[2],false,choice,route,args->scalarInputCount==5 ? args->scalarInput[4]:0,true) ||
+        !s->liveRef.select(args->scalarInput[2],false,choice,route,args->scalarInputCount==5 && !reference ? args->scalarInput[4]:0,true) ||
         !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
         PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
         return kIOReturnBadArgument;
     // The session reads both words again and checks them itself.
     const auto *wish=PXIeRecordRingControlAt(client->refStop);
-    const uint32_t count=PXIeRecordRingTotal(geometry.points,__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE),
-                                           __atomic_load_n(&wish->limit,__ATOMIC_RELAXED));
+    const uint32_t policy=__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE);
+    const uint32_t limit=__atomic_load_n(&wish->limit,__ATOMIC_RELAXED);
+    const uint32_t count=PXIeRecordRingTotal(geometry.points,policy,limit);
+    if (reference && !multi::referenceAllowed(choice,policy,limit)) return kIOReturnBadArgument;
     // The loopback is a single diagnostic restricted to the P3 receiver.
     // The shared trigger itself works on arbitrary eligible module pairs.
     const bool probeOutput=s->attachment.port==3 && PXIeRecordGroupLoad(&wish->fixture)==PXIeRecordGroupProbe;
@@ -1847,7 +1850,7 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
             pci,port.bar,active,&s->online,r,*waves,*stamps,client->recordRing,client->refStop);
         auto run=[&]() {
             session->run(s->calibration,s->analog,choice,s->liveRef,s->recordings.rollingStop,
-                         s->attachment.entry,PXIeRecordRingRun,probeOutput);
+                         s->attachment.entry,PXIeRecordRingRun,probeOutput,reference);
         };
         if (session && choice.oneRecord) {
             single.key=choice.io;
@@ -1859,6 +1862,7 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
                 active.converter=mode;
                 run();
                 single.unsafe=!r.restored();
+                single.stoppedBeforeArm=r.stoppedBeforeArm();
                 return r.restored();
             },true);
         } else if (session) run();
@@ -1882,6 +1886,9 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
         const auto &io=r.front.edge.io;
         published=put(m,"PXIeLiveRefInFlight",0) && put(m,"PXIeMultiRecordInFlight",0) &&
             (!choice.oneRecord || putOneChannel(m,single)) &&
+            put(m,"PXIeQuadReferenceTag",r.reference ? uint32_t(PXIeQuadReferenceTag):0) &&
+            put(m,"PXIeQuadReferenceSelected",r.referenceSelected) &&
+            put(m,"PXIeQuadReferenceReleased",r.referenceReleased) &&
             put(m,"PXIeMultiRecordOrdinal",choice.ordinal) &&
             put(m,"PXIeMultiRecordFault",uint32_t(r.fault)) &&
             put(m,"PXIeMultiRecordStep",uint32_t(r.failedStep)) &&
@@ -1942,8 +1949,12 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
         s->verified=s->compatible=false;
         status=kIOReturnError;
     } else if (refused) {
-        // No ARM or ordinal was consumed. Do not return an empty ring.
-        status=kIOReturnNotReady;
+        // A restored refusal is a tagged scalar receipt. Neither DMA nor
+        // the reference selector ran. Never manufacture an empty record.
+        static_assert(PXIeRecordRingWords==16);
+        uint64_t words[PXIeRecordRingWords]{};
+        single.encode(words,s->attachment.entry);
+        for (unsigned i=0;i<PXIeRecordRingWords;++i) args->scalarOutput[i]=words[i];
     } else {
         // A stopped run with a fault is still a complete answer: the words
         // say which check failed and whether the ordinal was used.

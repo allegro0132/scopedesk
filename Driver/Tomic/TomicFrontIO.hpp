@@ -135,7 +135,7 @@ struct FrontIO {
         if (!checked || plan.digital || channel>1 || s.touched!=3 || s.activePreset!=pxieLiveIOPreset(code) ||
             s.loadMask || p.key()!=s.activePreset || p.acMask || p.loadMask ||
             !plan.mux || plan.mux>3 || touched!=bool(plan.bnc)) return false;
-        if (!s.send(selectCommand,normalSource+(plan.bnc?4u:1u+channel))) return false;
+        if (!s.send(selectCommand,s.sourceBase+(plan.bnc?4u:1u+channel))) return false;
         for (unsigned i=0;i<2;++i) {
             const auto setting=(!plan.bnc && i==channel) ? plan.mux:1u;
             if (setting!=3) {

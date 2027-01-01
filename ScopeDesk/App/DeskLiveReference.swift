@@ -23,10 +23,70 @@ struct DeskTriggerModePicker:View {
     }
 }
 
+/// Results are indexed by raw DMA column. The chronological position of
+/// each column is measured. A physical converter letter is never inferred.
+struct DeskQuadDetails:View {
+    let model:QuadCalibration
+    // Show the weakest image suppression and the largest error of
+    // each kind over all independent checks, including re-entry.
+    private var result:QuadInterleave.Result {
+        model.checks.max {$0.afterDBc<$1.afterDBc} ?? model.result
+    }
+    var body:some View {
+        let fit=model.result.fit
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text(L("Four-core calibration")).font(.headline)
+                Spacer()
+                Text(verbatim:"\(model.binding.label) · CH \(Int(pxieLiveOneInput(model.key))-1)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.accent)
+            }
+            Text(L("Relative to the four-column mean · {0} MHz",String(format:"%.3f",result.validationHz/1e6)))
+                .foregroundStyle(DeskColor.muted)
+            Grid(alignment:.trailing,horizontalSpacing:20,verticalSpacing:7) {
+                GridRow {
+                    Text(L("Sample"))
+                    Text(verbatim:"DMA")
+                    Text(L("Gain error"))
+                    Text(L("Offset · codes"))
+                    Text(L("Skew"))
+                }.foregroundStyle(DeskColor.muted)
+                ForEach(0..<4,id:\.self) {i in
+                    let column=fit.order[i]
+                    GridRow {
+                        Text(verbatim:"\(i*200) ps")
+                        Text(verbatim:String(column)).foregroundStyle(DeskColor.accent)
+                        Text(verbatim:String(format:"%+.3f%%",(fit.gain[column]-1)*100))
+                        Text(verbatim:String(format:"%+.2f",fit.offsetCode[column]))
+                        Text(verbatim:String(format:"%+.2f ps",fit.skewPS[column]))
+                    }
+                }
+            }.font(.system(.caption,design:.monospaced))
+            Divider()
+            if model.qualified {
+                Text(L("Two ADC alignments · four records · same coefficients"))
+                    .foregroundStyle(DeskColor.accent)
+            }
+            Text(L("After correction · image {0} → {1} dBc",
+                   String(format:"%.1f",result.beforeDBc),String(format:"%.1f",result.afterDBc)))
+            Text(L("Max residual · gain {0}% · skew {1} ps · offset {2} codes",
+                   String(format:"%.3f",(model.checks.map(\.maxGainError).max() ?? 0)*100),
+                   String(format:"%.2f",model.maximumSkewPS),
+                   String(format:"%.2f",model.checks.map(\.maxOffsetCode).max() ?? 0)))
+                .foregroundStyle(DeskColor.muted)
+            Text(L("Positive skew means a later sample. These are relative measurements. Absolute voltage and timebase are unverified."))
+                .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+        }.font(.caption.monospacedDigit()).padding(16).frame(width:428,alignment:.leading)
+    }
+}
+
 /// Editing this control only changes the next hardware trigger request.
 /// Device inventory and the main inspector share the same bound receiver.
 struct DeskQuadPicker:View {
     @ObservedObject var rx:DeskLiveReceiver
+    @ObservedObject var console:DeskFleetConsole
+    @State private var confirming=false
+    @State private var details=false
     let row:FleetDevice
     let shared:Bool
     var body:some View {
@@ -50,13 +110,42 @@ struct DeskQuadPicker:View {
             } else if let one=rx.io.oneChannel {
                 Text(L("Experimental · four cores on CH {0} · 200 ps per sample",one.input))
                     .font(.caption).foregroundStyle(DeskColor.amber)
-                if let model=QuadCalibrationCache.shared.current(rx.settings) {
-                    Text(L("DMA order {0} · residual {1} ps",model.order.map(String.init).joined(separator:" → "),
-                           String(format:"%.2f",model.result.maxSkewPS)))
-                        .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                let model=QuadCalibrationCache.shared.current(rx.settings)
+                if let model {
+                    Button {details=true} label:{
+                        HStack(spacing:5) {
+                            Text(L("DMA order {0} · residual {1} ps",model.order.map(String.init).joined(separator:" → "),
+                                String(format:"%.2f",model.maximumSkewPS)))
+                            Image(systemName:"info.circle")
+                        }
+                    }.font(.caption.monospacedDigit()).buttonStyle(.plain).foregroundStyle(DeskColor.accent)
+                        .accessibilityIdentifier("desk.liveRef.quadDetails.\(rx.id.port)")
+                        .help(L("Show relative gain, offset and skew by DMA column."))
+                        .popover(isPresented:$details) {DeskQuadDetails(model:model)}
                 } else {
                     Text(L("Unverified DMA order. Showing nominal timing and factory scaling."))
                         .font(.caption).foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+                }
+                if row.supportsQuadReference {
+                    HStack {
+                        Button(L("Calibrate four cores…")) {confirming=true}
+                            .accessibilityIdentifier("desk.liveRef.quadReference.\(rx.id.port)")
+                            .disabled(!rx.canCheckQuad(console))
+                            .alert(L("Calibrate {0} CH {1} at 5 GS/s?",rx.id.label,one.input),isPresented:$confirming) {
+                                Button(L("Cancel"),role:.cancel) {}
+                                Button(L("Cables disconnected · calibrate")) {rx.checkQuad(console)}
+                            } message:{
+                                Text(L("Disconnect all cables from this module. At 1 MΩ, two ADC alignments and four internal records check DMA order, gain and phase. Starting clears the previous correction for this channel and bandwidth. Existing records are unchanged."))
+                            }
+                        if model != nil {
+                            Button(L("Clear correction")) {rx.clearQuad()}
+                                .disabled(rx.running || rx.openingRecords)
+                        }
+                    }.controlSize(.small)
+                    if let note=rx.quadNote {
+                        Text(verbatim:note).foregroundStyle(model==nil ? DeskColor.amber:DeskColor.muted)
+                            .font(.caption.monospacedDigit()).fixedSize(horizontal:false,vertical:true)
+                    }
                 }
             }
         }
@@ -384,6 +473,8 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var checkingTemperature=false
     @Published private(set) var balanceReport:ADCBalance?
     @Published private(set) var balanceStep:Int?
+    @Published private(set) var checkingQuad=false
+    @Published private(set) var quadSurvey:QuadReference.Survey?
     @Published private(set) var balanceUnconfirmed=false
     @Published private(set) var outputUncertain=false
     var adc:LiveRefDC.Checked? {calibrationReport?.adc}
@@ -667,6 +758,7 @@ struct DeskLiveReferenceButton:View {
         }
         if checkingClock {return L("Checking clock and restoring PXI_Clk10…")}
         if checkingTemperature {return L("Reading local sensor…")}
+        if checkingQuad {return L("Internal reference · checking all four cores…")}
         if let step=balanceStep {
             return step<0 ? L("Checking internal sine · 50 Ω") :
                 L("Identifying ADC cores · {0} / {1}",step,Int(PXIeADCMapSteps))
@@ -753,6 +845,70 @@ struct DeskLiveReferenceButton:View {
             } catch {message=error.scopeDescription}
             await console.endReference(module,stop:cancel)
             checkingTemperature=false
+            stopping=false
+            stop=nil
+        }
+    }
+    var quadNote:String? {
+        guard let survey=quadSurvey,survey.binding==id,survey.input==io.oneChannel?.input,
+              survey.bandwidthMHz==io.bandwidth else {return nil}
+        if let model=survey.candidate,model.qualified,
+           let result=model.confirmation?.checks.suffix(2).max(by:{$0.afterDBc<$1.afterDBc}) {
+            return L("Re-entry verified · {0} MHz · images {1} → {2} dBc",
+                     String(format:"%.3f",result.validationHz/1e6),String(format:"%.1f",result.beforeDBc),
+                     String(format:"%.1f",result.afterDBc))
+        }
+        if survey.records<QuadReference.buffer.limit || survey.rejection=="missingRearm" {
+            return L("Internal reference incomplete. Four-core correction is off.")
+        }
+        return L("The reference failed validation. Four-core correction is off.")
+    }
+    func canCheckQuad(_ console:DeskFleetConsole)->Bool {
+        guard canSelectQuad,let one=io.oneChannel,!running,!openingRecords,!console.reserved.contains(id),
+              QuadReference.accepts(QuadReference.settings(id,one:one,band:io.bandMHz)),
+              let row=console.rows.first(where:{$0.id==id}) else {return false}
+        return row.liveRefAvailable && row.state == .ready && row.front==io.frontPreset &&
+            row.supportsQuadReference && row.livePhaseStep==0 && row.adcCheckNotice==nil && row.outputNotice==nil
+    }
+    func clearQuad() {
+        guard !running,!openingRecords,io.oneChannel != nil else {return}
+        QuadCalibrationCache.shared.remove(id,key:io.key)
+        quadSurvey=nil
+    }
+    func checkQuad(_ console:DeskFleetConsole) {
+        guard canCheckQuad(console),let one=io.oneChannel else {return}
+        let s=QuadReference.settings(id,one:one,band:io.bandMHz)
+        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
+        stop=cancel
+        checkingQuad=true
+        quadSurvey=nil
+        message=nil
+        Task {
+            var submitted=false
+            do {
+                try await console.ownReference(module,stop:cancel,label:L("Internal ADC check · do not connect inputs"))
+                if !cancel.requested {
+                    submitted=true
+                    let worker=Task.detached(priority:.userInitiated) {
+                        QuadCalibrationCache.shared.remove(module,key:s.io.key)
+                        return try LiveRefRun.quadReference(s,stop:cancel,generation:generation,confirmReentry:true)
+                    }
+                    let report=try await worker.value
+                    if !cancel.requested,report.binding==module,io==s.io,stop === cancel {
+                        if let model=report.candidate,model.qualified {
+                            QuadCalibrationCache.shared.install(model)
+                        }
+                        quadSurvey=report
+                    }
+                }
+            } catch is CancellationError where cancel.requested {
+                // A clean user STOP has already been verified in liveRecords.
+            } catch {
+                if submitted,(error as? OneChannel.Failure)?.restored != true {balanceUnconfirmed=true}
+                message=error.scopeDescription
+            }
+            await console.endReference(module,stop:cancel)
+            checkingQuad=false
             stopping=false
             stop=nil
         }
@@ -2430,7 +2586,7 @@ struct DeskLiveRefDetails:View {
             ?? analysis.historyTrace?.span ?? analysis.frame.count:rx.recordShape.points
         return VStack(alignment:.leading,spacing:5) {
             if let row,row.supportsOneRecord || rx.io.oneChannel != nil {
-                DeskQuadPicker(rx:rx,row:row,shared:shared)
+                DeskQuadPicker(rx:rx,console:console,row:row,shared:shared)
                     .disabled(!controlsEnabled || console.reserved.contains(rx.id))
             }
             Picker(L("Points per input"),selection:Binding(get:{rx.recordPoints},set:{rx.selectPoints($0)})) {
@@ -2974,7 +3130,12 @@ struct DeskLiveRefDetails:View {
                 }
             }
             if rx.compensateADC,rx.windowed,analysis.deepFit==nil {
-                Text(L("Zoom in to {0} samples or fewer to correct the trace.",DeepBufferView.detailLimit.formatted()))
+                let active=rx.archive?.arm ?? rx.showing
+                let limit=DeepBufferView.detailLimit.formatted()
+                Text(active?.settings.io.oneChannel==nil ?
+                     L("Zoom in to {0} samples or fewer to correct the trace.",limit):
+                     (active?.quad==nil ? L("This record has no four-core calibration. Showing raw data."):
+                       L("Raw overview. Zoom in to {0} samples or fewer for four-core correction.",limit)))
                     .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
             }
             if rx.compensateADC,let preview=rx.windowed ? analysis.deepFit:rx.preview,preview.enabled {
@@ -2982,6 +3143,10 @@ struct DeskLiveRefDetails:View {
                     Text(verbatim:"CH \(i)   "+fitSummary(preview.tracks[i]))
                         .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.trace("A\(i)"))
                         .fixedSize(horizontal:false,vertical:true)
+                }
+                if !rx.windowed,preview.tracks.contains(where:{$0.usedQuad}) {
+                    Text(L("The corrected trace omits 160 samples at each end. CSV retains every raw sample."))
+                        .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
                 }
                 if !rx.windowed,preview.tracks.contains(where:{$0.fit != nil}) {
                     Text(L("Corrected traces omit 80 samples per end. CSV includes all raw samples."))

@@ -1,0 +1,58 @@
+"""Synthetic 5 GS/s tests of the independent raw-column reference fit."""
+import itertools
+import math
+import unittest
+
+from tools.verify_quad_tone import compare
+
+
+GAIN = [1.02, 1/1.02, 1/1.008, 1.008]
+SKEW = [13., -10., 7., -10.]
+OFFSET = [2., -2., 1., -1.]
+ZERO = -5.
+
+
+def tone(order, hz=193.7e6, angle=.3, amplitude=216, n=16384, skew=SKEW):
+    columns = []
+    for k in range(4):
+        phase = angle + math.tau*hz*(200*order.index(k)+skew[k])/1e12
+        step = math.tau*hz/1.25e9
+        level = ZERO+OFFSET[k]
+        columns.append([round(level+amplitude*GAIN[k]*math.cos(phase+i*step)) for i in range(n)])
+    return columns
+
+
+class QuadTests(unittest.TestCase):
+    def test_permutations(self):
+        for i, order in enumerate(itertools.permutations(range(4))):
+            hz = (70_025_319., 192_813_049., 288_421_929., 475_331_837.)[i % 4]
+            with self.subTest(order=order):
+                check = compare(tone(order, hz), tone(order, hz, 1.8), hz+2.1e6, ZERO)
+                fit = check['columns']
+                self.assertFalse(check['writes_calibration'] or check['absolute_timebase_verified'])
+                self.assertEqual(tuple(fit['order']), order)
+                self.assertLess(abs(check['fit_hz']-hz), 100)
+                for k in range(4):
+                    self.assertAlmostEqual(fit['gain'][k], GAIN[k], delta=.0004)
+                    self.assertAlmostEqual(fit['offset_code'][k], OFFSET[k], delta=.04)
+                    self.assertAlmostEqual(fit['skew_ps'][k], SKEW[k], delta=.35)
+                for row in check['validation']:
+                    self.assertLess(row['projected_image_dbc'], -67)
+                    self.assertLess(row['max_skew_ps'], .8)
+
+    def test_rejected(self):
+        order = [3, 0, 2, 1]
+        good = tone(order)
+        bad = tone(order)
+        bad[-1][512] = 511
+        for row in (tone(order[::-1]), tone(order, amplitude=8), bad, tone(order, 194.2e6),
+                    tone(order, skew=[0., 0., 0., 0.]), good[:3], [x[:8000] for x in good]):
+            with self.assertRaises(ValueError):
+                compare(good, row, 193.7e6, ZERO)
+        for freq in (180e6, 0., math.nan):
+            with self.assertRaises(ValueError):
+                compare(good, good, freq, ZERO)
+
+
+if __name__ == '__main__':
+    unittest.main()

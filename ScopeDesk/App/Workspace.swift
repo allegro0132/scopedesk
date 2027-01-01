@@ -483,6 +483,9 @@ struct DeskWorkspace: View {
             let source=desk.recordingDisplay?.sourceLabel(frame.displaySource) ?? frame.displaySource
             Text(source).lineLimit(1).truncationMode(.middle).foregroundStyle(DeskColor.muted)
                 .minimumScaleFactor(0.85).layoutPriority(-1).help(frame.displaySource)
+            if frame.metadata.details["analogPath"]=="internalQuadReference" {
+                Text(L("Internal reference")).font(mono(10,.semibold)).foregroundStyle(DeskColor.amber)
+            }
             if origin == "fixture" || origin == "simulation" || frame.metadata.details["simulated"]=="true" {
                 Text(origin == "fixture" ? L("Synthetic archive") : "SIM").font(mono(10, .semibold))
                     .padding(.horizontal, 6).padding(.vertical, 2).foregroundStyle(DeskColor.blue)

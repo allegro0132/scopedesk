@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Plays receipts written by the driver's own code on the virtual card back
@@ -158,13 +159,13 @@ enum RecordRingTests {
         return shots
     }
 
-    static func replay(_ shot:Shot,as buffer:RecordRing.Buffer?=nil,base:RecordRing.Counters=RecordRing.Counters(),stopAfter:Int=Int.max,
+    static func replay(_ shot:Shot,as buffer:RecordRing.Buffer?=nil,base:RecordRing.Counters=RecordRing.Counters(),stopAfter:Int=Int.max,reference:Bool=false,
                        prepare:(Card)->Void={_ in},each:(LiveRefFrame,Int)->Void={_,_ in})throws->(Card,RecordRing.Summary,RecordRing.Counters,Bool) {
         let buffer=buffer ?? shot.buffer
         let card=Card(shot,buffer)
         prepare(card)
         var n=0,last=RecordRing.Counters()
-        let decoder=try RecordRing.Decoder(shot.decoder,ordinal:shot.ordinal,prior:shot.prior,buffer:buffer,base:base)
+        let decoder=try RecordRing.Decoder(shot.decoder,ordinal:shot.ordinal,prior:shot.prior,buffer:buffer,base:base,reference:reference)
         let end=try RecordRing.drain(decoder,ring:UnsafeRawPointer(card.ring),control:card.control,call:{try card.run()}) {frames,c in
             for f in frames {each(f,n);n+=1}
             precondition(c.received>=last.received && c.triggers>=last.triggers)
@@ -447,8 +448,238 @@ enum RecordRingTests {
         print("Records: local / PXI paired MR replay, whole-group retention, shared timing, missing files and short STOP passed")
     }
 
-    static func quad(_ shots:[Shot])throws {
-        precondition(shots.count==8)
+    static func reference(_ shot:Shot,after next:Shot)throws->QuadCalibration {
+        let s=shot.decoder.settings
+        let ch=s.input
+        precondition(QuadReference.accepts(s) && s.io.oneChannel?.input==ch)
+        rejects {_=try replay(shot)}
+        rejects {_=try replay(shot,as:.single,reference:true)}
+        rejects {_=try replay(shot,reference:true,prepare:{$0.header={$0.referenceTag=0}})}
+        let order=ch==0 ? [2,3,0,1]:[1,0,3,2]
+        var totals=RecordRing.Counters()
+        func sample(_ changed:Bool=false,rearm:Bool=false,drift:Bool=false)throws->[LiveRefFrame] {
+            let arm=rearm ? next:shot
+            var result=[LiveRefFrame]()
+            // Use the real virtual-driver headers, counts and DMA receipts.
+            // Only replace the simulated payload with known sine samples.
+            let (_,_,counts,_)=try replay(arm,reference:true,prepare:{$0.damage={i,p in
+                let columns=(changed && i==1) ? Array(order.reversed()):order
+                let data=p.assumingMemoryBound(to:Int16.self)
+                for k in 0..<(s.samples/4) {
+                    for (phase,column) in columns.enumerated() {
+                        let t=Double(k*800+phase*200+column*3)+Double(i*1037)+(rearm ? 227:0)
+                        let gain=drift && column==1 ? 1.03:1
+                        let v=gain*(230+Double(column))*cos(t*2*Double.pi*193.7e-6)+Double(column)
+                        data[k*4+column]=Int16(v.rounded())<<6
+                    }
+                }
+            }},each:{frame,_ in result.append(frame)})
+            totals=counts
+            return result
+        }
+        let frames=try sample()
+        let survey=try QuadReference.Survey(s,frames:frames)
+        guard let model=survey.candidate,let independent=survey.independent else {fatalError(survey.rejection ?? "reference")}
+        precondition(survey.records==2 && model.order==order && independent.fit==model.result.fit &&
+                     independent.groupsPerSet==32768 && independent.maxSkewPS<0.3)
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        var history=LiveRefHistory(capacity:2,policy:.fill)
+        try history.append(frames,totals,seconds:1)
+        let folder=try RecordFile.save(history,in:root)
+        let checker=Process(),pipe=Pipe()
+        checker.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+        checker.arguments=["-B","tools/verify_quad_tone.py",folder.path]
+        checker.standardOutput=pipe
+        try checker.run()
+        let output=pipe.fileHandleForReading.readDataToEndOfFile()
+        checker.waitUntilExit()
+        guard checker.terminationStatus==0,
+              let json=try JSONSerialization.jsonObject(with:output) as? [String:Any],
+              json["internal_reference"] as? Bool==true,json["sampled_input"] as? Int==ch,
+              let values=json["columns"] as? [String:Any],values["order"] as? [Int]==order,
+              let phase=values["skew_ps"] as? [Double],let gain=values["gain"] as? [Double],
+              phase.count==4,gain.count==4 else {fatalError("Internal tone independent replay")}
+        for i in 0..<4 {
+            precondition(abs(phase[i]-model.result.fit.skewPS[i])<0.3)
+            precondition(abs(gain[i]-model.result.fit.gain[i])<0.0004)
+        }
+        let cache=QuadCalibrationCache.shared
+        cache.install(model)
+        precondition(!model.qualified && cache.current(s)==nil)
+        let verified=try sample(rearm:true)
+        var repeated=survey
+        try repeated.confirm(s,frames:verified)
+        guard let accepted=repeated.candidate,accepted.qualified else {fatalError("ADC re-entry")}
+        precondition(accepted.result==model.result && accepted.confirmation?.ordinal==next.ordinal &&
+                     accepted.checks.count==4 && accepted.maximumSkewPS<0.3)
+        rejects {try repeated.confirm(s,frames:verified)}
+        var reused=survey
+        rejects {try reused.confirm(s,frames:frames)}
+        for invalid in [[],Array(verified.prefix(1)),try sample(true,rearm:true),try sample(rearm:true,drift:true)] {
+            var failed=survey
+            try failed.confirm(s,frames:invalid)
+            precondition(failed.candidate==nil && failed.rejection != nil)
+        }
+        cache.install(accepted)
+        precondition(cache.current(s)==accepted && cache.snapshot(shot.decoder,ordinal:next.ordinal)==nil)
+        let saved=try RecordFile.open(folder)
+        precondition(saved.frames.count==2 && saved.frames.allSatisfy {$0.internalQuadReference && $0.quad==nil})
+        let recovered=try QuadReference.Survey(s,frames:Array(saved.frames))
+        precondition(recovered.candidate==model && recovered.independent==independent)
+        let url=folder.appendingPathComponent(RecordFile.manifest)
+        var info=try JSONSerialization.jsonObject(with:Data(contentsOf:url)) as! [String:Any]
+        info["internalReferenceHz"]=nil
+        try JSONSerialization.data(withJSONObject:info).write(to:url)
+        rejects {_=try RecordFile.open(folder)}
+        let again=try sample()
+        precondition(again.allSatisfy {$0.quad==nil})
+        let failed=try QuadReference.Survey(s,frames:sample(true))
+        precondition(failed.candidate==nil && failed.independent==nil && failed.rejection != nil)
+        for length in 0...1 {
+            let partial=try QuadReference.Survey(s,frames:Array(frames.prefix(length)))
+            precondition(partial.candidate==nil && partial.rejection=="missingReference")
+        }
+        rejects {_=try QuadReference.Survey(s,frames:Array(frames.reversed()))}
+        rejects {_=try QuadReference.Survey(s,frames:[frames[0],frames[0]])}
+        var unrelated=s;unrelated.quarter=1
+        rejects {_=try QuadReference.Survey(unrelated,frames:frames)}
+        cache.remove(s.id,key:s.io.key)
+        precondition(cache.current(s)==nil)
+        cache.install(accepted)
+        cache.invalidate(s.id)
+        precondition(cache.current(s)==nil)
+        return accepted
+    }
+    // A refused converter transition never owns a DMA slot. A tagged
+    // reply alone cannot clear a fault or consume the next Live ordinal.
+    static func unarmed(_ shot:Shot)throws {
+        let s=shot.decoder.settings,id=s.id,key=s.io.key,one=s.io.oneChannel!
+        let clock=(15<<25) | (236<<14) | (4<<10) | (226<<1)
+        func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(a)|UInt64(b)<<32}
+        let before=["LiveRefOrdinal":3,"LiveRefVerifiedThrough":3,"LiveRefIO":23,
+                    "LiveRefReference":87,"LiveRefBatch":1,"RollingRound":0]
+        for skew in [false,true] {
+            let pre=skew ? clock:0,stage=skew ? 4:1,fault=skew ? 0:20
+            let lanes=skew ? 0x02020102:0
+            let words:[UInt64]=[UInt64(PXIeStampAPI),id.registryID,pair(Int(key),one.mode),pair(5,4),
+                pair(pre,clock),pair(860000,861000),pair(lanes,0x02020202),pair(stage,fault),0,
+                pair(4,0),0,0,1800000,0,1,UInt64(PXIeLiveOneTag)]
+            let card=Card(shot,shot.buffer)
+            let decode=try RecordRing.Decoder(shot.decoder,ordinal:4,prior:87,buffer:shot.buffer)
+            do {
+                _=try RecordRing.drain(decode,ring:UnsafeRawPointer(card.ring),control:card.control,
+                                        call:{words}) {frames,_ in precondition(frames.isEmpty);return true}
+                fatalError("Unarmed request returned a successful ring")
+            } catch let declined as OneChannel.Unarmed {precondition(declined.words==words)}
+            var p=before
+            for field in ["PCICommand","LiveRefInFlight","MultiRecordInFlight","MultiRecordEnd","MultiRecordFault",
+                          "MultiRecordProof","MultiRecordCommitted","MultiRecordArms","MultiRecordTriggers",
+                          "MultiRecordPublished","MultiRecordOverwritten","MultiRecordDiscarded","MultiRecordTransfers",
+                          "QuadReferenceTag","QuadReferenceSelected","QuadReferenceReleased","OneChannelVerified",
+                          "OneChannelCaptureUS","OneChannelHomeError","OneChannelAt","OneChannelValue"] {p[field]=0}
+            p.merge(["MultiRecordIO":Int(key),"MultiRecordOrdinal":4,"MultiRecordRestored":1,
+                     "OneChannelStreaming":1,"OneChannelKey":Int(key),"OneChannelMode":one.mode,
+                     "OneChannelRestored":1,"OneChannelElapsed":1800000,"OneChannelStatus":5,
+                     "OneChannelHomeStage":4,"OneChannelPreAlignment":pre,"OneChannelPostAlignment":clock,
+                     "OneChannelPreAlignUS":860000,"OneChannelPostAlignUS":861000,
+                     "OneChannelLanes":lanes,"OneChannelHomeLanes":0x02020202,
+                     "OneChannelStage":stage,"OneChannelError":fault]) {_,_ in fatalError()}
+            func receipt(_ values:[String:Int])throws->OneChannel.Failure {
+                try one.restoredRefusal(words,id:id,key:key,ordinal:4,before:before,after:values)
+            }
+            let result=try receipt(p)
+            precondition(result.restored && result==(skew ? .lanes(lanes):.refused(stage:1,fault:5)))
+            for field in p.keys {
+                var bad=p;bad[field]=nil
+                rejects {_=try receipt(bad)}
+                bad[field]=p[field]!+1
+                rejects {_=try receipt(bad)}
+            }
+            rejects {_=try replay(shot,prepare:{$0.reply={reply in reply=words}})}
+        }
+    }
+    /// Break a single independently checked fact at a time. In particular
+    /// a different voltage range can have exactly the same zero code.
+    static func damagedQuad(_ folder:URL,channel:Int)throws {
+        typealias Object=[String:Any]
+        let manifest=folder.appendingPathComponent(RecordFile.manifest)
+        let samples=folder.appendingPathComponent(RecordFile.codes)
+        let plain=try Data(contentsOf:manifest)
+        let original=try JSONSerialization.jsonObject(with:plain) as! Object
+        func test(_ label:String,_ mutate:(inout Object)->Void)throws {
+            var info=original
+            mutate(&info)
+            try JSONSerialization.data(withJSONObject:info).write(to:manifest)
+            rejects({_=try RecordFile.open(folder)},label)
+            let verify=Process()
+            verify.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+            verify.arguments=["-B","tools/verify_multi_record.py",folder.path]
+            verify.standardOutput=FileHandle.nullDevice
+            verify.standardError=FileHandle.nullDevice
+            try verify.run();verify.waitUntilExit()
+            precondition(verify.terminationStatus==2,"Independent reader accepted "+label)
+        }
+        // Make sure a change of JSON encoder by itself still passes.
+        try JSONSerialization.data(withJSONObject:original).write(to:manifest)
+        _=try RecordFile.open(folder)
+        for field in ["offsetDAC","scale","columns"] {
+            try test(field) {info in
+                var scales=info["scales"] as! [Object]
+                var scale=scales[channel]
+                switch field {
+                case "scale":
+                    for k in ["mvPerCode","zeroMV"] {scale[k]=(scale[k] as! Double)*2}
+                case "offsetDAC":scale[field]=(scale[field] as! Int)+1
+                default:scale[field]=[3,1,2,0]
+                }
+                scales[channel]=scale
+                info["scales"]=scales
+            }
+        }
+        try test("missing re-entry qualification") {info in
+            var profile=info["quad"] as! Object
+            profile["confirmation"]=nil
+            info["quad"]=profile
+        }
+        try test("stale re-entry ordinal") {info in
+            var profile=info["quad"] as! Object
+            var proof=profile["confirmation"] as! Object
+            proof["ordinal"]=profile["ordinal"]
+            profile["confirmation"]=proof
+            info["quad"]=profile
+        }
+        for i in [2,21,23] {
+            try test("receipt \(i)") {info in
+                var records=info["records"] as! [Object]
+                var header=records[0]["header"] as! [NSNumber]
+                header[i]=NSNumber(value:header[i].uint64Value^1)
+                records[0]["header"]=header
+                info["records"]=records
+            }
+        }
+        let raw=try Data(contentsOf:samples)
+        var broken=raw
+        broken[broken.count-2]^=1
+        try broken.write(to:samples)
+        try test("repacked sample") {$0["sha256"]=RecordStorage.hex(SHA256.hash(data:broken))}
+        try raw.write(to:samples)
+        try plain.write(to:manifest)
+        _=try RecordFile.open(folder)
+    }
+
+    static func quad(_ all:[Shot])throws {
+        precondition(all.count==12)
+        let profiles=try [reference(all[0],after:all[1]),reference(all[2],after:all[3])]
+        print("Reference DMA: 2 inputs × 2 alignments × 2 records, same-fit verification, missing, repeated, reordered and drifted re-arms rejected")
+        let shots=Array(all.dropFirst(4))
+        for ch in 0...1 {
+            for dual in [false,true] {
+                try unarmed(shots.first {$0.decoder.settings.io.oneChannel?.input==ch && $0.decoder.settings.dual==dual}!)
+            }
+        }
+        print("Quad refusal: no ARM, no payload, full restore proof and stale-field rejection passed")
+        rejects {_=try replay(shots[0],reference:true)}
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}
         for shot in shots {
@@ -460,25 +691,10 @@ enum RecordRingTests {
                 _=try replay(shot,each:{f,_ in rows.append(f)})
                 let f=rows[0]
                 precondition(f.quad==nil && f.measuredAtRef==nil)
-                // Use an independently ordered calibration page with the
-                // same binding. No real or simulated capture is modified.
-                let order=[2,3,1,0]
-                var data=[Int16](repeating:0,count:s.samples)
-                for k in 0..<(s.samples/4) {
-                    for (phase,column) in order.enumerated() {
-                        let time=Double(k*800+phase*200+3*column)
-                        let v=(241+Double(column))*cos(time*2*Double.pi*193.7e-6)
-                        data[k*4+column]=Int16(v.rounded())<<6
-                    }
-                }
-                let ref=LiveRefFrame(settings:s,ordinal:f.ordinal-1,scales:f.scales,activeMV:f.activeMV,
-                    rearmMV:f.rearmMV,timing:f.timing,header:f.header,bytes:data.withUnsafeBytes {Data($0)},
-                    tableSHA256:f.tableSHA256)
-                let profile=try QuadCalibration(reference:ref,near:193.7e6)
-                precondition(profile.order==order)
+                let profile=profiles[ch]
                 let cache=QuadCalibrationCache.shared
                 cache.install(profile)
-                precondition(cache.snapshot(shot.decoder,ordinal:ref.ordinal)==nil)
+                precondition(cache.snapshot(shot.decoder,ordinal:profile.ordinal)==nil)
                 precondition(cache.snapshot(shot.decoder,ordinal:f.ordinal)==profile)
                 var other=s;other.io.oneChannel=OneChannel(1-ch)
                 precondition(cache.current(other) != profile)
@@ -487,7 +703,7 @@ enum RecordRingTests {
                 other=s;other.io.bandMHz=175
                 precondition(cache.current(other)==nil)
                 precondition(!profile.matches(s,digest:"bad",ordinal:f.ordinal,scales:f.scales))
-                var selected=ref;selected.quad=profile
+                var selected=f;selected.quad=profile
                 let corrected=try LiveRefDisplay(selected,enabled:true)
                 precondition(corrected.common==160..<(s.samples-160) && corrected.tracks[ch].usedQuad)
                 let canvas=try corrected.canvasFrame()
@@ -503,6 +719,9 @@ enum RecordRingTests {
                 let (_,_,counts,_)=try replay(shot,each:{f,_ in frames.append(f)})
                 try history.append(frames,counts,seconds:1)
             }
+            rejects {_=try replay(shot,prepare:{$0.damage={i,p in
+                if i==0 {p.assumingMemoryBound(to:UInt8.self)[0]^=1}
+            }})}
             rejects {_=try replay(shot,prepare:{$0.header={$0.converterKey=0}})}
             rejects {_=try replay(shot,prepare:{$0.header={$0.converterKey^=1}})}
             let folder=try RecordFile.save(history,in:root)
@@ -513,6 +732,7 @@ enum RecordRingTests {
             try verify.run();verify.waitUntilExit()
             precondition(verify.terminationStatus==0)
             precondition(saved.frames.count==2)
+            if !s.dual {try damagedQuad(folder,channel:ch)}
             for (f,replay) in zip(history.frames,saved.frames) {
                 precondition(f.inputs==[ch] && f.points==s.samples && f.bytes==replay.bytes && f.zero==replay.zero)
                 precondition(f.quad != nil && f.quad==replay.quad && f.settings==replay.settings)

@@ -195,7 +195,7 @@ template<class S> bool writeLevels(S &serial,const Profile &p,unsigned channel,b
            serial.send(0x06561701,0x190000+(low<<4)) && serial.delay(500) && serial.delay(500);
 }
 template<class S> bool selectComparator(S &serial,const Profile &p,unsigned channel,bool rising) {
-    if (channel>1 || !serial.send(selectCommand,normalSource+1+channel)) return false;
+    if (channel>1 || !serial.send(selectCommand,serial.sourceBase+1+channel)) return false;
     for (unsigned i=0;i<2;++i) {
         if (!serial.routeInput(i,p,i==channel?2:1)) return false;
     }

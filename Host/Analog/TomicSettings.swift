@@ -416,7 +416,7 @@ struct TomicProfile {
     var testPresetField:Int { qualifiedPreset?.field ?? (version>=100 ? 1000:0) }
     /// Factory row for all four cores on this input. The DAC is the one
     /// the two-input plan has already selected and the driver has written.
-    func oneChannelScale(input i:Int,offsetDAC:Int)->CenteredLevels.Scale? {
+    func oneChannelScale(input i:Int,offsetDAC:Int)->(mvPerCode:Double,zeroMV:Double)? {
         guard i==0 || i==1,let dac=UInt32(exactly:offsetDAC) else {return nil}
         var span=0.0,zero=0.0
         let valid=data.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) in
@@ -424,8 +424,7 @@ struct TomicProfile {
                 UInt32(filter(i)),UInt32(range(i)),dac,&span,&zero)
         }
         guard valid==1,span.isNormal,span>0,zero.isFinite else {return nil}
-        return CenteredLevels.Scale(input:i,columns:OneChannel.order,offsetDAC:offsetDAC,
-                                    mvPerCode:1000*span/1024,zeroMV:1000*zero)
+        return (1000*span/1024,1000*zero)
     }
     // The disconnected test is pinned by the front-end report. A draft
     // preview cannot change a range already qualified on the card.

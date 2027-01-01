@@ -487,13 +487,14 @@ struct MultiBus {
     // ---- front end -----------------------------------------------------
     uint32_t upper=0,lower=0,offsets[2]{0x8000,0x8000},latchWord=0,source=0x80,levels[2]{};
     unsigned commands=0;
+    std::vector<uint32_t> sourceLog;
     void serial(uint32_t v) {
         // The ADC data mode is restored even if the controller did not stop.
         assert(cmd==2 && !engine[1].running && !engine[2].running && (state==idle || (bad==noStop && v==0x02021710)));
         ++commands;
         if (v==0x065a1701 && (lower>>16)<0x1a) offsets[(lower>>16)&1]=lower&65535;
         if (v==0x025e0701) latchWord=lower;
-        if (v==0x02520701) source=lower;
+        if (v==0x02520701) {source=lower;sourceLog.push_back(lower);}
         if (v==0x06561701) levels[(lower>>16)&1]=lower&65535;
     }
     bool frontReleased() const {

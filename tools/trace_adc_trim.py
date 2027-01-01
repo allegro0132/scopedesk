@@ -116,7 +116,7 @@ class Table(Controls):
         self.pending = None
 
     def verify(self, mode=4):
-        assert type(mode) is int and mode in (0,4)
+        assert type(mode) is int and mode in (0,4,8,10)
         self.bank_mode = mode
         self.previous = {}
         self.hook(0x941aa,self.resolved)

@@ -253,7 +253,8 @@ enum RecordGroupRun {
                 jobs.wait()
                 first=false
                 if let (id,error)=link.failure {
-                    if let message=lease.failure(error,for:id) {failures[id]=message}
+                    if (error as? OneChannel.Failure)?.restored != true,
+                       let message=lease.failure(error,for:id) {failures[id]=message}
                     throw error
                 }
                 func merge(_ s:LiveRefSettings,_ member:inout RecordGroupUpdate.Member)throws {

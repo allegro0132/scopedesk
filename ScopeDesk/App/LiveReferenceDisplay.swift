@@ -102,6 +102,7 @@ struct LiveRefDisplay:Sendable {
             details["adcMode"]=String(one.mode)
             details["adcOrder"]=frame.columnOrder.map(String.init).joined(separator:",")
             details["adcOrderVerified"]=String(frame.fourCoreOrderMeasured)
+            if frame.internalQuadReference {details["analogPath"]="internalQuadReference"}
             details["timingMode"]="nominal"
         }
         if d != 1 {

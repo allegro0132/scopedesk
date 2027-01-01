@@ -472,7 +472,9 @@ struct LiveRefDecoder {
             guard scales.count==2,
                   let scale=p.oneChannelScale(input:one.input,offsetDAC:scales[one.input].offsetDAC)
             else {throw LiveRefFrame.invalid}
-            scales[one.input]=scale
+            let dac=scales[one.input].offsetDAC
+            scales[one.input] = .init(input:one.input,columns:OneChannel.order,offsetDAC:dac,
+                                     mvPerCode:scale.mvPerCode,zeroMV:scale.zeroMV)
         }
         self.scales=scales
         guard scales.count==2,scales[choice.input].offsetDAC==trigger.offsetDAC else {throw LiveRefFrame.invalid}
@@ -817,6 +819,10 @@ struct LiveRefFrame: Sendable, Identifiable {
     var firstPhase:Int {settings.io.oneChannel==nil ? 0:(deepWindow?.first ?? 0)&3}
     var columnOrder:[Int] {quad?.order ?? OneChannel.order}
     var fourCoreOrderMeasured:Bool {quad != nil}
+    var internalQuadReference:Bool {
+        settings.io.oneChannel != nil && settings.batch && header.count==PXIeLiveRefWords &&
+            header[23]==UInt64(PXIeQuadReferenceTag)
+    }
     var packedOrder:UInt32 {
         columnOrder.enumerated().reduce(0) {$0 | UInt32($1.element) << (2*$1.offset)}
     }
@@ -870,8 +876,8 @@ struct LiveRefFrame: Sendable, Identifiable {
     // trigger coordinate even on a replay or when a newer slot arrives.
     var slotZero:Double?=nil
     var slotIdentity:UUID?=nil
-    // Core A opens every group in both modes, so one instant has the same
-    // fraction of a group. The count per group is what doubles.
+    // The TDC fraction identifies a position inside a transfer group.
+    // Four-core mode doubles the number of samples in that group.
     var zero:Double {
         deepZero ?? slotZero ?? (Double(settings.visibleBefore)+2*(timing?.groupFraction ?? 0))*Double(settings.density)
     }

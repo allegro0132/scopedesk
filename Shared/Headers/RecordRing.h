@@ -118,7 +118,14 @@ typedef struct {
     // Valid only with priorReference. Earlier drivers zero this padding.
     uint64_t priorTrailTicks;
     PXIeRecordGroupStamp group;
+    // Nonzero only for the host's explicit, disconnected reference test.
+    uint32_t referenceTag;
 } PXIeRecordRingHeader;
+
+// This tag cannot be a legal point count. No mutable field in the
+// consumer page can change an ordinary acquisition into a reference.
+enum { PXIeQuadReferenceProtocol=1, PXIeQuadReferenceTag=0x35524731,
+       PXIeQuadReferenceRecords=2, PXIeQuadReferenceUS=250000 };
 
 enum { PXIeRecordRingFirst = 1, PXIeRecordRingWitnessed = 2, PXIeRecordRingWrapped = 4 };
 typedef struct {

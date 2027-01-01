@@ -73,6 +73,14 @@ After checking calibration, ADC readback and the front ends on both cards, choos
 
 Files ending in `.pxpassive` are synthetic pulse tests. The workbench labels them **SD200 simulation**.
 
+### Single-input 5 GS/s interleaving
+
+In development build v430, stop an independent PXIe-5160 and choose **ADC input** on the hardware page or in **Live → Hardware trigger → Trigger**. Prepare both inputs at 1 Vpp, DC and 1 MΩ, with the same 20, 175 or 300 MHz bandwidth. Either input can trigger. Only the selected input produces a trace. Changing this setting leaves acquisition idle. Choose **CH 0 + CH 1** to return to two inputs.
+
+The nominal interval is 200 ps. Analog bandwidth still depends on the front end. The 16 lengths span 8,192 to 1,073,741,248 samples. Circular overwrite, stop when full, pairs and holdoff use the hardware trigger settings. Above 536,870,336 samples per record the second arm follows readout of the first record. An edge during readout can be missed. Software trigger continues to use two inputs.
+
+**Disconnect every lead from this module** before choosing **Calibrate four cores…**. Starting clears the previous correction for this input and bandwidth. After two internal reference records the driver returns to dual input, realigns and tests the same coefficients on two more records. When all four pass, select the DMA order to inspect relative gain, offset and skew. A missing or unstable signal leaves new captures uncorrected. Zoom in for corrected samples. The overview keeps raw extrema and recordings preserve the original codes and their correction. This experimental mode has only been tested offline. Its column order, accuracy and physical operation still need verification.
+
 ### Automatic interleave correction for full-rate Buffer records
 
 Choose a Buffer recording, module and segment in **Acquisition groups**. **Interleaved ADC correction** is on by default in v339. Each ADC pair reports its gain mismatch, time skew and improvement on independent validation data. A weak periodic signal also shows the carrier frequency. For these signals, v351 estimates gain and phase with two sets of windows offset by half a window and reserves half of the record for independent checks. If a check fails, that input keeps its raw codes and displays the reason.

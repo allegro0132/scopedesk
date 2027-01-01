@@ -3,6 +3,8 @@
 #include "../Driver/Tomic/TomicRelock.hpp"
 #include "../Driver/Tomic/TomicOneChannel.hpp"
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 namespace one=topaz::oneChannel;
 namespace ck=topaz::clockInput;
 
@@ -155,7 +157,30 @@ static std::vector<uint32_t> modeWords(const std::vector<Word> &log) {
     return v;
 }
 
-int main() {
+// Optional offline input is one redacted numeric block, already checked
+// by tools.verify_calibration.validate. No values or identities are logged.
+static int numeric() {
+    uint8_t image[0x7000];
+    if (std::fread(image,1,sizeof image,stdin)!=sizeof image || std::getchar()!=EOF || std::ferror(stdin))
+        return 2;
+    for (unsigned input:{0u,1u}) {
+        if (!pxieTomicOneCalibrated(image,sizeof image,input ? 10:8)) return 3;
+        for (unsigned filter:{20u,175u,0u}) {
+            PXIeTomicKeys k{};
+            if (pxieTomicKeys(input,1000000,0,filter,1000,0,&k)!=PXIeTomicOK) return 4;
+            const auto mid=pxieTomicU32(image,k.mid);
+            double span=0,zero=0;
+            if (!pxieTomicOneScale(image,sizeof image,input,filter,1000,mid,&span,&zero) ||
+                !(span>0.8 && span<1.2 && zero>=-0.1 && zero<=0.1)) return 5;
+        }
+    }
+    std::puts("Numeric image passed both quad rows and all six 1 MOhm scale checks");
+    return 0;
+}
+
+int main(int argc,char **argv) {
+    if (argc==2 && !std::strcmp(argv[1],"--check-rows")) return numeric();
+    if (argc!=1 && (argc!=2 || std::strcmp(argv[1],"--one"))) return 2;
     const auto cal=factory();
     assert(cal.ok());
     auto chip=std::make_unique<Chip>();
@@ -202,6 +227,8 @@ int main() {
         assert(ok.r.streaming && ok.r.captured() && ok.armed==1 && ok.r.captureUS==60000000);
         auto skew=drive(cal,trim,input,[](ScopeBus &d,one::Report&){d.skewed=true;},true,1,true);
         assert(skew.r.clean() && !skew.armed && !skew.r.captured() && !skew.r.sameGroup());
+        auto empty=drive(cal,trim,input,none,true,0,true);
+        assert(empty.r.clean() && !empty.r.captured() && empty.r.fault==one::Fault::capture);
         auto fail=drive(cal,trim,input,none,false,70000000,true);
         assert(fail.r.clean() && fail.armed==1 && !fail.r.captured());
     }

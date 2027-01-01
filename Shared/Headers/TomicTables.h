@@ -194,6 +194,9 @@ static inline int pxieTomicOneCalibrated(const uint8_t *data, size_t length, uin
 // same input, band and range. Only the high impedance paths are used. The
 // DAC word stays the one the two-input plan selected. This row says which
 // input voltage it centres, and the span of all four cores together.
+// Logical CH1 + ADC mode 10 resolves to path 5, not path 6 (raw ADC 2).
+// The voltage keys use logical channel 1. The converter trims above really
+// do use mode 10. See tools/trace_quad_reference.py for both resolutions.
 // NI populates it on two-input boards but documents no 5160 limits for it.
 static inline int pxieTomicOneScale(const uint8_t *data, size_t length, uint32_t input,
                                     uint32_t filterMHz, uint32_t rangeMV, uint32_t dac,

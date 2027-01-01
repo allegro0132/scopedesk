@@ -209,7 +209,9 @@ struct HeldFront {
 
 template<class Receiver>
 bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},bool series=false,unsigned window=0,
-             HeldFront *held=nullptr,record::LiveDepth depth={}) {
+             HeldFront *held=nullptr,record::LiveDepth depth={},bool reference=false) {
+    if (reference && (held || series || window!=2 || !depth.enabled() || b.e.profile.loadMask ||
+        b.e.profile.acMask || b.e.io.plan.digital || b.e.io.plan.bnc)) return false;
     if ((window || depth.enabled()) && series) return false;
     auto &e=b.e;
     auto &r=b.r;
@@ -230,7 +232,7 @@ bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},boo
     if (held && held->active) {
         if (!r.handoff.fromRef || !idleReceiver(e.before) || !held->take(b) ||
             !c.put(0x20e0c,e.io.mode(e.rising))) return r.fail(Error::context);
-    } else if (!s.selectNormal() || !s.enable(e.profile) || !b.select()) return false;
+    } else if (!s.selectNormal(reference) || !s.enable(e.profile) || !b.select()) return false;
     if (!b.mux()) return false;
     for (unsigned i=0;i<2;++i)
         if (s.offsets[i]!=e.profile.bias[i][center] || s.capacitors[i]!=e.profile.cap[i])
