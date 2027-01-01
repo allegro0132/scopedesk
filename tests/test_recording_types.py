@@ -122,7 +122,7 @@ class RecordingTypes(unittest.TestCase):
 
             # The multi-record driver retains its build number across desk refreshes.
             env.update(TOPAZ_FLEET="1", TOPAZ_RECONNECT="1")
-            for override in (None, "421", "500"):
+            for override in (None, "421", "422", "500"):
                 if override is None:
                     env.pop("BUILD_NUMBER", None)
                 else:
@@ -131,15 +131,15 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "422")
+                self.assertEqual(desk["CFBundleVersion"], override or "423")
                 self.assertEqual(driver["CFBundleVersion"], override or "420")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
 
-                # Upgrade hosts 420 and 421 with the stock 420 extension.
-                # Preserve custom host/extension pairs, even build 421.
+                # Upgrade stock hosts 420 through 422 with the unchanged extension.
+                # Preserve custom builds where host and extension advanced together.
                 prior = probe.read_bytes()
-                for old in ([override] if override else ["420", "421", "422"]):
+                for old in ([override] if override else ["420", "421", "422", "423"]):
                     desk["CFBundleVersion"] = old
                     (app / "Info.plist").write_bytes(plistlib.dumps(desk))
                     subprocess.run([sys.executable, "-B", "-c",
@@ -147,7 +147,7 @@ class RecordingTypes(unittest.TestCase):
                                     "import bundle; bundle.refresh_desk(pathlib.Path(sys.argv[2]))",
                                     str(ROOT), str(app.parent)], cwd=base, env=env, check=True)
                     updated = plistlib.loads((app / "Info.plist").read_bytes())
-                    self.assertEqual(updated["CFBundleVersion"], override or "422")
+                    self.assertEqual(updated["CFBundleVersion"], override or "423")
                     self.assertEqual(prior, probe.read_bytes())
 
 

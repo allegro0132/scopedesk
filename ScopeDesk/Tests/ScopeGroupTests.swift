@@ -118,10 +118,78 @@ import SwiftUI
         try await discovery(Array(list.prefix(2)))
         try await replacement(list)
         try await geometry(list)
+        await streamSelection(list)
+        cursorBoundaries(a)
         if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_GROUP_RECEIPTS"] {
             try await groupReceipts(fixture)
         }
         print("Scope group: single, arbitrary ports, 16 lengths, independent rates, shared source reversal, phase guard, hot replacement, common timeline")
+    }
+
+    private static func streamSelection(_ rows:[FleetDevice])async {
+        let panel=await console(Array(rows.prefix(2))),scope=DeskScopeGroup()
+        let a=rows[0].id,b=rows[1].id
+        scope.reconcile(panel)
+        scope.changeStream(a,console:panel,rate:.mb4,window:16)
+        scope.changeStream(b,console:panel,rate:.mb250,window:64)
+        let original=panel.selected
+        precondition(scope.focus(original)==b)
+        scope.choose(.shared,console:panel,rolling:true)
+        let linked=panel.selected
+        precondition(linked.source==b && linked.members.allSatisfy {$0.rate == .mb250 && $0.windowMiB==64})
+        scope.changeStream(a,console:panel,rate:.mb20,window:1)
+        precondition(panel.selected==linked)
+        scope.select(a,console:panel)
+        precondition(panel.selected.source==a && panel.selected.members==linked.members)
+        scope.changeStream(a,console:panel,rate:.mb80,window:32)
+        precondition(panel.selected.members.allSatisfy {$0.rate == .mb80 && $0.windowMiB==32})
+        scope.choose(.independent,console:panel,rolling:true)
+        precondition(panel.selected==original)
+        scope.changeStream(b,console:panel,rate:.mb667)
+        scope.choose(.shared,console:panel,rolling:true)
+        precondition(panel.selected.source==b && panel.selected.members.allSatisfy {$0.rate == .mb80 && $0.windowMiB==64})
+        scope.toggle(a,console:panel,rolling:true)
+        precondition(panel.selected.timing == .independent && panel.selected.members.first?.rate == .mb667)
+        print("Rolling selection: second source, common window, listener edit refusal, rate fallback and independent restore passed")
+    }
+
+    private static func cursorBoundaries(_ id:FleetBinding) {
+        let rates=(1...2500).filter {pxieTriggerDivider(UInt32($0)) != 0}
+        let key=ScopeInput(card:id,channel:0)
+        var count=0
+        for n in LiveRefSettings.recordSizes {
+            let cut=n>65536 ? 512:32
+            let bins=[ScopeBand(first:0,last:cut-1,low:1,high:1),ScopeBand(first:cut,last:n-1,low:2,high:2)]
+            for divisor in rates {
+                for fraction in [0.0,0.05,0.125,0.251,0.6,1.53] {
+                    for shift in [0.0,113571.0,-170.5] {
+                        let clock=ScopeClock(samples:n,stepNS:0.4*Double(divisor),zero:Double(n/2)+fraction,shiftPS:shift)
+                        let line=ScopeLine(input:key,clock:clock,bands:bins,millivolts:true,corrected:false,lanes:"")
+                        let detail=ScopeLine(input:key,clock:clock,bands:[.init(first:0,last:0,low:1,high:1)],
+                                             millivolts:true,corrected:false,lanes:"")
+                        let first=clock.time(0),at=clock.time(cut),end=clock.time(n)
+                        precondition(line.read(first)?.low==1 && line.read(first.nextDown)==nil)
+                        precondition(line.read(at.nextDown)?.low==1 && line.read(at)?.low==2)
+                        precondition(detail.read(first)?.low==1 && detail.read(first.nextDown)==nil)
+                        precondition(line.read(end.nextDown)?.low==2 && line.read(end)==nil)
+                        count+=1
+                    }
+                }
+            }
+        }
+        let stream=ScopeClock(samples:2,stepNS:50,zero:1,latest:true)
+        let right=ScopeLine(input:key,clock:stream,bands:[.init(first:1,last:1,low:2,high:2)],
+                            millivolts:false,corrected:false,lanes:"")
+        precondition(right.read(0)?.low==2 && right.read(Double.zero.nextUp)==nil && right.read(.nan)==nil)
+        let full=ScopeSpan(lower:-10000,upper:10000)
+        var camera=ScopeCamera()
+        camera.zoom(1e6,full:full,anchor:0.5,minimum:3.2)
+        let slower=camera.visible(full,minimum:8000)
+        precondition(slower.width==8000 && slower.time(0.5)==0)
+        camera.pan(5000,full:full,minimum:8000)
+        precondition(camera.visible(full,minimum:8000).time(0.5)==5000)
+        precondition(rates.count==17 && count==4896)
+        print("Cursor: \(count) clocks, exact envelope boundaries, rolling endpoint and zoom after a rate change passed")
     }
 
     static func discovery(_ rows:[FleetDevice])async throws {

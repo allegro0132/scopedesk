@@ -292,8 +292,10 @@ final class DeskFleetConsole: ObservableObject {
                     draft.members[i].edge=nil
                 }
             } else {
-                let rate=draft.members[0].rate.pairSelector==nil ? RollingRate.mb80:draft.members[0].rate
-                let size=max(draft.members[0].windowMiB,rate.minimumWindowMiB)
+                // Membership order need not match the selected pulse source.
+                let lead=draft.members.first {$0.id==draft.source} ?? draft.members[0]
+                let rate=lead.rate.pairSelector==nil ? RollingRate.mb80:lead.rate
+                let size=max(lead.windowMiB,rate.minimumWindowMiB)
                 for i in draft.members.indices {draft.members[i].rate=rate;draft.members[i].windowMiB=size}
             }
         }

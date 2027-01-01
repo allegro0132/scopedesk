@@ -51,22 +51,27 @@ struct ScopeClock:Equatable,Sendable {
 
 struct ScopeCamera:Equatable,Sendable {
     private(set) var selected:ScopeSpan?
-    func visible(_ full:ScopeSpan)->ScopeSpan {
-        guard let chosen=selected,chosen.width<full.width else {return full}
-        let left=min(full.upper-chosen.width,max(full.lower,chosen.lower))
-        return .init(lower:left,upper:left+chosen.width)
+    func visible(_ full:ScopeSpan,minimum:Double=0)->ScopeSpan {
+        guard let chosen=selected else {return full}
+        // The same camera survives a rate change or a return to rolling
+        // capture. A magnified full-rate window may be shorter than a
+        // single sample of the new signal.
+        let width=max(minimum,chosen.width)
+        guard width<full.width else {return full}
+        let left=min(full.upper-width,max(full.lower,chosen.lower-(width-chosen.width)/2))
+        return .init(lower:left,upper:left+width)
     }
     mutating func zoom(_ factor:Double,full:ScopeSpan,anchor:Double,minimum:Double) {
         guard factor.isFinite,factor>0,anchor.isFinite,full.width>0 else {return}
-        let old=visible(full),n=min(full.width,max(minimum,old.width/factor))
+        let old=visible(full,minimum:minimum),n=min(full.width,max(minimum,old.width/factor))
         if n>=full.width {selected=nil;return}
         let x=min(1,max(0,anchor))
         let left=min(full.upper-n,max(full.lower,old.time(x)-x*n))
         selected = .init(lower:left,upper:left+n)
     }
-    mutating func pan(_ delta:Double,full:ScopeSpan) {
+    mutating func pan(_ delta:Double,full:ScopeSpan,minimum:Double=0) {
         guard delta.isFinite,selected != nil else {return}
-        let old=visible(full)
+        let old=visible(full,minimum:minimum)
         let left=min(full.upper-old.width,max(full.lower,old.lower+delta))
         selected = .init(lower:left,upper:left+old.width)
     }
@@ -111,9 +116,13 @@ struct ScopeLine:Sendable {
     var points:Bool {bands.first.map {$0.first==$0.last} ?? false}
 
     func read(_ ns:Double)->ScopeBand? {
-        let s=clock.index(ns)
-        guard s.isFinite,s>=0,s<Double(clock.samples) else {return nil}
-        let index=points ? Int(s.rounded()):Int(s)
+        let span=clock.span
+        guard ns.isFinite,ns>=span.lower,clock.latest ? ns<=span.upper:ns<span.upper,
+              let nearest=Int(exactly:clock.index(ns).rounded()) else {return nil}
+        // The inverse can round across an integer at an exact sample time
+        // (e.g. -3e-8 instead of 0 on a 536M record). Decide which side
+        // of an envelope boundary is visible in the original time domain.
+        let index = !points && ns<clock.time(nearest) ? nearest-1:nearest
         var lo=0,hi=bands.count
         while lo<hi {
             let mid=(lo+hi)/2

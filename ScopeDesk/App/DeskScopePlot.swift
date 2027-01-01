@@ -62,7 +62,7 @@ struct DeskScopePlot:View {
         (x-Self.left)/max(1,width-Self.left-Self.right)
     }
     private func move(_ amount:Double) {
-        scope.layout.camera.pan(amount*window.width,full:snapshot.full)
+        scope.layout.camera.pan(amount*window.width,full:snapshot.full,minimum:snapshot.minimum)
     }
     private func probe(_ key:ScopeInput)->Double {
         scope.layout.probe10.contains(key) && snapshot.lines[key]?.millivolts != false ? 10:1
@@ -249,7 +249,7 @@ struct DeskScopePlot:View {
                 .gesture(DragGesture(minimumDistance:3).onChanged {g in
                     var base=drag ?? scope.layout.camera
                     if drag==nil {drag=base}
-                    base.pan(-g.translation.width/max(1,width-Self.left-Self.right)*window.width,full:snapshot.full)
+                    base.pan(-g.translation.width/max(1,width-Self.left-Self.right)*window.width,full:snapshot.full,minimum:snapshot.minimum)
                     scope.layout.camera=base
                 }.onEnded {_ in drag=nil})
         }.accessibilityLabel(L("Group waveforms")).accessibilityIdentifier("scope.timeline")
@@ -268,7 +268,7 @@ struct DeskScopePlot:View {
         while !Task.isCancelled {
             do {
                 if let request=scene(),!request.traces.isEmpty {
-                    let full=request.full,view=scope.layout.camera.visible(full)
+                    let full=request.full,view=scope.layout.camera.visible(full,minimum:request.minimum)
                     let ids=request.traces.map(\.stamp)
                     if snapshot.stamps != ids || snapshot.window != view || snapshot.timing != request.timing || snapshot.warning != request.warning || error != nil {
                         let data=try await sampler.read(request,window:view)

@@ -169,6 +169,13 @@ struct DeskScopeStream:View {
     }
 
     private var sidebar:some View {
+        ScrollViewReader {proxy in
+            memberList.onChange(of:scope.focus(plan)) {id in
+                if !hardware,let id {proxy.scrollTo(id)}
+            }
+        }
+    }
+    private var memberList:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:15) {
                 HStack {
@@ -191,7 +198,7 @@ struct DeskScopeStream:View {
                             L("Independent rates. Each trace ends at its own newest sample."))
                             .foregroundStyle(DeskColor.muted).font(.callout).fixedSize(horizontal:false,vertical:true)
                         if shared {Text(L("Use Hardware trigger for a shared analog edge.")).font(.caption)}
-                        ForEach(plan.ordered) {member in streamMember(member)}
+                        ForEach(plan.ordered) {member in streamMember(member).id(member.id)}
                     }
                 }
                 if let item=capture {
@@ -211,10 +218,12 @@ struct DeskScopeStream:View {
     private func streamMember(_ member:FleetPlan.Member)->some View {
         let id=member.id
         let row=console.rows.first {$0.id==id}
+        let focused=scope.focus(plan)==id && plan.members.count>1
         let choices=RollingRate.choices(paired:shared,version:row?.version)
         return VStack(alignment:.leading,spacing:9) {
             HStack {
                 Text(verbatim:id.label+"  ·  PXIe-5160").font(mono(12,.semibold))
+                    .foregroundStyle(focused ? DeskColor.accent:DeskColor.ink)
                 Spacer()
                 if plan.source==id {Text(L("Source")).foregroundStyle(DeskColor.accent)}
             }
@@ -232,15 +241,17 @@ struct DeskScopeStream:View {
                     if let text=run.failures[id] {Text(verbatim:text).foregroundStyle(DeskColor.amber)}
                 }
             }
-            Picker(L("Sample rate"),selection:Binding(get:{member.rate},set:{console.change(id,rate:$0)})) {
+            Picker(L("Sample rate"),selection:Binding(get:{member.rate},set:{scope.changeStream(id,console:console,rate:$0)})) {
                 ForEach(choices,id:\.self) {r in Text(verbatim:compact(r.samplesPerSecond,"S/s",digits:5)).tag(r)}
             }.disabled(running || (shared && plan.source != id))
-            Picker(L("RAM window"),selection:Binding(get:{member.windowMiB},set:{console.change(id,window:$0)})) {
+            Picker(L("RAM window"),selection:Binding(get:{member.windowMiB},set:{scope.changeStream(id,console:console,window:$0)})) {
                 ForEach(member.rate.windowSizes,id:\.self) {n in Text(verbatim:"\(n) MiB").tag(n)}
             }.disabled(running || (shared && plan.source != id))
             Text(verbatim:compact(Double(member.windowMiB<<18)/member.rate.samplesPerSecond,"s")+"  ·  " +
                  String(format:"%.1f MB/s",member.rate.bytesPerSecond/1e6)).font(mono(11)).foregroundStyle(DeskColor.muted)
         }.padding(12).background(DeskColor.background,in:RoundedRectangle(cornerRadius:8))
+            .overlay(RoundedRectangle(cornerRadius:8)
+                .stroke(focused ? DeskColor.accent.opacity(0.48):Color.clear).allowsHitTesting(false))
     }
 
     private func edge<T>(_ member:FleetPlan.Member,_ key:WritableKeyPath<FleetPlan.Edge,T>)->Binding<T> {

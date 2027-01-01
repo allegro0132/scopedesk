@@ -1174,7 +1174,7 @@ struct DeskLiveReference:View {
                     }
                 }.padding(.horizontal).frame(height:60)
                 strip
-                Text(console.notice ?? L("Select one or more modules."))
+                Text(group.issue ?? console.notice ?? L("Select one or more modules."))
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
@@ -1222,7 +1222,6 @@ struct DeskLiveReference:View {
                 receivers[plan.source.id]?.message=error.scopeDescription
                 let text=L("Could not arm {0} and {1}. No other module was started.",plan.source.id.label,plan.listener.id.label)
                 group.issue=text+" "+error.scopeDescription
-                console.message=group.issue
                 FileHandle.standardError.write(Data(("ScopeDesk: "+error.scopeDescription+"\n").utf8))
             }
         }
