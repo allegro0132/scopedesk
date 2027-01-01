@@ -82,7 +82,7 @@ struct DeskScopePlot:View {
                 HStack(spacing:5) {
                     Image(systemName:on ? "checkmark.square.fill":"square")
                     Text(verbatim:key.name).font(mono(11,.semibold))
-                }.padding(.horizontal,6).frame(height:26).contentShape(Rectangle())
+                }.padding(.horizontal,members.count>2 ? 3:6).frame(height:26).contentShape(Rectangle())
             }.disabled(on && shown.count==1).help(L("Show or hide {0}",key.name))
                 .accessibilityIdentifier("scope.trace.\(key.card.port).\(key.channel)")
                 .accessibilityValue(on ? L("Visible"):L("Hidden"))
@@ -139,8 +139,18 @@ struct DeskScopePlot:View {
 
     private var tools:some View {
         HStack(spacing:12) {
-            ScrollView(.horizontal,showsIndicators:false) {
-                HStack(spacing:6) {ForEach(inputs) {key in channel(key)}}.fixedSize()
+            scopeChoiceRow(L("All channels"),id:"scope.traces.all") {
+                HStack(spacing:members.count>2 ? 4:6) {ForEach(inputs) {key in channel(key)}}
+            } choices:{
+                Button(L("Show all channels")) {scope.layout.hidden.subtract(inputs)}
+                Divider()
+                ForEach(inputs) {key in
+                    let on=shown.contains(key)
+                    Toggle(isOn:Binding(get:{on},set:{
+                        if $0 != on {scope.layout.toggle(key,among:inputs)}
+                    })) {Text(verbatim:key.name)}
+                        .disabled(on && shown.count==1)
+                }
             }.frame(height:28)
             extra
             Picker(L("Channel layout"),selection:$scope.layout.overlay) {
@@ -324,16 +334,21 @@ struct DeskScopePlot:View {
         context.stroke(grid,with:.color(DeskColor.line),lineWidth:0.7)
         context.stroke(bold,with:.color(DeskColor.muted.opacity(0.32)),lineWidth:0.8)
         let empty=visible.allSatisfy {snapshot.lines[$0]==nil}
+        // Distribute the overlay legend over the available height. In a
+        // crowded chassis, collapse the scale line before skipping names.
+        let labelHeight=overlay ? min(41,h/Double(max(1,visible.count))):height
+        let labelStride=max(1,Int(ceil(14/labelHeight)))
+        let scaleFits=labelHeight>=34
         for (i,key) in visible.enumerated() {
             let y=top+height*Double(overlay ? 0:i)
             let mid=y+height/2-height*(scope.layout.offset[key] ?? 0)
             let full=Double(snapshot.lines[key]?.millivolts==false ? 1024:1000)/gain(key)
             let per=full/Double(overlay ? 8:4)
             let color=key.color
-            let at=overlay ? top+16+Double(i)*41:y+height/2
-            if at+10<end {
-                label(key.name,.init(x:12,y:at-8),color,bold:true)
-                if height>32 {label(value(per,key:key)+"/div",.init(x:12,y:at+9),DeskColor.muted)}
+            let at=top+(Double(i)+0.5)*labelHeight
+            if i%labelStride==0 {
+                label(key.name,.init(x:12,y:at-(scaleFits ? 8:0)),color,bold:true)
+                if scaleFits {label(value(per,key:key)+"/div",.init(x:12,y:at+9),DeskColor.muted)}
             }
             guard let line=snapshot.lines[key] else {
                 if !empty && !overlay && height>25 {

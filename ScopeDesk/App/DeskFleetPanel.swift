@@ -148,8 +148,7 @@ struct DeskFleetPanel:View {
                 #endif
                 Text(L("Recordings")).font(.headline)
                 if !console.records.isEmpty {
-                    let bytes=console.records.reduce(UInt64(0)) {$0+$1.capture.bytes}
-                    Text(L("Retained payload {0} MiB",String(format:"%.1f",Double(bytes)/1048576)))
+                    Text(verbatim:console.recordingSummary).fixedSize(horizontal:false,vertical:true)
                         .monospacedDigit().font(.caption).foregroundStyle(DeskColor.muted)
                 }
                 if console.records.isEmpty {
@@ -159,7 +158,7 @@ struct DeskFleetPanel:View {
                 ForEach(console.records.reversed()) {item in
                     let r=item.capture
                     let mode=r.plan.buffer == nil ? "Live":"Buffer"
-                    entry(r.plan.name,mode+String(format:" · %.1f MiB · ",Double(r.bytes)/1048576)+(item.saved==nil ? L("RAM"):L("Saved")),
+                    entry(item.title,mode+" · "+item.sizeMiB+" MiB · "+(item.saved==nil ? L("RAM"):L("Saved")),
                           symbol:item.saved==nil ? "memorychip":"doc",selected:item.id==console.shown,active:false) {
                         console.shown=item.id
                     }
@@ -460,10 +459,9 @@ struct DeskFleetPanel:View {
 
     #endif
     private func history(_ item:DeskFleetConsole.Item)->some View {
-        let plan=item.capture.plan
-        return VStack(alignment:.leading,spacing:16) {
+        VStack(alignment:.leading,spacing:16) {
             HStack {
-                Text(plan.name).font(.title2)
+                Text(verbatim:item.title).font(.title2)
                 Text(item.saved?.lastPathComponent ?? L("In memory")).foregroundStyle(DeskColor.muted)
                 Spacer()
                 Button(L("Release")) {

@@ -79,6 +79,30 @@ enum FleetDesktopTests {
         fatalError("Group editor did not settle")
     }
 
+    // Archive replay validates and decodes every sample. The unoptimized
+    // test build can take longer than a normal UI state change. Bound each
+    // import independently and require a newly selected, saved entry.
+    static func openFixture(_ path:String,in controller:DeskFleetConsole) async throws {
+        let archive=URL(fileURLWithPath:path).standardizedFileURL
+        let before=controller.records.count,unsaved=controller.unsaved
+        let began=ProcessInfo.processInfo.systemUptime
+        precondition(!controller.opening)
+        controller.open(archive)
+        while controller.opening {
+            guard ProcessInfo.processInfo.systemUptime-began<90 else {
+                throw ScopeError("Timed out reading "+archive.lastPathComponent)
+            }
+            try await Task.sleep(nanoseconds:10_000_000)
+        }
+        guard let item=controller.recording,item.saved==archive,
+              item.id==controller.records.last?.id,controller.records.count==before+1,
+              controller.unsaved==unsaved else {
+            throw ScopeError("Failed to open "+archive.lastPathComponent+" · "+(controller.message ?? "unexpected selection"))
+        }
+        print("Replay",archive.lastPathComponent,item.sizeMiB,"MiB",
+              String(format:"%.2f s",ProcessInfo.processInfo.systemUptime-began))
+    }
+
     static func concurrent(_ rows:[FleetDevice]) async throws {
         let ids=rows.prefix(3).map(\.id)
         let manager=FleetCoordinator()
@@ -1248,10 +1272,7 @@ enum FleetDesktopTests {
             active.stopAll()
             try await awaitState {!active.busy}
             if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_REPLAY"] {
-                let archive=URL(fileURLWithPath:path)
-                controller.open(archive)
-                while controller.opening {try await Task.sleep(nanoseconds:10_000_000)}
-                precondition(controller.recording?.saved==archive)
+                try await openFixture(path,in:controller)
                 try await render(controller,name:"history",size:NSSize(width:1160,height:765),folder:folder)
                 try await render(controller,name:"comparison",size:NSSize(width:820,height:470),folder:folder)
                 try await render(controller,name:"timing",size:NSSize(width:530,height:395),folder:folder)
@@ -1275,10 +1296,7 @@ enum FleetDesktopTests {
                 precondition(host.primary==selected.channels[0] && host.secondary==selected.channels[1])
             }
             if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_BUFFER"] {
-                let archive=URL(fileURLWithPath:path)
-                controller.open(archive)
-                while controller.opening {try await Task.sleep(nanoseconds:10_000_000)}
-                precondition(controller.recording?.saved==archive)
+                try await openFixture(path,in:controller)
                 guard case .buffer(let run)=controller.recording?.capture else {throw SD200Plan.changed}
                 let report=FleetInspection.Recording(.buffer(run))
                 precondition(report.tracks.count==2 && report.request.sourcePort==9 && report.missingPorts.isEmpty)
@@ -1287,20 +1305,14 @@ enum FleetDesktopTests {
                 try await render(controller,name:"buffer-timing",size:NSSize(width:530,height:350),folder:folder)
             }
             if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_TONE"] {
-                let archive=URL(fileURLWithPath:path)
-                controller.open(archive)
-                while controller.opening {try await Task.sleep(nanoseconds:10_000_000)}
-                precondition(controller.recording?.saved==archive)
+                try await openFixture(path,in:controller)
                 try await render(controller,name:"tone",size:NSSize(width:820,height:680),folder:folder)
                 try await render(controller,name:"series",size:NSSize(width:540,height:430),folder:folder)
                 try await render(controller,name:"interleave",size:NSSize(width:820,height:566),folder:folder)
             }
             if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_PARTIAL"] {
-                let archive=URL(fileURLWithPath:path)
-                controller.open(archive)
-                try await awaitState {!controller.opening}
-                guard case .live(let recording)=controller.recording?.capture,
-                      controller.recording?.saved==archive else {throw SD200Plan.changed}
+                try await openFixture(path,in:controller)
+                guard case .live(let recording)=controller.recording?.capture else {throw SD200Plan.changed}
                 let report=FleetInspection.Recording(.live(recording))
                 precondition(report.missingPorts==[9] && report.timingEvidence==nil)
                 precondition(report.tracks.map(\.port)==[0,7,15])

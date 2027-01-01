@@ -1,6 +1,25 @@
 #if PXIE_NATIVE_DESK && os(macOS)
 import SwiftUI
 
+/// Keep normal selections one click away. A clipped row also needs a
+/// mouse and keyboard route to every item, including off-screen modules.
+@MainActor
+func scopeChoiceRow<Controls:View,Choices:View>(_ title:String,id:String,
+                                               @ViewBuilder controls:()->Controls,
+                                               @ViewBuilder choices:@escaping ()->Choices)->some View {
+    let row=controls().fixedSize()
+    return ViewThatFits(in:.horizontal) {
+        row
+        HStack(spacing:5) {
+            ScrollView(.horizontal,showsIndicators:false) {row}
+            Menu(content:choices) {
+                Image(systemName:"list.bullet").frame(width:20,height:24)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help(title).accessibilityLabel(title).accessibilityIdentifier(id)
+        }
+    }.frame(maxWidth:.infinity,alignment:.leading)
+}
+
 /// The group editor stays in the acquisition toolbar. Only maintenance,
 /// profile import/export and the recording library need more room.
 struct DeskScopeStrip:View {
@@ -46,12 +65,12 @@ struct DeskScopeStrip:View {
                 .disabled(editingLocked || scope.anyRunning || console.referenceCount>0)
         } label:{
             Label(plan.name,systemImage:"square.stack.3d.up")
-                .lineLimit(1).font(.system(size:12,weight:.semibold))
-        }.menuStyle(.borderlessButton).frame(width:140)
+                .lineLimit(1).truncationMode(.middle).font(.system(size:12,weight:.semibold))
+        }.menuStyle(.borderlessButton).frame(width:178,alignment:.leading)
             .help(plan.name).accessibilityIdentifier("scope.group.menu")
     }
 
-    private func chip(_ id:FleetBinding)->some View {
+    @ViewBuilder private func chip(_ id:FleetBinding,list:Bool=false)->some View {
         let row=console.rows.first {$0.id==id}
         let included=plan.members.contains {$0.id==id}
         let stale=row==nil || row?.state == .unavailable || row?.state == .fault
@@ -61,34 +80,41 @@ struct DeskScopeStrip:View {
         let binding=Binding<Bool>(get:{included},set:{value in
             if value != included {scope.toggle(id,console:console,rolling:rolling)}
         })
-        let color:Color=warning ? DeskColor.amber:(included ? DeskColor.ink:DeskColor.muted)
-        let fill:Color=included ? DeskColor.accent.opacity(0.09):DeskColor.well
-        let border:Color=included ? DeskColor.accent.opacity(0.32):DeskColor.line
-        let detail=console.operations[id] ?? row?.detail ?? L("Driver service disconnected.")
-        let label=HStack(spacing:6) {
-            Text(verbatim:id.label).font(mono(12,.semibold))
-            if stale {Text(row==nil ? L("Offline"):L("Unavailable")).font(.caption)}
-            else if row?.state == .cold {Text(L("Cold")).font(.caption)}
-            else if reserved {Circle().fill(DeskColor.accent).frame(width:6,height:6)}
-            else {Text(verbatim:"5160").font(mono(11)).foregroundStyle(DeskColor.muted)}
+        if list {
+            Toggle(isOn:binding) {Text(verbatim:id.label+" · "+id.bdf)}
+                .disabled(locked || (!included && !available))
+        } else {
+            let color:Color=warning ? DeskColor.amber:(included ? DeskColor.ink:DeskColor.muted)
+            let fill:Color=included ? DeskColor.accent.opacity(0.09):DeskColor.well
+            let border:Color=included ? DeskColor.accent.opacity(0.32):DeskColor.line
+            let detail=console.operations[id] ?? row?.detail ?? L("Driver service disconnected.")
+            let label=HStack(spacing:6) {
+                Text(verbatim:id.label).font(mono(12,.semibold))
+                if stale {Text(row==nil ? L("Offline"):L("Unavailable")).font(.caption)}
+                else if row?.state == .cold {Text(L("Cold")).font(.caption)}
+                else if reserved {Circle().fill(DeskColor.accent).frame(width:6,height:6)}
+                else {Text(verbatim:"5160").font(mono(11)).foregroundStyle(DeskColor.muted)}
+            }
+            Toggle(isOn:binding) {label}
+                .toggleStyle(.checkbox)
+                .padding(.horizontal,9).frame(height:27)
+                .foregroundStyle(color)
+                .background(fill,in:RoundedRectangle(cornerRadius:6))
+                .overlay(RoundedRectangle(cornerRadius:6).stroke(border))
+                .disabled(locked || (!included && !available))
+                .help(id.label+" · "+id.bdf+"\n"+detail)
+                .accessibilityIdentifier("scope.member."+String(id.port))
         }
-        return Toggle(isOn:binding) {label}
-            .toggleStyle(.checkbox)
-            .padding(.horizontal,9).frame(height:27)
-            .foregroundStyle(color)
-            .background(fill,in:RoundedRectangle(cornerRadius:6))
-            .overlay(RoundedRectangle(cornerRadius:6).stroke(border))
-            .disabled(locked || (!included && !available))
-            .help(id.label+" · "+id.bdf+"\n"+detail)
-            .accessibilityIdentifier("scope.member."+String(id.port))
     }
 
     private var cards:some View {
-        ScrollView(.horizontal,showsIndicators:false) {
+        scopeChoiceRow(L("Devices"),id:"scope.members.all") {
             HStack(spacing:6) {
                 ForEach(devices) {id in chip(id)}
                 if devices.isEmpty {Text(L("No connected modules")).foregroundStyle(DeskColor.muted)}
-            }.fixedSize()
+            }
+        } choices:{
+            ForEach(devices) {id in chip(id,list:true)}
         }.frame(height:30)
     }
     private var modePicker:some View {
@@ -134,10 +160,19 @@ struct DeskScopeStrip:View {
                 if console.scanning {ProgressView().controlSize(.small)}
                 if devices.count>1 {modePicker}
                 focus
-                Button {scope.configuring=true} label:{Image(systemName:"slider.horizontal.3")}
-                    .help(L("Devices and recordings…")).accessibilityLabel(L("Devices and recordings…"))
-                    .disabled(editingLocked || scope.anyRunning || console.referenceCount>0)
-                    .accessibilityIdentifier("scope.devices")
+                Button {scope.configuring=true} label:{
+                    HStack(spacing:5) {
+                        Image(systemName:"slider.horizontal.3")
+                        if console.unsaved>0 {
+                            Text(L("{0} unsaved",console.unsaved)).font(.caption.monospacedDigit())
+                                .foregroundStyle(DeskColor.amber)
+                        }
+                    }
+                }.fixedSize()
+                .help(L("Devices and recordings…")).accessibilityLabel(L("Devices and recordings…"))
+                .accessibilityValue(console.records.isEmpty ? "":console.recordingSummary)
+                .disabled(editingLocked || scope.anyRunning || console.referenceCount>0)
+                .accessibilityIdentifier("scope.devices")
             }.padding(.horizontal,16).frame(height:46).background(DeskColor.panel)
         }
     }

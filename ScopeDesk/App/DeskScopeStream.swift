@@ -16,10 +16,7 @@ struct DeskScopeStream:View {
     private var busy:Bool {console.usingHardware || desk.locked || desk.readingTables ||
         desk.devicesSleeping || desk.replacingDriver || console.scanning || switching}
     private var shared:Bool {plan.timing == .sharedStart}
-    private var capture:DeskFleetConsole.Item? {
-        guard !running else {return nil}
-        return console.records.last {$0.capture.plan==plan}
-    }
+    private var capture:DeskFleetConsole.Item? {console.displayedRecording}
     private var session:Session {
         .init(id:plan.id,active:console.running[plan.id].map(ObjectIdentifier.init),saved:capture?.id,
               members:plan.members.map(\.id),source:plan.source,segment:segment)
@@ -184,6 +181,10 @@ struct DeskScopeStream:View {
                     Spacer()
                     if running {ProgressView().controlSize(.small)}
                 }
+                if !running,let last=console.records.last {
+                    recordings(last)
+                    Divider()
+                }
                 if let notice=console.notice ?? blocked {
                     Text(verbatim:notice).font(.callout).foregroundStyle(DeskColor.amber)
                         .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
@@ -201,18 +202,35 @@ struct DeskScopeStream:View {
                         ForEach(plan.ordered) {member in streamMember(member).id(member.id)}
                     }
                 }
-                if let item=capture {
-                    Divider()
-                    Label(L("In memory"),systemImage:"memorychip")
-                    Text(L("Retained payload {0} MiB",String(format:"%.1f",Double(item.capture.bytes)/1048576)))
-                        .monospacedDigit().foregroundStyle(DeskColor.muted)
-                    Button(L("Open recording…")) {console.shown=item.id;scope.configuring=true}
-                }
                 if let other=console.plans.first(where:{$0.id != plan.id}) {
                     Divider()
                     Button(L("Stop {0}",other.name)) {console.stop(other.id)}
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).padding(17)
+        }
+    }
+    private func recordings(_ last:DeskFleetConsole.Item)->some View {
+        let current=capture
+        return VStack(alignment:.leading,spacing:6) {
+            if let item=current {
+                let matching=console.records.reversed().filter {$0.capture.plan==plan}
+                if matching.count>1 {
+                    Picker(L("Current recording"),selection:Binding(get:{item.id},set:{console.shown=$0})) {
+                        ForEach(matching) {entry in
+                            Text(verbatim:"#\(entry.number) · \(entry.sizeMiB) MiB").tag(entry.id)
+                        }
+                    }.pickerStyle(.menu).accessibilityIdentifier("scope.recording")
+                } else {
+                    Label(L("Current #{0} · {1} MiB",item.number,item.sizeMiB),
+                          systemImage:"memorychip").monospacedDigit()
+                }
+            }
+            Text(verbatim:console.recordingSummary).font(.caption).monospacedDigit()
+                .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+            Button(L("View recordings…")) {
+                console.shown=(current ?? last).id
+                scope.configuring=true
+            }.accessibilityIdentifier("scope.recordings")
         }
     }
     private func streamMember(_ member:FleetPlan.Member)->some View {

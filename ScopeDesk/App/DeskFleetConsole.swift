@@ -27,7 +27,10 @@ extension FleetBufferRun:FleetPreview {
 final class DeskFleetConsole: ObservableObject {
     struct Item: Identifiable {
         let id=UUID()
+        let number:Int
         let capture:FleetArchive
+        var title:String {"#"+String(number)+" · "+capture.plan.name}
+        var sizeMiB:String {String(format:"%.1f",Double(capture.bytes)/1048576)}
         var saved:URL?
         var saving=false
     }
@@ -54,12 +57,26 @@ final class DeskFleetConsole: ObservableObject {
     private var discovered=false
     private var request=0
     private var serial=1
+    private var recordingNumber=0
 
     var usingHardware:Bool {!operations.isEmpty || !running.isEmpty || !starting.isEmpty}
     var busy:Bool {processing || usingHardware || opening || records.contains {$0.saving}}
     var unsaved:Int {records.filter {$0.saved==nil}.count}
+    var totalRecordBytes:UInt64 {records.reduce(0) {$0+$1.capture.bytes}}
+    var recordingSummary:String {
+        L("Group recordings · {0} total · {1} MiB · {2} unsaved",
+          records.count,String(format:"%.1f",Double(totalRecordBytes)/1048576),unsaved)
+    }
     var selected:FleetPlan {groups.first {$0.id==selection} ?? groups[0]}
     var recording:Item? {records.first {$0.id==shown}}
+    // Only an exact plan match can be overlaid on the current setup. An
+    // unrelated library selection must never carry samples across bindings.
+    var displayedRecording:Item? {
+        let plan=selected
+        guard !inUse(plan.id) else {return nil}
+        if let item=recording,item.capture.plan==plan {return item}
+        return records.last {$0.capture.plan==plan}
+    }
     var notice:String? {message ?? (recording==nil ? groupIssues[selected.id]:nil)}
     func dismissNotice() {
         if message != nil {message=nil}
@@ -488,8 +505,7 @@ final class DeskFleetConsole: ObservableObject {
                 starting[plan.id]=nil
                 let result=try await Task.detached(priority:.userInitiated) {try run.acquire()}.value
                 guard result.plan==plan else {throw SD200Plan.changed}
-                let item=Item(capture:result)
-                records.append(item)
+                let item=retain(result)
                 if selected.id==plan.id && shown==nil {shown=item.id}
                 if !run.failures.isEmpty {
                     groupIssues[plan.id]=run.failures.map {$0.key.label+" · "+$0.value}.sorted().joined(separator:"\n")
@@ -508,6 +524,14 @@ final class DeskFleetConsole: ObservableObject {
         #endif
         for id in starting.keys {stopPending.insert(id)}
         for run in running.values {run.stop(nil)}
+    }
+    // Session numbers distinguish identical names and sizes. Never renumber
+    // on release or change a capture's plan or on-disk identity.
+    private func retain(_ capture:FleetArchive,saved:URL?=nil)->Item {
+        recordingNumber+=1
+        let item=Item(number:recordingNumber,capture:capture,saved:saved)
+        records.append(item)
+        return item
     }
     func save(_ item:Item,to url:URL) {
         guard let i=records.firstIndex(where:{$0.id==item.id}),!records[i].saving else {return}
@@ -530,9 +554,7 @@ final class DeskFleetConsole: ObservableObject {
                 let value=try await Task.detached(priority:.userInitiated) {
                     try FleetArchive.open(url)
                 }.value
-                let item=Item(capture:value,saved:url)
-                records.append(item)
-                shown=item.id
+                shown=retain(value,saved:url).id
             } catch {message=error.scopeDescription}
         }
     }

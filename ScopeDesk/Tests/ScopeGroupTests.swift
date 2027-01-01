@@ -119,6 +119,7 @@ import SwiftUI
         try await replacement(list)
         try await geometry(list)
         await streamSelection(list)
+        try await recordingSelection()
         cursorBoundaries(a)
         if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_GROUP_RECEIPTS"] {
             try await groupReceipts(fixture)
@@ -151,6 +152,90 @@ import SwiftUI
         scope.toggle(a,console:panel,rolling:true)
         precondition(panel.selected.timing == .independent && panel.selected.members.first?.rate == .mb667)
         print("Rolling selection: second source, common window, listener edit refusal, rate fallback and independent restore passed")
+    }
+
+    /// A complete block on each independent input, with distinct physical
+    /// identities but exactly the same plan name and byte count on every run.
+    private final class Burst:FleetPreview {
+        let plan:FleetPlan
+        let memories=[FleetBinding:RollingMemory]()
+        let failures=[FleetBinding:String]()
+        let fractions=[FleetBinding:Double]()
+        let finished=Set<FleetBinding>()
+        init(_ plan:FleetPlan) {self.plan=plan}
+        func stop(_ member:FleetBinding?) {}
+        func acquire()throws->FleetArchive {
+            let tracks=try plan.members.map { member in
+                let rate=member.rate,n=rate.block,lag=RollingBacklog(2304)
+                let memory=try RollingMemory(rate:rate,capacityMiB:member.windowMiB)
+                var data=Data(count:n)
+                data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                    let v=raw.bindMemory(to:Int16.self)
+                    for i in 0..<n/4 {
+                        let code=Int16(i%8192/16-256)<<6
+                        v[2*i]=code;v[2*i+1] = -code
+                    }
+                }
+                try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:40000,backlog:lag) {true}
+                let r=RollingReceipt(card:"A",registryID:"0x"+String(member.id.registryID,radix:16),
+                    version:TomicFrontPreset.current,round:1,rate:rate,capacityBytes:memory.capacity,
+                    retainedBytes:n,acquiredBytes:UInt64(n),firstGroup:0,droppedFromHistory:0,
+                    frames:1,laps:0,peakOutstanding:1,maximumMasterUS:350,startCursor:128,previousStop:0,
+                    finalCursor:UInt64(n+8192),stopCursor:UInt64(n+16384),elapsedUS:40000,elapsedHostUS:40200,
+                    nominalBytesPerSecond:rate.bytesPerSecond,measuredBytesPerSecond:Double(n)*25,
+                    sampleIntervalNS:rate.period*0.5,centers:[32000,33000],restored:true,backlog:lag)
+                memory.requestStop()
+                try memory.seal(r)
+                return FleetRecording.Track(id:member.id,recording:try SD200LiveRecording(memory:memory,scale:nil))
+            }
+            return .live(try FleetRecording(plan:plan,tracks:tracks))
+        }
+    }
+    private static func recordedPanel()async throws->DeskFleetConsole {
+        let devices=rows([2,3])
+        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{Burst($0)})
+        await panel.refresh()
+        for number in 1...2 {
+            panel.start()
+            precondition(panel.usingHardware && panel.displayedRecording==nil)
+            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+            precondition(panel.records.count==number && panel.displayedRecording?.number==number,
+                         panel.notice ?? "Missing recording")
+        }
+        return panel
+    }
+    private static func recordingSelection()async throws {
+        let panel=try await recordedPanel()
+        let a=panel.records[0],b=panel.records[1]
+        precondition(a.capture.plan==b.capture.plan && a.capture.bytes==b.capture.bytes)
+        precondition(a.id != b.id && a.title != b.title && panel.unsaved==2)
+        let total=UInt64(4*RollingRate.mb80.block)
+        precondition(panel.totalRecordBytes==total && panel.totalRecordBytes==2*a.capture.bytes)
+        precondition(panel.recordingSummary.contains(String(format:"%.1f MiB",Double(total)/1048576)))
+        panel.shown=a.id
+        precondition(panel.displayedRecording?.id==a.id)
+        let member=panel.selected.members[0].id
+        panel.toggle(member)
+        precondition(panel.displayedRecording==nil && panel.unsaved==2)
+        panel.edit {$0=a.capture.plan}
+        precondition(panel.displayedRecording?.id==a.id)
+        let target=FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent(UUID().uuidString+".pxgroup",isDirectory:true)
+        defer {try? FileManager.default.removeItem(at:target)}
+        panel.save(a,to:target)
+        panel.release(a)
+        precondition(panel.records.count==2 && panel.unsaved==2)
+        try await FleetDesktopTests.awaitState {!panel.busy}
+        precondition(panel.unsaved==1 && panel.displayedRecording?.saved==target,panel.notice ?? "Save failed")
+        panel.release(a)
+        precondition(panel.displayedRecording?.number==2 && panel.totalRecordBytes==b.capture.bytes)
+        panel.open(target)
+        try await FleetDesktopTests.awaitState {!panel.busy}
+        precondition(panel.displayedRecording?.number==3 && panel.recording?.saved==target,panel.notice ?? "Reopen failed")
+        precondition(panel.unsaved==1 && panel.totalRecordBytes==2*b.capture.bytes)
+        panel.release(b)
+        precondition(panel.unsaved==0 && panel.records.first?.number==3)
+        print("Group recordings: equal-size duplicates, selection, exact setup, save, release and reopen passed")
     }
 
     private static func cursorBoundaries(_ id:FleetBinding) {
@@ -437,10 +522,16 @@ import SwiftUI
     }
     static func render(_ folder:URL)async throws {
         for (name,ports) in [("scope-pair",[2,3]),("scope-independent",[2,3]),("scope-phase",[2,3]),
-                             ("scope-solo",[9]),("scope-stream",[2,3,7]),("scope-joint",[2,3,7])] {
-            let desk=DeskModel(),panel=await console(rows(ports)),scope=desk.scopeGroup
+                             ("scope-solo",[9]),("scope-stream",[2,3,7]),("scope-joint",[2,3,7]),
+                             ("scope-recordings",[2,3]),("scope-many",[0,1,2,3,5,6,7,8,9])] {
+            let desk=DeskModel(),scope=desk.scopeGroup
+            let panel:DeskFleetConsole
+            if name=="scope-recordings" {
+                panel=try await recordedPanel()
+                try await FleetDesktopTests.render(panel,name:"scope-library",size:NSSize(width:1130,height:735),folder:folder)
+            } else {panel=await console(rows(ports))}
             scope.reconcile(panel)
-            desk.hardwareCanvas=name != "scope-stream"
+            desk.hardwareCanvas = !["scope-stream","scope-recordings","scope-many"].contains(name)
             desk.groupStream=true
             desk.showingLive=true
             desk.triggerTab=1
@@ -460,7 +551,7 @@ import SwiftUI
                 }
             }
             let content:AnyView
-            if name=="scope-stream" {content=AnyView(DeskScopeStream(desk:desk,console:panel,scope:scope))}
+            if !desk.hardwareCanvas {content=AnyView(DeskScopeStream(desk:desk,console:panel,scope:scope))}
             else {content=AnyView(DeskLiveReference(desk:desk,console:panel))}
             let bounds=NSRect(x:0,y:0,width:1130,height:735)
             let display=content.frame(width:bounds.width,height:bounds.height)
@@ -484,6 +575,20 @@ import SwiftUI
             precondition(graph.minX >= -1 && graph.maxX<=bounds.width && graph.width>620 && graph.height>280,
                          "Group canvas clipped \(name) \(graph)")
             try FleetDesktopTests.save(host,name,folder)
+            if name=="scope-many" {
+                let inputs=ScopeInput.list(panel.selected.members.map(\.id))
+                precondition(inputs.count==18 && scope.layout.shown(inputs)==inputs)
+                scope.layout.overlay=true
+                try await Task.sleep(nanoseconds:180_000_000)
+                try FleetDesktopTests.save(host,name+"-overlay",folder)
+                let last=panel.rows.last!.id
+                scope.select(last,console:panel)
+                precondition(scope.focus(panel.selected)==last)
+                scope.toggle(last,console:panel,rolling:true)
+                precondition(!panel.selected.members.contains {$0.id==last})
+                scope.toggle(last,console:panel,rolling:true)
+                precondition(ScopeInput.list(panel.selected.members.map(\.id))==inputs)
+            }
             if name=="scope-pair" {
                 scope.layout.overlay=true
                 scope.layout.solo(.init(card:panel.rows[0].id,channel:0),among:ScopeInput.list(panel.rows.map(\.id)))
@@ -493,6 +598,6 @@ import SwiftUI
             }
             window.contentView=nil;window.close()
         }
-        print("Single timeline rendered at 1130×735: solo, mixed rates, shared, overlay, phase, rolling, joint")
+        print("Single timeline rendered at 1130×735: solo, mixed rates, shared, overlay, phase, rolling, joint, recording selection, 18 inputs")
     }
 }
