@@ -109,6 +109,7 @@ final class DeskScopeGroup: ObservableObject {
         var rates=[FleetBinding:RollingRate]()
     }
     private var nextRates=[UUID:RateDraft]()
+    func clearSuggestion(_ plan:FleetPlan) {nextRates[plan.id]=nil}
     func suggest(_ rate:RollingRate,for id:FleetBinding,in plan:FleetPlan) {
         guard plan.buffer==nil,plan.members.contains(where:{$0.id==id}),
               plan.source==nil || rate.pairSelector != nil else {return}
@@ -236,6 +237,41 @@ final class DeskScopeGroup: ObservableObject {
               rx.pointChoices(console,phase:plan.source==id && mode(plan) == .phase).contains(n) else {return}
         rx.selectPoints(n)
     }
+    func triggerRates(_ plan:FleetPlan,on id:FleetBinding?=nil,console:DeskFleetConsole)->[Int] {
+        let targets=id.map {[$0]} ?? armers(plan).map(\.id)
+        guard plan==console.selected,!targets.isEmpty,plan.buffer==nil,
+              targets.allSatisfy({pin in
+                guard let rx=receivers[pin],!rx.io.drives,rx.io.clockInput==nil,
+                      canSetPoints(pin,console:console) else {return false}
+                return true
+              }) else {return []}
+        let pins=id==nil || id==plan.source ? plan.members.map(\.id):targets
+        let rows=pins.compactMap {pin in console.rows.first {$0.id==pin}}
+        guard rows.count==pins.count else {return []}
+        if plan.source != nil && pins.count>1 && (mode(plan) == .phase || !rows.allSatisfy(\.recordGroups)) {return [1]}
+        guard rows.allSatisfy(\.passiveRate) else {return [1]}
+        return LiveRefSettings.dividers(extended:rows.allSatisfy(\.extendedTriggerRates))+[1]
+    }
+    func setTriggerRate(_ divider:Int,on id:FleetBinding?=nil,plan:FleetPlan,console:DeskFleetConsole) {
+        guard triggerRates(plan,on:id,console:console).contains(divider) else {return}
+        let targets=id.map {[$0]} ?? armers(plan).map(\.id)
+        for pin in targets where receivers[pin]?.io.divider != divider {receivers[pin]?.io.divider=divider}
+    }
+    func setStreamRate(_ rate:RollingRate,on id:FleetBinding?=nil,plan:FleetPlan,console:DeskFleetConsole,desk:DeskModel) {
+        guard plan==console.selected,plan.buffer==nil,!plan.members.isEmpty,
+              id==nil || plan.members.contains(where:{$0.id==id && (plan.source==nil || plan.source==id)}) else {return}
+        clearSuggestion(plan)
+        if console.inUse(plan.id) {
+            console.switchRate(rate,on:id,in:plan,desk:desk)
+        } else if !locked(console) {
+            console.edit {draft in
+                for i in draft.members.indices where id==nil || draft.source != nil || draft.members[i].id==id {
+                    draft.members[i].rate=rate
+                    draft.members[i].windowMiB=max(rate.minimumWindowMiB,draft.members[i].windowMiB)
+                }
+            }
+        }
+    }
     func locked(_ console:DeskFleetConsole)->Bool {
         let plan=console.selected
         return softwareEntry != nil || console.inUse(plan.id) || cards(plan).contains {$0.running || $0.openingRecords} ||
@@ -248,6 +284,7 @@ final class DeskScopeGroup: ObservableObject {
         // Background receivers must update Run/Stop and fault indicators.
         // Do not invalidate the toolbar on every DMA completion.
         subscriptions[rx.id]=Publishers.MergeMany([
+            rx.$io.map { $0.divider }.removeDuplicates().dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$points.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$stop.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$openingRecords.dropFirst().map {_ in ()}.eraseToAnyPublisher(),

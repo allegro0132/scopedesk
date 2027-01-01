@@ -553,6 +553,10 @@ final class RollingMemory: @unchecked Sendable {
         }
     }
 
+    // Host observation times, never sample timestamps.
+    private var firstAck:UInt64=0,lastAck:UInt64=0
+    var ackTimes:(first:UInt64,last:UInt64) {lock.withLock {(firstAck,lastAck)}}
+
     /// Called while the slot is owned by this reader. An unsuccessful ACK
     /// invalidates the whole run before any consumer can see the new bytes.
     func append(_ data:Data,tail:Data,at start:UInt64,frames:Int,highWater:Int,us:UInt64,
@@ -567,6 +571,8 @@ final class RollingMemory: @unchecked Sendable {
         copy(tail,at:start)
         copy(data,at:start+UInt64(tail.count))
         guard acknowledge() else {failed=true;throw Self.invalid}
+        lastAck=DispatchTime.now().uptimeNanoseconds
+        if written==0 {firstAck=lastAck}
         written+=UInt64(count)
         frameCount=frames
         high=max(high,highWater)

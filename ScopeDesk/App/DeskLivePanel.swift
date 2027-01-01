@@ -108,6 +108,10 @@ struct DeskLivePanel:View {
     @ObservedObject var language:DeskLanguage
     @StateObject private var analysis=DeskModel()
     let capture:DeskScopeCapture?
+    // Capture value snapshots so SwiftUI invalidates the reader even when
+    // the owner and its long-lived group session have unchanged identity.
+    private let readerID:ObjectIdentifier?
+    private let changingRate:Bool
     @State private var segment=0
     @State private var page=1
     @State private var segmentClip:DeskFeed.Clip?
@@ -140,6 +144,13 @@ struct DeskLivePanel:View {
     @MainActor init(desk:DeskModel,language:DeskLanguage?=nil,samples:Bool=false,alignment:RollingDetail.Edge = .free,
                     capture:DeskScopeCapture?=nil) {
         self.capture=capture
+        #if PXIE_NATIVE_DESK && os(macOS)
+        readerID=capture?.active.map(ObjectIdentifier.init)
+        changingRate=capture.map {$0.console.changingRate[$0.plan.id] != nil} ?? false
+        #else
+        readerID=nil
+        changingRate=false
+        #endif
         #if PXIE_NATIVE_DESK && os(macOS)
         if let capture {
             if let saved=capture.scope.bufferPosition,capture.capture?.id==saved.id {
@@ -572,10 +583,10 @@ struct DeskLivePanel:View {
 
     private var actions:some View {
         HStack(spacing:10) {
-            recordMenu
+            recordMenu.disabled(changingRate)
             Button {overview=true} label:{
                 Label(L("History"),systemImage:"waveform").labelStyle(ToolbarLabelStyle())
-            }.help(L("History")).disabled(buffer==nil)
+            }.help(L("History")).disabled(buffer==nil || changingRate)
             #if PXIE_NATIVE_DESK && os(macOS)
             if recording?.replay != true {
                 DeskTriggerModePicker(hardware:finite) {
@@ -635,7 +646,7 @@ struct DeskLivePanel:View {
     private var streamRateMenu:AnyView? {
         #if PXIE_NATIVE_DESK && os(macOS)
         if let capture,!capture.hardware,capture.plan.buffer==nil {
-            return AnyView(DeskStreamRate(state:capture))
+            return AnyView(DeskStreamRate(state:capture).disabled(held || resizing || copying || showClip))
         }
         #endif
         return nil
@@ -726,7 +737,7 @@ struct DeskLivePanel:View {
         .onChange(of:analysis.inspector) {desk.triggerTab=$0}
         .onChange(of:selected) {value in capture?.rememberHistory(value)}
         #endif
-        .task(id:buffer.map(ObjectIdentifier.init)) {
+        .task(id:readerID ?? buffer.map(ObjectIdentifier.init)) {
             held=false
             #if PXIE_NATIVE_DESK && os(macOS)
             selected=capture?.historySelection ?? 1

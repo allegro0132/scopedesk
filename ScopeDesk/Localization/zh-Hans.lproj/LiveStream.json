@@ -1,4 +1,7 @@
 {
+  "Per-card rates": "分卡设置",
+  "Changing rate…": "切换中…",
+  "Changing rate starts a new RAM history for affected modules.": "切换采样率后，改速板卡的内存历史将重新开始。",
   "Live RAM limit": "Live 内存上限",
   "Shared start uses the lowest RAM limit at the next start.": "下次共用启动时，按组内最低上限分配。",
   "Applied at the next start. Available memory may reduce history.": "下次启动时生效。可回看时长取决于系统可用内存。",

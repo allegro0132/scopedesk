@@ -1015,7 +1015,7 @@ final class DeskModel: ObservableObject {
         // Zoom and pan may continue during the read. The plot projects the
         // part it has onto the requested time axis until the next one.
         func valid()->Bool {
-            !Task.isCancelled && !locked && prior==page.id && previous==deepOrigin && inputs.isEmpty &&
+            !Task.isCancelled && !locked && !draggingHardwareAxis && prior==page.id && previous==deepOrigin && inputs.isEmpty &&
                 math==appliedMath && shownPlot==plot && triggerPreview==nil && record.identity != deepReplaced
         }
         guard valid() else {return false}
@@ -2648,6 +2648,14 @@ final class DeskModel: ObservableObject {
     }
 
     #if os(macOS)
+    func moveRollingOutputs(_ pins:Set<FleetBinding>) {
+        for id in pins {
+            let name=DeskLiveGroup.roles[id.port] ?? id.label
+            guard ringOutputs[name] != nil,squareSources.contains(name) else {continue}
+            if let ring=fleet.rollingOutput(id) {driveRing(name,id:id,memory:ring)}
+            else {stopSquare(name)}
+        }
+    }
     private func driveRing(_ name:String,id:FleetBinding,memory:RollingMemory) {
         ringOutputs[name]=memory
         squareSources.insert(name)
@@ -2656,7 +2664,7 @@ final class DeskModel: ObservableObject {
         // inherit an output request from a released DMA mapping.
         Task { [weak self,weak memory] in
             while let self,let memory,self.ringOutputs[name]===memory {
-                if self.fleet.rollingOutput(id) !== memory {
+                if self.fleet.rollingOutput(id) !== memory && !self.fleet.changingRate.values.contains(where:{$0.contains(id)}) {
                     self.stopSquare(name)
                     return
                 }
@@ -2803,6 +2811,7 @@ final class DeskModel: ObservableObject {
 
     @Published var showingLive=false
     @Published var hardwareCanvas=false
+    var draggingHardwareAxis=false
     var livePort:Int?
     #if PXIE_NATIVE_DESK && os(macOS)
     let scopeGroup=DeskScopeGroup()
@@ -3443,7 +3452,7 @@ final class DeskModel: ObservableObject {
             let hits=try snapshot.alignedHits ?? search?.find(frame.samples(channel,0..<frame.count),limit:4096)
             return (snapshot,page,parents,search,hits)
         }.value
-        guard !Task.isCancelled,!locked,page.id==prior,let (snapshot,next,updates,search,hits)=result else {return nil}
+        guard !Task.isCancelled,!locked,!draggingHardwareAxis,page.id==prior,let (snapshot,next,updates,search,hits)=result else {return nil}
         let initial=serial==1
         // Keep the displayed page and its analysis together until the next
         // result is ready. Never expose a new page with the previous FFT.
@@ -3467,7 +3476,7 @@ final class DeskModel: ObservableObject {
             prepared=await computeAnalysis(next,pending)
             guard !Task.isCancelled,!locked,key==displayed else {return nil}
         }
-        guard originalChannel==triggerChannel, requested == (armed ? trigger:nil),historyView==nil,
+        guard !draggingHardwareAxis,originalChannel==triggerChannel, requested == (armed ? trigger:nil),historyView==nil,
               revision==historyRevision,triggerPreview==nil else {return nil}
         let previousStyle = vertical[originalChannel]
         if channel != originalChannel { triggerChannel=channel }

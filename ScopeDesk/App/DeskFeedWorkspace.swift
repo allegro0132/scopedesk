@@ -436,6 +436,10 @@ struct DeskLiveStage:View {
         var gate:ScopeSpan?
         var heldScene:ScopeScene?
         while !Task.isCancelled {
+            if analysis.draggingHardwareAxis {
+                try? await Task.sleep(nanoseconds:16_000_000)
+                continue
+            }
             do {
                 if let scene=heldScene ?? link.scene(),let source=scene.traces.first(where:{$0.card==link.focus}) {
                     if link.held {heldScene=scene}
@@ -464,7 +468,7 @@ struct DeskLiveStage:View {
                             stats=try await sampler.metrics(others,gate:search)
                         }
                         try Task.checkCancellation()
-                        if primary==analysis.page.id {
+                        if !analysis.draggingHardwareAxis,primary==analysis.page.id {
                             analysis.liveGrid=grid.map {(primary,$0)}
                             peers=ScopePeers(grid:grid,lines:samples,timing:scene.timing,warning:scene.warning,
                                 stats:stats,frame:primary,stamps:stamps,window:window)

@@ -23,6 +23,55 @@ struct DeskPointPicker:View {
     }
 }
 
+struct DeskHardwareRate:View {
+    @ObservedObject var scope:DeskScopeGroup
+    @ObservedObject var console:DeskFleetConsole
+    var pin:FleetBinding?=nil
+    var displayed:Double?=nil
+
+    var body:some View {
+        let plan=console.selected
+        let receivers=pin.map {id in [scope.pointReceiver(id,in:plan)].compactMap {$0}} ?? scope.armers(plan)
+        let values=Set(receivers.map {$0.io.divider})
+        let choices=scope.triggerRates(plan,on:pin,console:console)
+        let divisor=values.count==1 ? values.first:nil
+        let fixed=choices.isEmpty || (choices.count==1 && choices.first==divisor)
+        let changed=displayed.map {abs($0*2.5e9-Double(divisor ?? 0))>0.00001} ?? false
+        HStack(spacing:6) {
+            if let pin {
+                Text(L("Sample rate"))
+                Picker(L("Sample rate"),selection:Binding(get:{divisor ?? 1},set:{
+                    scope.setTriggerRate($0,on:pin,plan:plan,console:console)
+                })) {
+                    if let divisor,!choices.contains(divisor) {
+                        Text(verbatim:compact(2.5e9/Double(divisor),"S/s",digits:5)).tag(divisor).disabled(true)
+                    }
+                    ForEach(choices,id:\.self) {d in
+                        Text(verbatim:compact(2.5e9/Double(d),"S/s",digits:5)).tag(d)
+                    }
+                }.labelsHidden().fixedSize().disabled(fixed)
+                    .accessibilityIdentifier("fleet.trigger.rate.\(pin.port)")
+            } else {
+                if changed,let displayed {Text(verbatim:compact(1/displayed,"S/s")).font(mono())}
+                Menu {
+                    Text(L("Sample rate"))
+                    ForEach(choices,id:\.self) {d in
+                        Button {scope.setTriggerRate(d,plan:plan,console:console)} label:{
+                            let title=compact(2.5e9/Double(d),"S/s",digits:5)
+                            if d==divisor {Label(title,systemImage:"checkmark")}
+                            else {Text(verbatim:title)}
+                        }
+                    }
+                } label:{
+                    let title=divisor.map {compact(2.5e9/Double($0),"S/s",digits:5)} ?? L("Per-card rates")
+                    Text(verbatim:(changed ? L("Next record")+" · ":"")+title).font(mono())
+                }.menuStyle(.borderlessButton).fixedSize().disabled(fixed)
+                    .help(L("Sample rate")).accessibilityIdentifier("desk.liveRef.rate")
+            }
+        }
+    }
+}
+
 struct DeskGroupPoints:View {
     @ObservedObject var scope:DeskScopeGroup
     @ObservedObject var console:DeskFleetConsole
@@ -31,6 +80,7 @@ struct DeskGroupPoints:View {
         let plan=console.selected
         if let rx=scope.pointReceiver(id,in:plan) {
             HStack(spacing:16) {
+                DeskHardwareRate(scope:scope,console:console,pin:id)
                 DeskPointPicker(count:Binding(get:{rx.points},set:{
                     scope.setPoints($0,on:id,plan:plan,console:console)
                 }),choices:rx.pointChoices(console,phase:plan.source==rx.id && scope.mode(plan) == .phase),dual:rx.dual)
@@ -280,6 +330,18 @@ struct DeskLiveReferenceButton:View {
     var timingShift:Double? {presentation?.timing?.offset(timeAxis)}
     @Published var span=0 // 0 follows the main plot’s automatic scaling.
     @Published var history=LiveRefHistory() {didSet {scheduleDisplay()}}
+    // The worker keeps collecting into its bounded history. Publish only
+    // the newest complete snapshot after the pointer leaves the handle.
+    private(set) var editingAxes=false
+    private var pendingHistory:LiveRefHistory?
+    func editAxes(_ on:Bool) {
+        editingAxes=on
+        if !on,let last=pendingHistory {pendingHistory=nil;history=last}
+    }
+    func presentHistory(_ update:LiveRefHistory) {
+        if editingAxes {pendingHistory=update}
+        else {history=update}
+    }
     /// The selected record, or nil for the latest one. The selected one stays
     /// available after the buffer has overwritten its slot.
     @Published var position:Int? {
@@ -1002,7 +1064,8 @@ struct DeskLiveReferenceButton:View {
                                 return !change.requested && clock==nil && !fresh.full
                             }
                         }
-                        for await update in updates {history=update}
+                        for await update in updates {presentHistory(update)}
+                        editAxes(false)
                         try await worker.value
                         guard change.requested,!cancel.requested,!stopping else {break}
                         current=settings
@@ -1018,6 +1081,7 @@ struct DeskLiveReferenceButton:View {
                 if submitted && request.io.drives {outputUncertain=true}
                 message=error.scopeDescription
             }
+            editAxes(false)
             rearm=nil
             await console.endReference(id,stop:cancel)
             groupProgress=nil
@@ -1796,7 +1860,11 @@ struct DeskLiveRefDetails:View {
         return HardwareTriggerAxes(channel:channel,steps:rx.steps,limits:rx.levelRange,
             position:rx.recordPosition,place:rx.triggerPlace,
             setSteps:editable && channel != nil ? {rx.adjustAxes(steps:$0)}:nil,
-            setPosition:editable && positionAdjustable ? {rx.adjustAxes(position:$0)}:nil)
+            setPosition:editable && positionAdjustable ? {rx.adjustAxes(position:$0)}:nil,
+            editing:{[weak rx,weak analysis] on in
+                analysis?.draggingHardwareAxis=on
+                rx?.editAxes(on)
+            })
     }
 
     /// The canvas row shows one record and the part of it to analyze.
@@ -1927,6 +1995,10 @@ struct DeskLiveRefDetails:View {
         } catch {rx.message=error.scopeDescription}
         var prepared=false,shown:RecordWindow?
         while !Task.isCancelled {
+            if analysis.draggingHardwareAxis {
+                try? await Task.sleep(nanoseconds:16_000_000)
+                continue
+            }
             // The canvas reads an onboard record like Live history: zoom,
             // pan and the overview ask for a view, and this loads it.
             if rx.windowed {
@@ -2344,10 +2416,11 @@ struct DeskLiveRefDetails:View {
         if rx.io.divider != d {rx.io.divider=d}
     }
     @ViewBuilder private var triggerRateMenu:some View {
-        if let owner {
-            let extended=scope != nil && row?.extendedTriggerRates==true &&
-                (rx.listenerID==nil || console.rows.contains {$0.id==rx.listenerID && $0.extendedTriggerRates})
-            let rates=phaseMode ? []:LiveRefSettings.dividers(extended:extended)
+        if let scope {
+            DeskHardwareRate(scope:scope,console:console,displayed:showsCanvas ? analysis.acquiredIntervalS:nil)
+                .disabled(!controlsEnabled)
+        } else if let owner {
+            let rates=LiveRefSettings.dividers(extended:false)
             let current=analysis.acquiredIntervalS
             let changed=showsCanvas && current.map {abs($0*2.5e9-Double(rx.io.divider))>0.00001} ?? false
             HStack(spacing:6) {
@@ -2356,8 +2429,7 @@ struct DeskLiveRefDetails:View {
                     Text(L("Sample rate"))
                     ForEach(rates,id:\.self) {divider in
                         Button {
-                            if scope != nil {rx.io.divider=divider}
-                            else if let rate=RollingRate.allCases.first(where:{$0.divisor==divider}) {
+                            if let rate=RollingRate.allCases.first(where:{$0.divisor==divider}) {
                                 owner.selectTriggerRate(rate);syncRate()
                             }
                         } label:{
@@ -2368,8 +2440,7 @@ struct DeskLiveRefDetails:View {
                     }
                     Divider()
                     Button {
-                        if scope != nil {rx.io.divider=1}
-                        else {owner.selectTriggerRate(nil);syncRate()}
+                        owner.selectTriggerRate(nil);syncRate()
                     } label:{
                         if rx.io.divider==1 {Label("2.5 GS/s",systemImage:"checkmark")}
                         else {Text(verbatim:"2.5 GS/s")}

@@ -351,6 +351,7 @@ struct HardwareTriggerAxes {
     let place: (Int) -> Double
     let setSteps: ((Int) -> Void)?
     let setPosition: ((Int) -> Void)?
+    var editing:((Bool)->Void)?=nil
 
     func step(at mv: Double) -> Int {
         guard mv.isFinite else { return steps }
@@ -531,6 +532,12 @@ struct TimePlot: View {
     }
     @State private var axisDrag:AxisDrag?
     @State private var pointer=TriggerPointer()
+    @GestureState private var touchingPlot=false
+    private func endAxisEdit() {
+        guard movingLevel || movingPosition else {return}
+        axisDrag=nil
+        hardware?.editing?(false)
+    }
     private var movingLevel:Bool {if case .hardwareLevel=axisDrag {return true};return false}
     private var movingPosition:Bool {if case .hardwarePosition=axisDrag {return true};return false}
     private var axisChannel: String? {
@@ -691,13 +698,20 @@ struct TimePlot: View {
                     if case .active(let point) = phase, grid.rect.contains(point) { hover = grid.fraction(point) }
                     else { hover = nil }
                 }
-                .gesture(DragGesture(minimumDistance: dragThreshold).onChanged { value in
+                .onChange(of:touchingPlot) {down in if !down {endAxisEdit()}}
+                .gesture(DragGesture(minimumDistance: dragThreshold).updating($touchingPlot) {_,down,_ in down=true}.onChanged { value in
                     #if os(iOS)
                     guard !pinching else {return}
                     pinch=nil
                     #endif
                     let target=axisDrag ?? dragTarget(value.startLocation,grid,lanes,view)
-                    if axisDrag == nil {axisDrag=target}
+                    if axisDrag == nil {
+                        axisDrag=target
+                        switch target {
+                        case .hardwareLevel,.hardwarePosition:hardware?.editing?(true)
+                        default:break
+                        }
+                    }
                     switch target {
                     case .channel(let lane):
                         guard abs(value.translation.height)>2 || desk.vertical[lane.name]?.shift != nil else {return}
@@ -779,6 +793,7 @@ struct TimePlot: View {
                         if abs(value.translation.height)<3 {pick(lane)}
                     default:break
                     }
+                    endAxisEdit()
                     dragStart = nil; cursorA = nil; axisDrag=nil
                 })
                 .onDisappear {
@@ -786,6 +801,7 @@ struct TimePlot: View {
                     pinch=nil
                     #endif
                     if case .position=axisDrag {desk.finishTriggerPosition(cancel:true)}
+                    endAxisEdit()
                     axisDrag=nil
                 }
                 #if os(iOS)

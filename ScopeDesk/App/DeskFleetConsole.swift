@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import Combine
+import os
 
 enum DeskFleetPage:Identifiable {
     case devices,recordings
@@ -21,6 +22,156 @@ extension FleetPreview {
     func resize(_ member:FleetBinding,size:Int) throws {throw RollingMemory.invalid}
 }
 #if PXIE_NATIVE_DESK
+// Each independent input owns a real single-card run. A synchronized set
+// remains one native run, with the original source and backplane reservation.
+// Never reinterpret a running ring: clock, sample order, calibration and
+// timestamps are immutable for the lifetime of a recording.
+final class DeskRateRun:FleetPreview,@unchecked Sendable {
+    typealias Make = @Sendable (FleetPlan)throws->any FleetPreview
+    private let make:Make
+    private let lock=NSLock()
+    private var current:FleetPlan
+    private var jobs=[FleetBinding:any FleetPreview]()
+    private var pending=[FleetBinding:FleetPlan]()
+    private var cancelled=Set<FleetBinding>()
+    private var done=Set<FleetBinding>()
+    private var errors=[FleetBinding:String]()
+    private var tracks=[FleetBinding:FleetRecording.Track]()
+    private var entered=false
+    private var resizing=false
+
+    init(_ plan:FleetPlan,make:@escaping Make = {try FleetRun($0)})throws {
+        try plan.validate()
+        guard plan.buffer==nil else {throw RollingMemory.invalid}
+        self.make=make
+        current=plan
+        if let source=plan.source {jobs[source]=try make(plan)}
+        else {
+            for m in plan.members {
+                let single=FleetPlan(id:UUID(),name:plan.name,members:[m])
+                jobs[m.id]=try make(single)
+            }
+        }
+    }
+    var plan:FleetPlan {lock.withLock {current}}
+    var memories:[FleetBinding:RollingMemory] {
+        let runs=lock.withLock {Array(jobs.values)}
+        return runs.reduce(into:[:]) {$0.merge($1.memories) {old,_ in old}}
+    }
+    var finished:Set<FleetBinding> {lock.withLock {done}}
+    var failures:[FleetBinding:String] {lock.withLock {errors}}
+    var fractions:[FleetBinding:Double] {[:]}
+
+    func resize(_ member:FleetBinding,size:Int)throws {
+        let job=try lock.withLock {() throws -> any FleetPreview in
+            guard !resizing,pending.isEmpty,let job=jobs[current.source ?? member],
+                  !done.contains(member) else {throw RollingMemory.invalid}
+            resizing=true
+            return job
+        }
+        defer {lock.withLock {resizing=false}}
+        try job.resize(member,size:size)
+        lock.withLock {merge(job.plan)}
+    }
+    private func merge(_ update:FleetPlan) {
+        for m in update.members {
+            if let i=current.members.firstIndex(where:{$0.id==m.id}) {current.members[i]=m}
+        }
+    }
+    // Validate every affected engine before sending the first STOP. Independent
+    // cards rearm concurrently. A shared run owns one job under the source pin.
+    func change(_ draft:FleetPlan,pins:Set<FleetBinding>)throws {
+        try draft.validate()
+        let targets=try lock.withLock {() throws -> [any FleetPreview] in
+            guard entered,!resizing,pending.isEmpty,draft.id==current.id,!pins.isEmpty,
+                  draft.buffer==nil,draft.source==current.source,draft.timing==current.timing,
+                  draft.members.map(\.id)==current.members.map(\.id),
+                  current.source==nil || pins==Set(current.members.map(\.id)) else {throw SD200Plan.changed}
+            let ids=current.source.map {Set([$0])} ?? pins
+            var plans=[FleetBinding:FleetPlan]()
+            for id in ids {
+                guard let job=jobs[id],!cancelled.contains(id),!done.contains(id),
+                      job.memories.values.allSatisfy({!$0.stopRequested && $0.progress.retained>0})
+                else {throw SD200Plan.changed}
+                var next=job.plan
+                next.members=draft.members.filter {current.source != nil || $0.id==id}
+                try next.validate()
+                guard next != job.plan else {throw SD200Plan.changed}
+                plans[id]=next
+            }
+            pending=plans
+            return ids.compactMap {jobs[$0]}
+        }
+        for job in targets {job.stop(nil)}
+    }
+    func stop(_ member:FleetBinding?) {
+        let targets=lock.withLock {() -> [any FleetPreview] in
+            let ids=member.map {[current.source ?? $0]} ?? Array(jobs.keys)
+            cancelled.formUnion(ids)
+            return ids.compactMap {jobs[$0]}
+        }
+        for job in targets {job.stop(nil)}
+    }
+    func acquire()throws->FleetArchive {
+        let ids=try lock.withLock {() throws -> [FleetBinding] in
+            guard !entered else {throw SD200Plan.changed}
+            entered=true
+            return Array(jobs.keys)
+        }
+        let joined=DispatchGroup()
+        for id in ids {
+            joined.enter()
+            DispatchQueue.global(qos:.userInitiated).async { [self] in
+                defer {joined.leave()}
+                run(id)
+            }
+        }
+        joined.wait()
+        let final=plan
+        let results=final.ordered.compactMap {tracks[$0.id]}
+        guard !results.isEmpty else {throw ScopeError(errors.values.sorted().joined(separator:"\n"))}
+        return .live(try FleetRecording(plan:final,tracks:results))
+    }
+    private func run(_ id:FleetBinding) {
+        defer {lock.withLock {
+            pending[id]=nil
+            done.formUnion(jobs[id]!.plan.members.map(\.id))
+        }}
+        do {
+            while true {
+                let job=lock.withLock {jobs[id]!}
+                guard case .live(let result)=try job.acquire(),result.plan==job.plan,
+                      result.missing.isEmpty,job.failures.isEmpty else {throw SD200Plan.changed}
+                // The old client has sealed its receipt and released DMA.
+                let draft=lock.withLock {() -> FleetPlan? in
+                    guard let next=pending[id],!cancelled.contains(id) else {
+                        for track in result.tracks {tracks[track.id]=track}
+                        done.insert(id)
+                        return nil
+                    }
+                    return next
+                }
+                guard let draft else {return}
+                let next=try make(draft)
+                guard next.plan==draft else {throw SD200Plan.changed}
+                let resume=lock.withLock {() -> Bool in
+                    guard !cancelled.contains(id) else {
+                        for track in result.tracks {tracks[track.id]=track}
+                        return false
+                    }
+                    jobs[id]=next
+                    merge(draft)
+                    pending[id]=nil
+                    return true
+                }
+                if !resume {return}
+            }
+        } catch {
+            lock.withLock {errors[id]=error.scopeDescription}
+        }
+    }
+}
+
 extension FleetRun:FleetPreview {
     var fractions:[FleetBinding:Double] {[:]}
     func acquire() throws -> FleetArchive {.live(try run())}
@@ -202,7 +353,7 @@ final class DeskFleetConsole: ObservableObject {
     init(inventory:(@Sendable (Set<FleetBinding>) throws -> [FleetDevice])?=nil,
          prepare:@escaping @Sendable (FleetPlan) throws -> any FleetPreview = {plan in
         if plan.buffer != nil {return try FleetBufferRun(plan)}
-        return try FleetRun(plan)
+        return try DeskRateRun(plan)
     }) {
         if let inventory {self.inventory={busy,_ in try inventory(busy)}}
         else {self.inventory={try FleetNative.connected(skipping:$0,previous:$1)}}
@@ -559,7 +710,7 @@ final class DeskFleetConsole: ObservableObject {
     private var stoppedPages=[UUID:Freeze]()
     @Published private(set) var keeping=Set<UUID>()
     func keepOnStop(_ enabled:Bool,group:UUID) {
-        guard let run=running[group],run.plan.buffer==nil else {return}
+        guard changingRate[group]==nil,let run=running[group],run.plan.buffer==nil else {return}
         if enabled {keeping.insert(group)} else {keeping.remove(group)}
     }
     func displayed(_ frame:ScopeFrame,card:FleetBinding,memory:RollingMemory) {
@@ -575,6 +726,81 @@ final class DeskFleetConsole: ObservableObject {
         let plan=selected
         guard !inUse(plan.id),let page=stoppedPages[plan.id],page.plan==plan else {return nil}
         return page
+    }
+
+    @Published private(set) var changingRate=[UUID:Set<FleetBinding>]()
+    private func publishRate(_ run:any FleetPreview,initial:FleetPlan) {
+        let updated=run.plan
+        guard running[initial.id]===run,let i=groups.firstIndex(where:{$0.id==initial.id}),
+              updated.id==initial.id,updated.members.map(\.id)==initial.members.map(\.id),
+              updated.timing==initial.timing,updated.source==initial.source,updated.buffer==nil else {return}
+        if groups[i] != updated {groups[i]=updated}
+    }
+    func switchRate(_ rate:RollingRate,on id:FleetBinding?=nil,in plan:FleetPlan,desk:DeskModel) {
+        guard selected==plan,plan.buffer==nil,let run=running[plan.id] as? DeskRateRun,
+              run.plan==plan,changingRate[plan.id]==nil,!keeping.contains(plan.id),
+              desk.continuous==nil,!desk.liveSaving,!desk.sdStopping,
+              id==nil || plan.source==nil || id==plan.source else {return}
+        let finished=run.finished
+        let pins=Set(plan.members.filter { member in
+            (id==nil || plan.source != nil || member.id==id) &&
+                !finished.contains(member.id) && member.rate != rate
+        }.map(\.id))
+        guard !pins.isEmpty else {return}
+        var draft=plan
+        for i in draft.members.indices where pins.contains(draft.members[i].id) {
+            draft.members[i].rate=rate
+            draft.members[i].windowMiB=max(rate.minimumWindowMiB,draft.members[i].windowMiB)
+            guard let row=rows.first(where:{$0.id==draft.members[i].id}),row.supports(draft,draft.members[i]) else {
+                message=SD200Plan.changed.scopeDescription
+                return
+            }
+        }
+        guard draft.reservedBytes-plan.reservedBytes<=FleetCoordinator.capacity-usage().ramBytes else {
+            message=L("Reduce the total RAM window for the active groups")
+            return
+        }
+        let start=DispatchTime.now().uptimeNanoseconds
+        let previous=run.memories
+        let peers=previous.filter {!pins.contains($0.key)}.mapValues {$0.progress.bytes}
+        do {try run.change(draft,pins:pins)} catch {message=error.scopeDescription;return}
+        changingRate[plan.id]=pins
+        Task {
+            defer {if running[plan.id]===run {changingRate[plan.id]=nil}}
+            var published=Set<FleetBinding>()
+            while running[plan.id]===run {
+                let current=run.plan
+                let changed=Set(current.members.filter {pins.contains($0.id) && $0.rate==rate}.map(\.id))
+                let fresh=changed.subtracting(published)
+                if !fresh.isEmpty {
+                    if let old=lastPages[plan.id],fresh.contains(old.0) {lastPages[plan.id]=nil}
+                    desk.moveRollingOutputs(fresh)
+                    published.formUnion(fresh)
+                }
+                let finished=run.finished
+                if pins.isSubset(of:published.union(finished)) {
+                    publishRate(run,initial:plan)
+                    let rings=run.memories
+                    if pins.allSatisfy({finished.contains($0) || (rings[$0]?.progress.retained ?? 0)>0}) {
+                        if let failure=run.failures.first(where:{pins.contains($0.key)}) {
+                            groupIssues[plan.id]=failure.key.label+" · "+failure.value
+                        }
+                        let log=Logger(subsystem:"com.allegro.pxiehost",category:"LiveRate")
+                        let continuing=peers.allSatisfy {key,bytes in
+                            rings[key]===previous[key] && (rings[key]?.progress.bytes ?? 0)>=bytes
+                        }
+                        for pin in pins {
+                            guard let first=rings[pin]?.ackTimes.first,let last=previous[pin]?.ackTimes.last,
+                                  first>=start,first>=last,last>0 else {continue}
+                            let gap=(first-last)/1000,latency=(first-start)/1000
+                            log.notice("Live P\(pin.port) divisor=\(rate.divisor) ackGapUS=\(gap) requestUS=\(latency) peersRetained=\(continuing)")
+                        }
+                        return
+                    }
+                }
+                try? await Task.sleep(nanoseconds:5_000_000)
+            }
+        }
     }
 
     func start(outputs:DeskModel?=nil) {
@@ -594,6 +820,7 @@ final class DeskFleetConsole: ObservableObject {
             defer {
                 outputs?.finishRollingTransfer(pins,commit:false)
                 starting[plan.id]=nil
+                changingRate[plan.id]=nil
                 running[plan.id]=nil
                 lastPages[plan.id]=nil
                 if keeping.contains(plan.id) {keeping.remove(plan.id)}
@@ -615,10 +842,16 @@ final class DeskFleetConsole: ObservableObject {
                 starting[plan.id]=nil
                 outputs?.finishRollingTransfer(pins,commit:true)
                 let result=try await Task.detached(priority:.userInitiated) {try run.acquire()}.value
-                guard result.plan==run.plan,result.plan.sameAcquisition(as:plan) else {throw SD200Plan.changed}
+                guard result.plan==run.plan else {throw SD200Plan.changed}
+                if run is DeskRateRun {publishRate(run,initial:plan)}
+                else if !result.plan.sameAcquisition(as:plan) {throw SD200Plan.changed}
                 publishGeometry(result.plan)
                 if case .live(let live)=result,!keeping.contains(plan.id) {
-                    let display=lastPages[plan.id]
+                    let display=lastPages[plan.id].flatMap {id,frame -> (FleetBinding,ScopeFrame)? in
+                        guard let rate=result.plan.members.first(where:{$0.id==id})?.rate,
+                              let dt=frame.intervalS,abs(dt*rate.samplesPerSecond-1)<1e-6 else {return nil}
+                        return (id,frame)
+                    }
                     stoppedPages[plan.id]=try await Task.detached(priority:.userInitiated) {
                         try Freeze(live,display:display)
                     }.value

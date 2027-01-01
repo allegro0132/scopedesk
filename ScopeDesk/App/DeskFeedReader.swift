@@ -70,7 +70,10 @@ struct DeskFeedReader {
                     previousChannel=channel
                     if fixed {return}
                 }
-                if case .rolling(let memory,_) = source,!request.held,!Task.isCancelled {
+                // During hot switching the previous frame remains on screen. Its
+                // serial, sample interval and channel names belong to the old
+                // ring. Opening history early would block updateFeed forever.
+                if liveReady,case .rolling(let memory,_) = source,!request.held,!Task.isCancelled {
                     if analysis.analysisSamples==nil,analysis.serial>1 {
                         analysis.setAnalysisWindow(min(65536,memory.capacity/4),memory:memory)
                     }

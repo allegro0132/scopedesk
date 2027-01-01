@@ -390,6 +390,24 @@ struct DeskFleetPanel:View {
                 if editingHardware {
                     DeskGroupPoints(scope:desk.scopeGroup,console:console,id:id)
                 } else {
+                    if let member {
+                        let source=draft.source ?? id
+                        let rows=console.rows.filter {r in draft.source==nil ? r.id==id:draft.members.contains {$0.id==r.id}}
+                        let rates=RollingRate.choices(paired:draft.source != nil,version:rows.map(\.version).min())
+                        let plan=draft
+                        let run=console.running[plan.id] as? DeskRateRun
+                        let canSwitch=run?.memories[id]?.stopRequested==false &&
+                            console.changingRate[plan.id]==nil && !console.keeping.contains(plan.id) &&
+                            desk.continuous==nil && !desk.liveSaving && !desk.sdStopping
+                        Picker(L("Sample rate"),selection:Binding(get:{member.rate},set:{rate in
+                            desk.scopeGroup.setStreamRate(rate,on:id,plan:plan,console:console,desk:desk)
+                        })) {
+                            ForEach(rates,id:\.self) {rate in
+                                Text(verbatim:compact(rate.samplesPerSecond,"S/s",digits:5)).tag(rate)
+                            }
+                        }.fixedSize().disabled(source != id || (running ? !canSwitch:occupied))
+                            .accessibilityIdentifier("fleet.stream.rate.\(id.port)")
+                    }
                     DeskModuleRAM(id:id,shared:member != nil && draft.source != nil)
                         .id(id)
                 }

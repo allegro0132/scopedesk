@@ -54,8 +54,14 @@ struct DeskStreamRate:View {
     var body:some View {
         let plan=state.plan
         if let id=plan.source ?? state.current,let member=plan.members.first(where:{$0.id==id}) {
-            let rate=state.scope.suggestedRate(plan,member:id) ?? member.rate
-            let rows=state.console.rows.filter {row in state.shared ? plan.members.contains {$0.id==row.id}:row.id==id}
+            let finished=state.console.running[plan.id]?.finished ?? []
+            let members=plan.members.filter {!finished.contains($0.id)}
+            let selected=members.map {state.scope.suggestedRate(plan,member:$0.id) ?? $0.rate}
+            let mixed=Set(selected).count>1
+            let rate=selected.first ?? member.rate
+            let proposed=zip(members,selected).contains {$0.rate != $1}
+            let switching=state.console.changingRate[plan.id] != nil
+            let rows=state.console.rows.filter {row in members.contains {$0.id==row.id}}
             let rates=RollingRate.choices(paired:state.shared,version:rows.map(\.version).min())
             HStack(spacing:8) {
                 if let memory=state.active ?? state.recording?.memory {
@@ -71,24 +77,22 @@ struct DeskStreamRate:View {
                     Text(L("Sample rate"))
                     ForEach(rates,id:\.self) {choice in
                         Button {
-                            guard state.plan==plan else {return}
-                            if state.running {state.scope.suggest(choice,for:id,in:plan)}
-                            else {
-                                state.scope.applyRates(state.console)
-                                state.scope.changeStream(id,console:state.console,rate:choice)
-                            }
+                            state.scope.setStreamRate(choice,plan:plan,console:state.console,desk:state.desk)
                         } label:{
                             let title=compact(choice.samplesPerSecond,"S/s",digits:5)
-                            if choice==rate {Label(title,systemImage:"checkmark")}
+                            if !mixed && choice==rate {Label(title,systemImage:"checkmark")}
                             else {Text(verbatim:title)}
                         }
                     }
                 } label:{
-                    Text(verbatim:(plan.members.count>1 ? id.label+" · ":"") +
-                        (state.running && rate != member.rate ? L("Next record")+" · ":"") +
-                        compact(rate.samplesPerSecond,"S/s",digits:5)).font(mono())
+                    let prefix=switching ? L("Changing rate…")+" ":proposed ? L("Next record")+" · ":""
+                    Text(verbatim:prefix+(mixed ? L("Per-card rates"):compact(rate.samplesPerSecond,"S/s",digits:5))).font(mono())
                 }.menuStyle(.borderlessButton).fixedSize()
-                    .help(L("Sample rate")).accessibilityIdentifier("scope.stream.rate")
+                    .disabled(switching || (state.running && (!(state.console.running[plan.id] is DeskRateRun) ||
+                        state.console.keeping.contains(plan.id) || state.desk.continuous != nil ||
+                        state.desk.liveSaving || members.isEmpty)))
+                    .help(L("Changing rate starts a new RAM history for affected modules."))
+                    .accessibilityIdentifier("scope.stream.rate")
             }
         }
     }

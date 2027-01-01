@@ -166,6 +166,7 @@ import SwiftUI
         try await softwareEntries()
         try await quickSelection()
         try await squareOwnership()
+        try await hotRates()
         try ramAndWriter()
         try await rollingBands(a)
         cursorBoundaries(a)
@@ -279,6 +280,95 @@ import SwiftUI
         }
         return panel
     }
+    private static func hotRates()async throws {
+        let devices=rows([2,3]),a=devices[0].id,b=devices[1].id
+        // Hold the first block after a rate change. The old serial is
+        // nonzero but no history may be built against its sample interval.
+        let screen=DeskModel()
+        // The switching session holds the old ring through the first ACK.
+        var retained=[RollingMemory]()
+        defer {withExtendedLifetime(retained) {}}
+        for rate in [RollingRate.mb80,.mb200,.mb80] {
+            let ring=try RollingMemory(rate:rate,capacityMiB:16)
+            retained.append(ring)
+            let reader=DeskFeedReader(source:.rolling(ring,"A"),samples:8192,estimate:false,held:false)
+            let follow=Task {await reader.follow(screen,wiring:nil) {if let issue=$0 {fatalError(issue)}}}
+            try await Task.sleep(nanoseconds:150_000_000)
+            precondition(screen.analysisSamples==nil && screen.historyView==nil,"Early history at divisor \(rate.divisor)")
+            let n=rate.block,span=DeskFeed.initialSpan(capacityBytes:ring.capacity)*4
+            for i in 0..<max(1,(span+n-1)/n) {
+                try ring.append(Data(count:n),tail:Data(),at:UInt64(i*n),frames:i+1,highWater:1,
+                                us:UInt64(i+1)*40000,backlog:RollingBacklog(2304)) {true}
+            }
+            try await FleetDesktopTests.awaitState {
+                screen.analysisSamples != nil && abs((screen.frame.intervalS ?? 0)*rate.samplesPerSecond-1)<1e-6
+            }
+            follow.cancel()
+            await follow.value
+        }
+        print("Delayed first DMA block: 20 → 50 → 20 MS/s, current interval and history passed")
+        let rx=DeskLiveReceiver(a),initial=rx.history.capacity
+        rx.editAxes(true)
+        rx.presentHistory(LiveRefHistory(capacity:4))
+        rx.presentHistory(LiveRefHistory(capacity:5))
+        precondition(rx.history.capacity==initial)
+        rx.editAxes(false)
+        precondition(rx.history.capacity==5)
+        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in
+            try DeskRateRun(plan,make:{child in
+                let rings=try Dictionary(uniqueKeysWithValues:child.members.map {
+                    ($0.id,try RollingMemory(rate:$0.rate,capacityMiB:$0.windowMiB))
+                })
+                return Burst(child,memories:rings)
+            })
+        })
+        let reader=DeskDiscovery(inventory:{fatalError()},stamp:{[]},check:{fatalError()},connect:{fatalError()})
+        let owner=DeskModel(discovery:reader,fleet:panel)
+        owner.hardwareCanvas=false
+        owner.groupStream=true
+        owner.showingLive=true
+        await panel.refresh()
+        owner.scopeGroup.reconcile(panel)
+        let gid=panel.selected.id
+        let group=owner.scopeGroup
+        let focus=group.focus(panel.selected)
+        group.setTriggerRate(125,on:b,plan:panel.selected,console:panel)
+        precondition(group.cards(panel.selected).map {$0.io.divider} == [1,125])
+        group.setTriggerRate(50,plan:panel.selected,console:panel)
+        precondition(group.cards(panel.selected).allSatisfy {$0.io.divider==50})
+        group.setStreamRate(.mb20,on:b,plan:panel.selected,console:panel,desk:owner)
+        precondition(panel.selected.members.map(\.rate)==[.mb80,.mb20] && group.focus(panel.selected)==focus)
+        group.setStreamRate(.mb80,plan:panel.selected,console:panel,desk:owner)
+        precondition(panel.selected.members.allSatisfy {$0.rate == .mb80})
+        panel.start()
+        try await FleetDesktopTests.awaitState {
+            (panel.running[gid]?.memories[b]?.progress.retained ?? 0)>0 &&
+            (panel.running[gid]?.memories[a]?.progress.retained ?? 0)>0
+        }
+        owner.startSquare("B")
+        for id in [a,b] {
+            let other=id==a ? b:a
+            let old=panel.running[gid]!.memories
+            panel.switchRate(.mb200,on:id,in:panel.selected,desk:owner)
+            try await FleetDesktopTests.awaitState {panel.changingRate[gid]==nil}
+            precondition(panel.running[gid]?.memories[id] !== old[id])
+            precondition(panel.running[gid]?.memories[other] === old[other])
+            precondition(panel.selected.members.first(where:{$0.id==id})?.rate == .mb200)
+            precondition(owner.squareSources==["B"])
+        }
+        let prior=panel.running[gid]!.memories
+        group.setStreamRate(.mb80,plan:panel.selected,console:panel,desk:owner)
+        try await FleetDesktopTests.awaitState {panel.changingRate[gid]==nil}
+        precondition(panel.selected.members.allSatisfy {$0.rate == .mb80})
+        for id in [a,b] {precondition(panel.running[gid]?.memories[id] !== prior[id])}
+        precondition(owner.squareSources==["B"])
+        print("Main rates: all channels, per-card overrides, dual rearm and PFI handoff passed")
+        panel.switchRate(.mb200,in:panel.selected,desk:owner)
+        panel.stopAll()
+        try await FleetDesktopTests.awaitState {!panel.busy && owner.squareSources.isEmpty}
+        precondition(panel.changingRate.isEmpty)
+    }
+
     private static func squareOwnership()async throws {
         let devices=rows([2,3,7]),a=devices[0].id,b=devices[1].id
         let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in
