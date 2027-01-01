@@ -54,6 +54,20 @@ struct DeskLiveReferenceButton:View {
     @Published var listenerID:FleetBinding? {
         didSet {if oldValue != listenerID {pilotMessage=nil;timeAxis = .local}}
     }
+    // Busy devices can lose their advertised capabilities during a scan.
+    // Keep only the picker choices, never a cached authorization to arm.
+    private var runListeners:[FleetBinding]?
+    func listenerChoices(_ rows:[FleetDevice])->[FleetBinding] {
+        if let runListeners {return runListeners}
+        let needsGroup=fullSlot || io.divider != 1
+        guard let source=rows.first(where:{$0.id==id}),source.supportsLiveBus,
+              !needsGroup || source.recordGroups else {return []}
+        return rows.filter {d in
+            d.id.switchID==id.switchID && d.id.controller==id.controller &&
+            d.id.port != id.port && d.supportsLiveBus && d.front==io.frontPreset &&
+            (!needsGroup || d.recordGroups) && (io.divider==1 || (d.passiveRate && source.passiveRate))
+        }.map(\.id)
+    }
     @Published private(set) var busHistory:LiveBusHistory?
     @Published private(set) var groupListener:LiveRefHistory?
     @Published var showListener=false {
@@ -829,6 +843,7 @@ struct DeskLiveReferenceButton:View {
         let cancel=StreamStop()
         let generation=FleetNative.coordinator.generation
         calibrationReport=NativeBoardCalibration.latest(id,bandMHz:request.io.bandMHz)
+        runListeners=listenerChoices(console.rows)
         stop=cancel
         single=once
         runningClock=clock
@@ -921,6 +936,7 @@ struct DeskLiveReferenceButton:View {
             await console.endReference(id,stop:cancel)
             groupProgress=nil
             runningClock=nil
+            runListeners=nil
             stopping=false
             stop=nil
         }
@@ -2027,15 +2043,9 @@ struct DeskLiveRefDetails:View {
             .fixedSize(horizontal:false,vertical:true).padding(.horizontal,12).padding(.top,8)
             .accessibilityIdentifier("desk.liveRef.outputWarning")
     }
-    private var candidates:[FleetBinding] {
-        console.rows.filter {d in
-            d.id.switchID==rx.id.switchID && d.id.controller==rx.id.controller &&
-            d.id.port != rx.id.port && d.supportsLiveBus && d.front==rx.io.frontPreset &&
-            (!rx.fullSlot || (row?.recordGroups==true && d.recordGroups))
-        }.map(\.id)
-    }
     @ViewBuilder private var sharing:some View {
-        if (row?.supportsLiveBus==true && !candidates.isEmpty) || rx.listenerID != nil {
+        let candidates=rx.listenerChoices(console.rows)
+        if !candidates.isEmpty || rx.listenerID != nil {
             Text(L("Shared analog trigger")).font(.headline)
             Picker(L("Receiving module"),selection:$rx.listenerID) {
                 Text(L("This module only")).tag(FleetBinding?.none)
