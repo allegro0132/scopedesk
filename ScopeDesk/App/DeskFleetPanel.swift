@@ -425,7 +425,8 @@ struct DeskFleetPanel:View {
                     if let member {
                         let source=draft.source ?? id
                         let rows=console.rows.filter {r in draft.source==nil ? r.id==id:draft.members.contains {$0.id==r.id}}
-                        let rates=RollingRate.choices(paired:draft.source != nil,version:rows.map(\.version).min())
+                        let rates=RollingRate.choices(paired:draft.source != nil,version:rows.map(\.version).min(),
+                                                      single:member.liveInput != nil && row.supportsSingleLive)
                         let plan=draft
                         let run=console.running[plan.id] as? DeskRateRun
                         let canSwitch=run?.memories[id]?.stopRequested==false &&
@@ -440,6 +441,12 @@ struct DeskFleetPanel:View {
                         }.fixedSize().disabled(source != id || (running ? !canSwitch:occupied))
                             .accessibilityIdentifier("fleet.stream.rate.\(id.port)")
                     }
+                    #if PXIE_NATIVE_DESK
+                    if member != nil,row.supportsSingleLive,draft.source==nil {
+                        DeskStreamInputPicker(scope:scope,console:console,id:id)
+                            .fixedSize().disabled(running || desk.devicesSleeping || desk.replacingDriver)
+                    }
+                    #endif
                     DeskModuleRAM(id:id,shared:member != nil && draft.source != nil)
                         .id(id)
                 }

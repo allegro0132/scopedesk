@@ -4326,6 +4326,9 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
             const auto method=uint32_t(selector);
             const auto request=args->scalarInput[2];
             switch (PXIeRollingDivisor(selector)) {
+            case 8: return rollingRequest<8>(probe,ivars,port,method,request,out);
+            case 10: return rollingRequest<10>(probe,ivars,port,method,request,out);
+            case 12: return rollingRequest<12>(probe,ivars,port,method,request,out);
             case 2500: return rollingRequest<2500>(probe,ivars,port,method,request,out);
             case 500: return rollingRequest<500>(probe,ivars,port,method,request,out);
             case 125: return rollingRequest<125>(probe,ivars,port,method,request,out);

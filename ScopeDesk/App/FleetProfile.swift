@@ -10,6 +10,7 @@ struct FleetProfile:Codable,Equatable,Sendable {
         let windowMiB:Int
         let edge:FleetPlan.Edge?
         let setup:FleetPlan.Setup
+        var liveInput:Int?
     }
     static let schema="ScopeDesk PXIe-5160 group settings 1"
     var format=Self.schema
@@ -30,7 +31,7 @@ struct FleetProfile:Codable,Equatable,Sendable {
                 m.setup?.preset ?? preset(m.id)
             guard !front.split else {throw StreamFrontPlan.invalid}
             return Port(number:m.id.port,rate:m.rate,windowMiB:m.windowMiB,
-                        edge:plan.buffer?.analog==true ? m.edge:nil,setup:.init(front))
+                        edge:plan.buffer?.analog==true ? m.edge:nil,setup:.init(front),liveInput:m.liveInput)
         }
     }
 
@@ -46,7 +47,7 @@ struct FleetProfile:Codable,Equatable,Sendable {
             guard candidates.count==1,let item=candidates.first,item.state != .unavailable else {
                 throw ScopeError(L("The profile needs an unambiguous PXIe-5160 on P{0}.",p.number))
             }
-            return .init(id:item.id,rate:p.rate,windowMiB:p.windowMiB,edge:p.edge,setup:p.setup)
+            return .init(id:item.id,rate:p.rate,windowMiB:p.windowMiB,edge:p.edge,setup:p.setup,liveInput:p.liveInput)
         }
         let plan=FleetPlan(id:UUID(),name:name,members:members,timing:timing,
                            source:members.first(where:{$0.id.port==sourcePort})?.id,buffer:buffer)

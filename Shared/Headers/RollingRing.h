@@ -87,16 +87,23 @@ static inline int PXIeRollingPaired(uint64_t method) {
 // 0 is the standard pair, 1/2 select physical CH 0/1. Never accept an
 // arbitrary flag mask or extend a linked-start selector into this space.
 static inline uint32_t PXIeRollingInput(uint64_t method) {
+    if (method-PXIeRollingCH0D12<=PXIeRollingCH0D8-PXIeRollingCH0D12) return 1;
+    if (method-PXIeRollingCH1D12<=PXIeRollingCH1D8-PXIeRollingCH1D12) return 2;
     if (method-PXIeRollingCH0<=PXIeRolling270-PXIeRolling4) return 1;
     if (method-PXIeRollingCH1<=PXIeRolling270-PXIeRolling4) return 2;
     return 0;
 }
 static inline uint32_t PXIeRollingSingleMethod(uint64_t base,uint32_t input) {
-    if (base<PXIeRolling4 || base>PXIeRolling270 || input>1) return 0;
+    if (input>1) return 0;
+    if (base-PXIeRollingCH0D12<=PXIeRollingCH0D8-PXIeRollingCH0D12)
+        return (input ? PXIeRollingCH1D12:PXIeRollingCH0D12)+(uint32_t)(base-PXIeRollingCH0D12);
+    if (base<PXIeRolling4 || base>PXIeRolling270) return 0;
     return (input ? PXIeRollingCH1:PXIeRollingCH0)+(uint32_t)(base-PXIeRolling4);
 }
 static inline uint64_t PXIeRollingBase(uint64_t method) {
     const unsigned input=PXIeRollingInput(method);
+    if (method>=PXIeRollingCH0D12)
+        return input==2 ? PXIeRollingCH0D12+method-PXIeRollingCH1D12:method;
     return !input ? method:PXIeRolling4+method-(input==1 ? PXIeRollingCH0:PXIeRollingCH1);
 }
 // In the two-input clock mode a group is one sample of each channel
@@ -121,6 +128,9 @@ static inline uint32_t PXIeRollingDivisor(uint64_t method) {
     case PXIeRolling556: return 18;
     case PXIeRolling588: return 17;
     case PXIeRolling625: return 16;
+    case PXIeRollingCH0D12: return 12;
+    case PXIeRollingCH0D10: return 10;
+    case PXIeRollingCH0D8: return 8;
     default: return 0;
     }
 }
@@ -252,7 +262,7 @@ static inline int PXIeRollingAck(PXIeRingControl *c,uint32_t index) {
 enum { PXIeRollingTileBytes=2048 };
 typedef struct PXIeRollingTile {
     int16_t lo0, hi0, lo1, hi1;
-    // Host-only history index. 512 signed ten-bit values per input.
+    // Host-only history index. 512 codes/input or 1024 on one input.
     int32_t sum0, sum1, squares0, squares1;
     int16_t first0, first1;
 } PXIeRollingTile;
@@ -280,6 +290,27 @@ static inline void PXIeRollingEnvelopeWidth(const int16_t *src,PXIeRollingTile *
 }
 static inline void PXIeRollingEnvelope(const int16_t *src,PXIeRollingTile *tiles,uint32_t count) {
     PXIeRollingEnvelopeWidth(src,tiles,count,PXIeRollingTileBytes/4);
+}
+// Keep physical indexing for scales, triggers and extrema. The inactive
+// side of a tile is unused and is never published as a waveform.
+static inline void PXIeSingleEnvelopeWidth(const int16_t *src,PXIeRollingTile *tiles,
+                                         uint32_t count,uint32_t width,uint32_t input) {
+    for (uint32_t i=0;i<count;++i,src+=width) {
+        int16_t low=INT16_MAX,high=INT16_MIN;
+        int32_t sum=0,squares=0;
+        for (uint32_t j=0;j<width;++j) {
+            const int16_t x=src[j]>>6;
+            if (x<low) low=x;
+            if (x>high) high=x;
+            sum+=x; squares+=x*x;
+        }
+        PXIeRollingTile *t=tiles+i;
+        t->lo0=input ? 0:low; t->lo1=input ? low:0;
+        t->hi0=input ? 0:high; t->hi1=input ? high:0;
+        t->sum0=input ? 0:sum; t->sum1=input ? sum:0;
+        t->squares0=input ? 0:squares; t->squares1=input ? squares:0;
+        t->first0=input ? 0:(src[0]>>6); t->first1=input ? (src[0]>>6):0;
+    }
 }
 static inline void PXIeRollingReduce(const PXIeRollingTile *tiles,uint32_t capacity,
                                      uint32_t offset,uint32_t count,PXIeRollingTile *out,uint32_t width) {

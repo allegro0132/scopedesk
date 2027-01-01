@@ -474,6 +474,7 @@ import SwiftUI
         try await hotRates()
         try ramAndWriter()
         try await rollingBands(a)
+        try await singleStreams(a)
         cursorBoundaries(a)
         try await stackedHistory()
         triggerMotion()
@@ -526,18 +527,22 @@ import SwiftUI
         func acquire()throws->FleetArchive {
             let blocks=try plan.members.map {member -> RollingMemory in
                 let rate=member.rate,n=rate.block,lag=RollingBacklog(2304)
-                let memory=try memories[member.id] ?? RollingMemory(rate:rate,capacityMiB:member.windowMiB)
+                let memory=try memories[member.id] ?? RollingMemory(rate:rate,capacityMiB:member.windowMiB,sampledInput:member.liveInput)
                 var data=Data(count:n)
                 data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
                     let v=raw.bindMemory(to:Int16.self)
-                    for i in 0..<n/4 {
-                        let code=Int16(i%8192/16-256)<<6
-                        v[2*i]=code;v[2*i+1] = -code
+                    if member.liveInput != nil {
+                        for i in v.indices {v[i]=Int16(i%512-256)<<6}
+                    } else {
+                        for i in 0..<n/4 {
+                            let code=Int16(i%8192/16-256)<<6
+                            v[2*i]=code;v[2*i+1] = -code
+                        }
                     }
                 }
                 // Feed at least one complete display span before parking the
                 // synthetic producer. Large RAM windows need several blocks.
-                let span=DeskFeed.initialSpan(capacityBytes:memory.capacity)*4
+                let span=DeskFeed.initialSpan(capacityBytes:memory.capacity)*memory.bytesPerSample
                 let frames=memories.isEmpty ? 1:(span+n-1)/n
                 for i in 0..<frames {
                     try memory.append(data,tail:Data(),at:UInt64(i*n),frames:i+1,highWater:1,
@@ -555,8 +560,8 @@ import SwiftUI
                     retainedBytes:n,acquiredBytes:UInt64(n),firstGroup:0,droppedFromHistory:0,
                     frames:n/rate.block,laps:0,peakOutstanding:1,maximumMasterUS:350,startCursor:128,previousStop:0,
                     finalCursor:UInt64(n+8192),stopCursor:UInt64(n+16384),elapsedUS:40000,elapsedHostUS:40200,
-                    nominalBytesPerSecond:rate.bytesPerSecond,measuredBytesPerSecond:Double(n)*25,
-                    sampleIntervalNS:rate.period*0.5,centers:[32000,33000],restored:true,backlog:lag)
+                    nominalBytesPerSecond:member.bytesPerSecond,measuredBytesPerSecond:Double(n)*25,
+                    sampleIntervalNS:rate.period*0.5,centers:[32000,33000],restored:true,backlog:lag,sampledInput:member.liveInput)
                 memory.requestStop()
                 try memory.seal(r)
                 return FleetRecording.Track(id:member.id,recording:try SD200LiveRecording(memory:memory,scale:nil))
@@ -944,6 +949,105 @@ import SwiftUI
         precondition(stopping.windowPlan==nil && rings.values.allSatisfy {$0.capacity==16<<20})
         manager.finish(stopping)
         print("Fleet RAM resize: three rings, independent, stop, reservation, attribution and shared/single .scope read-back")
+    }
+
+    private static func singleStreams(_ id:FleetBinding)async throws {
+        var row=device(id)
+        row.supportsSingleLive=true
+        row.supportsOneRecord=true
+        let panel=await console([row]),scope=DeskScopeGroup()
+        scope.reconcile(panel)
+        precondition(!scope.setStreamInput(2,on:id,console:panel))
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let rates:[RollingRate]=[.mb80,.singleD12,.singleD10,.singleD8]
+        precondition(RollingRate.choices(paired:false,version:309,single:true).count==19)
+        precondition(RollingRate.choices(paired:false,version:309).count==16)
+        precondition(RollingRate.choices(paired:true,version:309,single:true).allSatisfy {!$0.singleOnly})
+        for (ch,rate) in [0,1].flatMap({ ch in rates.map {(ch,$0)} }) {
+            let key=ScopeInput(card:id,channel:ch)
+            if panel.selected.members.first?.liveInput != ch {
+                precondition(scope.setSampling(OneChannel(ch),on:id,console:panel))
+            }
+            precondition(panel.selected.members.first?.liveInput==ch)
+            precondition(scope.activeInputs(panel.selected,rolling:true)==[key])
+            let member=FleetPlan.Member(id:id,rate:rate,windowMiB:16,liveInput:ch)
+            let plan=FleetPlan(id:UUID(),name:"Single",members:[member])
+            precondition(plan.liveBytesPerSecond==rate.samplesPerSecond*2)
+            precondition(row.supports(plan,member))
+            var invalid=plan
+            invalid.members[0].liveInput=nil
+            if rate.singleOnly {
+                precondition((try? invalid.validate())==nil)
+                precondition(!row.supports(invalid,invalid.members[0]))
+            }
+            scope.changeStream(id,console:panel,rate:rate)
+            precondition(panel.selected.members.first?.rate==rate)
+            let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20)!
+            let profile=try FleetProfile(plan) {_ in preset}
+            let draft=try profile.draft([row])
+            precondition(draft.members[0].liveInput==ch)
+            guard case let .live(live)=try Burst(plan).acquire() else {fatalError()}
+            let rec=live.tracks[0].recording,memory=rec.memory,p=memory.progress
+            let label=ScopeFrame.streamPairLabels(member.rate.divisor)[ch]
+            let feed=DeskFeed.rolling(memory,"A")
+            func verify(_ frame:ScopeFrame,_ first:Int,_ n:Int) {
+                precondition(frame.channels==[label] && frame.metadata.details["sampledInput"]==String(ch))
+                precondition(frame.first==first && frame.count==n && frame.intervalS==Double(rate.divisor)/2.5e9,
+                             "input \(ch) expected \(first) + \(n), got \(frame.first) + \(frame.count) at \(String(describing:frame.intervalS))")
+                let samples=frame.values[label]!
+                for j in samples.indices {precondition(samples[j]==Double((first+j)%512-256))}
+            }
+            precondition(memory.activeInputs==[ch] && p.samples==rec.groups*4 && p.tileSamples==1024)
+            let snapshot=try feed.snapshot(samples:65536,estimate:false,after:nil,port:id.port)!
+            verify(snapshot.frame,p.samples-65536,65536)
+            for offset in 0...3 {
+                let input=DeskFeed.LiveTrigger(channel:label,settings:.init(level:Double(offset)-0.5,pretrigger:2048,length:4096),unit:"code")
+                let page=try feed.snapshot(samples:4096,estimate:false,after:nil,trigger:input)!
+                precondition(page.alignedHits?.matches.first?.index==2048 && page.frame.first%4==offset)
+                verify(page.frame,page.frame.first,4096)
+            }
+            let clip=try feed.capture(samples:1002)
+            verify(clip.frame,p.samples-1002,1002)
+            let held=try DeskFleetConsole.Freeze(live,display:nil)
+            verify(held.clips[id]!.frame,p.samples-65536,65536)
+            let history=LiveHistoryRange(live,card:id)!
+            precondition(history.count==p.samples)
+            let range=history.window(samples:8192,secondsBehind:0.003)
+            let page=try history.feed(range).snapshot(samples:range.count,estimate:false,after:nil)!
+            verify(page.frame,range.lowerBound,8192)
+            let view=history.overview(7..<1007)!
+            precondition(view.columns.count==1000 && view.firstSample==7)
+            precondition((ch==0 ? view.columns[0].lo0:view.columns[0].lo1) == -249)
+            let trace=ScopeTrace.stream(member,memory,p)
+            let scene=ScopeScene(traces:[trace],timing:"test")
+            let lines=try await ScopeSampler().read(scene,window:.init(lower:trace.clock.time(p.samples-3332),upper:0))
+            precondition(lines.count==1 && lines[key]?.bands.last?.high==255)
+            let folder=root.appendingPathComponent("P\(ch)-\(rate.rawValue).pxlive")
+            let manifest=try rec.export(folder)
+            precondition(manifest.channels==[label] && manifest.shape==[p.samples,1])
+            let replay=try SD200LiveRecording.open(folder)
+            verify(try replay.frame(start:1,count:33),4,132)
+            let group=root.appendingPathComponent("Single\(ch)-\(rate.rawValue).pxgroup")
+            try live.export(group)
+            let restored=try SD200LiveRecording.openGroup(group)
+            verify(try restored.tracks[0].recording.frame(start:3,count:25),12,100)
+            let url=root.appendingPathComponent("Live\(ch)-\(rate.rawValue).scope")
+            let saved=try DeskContinuous(recording:rec,url:url).run()
+            precondition(saved.sampledInput==ch && saved.columns==[label])
+            let file=try DeskContinuousFile(url)
+            verify(try file.snapshot(offset:7,samples:2002).frame,28,2002)
+            let array=root.appendingPathComponent("Live\(ch)-\(rate.rawValue).npy")
+            try file.export(to:array,numpy:true)
+            let expected=try Data(contentsOf:folder.appendingPathComponent(manifest.file))
+            let exported=try Data(contentsOf:array)
+            precondition(expected==exported)
+        }
+        precondition(scope.setSampling(nil,on:id,console:panel))
+        precondition(panel.selected.members.first?.liveInput==nil)
+        precondition(panel.selected.members.first?.rate == .mb667)
+        print("Single-input Live: 20, 208.33, 250 and 312.5 MS/s, both physical channels, trigger phases 0...3, frozen history, RAM, group and .scope round trips passed")
     }
 
     private static func rollingBands(_ id:FleetBinding)async throws {

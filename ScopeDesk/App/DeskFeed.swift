@@ -111,13 +111,13 @@ enum DeskFeed: Sendable {
     /// us, fail the whole request rather than mixing samples from two laps.
     func capture(samples:Int,historyPosition:Double=1,port:Int?=nil,shared:[RollingMemory]=[]) throws -> Clip {
         guard (0...1).contains(historyPosition),(2...Waveform.maxSamples).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
-        let count=UInt64(samples/2)
         let memory:RollingMemory,peer:RollingMemory?,card:String,range:Range<UInt64>
         switch self {
         case let .rolling(buffer,name):
             memory=buffer
             peer=buffer.companion
             card=name
+            let count=UInt64((samples+memory.samplesPerGroup-1)/memory.samplesPerGroup)
             guard let common=buffer.retained(with:shared),common.groups.count>=Int(count) else {throw RollingMemory.invalid}
             let room=common.groups.count-Int(count)
             let start=common.groups.lowerBound+UInt64((Double(room)*historyPosition).rounded())
@@ -126,6 +126,7 @@ enum DeskFeed: Sendable {
             memory=recording.memory
             peer=recording.companion?.memory
             card=recording.receipt.card
+            let count=UInt64((samples+memory.samplesPerGroup-1)/memory.samplesPerGroup)
             guard recording.groups>=Int(count) else {throw RollingMemory.invalid}
             let start=recording.receipt.firstGroup+UInt64(max(0,min(recording.groups-Int(count),offset-Int(count)/2)))
             range=start..<(start+count)
@@ -142,7 +143,8 @@ enum DeskFeed: Sendable {
         }
         let snapshot=try Self.decode(blocks,card:peer==nil ? card:"AB",first:range.lowerBound,
             divisor:memory.rate.divisor,paired:true,scales:nil,estimate:false,position:range.upperBound,live:true,
-            physicalPorts:peer==nil ? port.map {[$0]}:nil)
+            physicalPorts:peer==nil ? port.map {[$0]}:nil,sampledInput:memory.sampledInput,
+            trimStart:historyPosition==1 ? range.count*memory.samplesPerGroup-samples:0,requested:samples)
         return Clip(snapshot.frame)
     }
 
@@ -160,10 +162,10 @@ enum DeskFeed: Sendable {
         var settings: TriggerSearch
         let unit: String
         var hits: TriggerSearch.Result?
-        var skipSample = false
+        var skip = 0
     }
 
-    // Each tile has exact extrema for 512 consecutive samples. A tile
+    // Each tile has exact extrema for 512 dual or 1024 single samples. A tile
     // strictly on one side can only cross at its first sample. Its far
     // extreme also tells the detector whether it rearmed. For ambiguous
     // tiles always read the original words, never the displayed averages.
@@ -173,11 +175,12 @@ enum DeskFeed: Sendable {
         let groups=RollingMemory.tile/8
         let first=available.lowerBound/UInt64(groups)
         let end=available.upperBound/UInt64(groups)
-        let count=available.count*2
+        let count=available.count*memory.samplesPerGroup
+        let tileSamples=groups*memory.samplesPerGroup
         try settings.validate(count:count)
         guard first*UInt64(groups)==available.lowerBound,end*UInt64(groups)==available.upperBound,
-              (0...3).contains(input) else {throw RollingMemory.invalid}
-        let lane=input%2
+              (0...3).contains(input),memory.sampledInput==nil || input==0 else {throw RollingMemory.invalid}
+        let lane=memory.sampledInput ?? input%2
         let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
         var detector=TriggerSearch.Scanner(settings,bounds:0..<count,target:target)
         detector.fitting=fitting
@@ -189,7 +192,7 @@ enum DeskFeed: Sendable {
         }
         // An aligned overview can start between two hardware tiles. Read
         // its two partial tiles exactly; no edge outside the window counts.
-        guard subtileDelay>=0,subtileDelay<groups*2,subtileDelay==0 || first>0 else {return nil}
+        guard subtileDelay>=0,subtileDelay<tileSamples,subtileDelay==0 || first>0 else {return nil}
         var cursor=subtileDelay==0 ? first:first-1
         while cursor<end {
             try Task.checkCancellation()
@@ -197,10 +200,10 @@ enum DeskFeed: Sendable {
             guard let tiles=memory.historyTiles(cursor..<stop) else {return nil}
             var raw=Data(),base = -1
             for (i,t) in tiles.enumerated() {
-                let index=(Int(cursor)-Int(first)+i)*groups*2+subtileDelay
+                let index=(Int(cursor)-Int(first)+i)*tileSamples+subtileDelay
                 let low=Double(lane==0 ? t.lo0:t.lo1)*gain+zero
                 let high=Double(lane==0 ? t.hi0:t.hi1)*gain+zero
-                let whole=index>=0 && index+groups*2<=count
+                let whole=index>=0 && index+tileSamples<=count
                 if whole && (high<settings.level || low==high) {
                     detector.push(low,at:index)
                 } else if whole && low>settings.level {
@@ -214,9 +217,9 @@ enum DeskFeed: Sendable {
                         base=i
                     }
                     raw.withUnsafeBytes { bytes in
-                        let offset=(i-base)*RollingMemory.tile+2*lane
-                        for j in max(0,-index)..<min(groups*2,count-index) {
-                            let word=bytes.loadUnaligned(fromByteOffset:offset+4*j,as:Int16.self)
+                        let offset=(i-base)*RollingMemory.tile+(memory.sampledInput==nil ? 2*lane:0)
+                        for j in max(0,-index)..<min(tileSamples,count-index) {
+                            let word=bytes.loadUnaligned(fromByteOffset:offset+memory.bytesPerSample*j,as:Int16.self)
                             detector.push(Double(Int16(littleEndian:word)>>6)*gain+zero,at:index+j)
                         }
                     }
@@ -238,7 +241,7 @@ enum DeskFeed: Sendable {
         switch self {
         case .rolling(let memory,_): return Self.initialSpan(capacityBytes:memory.capacity)
         case .saved(let recording,_):
-            return min(recording.groups*2,Self.initialSpan(capacityBytes:recording.receipt.capacityBytes))
+            return min(recording.groups*recording.memory.samplesPerGroup,Self.initialSpan(capacityBytes:recording.receipt.capacityBytes))
         default:return nil
         }
     }
@@ -277,7 +280,7 @@ enum DeskFeed: Sendable {
             let first=frame.first+range.lowerBound
             var info=frame.metadata
             info.totalSamples=first+range.count
-            info.details["firstGroupSinceArm"]=String(first/2)
+            info.details["firstGroupSinceArm"]=String(first/(info.details["sampledInput"]==nil ? 2:4))
             let part=try ScopeFrame(channels:frame.channels,values:frame.values.mapValues {Array($0[range])},
                 unit:frame.unit,startS:Double(first)*dt,intervalS:dt,source:frame.source,first:first,metadata:info)
             var window=Window(frame:part,bins:[],span:range.count,behind:span-range.upperBound)
@@ -299,7 +302,7 @@ enum DeskFeed: Sendable {
             }
             var info=frame.metadata
             info.totalSamples=start+span
-            info.details["firstGroupSinceArm"]=String(start/2)
+            info.details["firstGroupSinceArm"]=String(start/(info.details["sampledInput"]==nil ? 2:4))
             let aligned=try ScopeFrame(channels:frame.channels,values:values,unit:frame.unit,
                 startS:Double(start)*dt,intervalS:dt,source:frame.source,first:start,metadata:info)
             return Window(frame:aligned,bins:[],span:span,behind:0)
@@ -323,29 +326,32 @@ enum DeskFeed: Sendable {
                        view:ScopeViewport,template:ScopeFrame,scales:[CenteredLevels.Scale]?,
                        event:Int?=nil,subtileDelay:Int=0) throws -> Window? {
         let boards=[memory,memory.companion].compactMap {$0}
-        guard template.channels.count==boards.count*2,p.retained>0 else {return nil}
+        guard template.channels.count==boards.count*memory.activeInputs.count,p.retained>0,
+              p.sampledInput==memory.sampledInput,scales==nil || scales?.count==template.channels.count else {return nil}
+        let d=UInt64(p.samplesPerGroup)
         var width=1
         if view.range.count>Waveform.maxSamples {
+            width=p.samplesPerGroup
             while view.range.count>524288*width {width*=2}
         }
-        let span=min(p.retained/4,((view.range.count+width-1)/width)*width)
+        let span=min(p.samples,((view.range.count+width-1)/width)*width)
         // Round toward the end unless that would exclude a left-edge trigger.
-        var behind=min(p.retained/4-span,(view.bounds.upperBound-view.range.upperBound)/width*width)
-        if let event,event<p.retained/4-span-behind {behind=min(p.retained/4-span,behind+width)}
-        guard subtileDelay>=0,subtileDelay<RollingMemory.tile/4,width==1 || subtileDelay==0,
-              UInt64(behind+subtileDelay+span)<=p.bytes/4 else {return nil}
-        let end=p.bytes/4-UInt64(behind+subtileDelay),start=end-UInt64(span)
+        var behind=min(p.samples-span,(view.bounds.upperBound-view.range.upperBound)/width*width)
+        if let event,event<p.samples-span-behind {behind=min(p.samples-span,behind+width)}
+        guard subtileDelay>=0,subtileDelay<p.tileSamples,width==1 || subtileDelay==0,
+              UInt64(behind+subtileDelay+span)<=p.endSample else {return nil}
+        let end=p.endSample-UInt64(behind+subtileDelay),start=end-UInt64(span)
         var bins=[[PXIeRollingTile]](),values=[String:[Double]]()
         for (k,board) in boards.enumerated() {
             if width==1 {
-                guard let (data,_)=copy(board,(start/2)..<((end+1)/2)) else {return nil}
-                for i in 0..<2 {
+                guard let (data,_)=copy(board,(start/d)..<((end+d-1)/d)) else {return nil}
+                for i in board.activeInputs.indices {
                     let index=k*2+i,scale=scales?[index]
                     let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
                     values[template.channels[index]]=data.withUnsafeBytes { bytes in
                         var samples=[Double](repeating:0,count:span)
                         for j in samples.indices {
-                            let offset=(j+Int(start%2))*4+2*i
+                            let offset=(j+Int(start%d))*p.bytesPerSample+2*i
                             let word=bytes.loadUnaligned(fromByteOffset:offset,as:Int16.self)
                             samples[j]=Double(Int16(littleEndian:word)>>6)*gain+zero
                         }
@@ -354,22 +360,36 @@ enum DeskFeed: Sendable {
                 }
             } else {
                 let tiles:[PXIeRollingTile]
-                if width==RollingMemory.tile/4 {
-                    guard let index=board.historyTiles((start/UInt64(width))..<(end/UInt64(width))) else {return nil}
-                    tiles=index
+                if width>=p.tileSamples {
+                    let q=UInt64(p.tileSamples)
+                    guard width<=2048,let index=board.historyTiles((start/q)..<(end/q)) else {return nil}
+                    if width==p.tileSamples {tiles=index}
+                    else {
+                        guard width==p.tileSamples*2,index.count%2==0 else {return nil}
+                        tiles=stride(from:0,to:index.count,by:2).map {i in
+                            var tile=index[i]
+                            tile.merge(index[i+1])
+                            return tile
+                        }
+                    }
                 } else {
                     // Keep a real ADC sample at each stride. Compute extrema
                     // and moments on private chunks, outside the DMA lock.
                     var index=Array(repeating:PXIeRollingTile(),count:span/width)
-                    var cursor=start/2
-                    while cursor<end/2 {
-                        let next=min(end/2,cursor+16384)
+                    var cursor=start/d
+                    while cursor<end/d {
+                        let next=min(end/d,cursor+16384)
                         guard let (data,_)=board.analysisCopy(cursor..<next,waitForWriter:true) else {return nil}
-                        let offset=Int(cursor*2-start)/width
+                        let offset=Int(cursor*d-start)/width
                         index.withUnsafeMutableBufferPointer { out in
                             data.withUnsafeBytes { raw in
-                                PXIeRollingEnvelopeWidth(raw.baseAddress!.assumingMemoryBound(to:Int16.self),
-                                    out.baseAddress!+offset,UInt32(data.count/4/width),UInt32(width))
+                                let src=raw.baseAddress!.assumingMemoryBound(to:Int16.self)
+                                let n=UInt32(data.count/p.bytesPerSample/width)
+                                if let ch=p.sampledInput {
+                                    PXIeSingleEnvelopeWidth(src,out.baseAddress!+offset,n,UInt32(width),UInt32(ch))
+                                } else {
+                                    PXIeRollingEnvelopeWidth(src,out.baseAddress!+offset,n,UInt32(width))
+                                }
                             }
                         }
                         cursor=next
@@ -377,17 +397,17 @@ enum DeskFeed: Sendable {
                     tiles=index
                 }
                 bins.append(tiles)
-                for i in 0..<2 {
+                for (i,physical) in board.activeInputs.enumerated() {
                     let index=k*2+i,scale=scales?[index]
                     let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
-                    values[template.channels[index]]=tiles.map {Double(i==0 ? $0.first0:$0.first1)*gain+zero}
+                    values[template.channels[index]]=tiles.map {Double(physical==0 ? $0.first0:$0.first1)*gain+zero}
                 }
             }
         }
         let dt=1/memory.rate.samplesPerSecond
         var info=template.metadata
         info.totalSamples=Int(end)/width
-        info.details["firstGroupSinceArm"]=String(start/2)
+        info.details["firstGroupSinceArm"]=String(start/d)
         info.details["softwareReduction"]=width==1 ? "none":"liveStride"
         info.details["liveStride"]=width==1 ? nil:String(width)
         let frame=try ScopeFrame(channels:template.channels,values:values,unit:template.unit,
@@ -398,37 +418,32 @@ enum DeskFeed: Sendable {
 
     static func overview(_ memory:RollingMemory,progress p:RollingMemory.Progress,names:[String],
                         scales:[CenteredLevels.Scale]?,subtileDelay:Int=0) -> History? {
-        guard names.count==(memory.companion == nil ? 2:4),p.retained>0 else {return nil}
+        guard names.count==(memory.companion == nil ? memory.activeInputs.count:4),p.retained>0,
+              p.sampledInput==memory.sampledInput,subtileDelay>=0,subtileDelay<p.tileSamples else {return nil}
         var traces=[String:PeakIndex]()
         for (board,source) in [memory,memory.companion].compactMap({$0}).enumerated() {
             var values=[[Double](),[Double]()]
             let columns:[PXIeRollingTile]
-            // A 512-sample tile is several display pixels at short spans.
-            // Use finer extrema so sub-tile phase changes don't move edges
-            // back and forth after applying the raw trigger displacement.
-            let count=p.retained/4
-            let delay=UInt64(subtileDelay)
-            guard p.groups.lowerBound*2>=delay else {return nil}
-            let groups=(p.groups.lowerBound-(delay+1)/2)..<(p.groups.upperBound-delay/2)
-            if count<=Waveform.maxSamples,let (bytes,_)=copy(source,groups) {
+            let count=p.samples,delay=UInt64(subtileDelay)
+            guard p.firstSample>=delay else {return nil}
+            // Resolve the exact sample displaced by trigger alignment, even
+            // when the first visible point is in the middle of a DMA group.
+            if count<=Waveform.maxSamples {
                 var width=1
                 while count>4096*width {width*=2}
-                var bins=Array(repeating:PXIeRollingTile(),count:count/width)
-                bytes.withUnsafeBytes { raw in
-                    PXIeRollingEnvelopeWidth((raw.baseAddress!+4*(subtileDelay%2)).assumingMemoryBound(to:Int16.self),
-                                            &bins,UInt32(count/width),UInt32(width))
-                }
+                guard let (bins,_)=envelope(source,first:p.firstSample-delay,count:count,width:width) else {return nil}
                 columns=bins
             } else {
                 guard subtileDelay==0,let bins=source.view(columns:2048,shared:p) else {return nil}
                 columns=bins.columns
             }
-            for bin in columns {
-                values[0].append(Double(bin.lo0)); values[0].append(Double(bin.hi0))
-                values[1].append(Double(bin.lo1)); values[1].append(Double(bin.hi1))
-            }
-            for i in 0..<2 {
-                let k=2*board+i
+            for (j,i) in source.activeInputs.enumerated() {
+                let k=2*board+j
+                values[i].reserveCapacity(columns.count*2)
+                for bin in columns {
+                    values[i].append(Double(i==0 ? bin.lo0:bin.lo1))
+                    values[i].append(Double(i==0 ? bin.hi0:bin.hi1))
+                }
                 if let scales,scales.count==names.count {
                     let s=scales[k]
                     values[i]=values[i].map {$0*s.mvPerCode+s.zeroMV}
@@ -436,7 +451,32 @@ enum DeskFeed: Sendable {
                 traces[names[k]]=PeakIndex(values[i])
             }
         }
-        return History(span:p.retained/4,traces:traces)
+        return History(span:p.samples,traces:traces)
+    }
+
+    /// Exact sample coordinates, including a view starting partway through
+    /// a packed 64-bit group. Only the bytes covering this viewport are read.
+    static func envelope(_ memory:RollingMemory,first:UInt64,count:Int,
+                         width:Int)->([PXIeRollingTile],RollingMemory.Preview?)? {
+        let stride=UInt64(memory.samplesPerGroup)
+        guard count>0,count<=Waveform.maxSamples+2,(1...1024).contains(width),
+              first<=UInt64.max-UInt64(count)-stride else {return nil}
+        let end=first+UInt64(count)
+        guard let (data,preview)=copy(memory,(first/stride)..<((end+stride-1)/stride)) else {return nil}
+        let full=count/width,tail=count%width
+        var bins=[PXIeRollingTile](repeating:.init(),count:full+(tail==0 ? 0:1))
+        data.withUnsafeBytes {raw in
+            let start=raw.baseAddress!.assumingMemoryBound(to:Int16.self)
+            let offset=Int(first%stride)
+            if let input=memory.sampledInput {
+                PXIeSingleEnvelopeWidth(start+offset,&bins,UInt32(full),UInt32(width),UInt32(input))
+                if tail>0 {PXIeSingleEnvelopeWidth(start+offset+full*width,&bins[full],1,UInt32(tail),UInt32(input))}
+            } else {
+                PXIeRollingEnvelopeWidth(start+2*offset,&bins,UInt32(full),UInt32(width))
+                if tail>0 {PXIeRollingEnvelopeWidth(start+2*(offset+full*width),&bins[full],1,UInt32(tail))}
+            }
+        }
+        return (bins,preview)
     }
 
     // Keep every lock acquisition at the existing 16K-group limit. Old
@@ -460,9 +500,10 @@ enum DeskFeed: Sendable {
                             shared:[RollingMemory]=[]) throws -> [Double]? {
         guard (0..<4).contains(index), let source = index < 2 ? memory : memory.companion else { return nil }
         guard let p=memory.retained(with:shared) else {return nil}
-        let available = (limit.map {p.latest(samples:$0)} ?? p).groups
+        let available = (limit.map {p.latest(samples:max(1,$0/p.tileSamples)*p.tileSamples)} ?? p).groups
         // Observe up to 16 ms, bounded to one million samples per input.
-        let count = min(available.count, 500_000, Int(ceil(source.rate.samplesPerSecond * 0.008)))
+        let d=source.samplesPerGroup
+        let count = min(available.count, 1_000_000/d, Int(ceil(source.rate.samplesPerSecond * 0.016/Double(d))))
         guard count > 0 else { return nil }
         return try signal(source, groups: (available.upperBound - UInt64(count))..<available.upperBound,
                           input: index % 2, scale: scale)
@@ -471,7 +512,8 @@ enum DeskFeed: Sendable {
     private static func signal(_ memory: RollingMemory, groups: Range<UInt64>, input: Int,
                                scale: CenteredLevels.Scale?) throws -> [Double]? {
         var values = [Double]()
-        values.reserveCapacity(groups.count * 2)
+        guard memory.sampledInput==nil || input==0 else {return nil}
+        values.reserveCapacity(groups.count * memory.samplesPerGroup)
         var cursor = groups.lowerBound
         let gain = scale?.mvPerCode ?? 1, zero = scale?.zeroMV ?? 0
         while cursor < groups.upperBound {
@@ -479,7 +521,7 @@ enum DeskFeed: Sendable {
             let stop = min(groups.upperBound, cursor + 16384)
             guard let (data, _) = memory.analysisCopy(cursor..<stop) else { return nil }
             data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
-                for i in stride(from: 2 * input, to: bytes.count, by: 4) {
+                for i in stride(from: 2 * input, to: bytes.count, by: memory.bytesPerSample) {
                     let raw = bytes.loadUnaligned(fromByteOffset: i, as: Int16.self)
                     values.append(Double(Int16(littleEndian: raw) >> 6) * gain + zero)
                 }
@@ -496,9 +538,10 @@ enum DeskFeed: Sendable {
                                    samples: Int, input: Int, scale: CenteredLevels.Scale?,
                                    trigger: inout LiveTrigger) throws -> UInt64? {
         let end = available.upperBound
-        let extra = min(500_000,max(Int(ceil(memory.rate.samplesPerSecond * 0.00125 / 2)),
+        let d=memory.samplesPerGroup
+        let extra = min(1_000_000/d,max(Int(ceil(memory.rate.samplesPerSecond * 0.00125 / Double(d))),
                                    trigger.settings.holdoff,trigger.settings.length))
-        let count = min(available.count, samples / 2 + extra)
+        let count = min(available.count, (samples+d-1)/d + extra)
         let start = end - UInt64(count)
         guard let values = try signal(memory, groups:start..<end, input:input, scale:scale) else { return nil }
         var settings = trigger.settings
@@ -529,24 +572,24 @@ enum DeskFeed: Sendable {
         var event=try window.find(values[...],limit:4096).matches.last
         if event==nil,start>available.lowerBound {
             guard let search=try scan(memory,available:available,input:input,scale:scale,
-                                      settings:window,target:available.count*2) else {return nil}
+                                      settings:window,target:available.count*d) else {return nil}
             event=search.nearest
             origin=available.lowerBound
         }
         guard let hit=event else {return end}
-        // Each DMA group spans two samples. Include one extra group when
-        // the aligned page starts on the second sample, on both boards.
-        trigger.skipSample = !hit.first.isMultiple(of:2)
+        // DMA reads begin on a group boundary. Keep the exact word offset
+        // of the trigger-aligned page, including all four single-input phases.
+        trigger.skip = hit.first%d
         trigger.hits = .init(total:1,matches:[
             .init(index:target,width:hit.width,first:recordStart,count:settings.length)
         ])
-        return origin + UInt64((hit.first + samples) / 2)
+        return origin + UInt64(hit.first/d+(samples+d-1)/d)
     }
 
     func snapshot(samples:Int,estimate:Bool,after last:UInt64?,trigger:LiveTrigger? = nil,port:Int?=nil,
                   shared:[RollingMemory]=[]) throws -> Snapshot? {
         let limit:Int
-        if case .saved=self {limit=2*SD200LiveRecording.pageGroups} else {limit=262144}
+        if case .saved(let recording,_)=self {limit=recording.memory.samplesPerGroup*SD200LiveRecording.pageGroups} else {limit=262144}
         guard (2...limit).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
         switch self {
         case let .playback(file,offset):
@@ -558,16 +601,21 @@ enum DeskFeed: Sendable {
                             scales:clip.scales)
         case let .saved(recording,offset):
             guard last==nil else {return nil}
-            let frame=try recording.frame(start:max(0,min(recording.groups-samples/2,offset-samples/4)),count:samples/2,estimate:estimate && recording.allowsEstimate,port:port)
-            let scales=(recording.scale?.scales ?? []) + (recording.companion?.scale?.scales ?? [])
+            let d=recording.memory.samplesPerGroup,length=(samples+d-1)/d
+            let frame=try recording.frame(start:max(0,min(recording.groups-length,offset-length/2)),count:length,
+                                          estimate:estimate && recording.allowsEstimate,port:port)
+            let scales=recording.memory.activeInputs.compactMap {recording.scale?.scales[$0]}
+                + (recording.companion?.scale?.scales ?? [])
             return Snapshot(frame:frame,canEstimate:recording.allowsEstimate,position:UInt64(offset),
                             scales:recording.allowsEstimate ? scales:nil)
         case let .rolling(memory,card):
             guard let progress=memory.retained(with:shared) else {return nil}
             let end=progress.groups.upperBound
-            let samples=min(samples,progress.capacity/4)
-            guard end != last,progress.retained>=samples*4 else {return nil}
-            let groups=(end-UInt64(samples/2))..<end
+            let d=progress.samplesPerGroup
+            let samples=min(samples,progress.capacity/progress.bytesPerSample)
+            let length=(samples+d-1)/d
+            guard end != last,progress.samples>=samples else {return nil}
+            let groups=(end-UInt64(length))..<end
             // Read just the scale metadata up front when looking back; copy
             // the full display window only once after choosing its position.
             let lookup = trigger != nil
@@ -584,21 +632,21 @@ enum DeskFeed: Sendable {
             var first=groups.lowerBound
             var aligned:TriggerSearch?
             var alignedHits:TriggerSearch.Result?
-            var skipSample=false
+            var skip=length*d-samples
             if var trigger, lookup {
                 let names = blocks.count == 2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor)
-                    : ScopeFrame.streamPairLabels(memory.rate.divisor)
+                    : memory.activeInputs.map {ScopeFrame.streamPairLabels(memory.rate.divisor)[$0]}
                 if let i = names.firstIndex(of: trigger.channel) {
                     guard let source = i < 2 ? memory : memory.companion else { return nil }
-                    let scale = estimate && scales?.count == names.count ? scales?[i] : nil
+                    let scale = estimate ? scales?[memory.sampledInput ?? i] : nil
                     guard let stop = try Self.alignedEnd(source, available: progress.groups, samples: samples,
                                                          input: i % 2, scale: scale, trigger: &trigger) else { return nil }
                     aligned = trigger.settings
                     alignedHits = trigger.hits
-                    skipSample = trigger.skipSample
-                    first = stop - UInt64(samples / 2)
+                    if trigger.hits?.matches.isEmpty==false {skip=trigger.skip}
+                    first = stop - UInt64(length)
                 }
-                let selection = first..<(first + UInt64(samples / 2) + (skipSample ? 1:0))
+                let selection = first..<(first + UInt64((samples+skip+d-1)/d))
                 guard let (a, _) = Self.copy(memory,selection) else { return nil }
                 blocks[0] = a
                 if let peer = memory.companion {
@@ -608,8 +656,9 @@ enum DeskFeed: Sendable {
             }
             var snapshot = try Self.decode(blocks,card:blocks.count==2 ? "AB":card,first:first,
                                    divisor:memory.rate.divisor,paired:true,scales:scales,
-                                   estimate:estimate,position:end,live:true,skipSample:skipSample,
-                                   physicalPorts:blocks.count==1 ? port.map {[$0]}:nil)
+                                   estimate:estimate,position:end,live:true,
+                                   physicalPorts:blocks.count==1 ? port.map {[$0]}:nil,
+                                   sampledInput:memory.sampledInput,trimStart:skip,requested:samples)
             snapshot.alignedTrigger = aligned
             snapshot.alignedHits = alignedHits
             return snapshot
@@ -628,13 +677,20 @@ enum DeskFeed: Sendable {
 
     static func decode(_ blocks:[Data],card:String,first:UInt64,divisor:Int,paired:Bool,
                                scales:[CenteredLevels.Scale]?,estimate:Bool,position:UInt64,live:Bool,archive:Bool=false,
-                               skipSample:Bool=false,physicalPorts:[Int]?=nil) throws -> Snapshot {
+                               skipSample:Bool=false,physicalPorts:[Int]?=nil,sampledInput:Int?=nil,
+                               trimStart:Int=0,requested:Int?=nil) throws -> Snapshot {
         let joint=blocks.count==2
-        let labels=joint ? ScopeFrame.jointStreamLabels(divisor) :
+        guard blocks.count==1 || joint,blocks[0].count%8==0,blocks.allSatisfy({$0.count==blocks[0].count}),
+              sampledInput.map({paired && !joint && (0...1).contains($0)}) ?? true else {throw RollingMemory.invalid}
+        let names=joint ? ScopeFrame.jointStreamLabels(divisor) :
             paired ? ScopeFrame.streamPairLabels(divisor):ScopeFrame.laneNames
-        let stride=paired ? 4:8
-        let offset=skipSample ? 1:0
-        let count=blocks[0].count/stride-2*offset
+        let labels=sampledInput.map {[names[$0]]} ?? names
+        let scales=sampledInput.flatMap {ch in scales.flatMap {$0.count==2 ? [$0[ch]]:nil}} ?? scales
+        let stride=sampledInput != nil ? 2:(paired ? 4:8)
+        let offset=skipSample ? 1:trimStart
+        let total=blocks[0].count/stride
+        let count=requested ?? (total-(skipSample ? 2:0))
+        guard (0..<(8/stride)).contains(offset),count>0,count<=total-offset else {throw RollingMemory.invalid}
         let dt=Double(divisor)/(paired ? 2.5e9:1.25e9)
         let canEstimate=scales?.count==labels.count
         let scaled=estimate && canEstimate
@@ -664,14 +720,14 @@ enum DeskFeed: Sendable {
             details["card"]=displayed
         }
         if archive {details["preview"]="false"}
-        if paired {ScopeFrame.describeStreamPairs(divisor,in:&details)}
+        if paired {ScopeFrame.describeStreamPairs(divisor,in:&details,sampledInput:sampledInput)}
         if joint {
             details["relativeDelayVerified"]="false"
             details["hardwarePhaseVerified"]="false"
             if scaled {details["perCardScale"]="true"}
         }
         if scaled {details["levelEstimate"]="fixedOffsetTable"}
-        let start=Int(first)*(paired ? 2:1)+offset
+        let start=Int(first)*(8/stride)+offset
         let frame=try ScopeFrame(channels:labels,values:values,unit:scaled ? ScopeFrame.estimatedMV:"code",
             startS:Double(start)*dt,intervalS:dt,source:"PXIe-5160 · "+displayed+(live ? " · Live":" · Stream"),
             first:start,metadata:.init(format:live ? "live":"stream",origin:archive ? "archive":"SD200",totalSamples:start+count,details:details))

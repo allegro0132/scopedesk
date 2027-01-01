@@ -71,7 +71,13 @@ final class DeskScopeGroup: ObservableObject {
     @Published private var analysisInputs=[UUID:ScopeInput]()
     func activeInputs(_ plan:FleetPlan,rolling:Bool=false)->[ScopeInput] {
         let all=ScopeInput.list(plan.members.map(\.id))
-        guard !rolling,mode(plan) == .independent else {return all}
+        if rolling {
+            return all.filter {input in
+                guard let ch=plan.members.first(where:{$0.id==input.card})?.liveInput else {return true}
+                return input.channel==ch
+            }
+        }
+        guard mode(plan) == .independent else {return all}
         return all.filter {input in
             guard let rx=receivers[input.card] else {return true}
             // Frozen records keep the configuration that acquired them.
@@ -123,7 +129,7 @@ final class DeskScopeGroup: ObservableObject {
     private var nextRates=[UUID:RateDraft]()
     func clearSuggestion(_ plan:FleetPlan) {nextRates[plan.id]=nil}
     func suggest(_ rate:RollingRate,for id:FleetBinding,in plan:FleetPlan) {
-        guard plan.buffer==nil,plan.members.contains(where:{$0.id==id}),
+        guard plan.buffer==nil,plan.members.contains(where:{$0.id==id && rate.selector(for:$0.liveInput) != nil}),
               plan.source==nil || rate.pairSelector != nil else {return}
         var draft=nextRates[plan.id] ?? RateDraft(plan:plan)
         if draft.plan != plan {draft=RateDraft(plan:plan)}
@@ -286,12 +292,39 @@ final class DeskScopeGroup: ObservableObject {
     @discardableResult func setSampling(_ one:OneChannel?,on id:FleetBinding,console:DeskFleetConsole)->Bool {
         guard canSetSampling(one,on:id,console:console),let rx=receivers[id],
               let row=console.rows.first(where:{$0.id==id}),rx.selectSampling(one,on:row) else {return false}
+        // A hardware input selection is also the default for this card's
+        // independent software stream. A Live-only change never arms 5 GS/s.
+        if row.supportsSingleLive {setStreamInput(one?.input,on:id,console:console)}
+        issue=nil
+        return true
+    }
+    func canSetStreamInput(on id:FleetBinding,console:DeskFleetConsole)->Bool {
+        let plan=console.selected
+        guard plan.buffer==nil,plan.timing == .independent,!locked(console),
+              plan.members.contains(where:{$0.id==id}),canAdd(id,console:console,rolling:true),
+              let row=console.rows.first(where:{$0.id==id}),row.supportsSingleLive,
+              row.adcCheckNotice==nil,row.outputNotice==nil,row.livePhaseStep==0 else {return false}
+        return true
+    }
+    @discardableResult func setStreamInput(_ ch:Int?,on id:FleetBinding,console:DeskFleetConsole)->Bool {
+        guard ch.map({(0...1).contains($0)}) ?? true,canSetStreamInput(on:id,console:console) else {return false}
+        let plan=console.selected
+        console.edit {draft in
+            guard let i=draft.members.firstIndex(where:{$0.id==id}) else {return}
+            draft.members[i].liveInput=ch
+        }
+        if let ch,focus(plan)==id {analysisInputs[plan.id]=ScopeInput(card:id,channel:ch)}
         issue=nil
         return true
     }
     func setStreamRate(_ rate:RollingRate,on id:FleetBinding?=nil,plan:FleetPlan,console:DeskFleetConsole,desk:DeskModel) {
         guard plan==console.selected,plan.buffer==nil,!plan.members.isEmpty,
               id==nil || plan.members.contains(where:{$0.id==id && (plan.source==nil || plan.source==id)}) else {return}
+        let finished=console.running[plan.id]?.finished ?? []
+        guard plan.members.allSatisfy({member in
+            finished.contains(member.id) || (id != nil && id != member.id && plan.source==nil) ||
+                rate.selector(for:member.liveInput) != nil
+        }) else {return}
         clearSuggestion(plan)
         if console.inUse(plan.id) {
             console.switchRate(rate,on:id,in:plan,desk:desk)
@@ -390,6 +423,10 @@ final class DeskScopeGroup: ObservableObject {
         let plan=console.selected
         guard !locked(console),next != mode(plan),plan.members.count>=2,
               next != .phase || plan.members.count==2 else {return}
+        if rolling,next != .independent,plan.members.contains(where:{$0.liveInput != nil}) {
+            issue=L("Choose dual input on each module before linking Live streams.")
+            return
+        }
         if !rolling,next != .independent,cards(plan).contains(where:{$0.io.oneChannel != nil}) {
             issue=L("Choose dual input on each module before linking hardware triggers.")
             return
@@ -420,6 +457,7 @@ final class DeskScopeGroup: ObservableObject {
             if let saved=old[plan.members[i].id] {
                 plan.members[i].rate=saved.rate
                 plan.members[i].windowMiB=saved.windowMiB
+                if plan.buffer==nil {plan.members[i].liveInput=saved.liveInput}
             }
         }
     }

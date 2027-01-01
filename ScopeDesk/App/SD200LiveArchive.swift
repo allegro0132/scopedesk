@@ -100,8 +100,8 @@ extension SD200LiveRecording {
             // Recreate our exact manifest to reject alternate shapes, units,
             // columns, duplicate JSON keys and unrecognized voltage claims.
             let manifest=Manifest(file:name,receipt:r,estimatedScale:stored.estimatedScale,
-                                  tableSHA256:stored.tableSHA256,shape:[r.retainedBytes/4,2],
-                                  channels:ScopeFrame.streamPairLabels(r.rate.divisor),
+                                  tableSHA256:stored.tableSHA256,shape:[r.retainedSamples,r.sampledInput==nil ? 2:1],
+                                  channels:ScopeFrame.streamInputLabels(r.rate.divisor,sampledInput:r.sampledInput),
                                   arraySHA256:stored.arraySHA256)
             return (manifest,level)
         }
@@ -111,7 +111,7 @@ extension SD200LiveRecording {
             let (file,_)=try member(name,length...length)
             defer {try? file.close()}
             let header=try take(file,128)
-            guard header==(try SD200StreamArrays.header(groups:r.retainedBytes/8)) else {throw RollingMemory.invalid}
+            guard header==(try SD200StreamArrays.header(groups:r.retainedBytes/8,sampledInput:r.sampledInput)) else {throw RollingMemory.invalid}
             var digest=SHA256()
             digest.update(data:header)
             let history=try RollingMemory.restore(r,scales:level?.scales) { append in

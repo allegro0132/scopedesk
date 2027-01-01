@@ -184,7 +184,7 @@ enum PXIeHost {
         help += "\nPXIeHost module-adc-tone-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. Both inputs switch to 50 ohms. Read 8 internal FIFO frames, no trims."
         help += "\nPXIeHost module-temperature <port> <0xentryID> <serviceID>    Read the local sensor on an idle, initialized 5160"
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
-        help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <dual rate MB/s> <window MiB> <500..60000 ms> [ch0|ch1] [--levels]    Independent rolling RAM capture. One input keeps the per-channel rate at half the wire rate. Optional last-page levels."
+        help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate key> <window MiB> <500..60000 ms> [ch0|ch1] [--levels]    Independent rolling RAM capture. Keys through 667 match dual MB/s. Single input halves traffic. Single only: 833/1000/1250 for 208.33/250/312.5 MS/s. Optional last-page levels."
         help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."

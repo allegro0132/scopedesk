@@ -467,8 +467,11 @@ enum {
     // cannot select the source, the bus line or an arbitrary rate.
     PXIeRollingPair4=0x3ee20, PXIeRollingPair20, PXIeRollingPair80, PXIeRollingPair200,
     PXIeRollingPair250, PXIeRollingPair278, PXIeRollingPair263, PXIeRollingPair270,
-    // Independent, one physical input. Same 16 logical sample rates.
-    PXIeRollingCH0=0x3ee40, PXIeRollingCH1=0x3ee60, PXIeSingleLiveProtocol=1,
+    // Independent, one physical input. The original 16 logical rates
+    // plus three faster single-input settings. No dual equivalents.
+    PXIeRollingCH0=0x3ee40, PXIeRollingCH1=0x3ee60, PXIeSingleLiveProtocol=2,
+    PXIeRollingCH0D12=0x3ee80, PXIeRollingCH0D10, PXIeRollingCH0D8,
+    PXIeRollingCH1D12=0x3eea0, PXIeRollingCH1D10, PXIeRollingCH1D8,
     PXIeRollingPairAPI=0x51600125u, PXIeRollingLeaseUS=250000,
     PXIePFI1One = 0x3ef00, PXIePFI1Tag = 0x50464931u,
     PXIePFI1Passive = 0x3ef01, PXIePFI1PassiveTag = 0x50313058u,

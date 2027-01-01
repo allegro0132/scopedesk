@@ -323,7 +323,7 @@ extension RollingTests {
 
     static func transportMatrix(_ path:String) throws {
         let dir=URL(fileURLWithPath:path)
-        for rate in RollingRate.allCases {try transportSchedule(dir,rate:rate)}
+        for rate in RollingRate.allCases where !rate.singleOnly {try transportSchedule(dir,rate:rate)}
         for rate:RollingRate in [.mb200,.mb250,.mb263,.mb270,.mb278,.mb526,.mb556,.mb588,.mb625,.mb667] {
             try transportSchedule(dir,rate:rate,paced:true)
         }

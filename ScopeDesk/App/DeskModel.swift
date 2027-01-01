@@ -644,15 +644,15 @@ final class DeskModel: ObservableObject {
     // survives. Keep it separate from the active window until the new frame
     // supplies the correct channel names and sample interval.
     private var requestedLiveSamples=65536
-    func liveWindowSamples(capacityBytes:Int)->Int {
-        min(requestedLiveSamples,capacityBytes/4)
+    func liveWindowSamples(capacityBytes:Int,bytesPerSample:Int=4)->Int {
+        min(requestedLiveSamples,capacityBytes/bytesPerSample)
     }
-    static func analysisChoices(capacityBytes:Int)->[Int] {
-        (12...28).map {1 << $0}.filter {$0<=capacityBytes/4}
+    static func analysisChoices(capacityBytes:Int,bytesPerSample:Int=4)->[Int] {
+        (12...28).map {1 << $0}.filter {$0<=capacityBytes/bytesPerSample}
     }
     func setAnalysisWindow(_ samples:Int,memory:RollingMemory,remember:Bool=true) {
         guard historySource==ObjectIdentifier(memory),
-              Self.analysisChoices(capacityBytes:memory.capacity).contains(samples) else {return}
+              Self.analysisChoices(capacityBytes:memory.capacity,bytesPerSample:memory.bytesPerSample).contains(samples) else {return}
         if remember {requestedLiveSamples=samples}
         guard samples != analysisSamples else {return}
         analysisSamples=samples
@@ -680,12 +680,12 @@ final class DeskModel: ObservableObject {
                 resetHistory()
                 requestedLiveSamples=requested
                 historySource=id
-                if let wiring {configureLiveProbes(card:card,paired:memory.companion != nil,wiring:wiring)}
+                if let wiring {configureLiveProbes(card:card,paired:memory.companion != nil,wiring:wiring,inputs:memory.activeInputs)}
             }
         } else {
             resetHistory()
             if case .saved(let recording,_)=source,!recording.replay,let wiring {
-                configureLiveProbes(card:recording.receipt.card,paired:recording.companion != nil,wiring:wiring)
+                configureLiveProbes(card:recording.receipt.card,paired:recording.companion != nil,wiring:wiring,inputs:recording.memory.activeInputs)
             } else if case .clip(let clip)=source,clip.frame.metadata.format=="buffer",
                       let card=clip.frame.metadata.details["card"],["A","B","AB"].contains(card) {
                 let details=clip.frame.metadata.details
@@ -783,8 +783,8 @@ final class DeskModel: ObservableObject {
             if retainedSamples>0 {resetHistory()}
             return
         }
-        if let analysisSamples,analysisSamples>memory.capacity/4 {
-            setAnalysisWindow(memory.capacity/4,memory:memory,remember:false)
+        if let analysisSamples,analysisSamples>memory.capacity/memory.bytesPerSample {
+            setAnalysisWindow(memory.capacity/memory.bytesPerSample,memory:memory,remember:false)
         }
         let analysisLimit=analysisSamples
         let request=historyView,template=frame,prior=page.id,math=appliedMath
@@ -806,7 +806,7 @@ final class DeskModel: ObservableObject {
                 guard var p=memory.retained(with:shared) else {return nil}
                 let retained=p
                 if let analysisLimit {p=p.latest(samples:analysisLimit)}
-                let available=p.retained/4,end=p.bytes/4
+                let available=p.samples,end=p.endSample
                 guard available>0,available != previousCount || end != last || (!full && request != loaded) || changed || seekTriggerRequested else {return nil}
                 // Keep navigation independent of the per-frame phase correction.
                 // Feeding the aligned read start into the next scan accumulates
@@ -823,7 +823,7 @@ final class DeskModel: ObservableObject {
                 }
                 // A zoomed plot still shows the entire analysis window in
                 // the overview. Align that window before selecting the plot.
-                let spare=retained.retained/4-available
+                let spare=retained.samples-available
                 var lookback=0,subtile=0
                 if spare>0,let analysisLimit,let settings,settings.length<=available,
                    let i=template.channels.firstIndex(of:channel) {
@@ -833,7 +833,7 @@ final class DeskModel: ObservableObject {
                                                      settings:settings,target:target,fitting:max(0,target-spare)...target)
                     else {return nil}
                     if let hit=scan.nearestFitting {
-                        let delay=target-hit.index,tile=RollingMemory.tile/4
+                        let delay=target-hit.index,tile=p.tileSamples
                         let whole=delay/tile*tile
                         subtile=available<=Waveform.maxSamples ? delay-whole:0
                         lookback=whole+subtile
@@ -1203,9 +1203,9 @@ final class DeskModel: ObservableObject {
     // Live readout only. Keep ADC samples, detector settings and recording
     // metadata in their original card-input reference.
     @Published private(set) var liveProbeFactors=[Int]()
-    private func configureLiveProbes(card:String,paired:Bool,wiring:DeskConnections) {
+    private func configureLiveProbes(card:String,paired:Bool,wiring:DeskConnections,inputs:[Int]) {
         liveProbeFactors=(paired ? ["A","B"]:[card]).flatMap { board in
-            (0..<2).map { wiring[board,$0] ? 10:1 }
+            inputs.map { wiring[board,$0] ? 10:1 }
         }
     }
     func liveProbeIndex(_ name:String)->Int? {

@@ -14,7 +14,7 @@ enum SD200ArrayIO {
         }
         let dimensions=shape.map(String.init).joined(separator:", ")
         let dict="{'descr': '<i2', 'fortran_order': False, 'shape': (\(dimensions)), }"
-        guard (2...3).contains(shape.count),shape.last==2 else {throw SD200Recording.invalid}
+        guard (shape.count==2 && shape.last==1) || ((2...3).contains(shape.count) && shape.last==2) else {throw SD200Recording.invalid}
         return try numpyHeader(dict)
     }
     static func floatVector(_ count:Int) throws -> Data {
@@ -93,9 +93,10 @@ struct SD200StreamArrays: Encodable, Equatable {
     let duoManifestSHA256: String?
     let cards: [Card]
 
-    static func header(groups:Int) throws -> Data {
+    static func header(groups:Int,sampledInput:Int?=nil) throws -> Data {
         guard groups>0,groups<=(Int.max-128)/8 else {throw SD200Recording.invalid}
-        return try SD200ArrayIO.header([groups*2,2])
+        guard sampledInput.map({(0...1).contains($0)}) ?? true else {throw SD200Recording.invalid}
+        return try SD200ArrayIO.header(sampledInput==nil ? [groups*2,2]:[groups*4,1])
     }
 
     private static var outputError: ScopeError {
@@ -375,7 +376,7 @@ final class SD200LiveRecording:Sendable {
                 values[labels[i]]=row
             }
         }
-        let dt=Double(rate.period)*0.5e-9
+        let dt=Double(rate.divisor)/2.5e9
         return try ScopeFrame(channels:memory.activeInputs.map {labels[$0]},values:values,unit:estimate ? ScopeFrame.estimatedMV:"code",
             startS:Double(start*samples)*dt,intervalS:dt,source:"PXIe-5160 · \(label) · Live",
             first:samples*start,metadata:.init(format:"live",origin:replay ? "archive":"SD200",totalSamples:samples*groups,details:details))
@@ -399,7 +400,7 @@ final class SD200LiveRecording:Sendable {
         var hash=SHA256()
         let file=folder.appendingPathComponent(name)
         try SD200ArrayIO.write(file) {handle in
-            let header=try SD200StreamArrays.header(groups:groups)
+            let header=try SD200StreamArrays.header(groups:groups,sampledInput:receipt.sampledInput)
             try handle.write(contentsOf:header)
             hash.update(data:header)
             var samples=Data()
@@ -423,8 +424,8 @@ final class SD200LiveRecording:Sendable {
         }
         guard digest==readback.finalize() else {throw RollingMemory.invalid}
         return Manifest(file:name,receipt:receipt,estimatedScale:scale?.scales,
-                tableSHA256:scale?.tableSHA256,shape:[groups*2,2],
-                channels:ScopeFrame.streamPairLabels(receipt.rate.divisor),
+                tableSHA256:scale?.tableSHA256,shape:[receipt.retainedSamples,memory.activeInputs.count],
+                channels:ScopeFrame.streamInputLabels(receipt.rate.divisor,sampledInput:receipt.sampledInput),
                 arraySHA256:digest.map{String(format:"%02x",$0)}.joined())
     }
 }

@@ -230,7 +230,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
             }
             return manualRound.map {$0==1 || spec.segments==2} ?? false
         }
-        return liveAvailable && member.rate.firstVersion<=version && (member.liveInput==nil || supportsSingleLive)
+        return liveAvailable && member.rate.firstVersion<=version && member.rate.selector(for:member.liveInput) != nil &&
+            (member.liveInput==nil || supportsSingleLive)
     }
     func blocked(_ message: String, reset: Bool = false) -> Self {
         Self(id:id, state:reset ? .fault : .unavailable, referenceLocked:false,
@@ -344,6 +345,7 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
     func validate() throws {
         guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, name.utf8.count <= 128,
               let first = members.first, members.count <= 255,
+              members.allSatisfy({$0.rate.selector(for:$0.liveInput) != nil}),
               members.allSatisfy({$0.liveInput==nil || (buffer==nil && timing == .independent && (0...1).contains($0.liveInput ?? -1))}),
               members.allSatisfy({ $0.id.valid && $0.id.switchID == first.id.switchID &&
                   $0.id.controller == first.id.controller && $0.rate.windowSizes.contains($0.windowMiB) }),

@@ -432,7 +432,7 @@ struct LiveRefRollingStop:Codable,Sendable,Equatable {
         var last=PXIeRollingPath()
         return self.ordinal==ordinal && (1...65535).contains(epoch) && raw==stop && raw>=Self.refLimit &&
             frames>0 && frames<=PXIeRollingMaxFrames &&
-            RollingRate.allCases.contains(where:{$0.selector==method || $0.pairSelector==method}) &&
+            PXIeRollingDivisor(method) != 0 &&
             PXIeRollingBoundary(method,frames)==1 && PXIeRollingAt(method,frames-1,&last)==1 &&
             PXIeRollingWithin(&last,raw)==1
     }

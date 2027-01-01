@@ -7,6 +7,8 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
     case mb4=4, mb20=20, mb80=80, mb125=125, mb200=200, mb250=250, mb263=263, mb270=270,
          mb278=278, mb400=400,
          mb500=500, mb526=526, mb556=556, mb588=588, mb625=625, mb667=667
+    // Raw values are the stable rate keys (10,000 / D), not mono payload sizes.
+    case singleD12=833, singleD10=1000, singleD8=1250
     var method:UInt32 {
         switch self {
         case .mb4: return UInt32(PXIeRolling4)
@@ -25,11 +27,15 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
         case .mb556: return UInt32(PXIeRolling556)
         case .mb625: return UInt32(PXIeRolling625)
         case .mb667: return UInt32(PXIeRolling667)
+        case .singleD12: return UInt32(PXIeRollingCH0D12)
+        case .singleD10: return UInt32(PXIeRollingCH0D10)
+        case .singleD8: return UInt32(PXIeRollingCH0D8)
         }
     }
     var selector:UInt64 {UInt64(method)}
+    var singleOnly:Bool {PXIeRollingInput(selector) != 0}
     func selector(for input:Int?)->UInt64? {
-        guard let input else {return selector}
+        guard let input else {return singleOnly ? nil:selector}
         guard (0...1).contains(input) else {return nil}
         let code=PXIeRollingSingleMethod(selector,UInt32(input))
         return code==0 ? nil:UInt64(code)
@@ -48,9 +54,9 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
         }
     }
     static let pairVersion=Int(PXIeRollingPairAPI)-0x51600000+5
-    static func choices(paired:Bool,version:Int?)->[Self] {
+    static func choices(paired:Bool,version:Int?,single:Bool=false)->[Self] {
         let limit=version ?? TomicFrontPreset.current
-        return allCases.filter {$0.firstVersion<=limit && (!paired || $0.pairSelector != nil)}
+        return allCases.filter {(!$0.singleOnly || single) && $0.firstVersion<=limit && (!paired || $0.pairSelector != nil)}
     }
     var divisor:Int {Int(PXIeRollingDivisor(selector))}
     var period:Double {Double(divisor*4)/5}
@@ -58,6 +64,7 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
     var samplesPerSecond:Double {2.5e9/Double(divisor)}
     var firstVersion:Int {
         switch self {
+        case .singleD12,.singleD10,.singleD8: return 309
         case .mb263,.mb270: return Int(PXIeIntermediateRollingAPI)-0x51600000+5
         case .mb250,.mb278,.mb526,.mb588: return Int(PXIeExtendedRollingAPI)-0x51600000+5
         case .mb556,.mb625: return Int(PXIeFineRollingAPI)-0x51600000+5
@@ -71,7 +78,7 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
     var large:Bool {PXIeRollingMapping(selector)==PXIeSweep8M}
     var mappedBytes:Int {large ? PXIeEightBytes:PXIeRingBytes}
     var label:String {
-        String(format:"%.4g MB/s · %.5g MS/s/ch",bytesPerSecond/1e6,samplesPerSecond/1e6)
+        String(format:"%.4g MB/s · %.5g MS/s/ch",bytesPerSecond/(singleOnly ? 2e6:1e6),samplesPerSecond/1e6)
     }
 }
 
@@ -255,9 +262,11 @@ struct RollingDetail:Equatable,Sendable {
     /// points are original codes, including the other input at that time.
     fileprivate func render(_ copy:Data,begin:UInt64,progress:RollingMemory.Progress) -> RollingMemory.View {
         copy.withUnsafeBytes { (buffer:UnsafeRawBufferPointer) in
-            let n=buffer.count/4
+            let n=buffer.count/progress.bytesPerSample
             func code(_ sample:Int,_ ch:Int)->Int16 {
-                Int16(littleEndian:buffer.loadUnaligned(fromByteOffset:4*sample+2*ch,as:Int16.self)) >> 6
+                if let input=progress.sampledInput,input != ch {return 0}
+                let at=progress.sampledInput==nil ? 4*sample+2*ch:2*sample
+                return Int16(littleEndian:buffer.loadUnaligned(fromByteOffset:at,as:Int16.self)) >> 6
             }
             let lead=samples/4
             var at=n-samples
@@ -389,21 +398,29 @@ final class RollingMemory: @unchecked Sendable {
         let backlog:RollingBacklog?
         let elapsedUS:UInt64
         let stopping:Bool
+        var sampledInput:Int?=nil
+        var samplesPerGroup:Int {sampledInput==nil ? 2:4}
+        var bytesPerSample:Int {8/samplesPerGroup}
+        var samples:Int {retained/bytesPerSample}
+        var tileSamples:Int {RollingMemory.tile/bytesPerSample}
+        var firstSample:UInt64 {groups.lowerBound*UInt64(samplesPerGroup)}
+        var endSample:UInt64 {bytes/UInt64(bytesPerSample)}
         var groups:Range<UInt64> {(bytes-UInt64(retained))/8..<bytes/8}
         // Restrict readers to the newest complete tiles without changing
         // the ring, its recording cursor or the physical retention floor.
         func latest(samples:Int,skipping:Int=0)->Self {
-            precondition(samples>0 && samples%(RollingMemory.tile/4)==0)
-            precondition(skipping>=0 && skipping%(RollingMemory.tile/4)==0 && skipping*4<=retained)
-            return Self(bytes:bytes-UInt64(skipping*4),retained:min(retained-skipping*4,samples*4),capacity:capacity,frames:frames,
-                        highWater:highWater,backlog:backlog,elapsedUS:elapsedUS,stopping:stopping)
+            precondition(samples>0 && samples%tileSamples==0)
+            precondition(skipping>=0 && skipping%tileSamples==0 && skipping<=self.samples)
+            let skip=skipping*bytesPerSample
+            return Self(bytes:bytes-UInt64(skip),retained:min(retained-skip,samples*bytesPerSample),capacity:capacity,frames:frames,
+                        highWater:highWater,backlog:backlog,elapsedUS:elapsedUS,stopping:stopping,sampledInput:sampledInput)
         }
         var laps:UInt64 {bytes/UInt64(PXIeRingStride)}
         var throughput:Double {elapsedUS==0 ? 0:Double(bytes)/Double(elapsedUS)}
         // A can be one verified window ahead of B. Only sample indices
         // still in both memories count toward a four-channel snapshot.
         func intersection(_ b:Self) -> Self? {
-            guard capacity==b.capacity else {return nil}
+            guard capacity==b.capacity,sampledInput==nil,b.sampledInput==nil else {return nil}
             let last=min(bytes,b.bytes),first=max(bytes-UInt64(retained),b.bytes-UInt64(b.retained))
             guard last>=first else {return nil}
             let lag:RollingBacklog?
@@ -417,7 +434,7 @@ final class RollingMemory: @unchecked Sendable {
     struct View:Sendable {
         let progress:Progress
         let firstSample,endSample:UInt64
-        var firstGroup:UInt64 {firstSample/2}
+        var firstGroup:UInt64 {firstSample/UInt64(progress.samplesPerGroup)}
         let columns:[PXIeRollingTile]
         let detail:RollingDetail?
         let crossing:Double?
@@ -546,7 +563,7 @@ final class RollingMemory: @unchecked Sendable {
 
     private func metrics()->Progress {
         Progress(bytes:written,retained:Int(min(written-floor,UInt64(limit))),capacity:limit,
-                 frames:frameCount,highWater:high,backlog:backlog,elapsedUS:lastUS,stopping:stopRequested)
+                 frames:frameCount,highWater:high,backlog:backlog,elapsedUS:lastUS,stopping:stopRequested,sampledInput:sampledInput)
     }
     var progress:Progress {lock.lock();defer {lock.unlock()};return metrics()}
     fileprivate enum Poll {case busy,invalid,current(Progress)}
@@ -567,8 +584,10 @@ final class RollingMemory: @unchecked Sendable {
                 let n=min(data.count-source,Bank.size-within)
                 let address=bank.bytes.advanced(by:within)
                 address.copyMemory(from:src.advanced(by:source),byteCount:n)
-                PXIeRollingEnvelope(address.assumingMemoryBound(to:Int16.self),
-                                    tiles+(offset%limit)/Self.tile,UInt32(n/Self.tile))
+                let words=address.assumingMemoryBound(to:Int16.self),dst=tiles+(offset%limit)/Self.tile
+                if let input=sampledInput {
+                    PXIeSingleEnvelopeWidth(words,dst,UInt32(n/Self.tile),UInt32(Self.tile/2),UInt32(input))
+                } else {PXIeRollingEnvelope(words,dst,UInt32(n/Self.tile))}
                 source+=n
             }
         }
@@ -646,7 +665,7 @@ final class RollingMemory: @unchecked Sendable {
         defer {lock.unlock()}
         guard !failed,written>0 else {return nil}
         let p=shared ?? metrics(),maxTiles=p.retained/Self.tile
-        guard maxTiles>0,p.bytes<=written,p.retained<=limit,p.bytes%UInt64(Self.tile)==0 else {return nil}
+        guard sampledInput==p.sampledInput,maxTiles>0,p.bytes<=written,p.retained<=limit,p.bytes%UInt64(Self.tile)==0 else {return nil}
         let groupsPerTile=Self.tile/8
         guard skipTiles>=0,skipTiles<maxTiles else {return nil}
         let available=maxTiles-skipTiles
@@ -659,7 +678,8 @@ final class RollingMemory: @unchecked Sendable {
         bins.withUnsafeMutableBufferPointer {
             PXIeRollingReduce(tiles,UInt32(limit/Self.tile),UInt32(start),UInt32(n),$0.baseAddress,UInt32(size))
         }
-        return View(progress:p,firstSample:from/4,endSample:end/4,columns:bins,detail:nil,crossing:nil,preview:preview)
+        let stride=UInt64(bytesPerSample)
+        return View(progress:p,firstSample:from/stride,endSample:end/stride,columns:bins,detail:nil,crossing:nil,preview:preview)
     }
 
     /// Copy at most 512 KiB under the reader lock. Search and rendering
@@ -671,20 +691,21 @@ final class RollingMemory: @unchecked Sendable {
         do {
             defer {lock.unlock()}
             p=shared ?? metrics()
-            guard !failed,p.retained>=request.samples*4,p.bytes<=written else {return nil}
-            let count=request.edge == .free ? request.samples:min(RollingDetail.scanLimit,p.retained/4)
+            guard !failed,p.sampledInput==sampledInput,p.samples>=request.samples,p.bytes<=written,
+                  sampledInput==nil || request.edge == .free || sampledInput==request.edge.input else {return nil}
+            let count=request.edge == .free ? request.samples:min(RollingDetail.scanLimit,p.samples)
             if let sample {
-                guard sample>=p.groups.lowerBound*2,sample<=p.bytes/4-UInt64(count) else {return nil}
+                guard sample>=p.firstSample,sample<=p.endSample-UInt64(count) else {return nil}
                 start=sample
             } else if let pin=request.startGroup {
-                guard pin>=p.groups.lowerBound,pin<=p.groups.upperBound-UInt64(count/2) else {return nil}
-                start=pin*2
+                guard pin>=p.groups.lowerBound,pin<=p.groups.upperBound-UInt64(count/samplesPerGroup) else {return nil}
+                start=pin*UInt64(samplesPerGroup)
             } else {
-                start=p.bytes/4-UInt64(count)
+                start=p.endSample-UInt64(count)
             }
-            guard start>=metrics().groups.lowerBound*2 else {return nil}
+            guard start>=metrics().firstSample else {return nil}
             scale=preview
-            snapshot=copyOut(startByte:start*4,count:count*4)
+            snapshot=copyOut(startByte:start*UInt64(bytesPerSample),count:count*bytesPerSample)
         }
         var result=request.render(snapshot,begin:start,progress:p)
         result.preview=scale
@@ -770,8 +791,8 @@ struct RollingDisplay {
     var overwritten:UInt64 {
         guard let trace,let progress else {return 0}
         let first=trace.firstSample
-        let stop=min(progress.groups.lowerBound*2,trace.endSample)
-        return stop>first ? (stop-first)*4:0
+        let stop=min(progress.firstSample,trace.endSample)
+        return stop>first ? (stop-first)*UInt64(progress.bytesPerSample):0
     }
 
     /// Return false if there was no display change. Never wait on an

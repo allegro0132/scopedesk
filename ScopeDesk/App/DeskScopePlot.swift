@@ -72,8 +72,10 @@ extension ScopeInput {
             let setup=saved ?? .init()
             desk.trigger=setup.settings
             desk.armed=setup.armed
-        } else if let saved,desk.frame.channels.count==2 {
-            desk.selectTriggerInput(desk.frame.channels[input.channel])
+        } else if let saved {
+            let mono=desk.frame.channels.count==1 && desk.frame.metadata.details["sampledInput"]==String(input.channel)
+            guard mono || desk.frame.channels.count==2 else {return}
+            desk.selectTriggerInput(desk.frame.channels[mono ? 0:input.channel])
             if let adjusted=saved.adjusted(desk.triggerScale) {
                 desk.trigger=adjusted
                 desk.armed=saved.armed
@@ -87,7 +89,9 @@ extension ScopeInput {
         let mv:Bool
         if desk.serial>1 {
             guard let i=desk.frame.channels.firstIndex(of:desk.triggerChannel),i<2 else {return}
-            key=ScopeInput(card:input.card,channel:i)
+            let channel=desk.frame.metadata.details["sampledInput"].flatMap(Int.init) ?? i
+            guard inputs.contains(.init(card:input.card,channel:channel)) else {return}
+            key=ScopeInput(card:input.card,channel:channel)
             mv=desk.frame.unit==ScopeFrame.estimatedMV
         } else {
             guard editingWithoutSamples else {return}
@@ -139,10 +143,10 @@ struct ScopeGrid:Equatable,Sendable {
             if shared || desk.frame.metadata.details["retainedGroups"] != nil {
                 let width=desk.frame.metadata.details["liveStride"].flatMap(Int.init) ?? 1
                 let start=desk.frame.metadata.details["firstGroupSinceArm"].flatMap(UInt64.init)
-                let base=Double(start.map {$0*2} ?? UInt64(desk.frame.first)*UInt64(width))
+                let base=Double(start.map {$0*UInt64(progress.samplesPerGroup)} ?? UInt64(desk.frame.first)*UInt64(width))
                 let sampled=(desk.frame.startS ?? 0)*1e9/trace.clock.stepNS
-                let exact=abs(sampled-base)<2 ? sampled.rounded():base
-                first=(exact-Double(progress.groups.upperBound*2-1))*trace.clock.stepNS
+                let exact=abs(sampled-base)<Double(progress.samplesPerGroup) ? sampled.rounded():base
+                first=(exact-Double(progress.endSample-1))*trace.clock.stepNS
             } else if let window=desk.historyTrace {
                 first = -Double(window.behind+window.span-1)*trace.clock.stepNS
             } else {

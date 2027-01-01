@@ -62,12 +62,14 @@ struct DeskStreamRate:View {
             let proposed=zip(members,selected).contains {$0.rate != $1}
             let switching=state.console.changingRate[plan.id] != nil
             let rows=state.console.rows.filter {row in members.contains {$0.id==row.id}}
-            let rates=RollingRate.choices(paired:state.shared,version:rows.map(\.version).min())
+            let allSingle = !members.isEmpty && rows.count==members.count &&
+                members.allSatisfy {$0.liveInput != nil} && rows.allSatisfy(\.supportsSingleLive)
+            let rates=RollingRate.choices(paired:state.shared,version:rows.map(\.version).min(),single:allSingle)
             HStack(spacing:8) {
                 if let memory=state.active ?? state.recording?.memory {
                     TimelineView(.periodic(from:.now,by:0.5)) {_ in
                         let peers=state.shared ? plan.members.compactMap {state.console.running[plan.id]?.memories[$0.id]}:[]
-                        let seconds=Double(memory.retained(with:peers)?.retained ?? 0)/memory.rate.bytesPerSecond
+                        let seconds=Double(memory.retained(with:peers)?.retained ?? 0)/memory.nominalBytesPerSecond
                         Label(compact(seconds,"s"),systemImage:"clock.arrow.circlepath")
                             .font(mono(11)).foregroundStyle(DeskColor.muted).help(L("Retained time"))
                             .accessibilityIdentifier("scope.stream.history")
@@ -147,12 +149,12 @@ struct DeskStreamRate:View {
     }
     var historySelection:Double {
         guard let saved=scope.rollingPosition,capture?.id==saved.id,let recording,recording.groups>1 else {return 1}
-        let duration=Double(recording.groups-1)*2/recording.memory.rate.samplesPerSecond
+        let duration=Double((recording.groups-1)*recording.memory.samplesPerGroup)/recording.memory.rate.samplesPerSecond
         return max(0,min(1,1-saved.secondsBehind/duration))
     }
     func rememberHistory(_ value:Double) {
         guard (0...1).contains(value),let key=capture?.id,let recording,recording.groups>1 else {return}
-        scope.rollingPosition=(key,(1-value)*Double(recording.groups-1)*2/recording.memory.rate.samplesPerSecond)
+        scope.rollingPosition=(key,(1-value)*Double((recording.groups-1)*recording.memory.samplesPerGroup)/recording.memory.rate.samplesPerSecond)
     }
     var rate:RollingRate {plan.members.first {$0.id==current}?.rate ?? .mb80}
     var role:String {shared && current != plan.source ? "B":"A"}
@@ -277,7 +279,7 @@ struct DeskStreamRate:View {
             let traces=plan.members.compactMap {member -> ScopeTrace? in
                 guard let frame=frozen.clips[member.id]?.frame else {return nil}
                 return ScopeTrace(card:member.id,clock:.init(samples:frame.count,stepNS:1e9/member.rate.samplesPerSecond,
-                    zero:Double(frame.count-1),latest:true),lanes:frame.channels,revision:frozen.id,frozen:frame)
+                    zero:Double(frame.count-1),latest:true),lanes:frame.channels,inputs:member.liveInput.map {[$0]} ?? [0,1],revision:frozen.id,frozen:frame)
             }
             return ScopeScene(traces:traces,timing:L("Stopped"),warning:traces.count != plan.members.count)
         }
@@ -290,9 +292,10 @@ struct DeskStreamRate:View {
             memories=Dictionary(uniqueKeysWithValues:data.tracks.map {($0.id,$0.recording.memory)})
         } else {memories=[:]}
         func blank(_ member:FleetPlan.Member)->ScopeTrace {
-            let n=hardware ? FullAnalogRecord.groups*2:member.windowMiB<<18
+            let n=hardware ? FullAnalogRecord.groups*2:member.windowMiB<<(member.liveInput==nil ? 18:19)
             let step=hardware ? 0.4:1e9/member.rate.samplesPerSecond
-            return .init(card:member.id,clock:.init(samples:n,stepNS:step,zero:Double(hardware ? n/2:n-1),latest:!hardware),lanes:[])
+            return .init(card:member.id,clock:.init(samples:n,stepNS:step,zero:Double(hardware ? n/2:n-1),latest:!hardware),lanes:[],
+                         inputs:hardware ? [0,1]:(member.liveInput.map {[$0]} ?? [0,1]))
         }
         if memories.isEmpty {
             return .init(traces:plan.members.map(blank),timing:hardware ? L("Hardware REF"):L("Rolling memory"))
@@ -357,7 +360,7 @@ struct DeskScopeAcquisition:View {
                             let progress=memory.progress
                             HStack {
                                 Text(verbatim:id.label)
-                                Text(verbatim:compact(Double(progress.retained)/memory.rate.bytesPerSecond,"s")).font(mono(11))
+                                Text(verbatim:compact(Double(progress.retained)/memory.nominalBytesPerSecond,"s")).font(mono(11))
                                 ProgressView(value:Double(progress.retained),total:Double(progress.capacity))
                                 Text(verbatim:String(format:"%.1f MB/s",progress.throughput)).font(mono(11))
                                 if !shared && !run.finished.contains(id) {

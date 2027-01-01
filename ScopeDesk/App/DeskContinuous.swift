@@ -17,6 +17,8 @@ final class DeskContinuous: @unchecked Sendable {
         let phaseVerified:Bool
         // Transport roles A/B do not identify an arbitrary chassis slot.
         var physicalPorts:[Int]?
+        var sampledInput:Int?
+        var samplesPerGroup:Int {sampledInput==nil ? 2:4}
         var displayCards:[String] {physicalPorts?.map {"P"+String($0)} ?? cards}
         static func valid(_ ports:[Int]?,for cards:[String])->Bool {
             guard let ports else {return true}
@@ -50,6 +52,7 @@ final class DeskContinuous: @unchecked Sendable {
         let cards=peer==nil ? [card]:["A","B"]
         guard ["A","B"].contains(card),peer==nil || card=="A",
               Index.valid(physicalPorts,for:cards),
+              peer==nil || (memory.sampledInput==nil && peer?.sampledInput==nil),
               sharedPeer==nil || (memory.companion==nil && sharedPeer !== memory && physicalPorts==[2,3] &&
                   sharedPeer?.companion==nil && sharedPeer?.rate==memory.rate && sharedPeer?.capacity==memory.capacity),
               seconds.isFinite,(0...86400).contains(seconds),url.isFileURL,
@@ -62,11 +65,11 @@ final class DeskContinuous: @unchecked Sendable {
         let start=Self.upper(memory,peer)
         first=start
         if let samples {
-            // Each group contains two samples per input. Never round a point request.
-            guard seconds==0,DeskBufferRequest.lengths.contains(samples) else {throw RollingMemory.invalid}
-            limit=start+UInt64(samples/2)
+            // Never round a point request across a wire group.
+            guard seconds==0,samples%memory.samplesPerGroup==0,DeskBufferRequest.lengths.contains(samples) else {throw RollingMemory.invalid}
+            limit=start+UInt64(samples/memory.samplesPerGroup)
         } else {
-            limit=seconds==0 ? nil:start+UInt64(max(1,(seconds*memory.rate.samplesPerSecond/2).rounded()))
+            limit=seconds==0 ? nil:start+UInt64(max(1,(seconds*memory.rate.samplesPerSecond/Double(memory.samplesPerGroup)).rounded()))
         }
     }
 
@@ -182,8 +185,9 @@ final class DeskContinuous: @unchecked Sendable {
             guard count>0 else {throw ScopeError(L("No complete samples were recorded. Check available disk space and the Live window."))}
             let index=Index(format:"SDSCOPE2",cards:cards,firstGroup:first,groups:count,
                 rate:memory.rate,nominalSamplesPerSecond:memory.rate.samplesPerSecond,complete:complete,
-                unit:"code",columns:cards.count==2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor):ScopeFrame.streamPairLabels(memory.rate.divisor),phaseVerified:false,
-                physicalPorts:physicalPorts)
+                unit:"code",columns:cards.count==2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor):
+                    ScopeFrame.streamInputLabels(memory.rate.divisor,sampledInput:memory.sampledInput),phaseVerified:false,
+                physicalPorts:physicalPorts,sampledInput:memory.sampledInput)
             var header=Self.magic
             header.append(try JSONEncoder().encode(index))
             guard header.count<=Self.headerSize-32 else {throw RollingMemory.invalid}
@@ -228,9 +232,11 @@ final class DeskContinuousFile:Sendable {
               data.prefix(8)==DeskContinuous.magic,
               data.suffix(32)==Data(SHA256.hash(data:data.dropLast(32))) else {throw RollingMemory.invalid}
         let info=try JSONDecoder().decode(DeskContinuous.Index.self,from:data.dropFirst(8).dropLast(32))
-        let columns=info.cards.count==2 ? ScopeFrame.jointStreamLabels(info.rate.divisor):ScopeFrame.streamPairLabels(info.rate.divisor)
+        let columns=info.cards.count==2 ? ScopeFrame.jointStreamLabels(info.rate.divisor):
+            ScopeFrame.streamInputLabels(info.rate.divisor,sampledInput:info.sampledInput)
         guard info.format=="SDSCOPE2",[["A"],["B"],["A","B"]].contains(info.cards),
-              DeskContinuous.Index.valid(info.physicalPorts,for:info.cards),
+              DeskContinuous.Index.valid(info.physicalPorts,for:info.cards),!columns.isEmpty,
+              info.rate.selector(for:info.sampledInput) != nil,info.sampledInput==nil || info.cards.count==1,
               info.groups>0,info.groups<UInt64(Int.max/32),info.firstGroup<UInt64(Int.max/32),
               info.unit=="code",!info.phaseVerified,info.nominalSamplesPerSecond==info.rate.samplesPerSecond,
               info.columns==columns,try input.seekToEnd()==DeskContinuous.length(info.groups,info.cards.count)
@@ -255,12 +261,13 @@ final class DeskContinuousFile:Sendable {
 
     func snapshot(offset:Int,samples:Int)throws -> DeskFeed.Snapshot {
         guard (2...Waveform.maxSamples).contains(samples),offset>=0 else {throw RollingMemory.invalid}
-        let n=min(Int(index.groups),samples/2),size=DeskContinuous.chunk
-        let start=min(Int(index.groups)-n,offset),width=index.columns.count
+        let d=index.samplesPerGroup
+        let n=min(Int(index.groups),(samples+d-1)/d),size=DeskContinuous.chunk
+        let start=min(Int(index.groups)-n,offset),bytesPerGroup=index.cards.count*8
         var raw=Data()
         for i in start/size...(start+n-1)/size {
             let bytes=try block(i)
-            let a=max(0,start-i*size)*width*4,b=min(size,start+n-i*size)*width*4
+            let a=max(0,start-i*size)*bytesPerGroup,b=min(size,start+n-i*size)*bytesPerGroup
             raw.append(bytes[a..<b])
         }
         var blocks=[raw]
@@ -280,14 +287,14 @@ final class DeskContinuousFile:Sendable {
         }
         return try DeskFeed.decode(blocks,card:index.cards.joined(),first:index.firstGroup+UInt64(start),
             divisor:index.rate.divisor,paired:true,scales:nil,estimate:false,position:UInt64(start),live:true,archive:true,
-            physicalPorts:index.physicalPorts)
+            physicalPorts:index.physicalPorts,sampledInput:index.sampledInput,requested:min(n*d,samples))
     }
 
     func export(to output:URL,numpy:Bool)throws {
         try DeskContinuous.publish(output) {dest in
             let width=index.columns.count
             if numpy {
-                try dest.write(contentsOf:ScopeNumPy.header(rows:Int(index.groups)*2,columns:width,codes:true))
+                try dest.write(contentsOf:ScopeNumPy.header(rows:Int(index.groups)*index.samplesPerGroup,columns:width,codes:true))
             } else {
                 try dest.write(contentsOf:Data((["nominal_time_s"]+index.columns).joined(separator:",").appending("\n").utf8))
             }
@@ -298,7 +305,7 @@ final class DeskContinuousFile:Sendable {
                 var csv=Data()
                 data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
                     for row in 0..<(raw.count/2/width) {
-                        let sample=(index.firstGroup+UInt64(start))*2+UInt64(row)
+                        let sample=(index.firstGroup+UInt64(start))*UInt64(index.samplesPerGroup)+UInt64(row)
                         var line=String(Double(sample)/index.nominalSamplesPerSecond)
                         for col in 0..<width {
                             let value=raw.loadUnaligned(fromByteOffset:(row*width+col)*2,as:Int16.self)

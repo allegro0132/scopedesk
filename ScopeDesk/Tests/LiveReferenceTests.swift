@@ -1291,7 +1291,7 @@ import Foundation
         let front=try AnalogReport(test:.front,profile:p.qualified(preset)!,meta:words(16),words:words(PXIeAnalogBytes/8))
         let config=StreamFrontPlan(binding:273,table:table,trim:trim,front:front)
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
-        for rate in RollingRate.allCases {
+        for rate in RollingRate.allCases where !rate.singleOnly {
             let d=rate.divisor
             var s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:4096,hold:true,batch:true,quarter:2)
             s.io.divider=d

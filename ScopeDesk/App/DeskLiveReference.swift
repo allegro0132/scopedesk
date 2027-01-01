@@ -201,19 +201,52 @@ struct DeskInterleavingMenu:View {
     @ObservedObject var scope:DeskScopeGroup
     @ObservedObject var console:DeskFleetConsole
 
+    var rolling=false
     var body:some View {
-        let devices=console.rows.filter {$0.supportsOneRecord || scope.receivers[$0.id]?.io.oneChannel != nil}
+        let devices=console.rows.filter {row in
+            if rolling {return row.supportsSingleLive && console.selected.members.contains {$0.id==row.id}}
+            return row.supportsOneRecord || scope.receivers[row.id]?.io.oneChannel != nil
+        }
         if !devices.isEmpty {
-            Menu(L("5 GS/s interleaving")) {
+            Menu(rolling ? L("Live input"):L("5 GS/s interleaving")) {
                 ForEach(devices) {row in
-                    if let rx=scope.receivers[row.id] {
-                        Section(row.id.label+" · PXIe-5160") {
+                    Section(row.id.label+" · PXIe-5160") {
+                        if rolling {
+                            DeskStreamInputPicker(scope:scope,console:console,id:row.id,inline:true)
+                        } else if let rx=scope.receivers[row.id] {
                             DeskInterleavingChoice(scope:scope,console:console,rx:rx,inline:true)
                         }
                     }
                 }
             }.accessibilityIdentifier("desk.hardware.interleave")
         }
+    }
+}
+
+struct DeskStreamInputPicker:View {
+    @ObservedObject var scope:DeskScopeGroup
+    @ObservedObject var console:DeskFleetConsole
+    let id:FleetBinding
+    var inline=false
+    var body:some View {
+        let selected=Binding<Int>(get:{
+            console.selected.members.first(where:{$0.id==id})?.liveInput ?? -1
+        },set:{index in
+            guard (-1...1).contains(index) else {return}
+            scope.setStreamInput(index<0 ? nil:index,on:id,console:console)
+        })
+        let picker=Picker(L("ADC input"),selection:selected) {
+            Text(verbatim:"CH 0 + CH 1").tag(-1)
+            Text(verbatim:"CH 0").tag(0)
+            Text(verbatim:"CH 1").tag(1)
+        }
+        Group {
+            if inline {picker.pickerStyle(.inline).labelsHidden()}
+            else {picker.pickerStyle(.menu)}
+        }
+        .disabled(!scope.canSetStreamInput(on:id,console:console))
+        .accessibilityIdentifier("fleet.stream.input.\(id.port)")
+        .help(L("A single input doubles the Live history duration at the same sample rate. Stop Live to change inputs."))
     }
 }
 
@@ -2336,7 +2369,7 @@ struct DeskLiveRefDetails:View {
             if scope==nil,!canvasReady,!rx.windowed,rx.preview==nil,let recording=owner?.liveRecording,!recording.replay,recording.groups>0 {
                 let source=DeskFeed.saved(recording,recording.groups-1)
                 analysis.prepareHistory(source,wiring:owner?.devices.liveConnections)
-                frozen=try await analysis.updateFeed(source,samples:min(65536,recording.groups*2),estimate:true,after:nil) != nil
+                frozen=try await analysis.updateFeed(source,samples:min(65536,recording.groups*recording.memory.samplesPerGroup),estimate:true,after:nil) != nil
                 if frozen {displayed=nil}
             }
         } catch {rx.message=error.scopeDescription}

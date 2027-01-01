@@ -117,7 +117,7 @@ struct DeskFeedWorkspace:View {
                 let ids=plan.source==nil ? [id]:plan.members.map(\.id)
                 let versions=link.console.rows.filter {ids.contains($0.id)}.map(\.version)
                 guard versions.count==ids.count else {return}
-                let choices=RollingRate.choices(paired:plan.source != nil,version:versions.min())
+                let choices=RollingRate.choices(paired:plan.source != nil,version:versions.min(),single:memory.sampledInput != nil)
                 guard let result=await analysis.setupOnce(memory:memory,rates:choices,shared:link.rollingGroup),!Task.isCancelled,
                       let rate=result.nextRate,link.console.running[plan.id]===run,
                       link.plan==plan,link.focus==id else {return}
@@ -307,11 +307,11 @@ struct DeskContinuousWorkspace:View {
     private var controls:some View {
         let total=Int(file.index.groups)
         let rate=file.index.nominalSamplesPerSecond
-        let width=max(1,analysis.frame.count/2)
+        let width=max(1,analysis.frame.count/file.index.samplesPerGroup)
         return VStack(alignment:.leading,spacing:12) {
             Text(file.url.lastPathComponent).lineLimit(2)
             Text(file.index.displayCards.joined(separator:" + ")+" · "+compact(rate,"S/s"))
-            Text(compact(Double(min(offset,max(0,total-width)))*2/rate,"s",digits:8)+" / "+compact(Double(total)*2/rate,"s"))
+            Text(compact(Double(min(offset,max(0,total-width))*file.index.samplesPerGroup)/rate,"s",digits:8)+" / "+compact(Double(total*file.index.samplesPerGroup)/rate,"s"))
                 .monospacedDigit()
             Slider(value:Binding(get:{Double(offset)},set:{offset=Int($0)}),in:0...Double(max(1,total-1)))
             HStack {
@@ -335,10 +335,10 @@ struct DeskContinuousWorkspace:View {
             .task(id:playing) {
                 while playing && !Task.isCancelled {
                     do {try await Task.sleep(nanoseconds:200_000_000)} catch {return}
-                    let width=max(1,analysis.frame.count/2)
+                    let width=max(1,analysis.frame.count/file.index.samplesPerGroup)
                     let last=max(0,Int(file.index.groups)-width)
                     if offset>=last {playing=false;return}
-                    if analysis.serial>1,analysis.frame.first/2==Int(file.index.firstGroup)+offset {
+                    if analysis.serial>1,analysis.frame.first/file.index.samplesPerGroup==Int(file.index.firstGroup)+offset {
                         offset=min(last,offset+width)
                     }
                 }

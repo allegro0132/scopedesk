@@ -1456,10 +1456,9 @@ struct DeskSquareOutput:View {
                 #endif
                 DeskSelfTest(desk:desk)
                 #if PXIE_NATIVE_DESK && os(macOS)
-                if desk.hardwareCanvas || !desk.showingLive {
-                    DeskInterleavingMenu(scope:desk.scopeGroup,console:desk.fleet)
-                        .disabled(desk.devicesSleeping || desk.replacingDriver)
-                }
+                DeskInterleavingMenu(scope:desk.scopeGroup,console:desk.fleet,
+                                     rolling:desk.showingLive && !desk.hardwareCanvas)
+                    .disabled(desk.devicesSleeping || desk.replacingDriver)
                 #endif
                 hardwareOptions
             }

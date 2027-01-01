@@ -403,10 +403,11 @@ struct LiveHistoryRange:Sendable {
     let card:FleetBinding
     let recording:SD200LiveRecording
     let progress:RollingMemory.Progress
-    var count:Int {progress.retained/4}
+    var count:Int {progress.samples}
+    var density:Int {progress.samplesPerGroup}
     var rate:Double {recording.memory.rate.samplesPerSecond}
     var choices:[Int] {
-        let limit=min(count,2*SD200LiveRecording.pageGroups)
+        let limit=min(count,density*SD200LiveRecording.pageGroups)
         return (10...19).map {1 << $0}.filter {$0<limit}+[limit]
     }
     init?(_ live:FleetRecording,card:FleetBinding) {
@@ -418,40 +419,34 @@ struct LiveHistoryRange:Sendable {
         progress=p
     }
     func window(samples:Int,secondsBehind:Double)->Range<Int> {
-        let n=min(count,2*SD200LiveRecording.pageGroups,max(2,samples & ~1))
+        let n=min(count,density*SD200LiveRecording.pageGroups,max(density,samples/density*density))
         let center=Double(count)-secondsBehind*rate
-        let start=min(count-n,max(0,Int(((center-Double(n)/2)/2).rounded())*2))
+        let start=min(count-n,max(0,Int(((center-Double(n)/2)/Double(density)).rounded())*density))
         return start..<(start+n)
     }
     func secondsBehind(_ range:Range<Int>)->Double {
         Double(count-range.lowerBound-range.count/2)/rate
     }
     func initial(_ frame:ScopeFrame?)->Range<Int> {
-        let first=frame?.startS.map {Int(($0*rate).rounded())-Int(progress.groups.lowerBound)*2} ?? count
+        let first=frame?.startS.map {Int(($0*rate).rounded())-Int(progress.firstSample)} ?? count
         let n=frame?.count ?? 65536
         let behind=first<0 || first+n>count ? 0:Double(count-first-n/2)/rate
         return window(samples:n,secondsBehind:behind)
     }
     func feed(_ range:Range<Int>)->DeskFeed {
         let base=Int(progress.groups.lowerBound-recording.receipt.firstGroup)
-        return .saved(recording,base+range.lowerBound/2+range.count/4)
+        return .saved(recording,base+(range.lowerBound+range.count/2)/density)
     }
     func overview(_ range:Range<Int>)->RollingMemory.View? {
-        let memory=recording.memory,q=RollingMemory.tile/4
+        let memory=recording.memory,q=progress.tileSamples
         guard !range.isEmpty,range.lowerBound>=0,range.upperBound<=count else {return nil}
         if range.count>262144 {
             let a=range.lowerBound/q,b=(range.upperBound+q-1)/q
-            return memory.view(columns:4096,latestGroups:(b-a)*q/2,shared:progress,skipTiles:count/q-b)
+            return memory.view(columns:4096,latestGroups:(b-a)*q/density,shared:progress,skipTiles:count/q-b)
         }
-        let first=progress.groups.lowerBound*2+UInt64(range.lowerBound),end=first+UInt64(range.count)
-        guard let (data,_)=DeskFeed.copy(memory,(first/2)..<((end+1)/2)) else {return nil}
-        let width=(range.count+4095)/4096,full=range.count/width,tail=range.count%width
-        var bins=[PXIeRollingTile](repeating:.init(),count:full+(tail==0 ? 0:1))
-        data.withUnsafeBytes {raw in
-            let start=raw.baseAddress!.assumingMemoryBound(to:Int16.self)+2*Int(first%2)
-            PXIeRollingEnvelopeWidth(start,&bins,UInt32(full),UInt32(width))
-            if tail>0 {PXIeRollingEnvelopeWidth(start+2*full*width,&bins[full],1,UInt32(tail))}
-        }
+        let first=progress.firstSample+UInt64(range.lowerBound),end=first+UInt64(range.count)
+        guard let (bins,_)=DeskFeed.envelope(memory,first:first,count:range.count,
+                                              width:(range.count+4095)/4096) else {return nil}
         return .init(progress:progress,firstSample:first,endSample:end,columns:bins,detail:nil,crossing:nil)
     }
 }
@@ -469,11 +464,11 @@ struct DeskStoppedHistory:View {
     private var viewport:ScopeViewport {motion.viewport(history.count)}
     private var visible:Range<Int> {
         guard let wave else {return viewport.range}
-        let base=history.progress.groups.lowerBound*2
+        let base=history.progress.firstSample
         return Int(wave.firstSample-base)..<Int(wave.endSample-base)
     }
     private func track(_ event:NSEvent,_ point:CGPoint,_ size:CGSize)->Bool {
-        motion.track(event,point,size,points:history.count,view:wave,automatic:automatic)
+        motion.track(event,point,size,points:history.count,view:wave,automatic:automatic,sampledInput:history.progress.sampledInput)
     }
     private func time(_ sample:Int)->String {compact(Double(sample-history.count)/history.rate,"s",digits:7)}
     private var controls:some View {
@@ -536,7 +531,7 @@ struct DeskStoppedHistory:View {
                         sine:nil,marker:selection.isEmpty ? nil:start...end,choose:{fraction in
                             let p=Double(shown.lowerBound)+fraction*Double(shown.count)
                             chosen=history.window(samples:range.count,secondsBehind:(Double(history.count)-p)/history.rate)
-                        },vertical:motion.vertical,selectable:wave != nil)
+                        },vertical:motion.vertical,selectable:wave != nil,sampledInput:history.progress.sampledInput)
                         .background(PlotTrackpad(history:track)).frame(minHeight:224)
                     HStack {
                         Text(verbatim:time(shown.lowerBound))

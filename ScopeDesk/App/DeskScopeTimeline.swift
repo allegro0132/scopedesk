@@ -190,9 +190,9 @@ struct ScopeTrace:Sendable {
             corrected:corrected,calibration:calibration,revision:revision)
     }
     static func stream(_ member:FleetPlan.Member,_ memory:RollingMemory,_ p:RollingMemory.Progress)->Self {
-        let points=p.retained/4
+        let points=p.samples
         return .init(card:member.id,clock:.init(samples:points,stepNS:1e9/member.rate.samplesPerSecond,zero:Double(points-1),latest:true),
-                     lanes:ScopeFrame.streamPairLabels(member.rate.divisor),streaming:(memory,p))
+                     lanes:ScopeFrame.streamPairLabels(member.rate.divisor),inputs:memory.activeInputs,streaming:(memory,p))
     }
     static func segment(_ t:FleetBuffer.Track,_ index:Int,key:UUID)->Self? {
         guard t.events.indices.contains(index),t.retained.indices.contains(index) else {return nil}
@@ -282,13 +282,13 @@ actor ScopeSampler {
         if let frozen=trace.frozen {
             let width=max(1,(range.count+4095)/4096)
             return frozen.channels.enumerated().compactMap {i,name in
-                guard let values=frozen.values[name] else {return nil}
+                guard trace.inputs.indices.contains(i),let values=frozen.values[name] else {return nil}
                 var bands=[ScopeBand]()
                 for a in stride(from:range.lowerBound,to:range.upperBound,by:width) {
                     let b=min(a+width,range.upperBound),slice=values[a..<b]
                     bands.append(.init(first:a,last:b-1,low:slice.min()!,high:slice.max()!))
                 }
-                return ScopeLine(input:.init(card:trace.card,channel:i),clock:trace.clock,bands:bands,
+                return ScopeLine(input:.init(card:trace.card,channel:trace.inputs[i]),clock:trace.clock,bands:bands,
                     millivolts:frozen.unit==ScopeFrame.estimatedMV,corrected:false,lanes:name)
             }
         }
@@ -317,7 +317,7 @@ actor ScopeSampler {
 
     private func rolling(_ trace:ScopeTrace,_ memory:RollingMemory,_ p:RollingMemory.Progress,
                          _ range:Range<Int>)throws->[ScopeLine] {
-        let q=RollingMemory.tile/4,n=p.retained/4
+        let q=p.tileSamples,n=p.samples
         let key="0x"+String(trace.card.registryID,radix:16)
         guard !range.isEmpty,range.lowerBound>=0,range.upperBound<=n,!memory.previewBacklogged else {
             throw RollingMemory.invalid
@@ -326,22 +326,12 @@ actor ScopeSampler {
         // Build up to 4,096 columns from the actual samples. Include the
         // two neighbors requested by visible(), but no extra edge tile.
         if range.count<=262144+2 {
-            let first=p.groups.lowerBound*2+UInt64(range.lowerBound)
-            let end=first+UInt64(range.count)
-            guard let (data,preview)=DeskFeed.copy(memory,(first/2)..<((end+1)/2)) else {
+            let first=p.firstSample+UInt64(range.lowerBound)
+            let width=(range.count+4095)/4096
+            guard let (bins,preview)=DeskFeed.envelope(memory,first:first,count:range.count,width:width) else {
                 throw RollingMemory.invalid
             }
             try Task.checkCancellation()
-            let width=(range.count+4095)/4096
-            let full=range.count/width,tail=range.count%width
-            var bins=[PXIeRollingTile](repeating:.init(),count:full+(tail==0 ? 0:1))
-            data.withUnsafeBytes {raw in
-                let start=raw.baseAddress!.assumingMemoryBound(to:Int16.self)+2*Int(first%2)
-                PXIeRollingEnvelopeWidth(start,&bins,UInt32(full),UInt32(width))
-                if tail>0 {
-                    PXIeRollingEnvelopeWidth(start+2*full*width,&bins[full],1,UInt32(tail))
-                }
-            }
             let scales=preview?.registryID==key ? preview?.scales:nil
             return fromTiles(bins,trace:trace,scales:scales) {i in
                 let a=range.lowerBound+i*width
@@ -349,9 +339,9 @@ actor ScopeSampler {
             }
         }
         let first=range.lowerBound/q,end=min(n/q,(range.upperBound+q-1)/q)
-        guard let view=memory.view(columns:2048,latestGroups:(end-first)*q/2,shared:p,skipTiles:n/q-end),
+        guard let view=memory.view(columns:2048,latestGroups:(end-first)*q/p.samplesPerGroup,shared:p,skipTiles:n/q-end),
               !view.columns.isEmpty else {throw RollingMemory.invalid}
-        let base=Int(view.firstSample-p.groups.lowerBound*2)
+        let base=Int(view.firstSample-p.firstSample)
         let count=Int(view.endSample-view.firstSample)/q,size=view.columns.count
         let scales=view.preview?.registryID==key ? view.preview?.scales:nil
         return fromTiles(view.columns,trace:trace,scales:scales) {i in
@@ -478,31 +468,37 @@ extension ScopeSampler {
             let samples:[[Double]]
             if let (memory,p)=trace.streaming {
                 guard !memory.previewBacklogged else {continue}
-                let first=p.groups.lowerBound*2+UInt64(range.lowerBound)
+                let first=p.firstSample+UInt64(range.lowerBound),density=UInt64(p.samplesPerGroup)
                 let last=first+UInt64(range.count)
-                var cursor=first/2
+                var cursor=first/density
+                let limit=(last+density-1)/density
                 var rows=[[Double](),[Double]()]
-                while cursor<(last+1)/2 {
+                while cursor<limit {
                     try Task.checkCancellation()
-                    let end=min(cursor+16384,(last+1)/2)
+                    let end=min(cursor+16384,limit)
                     guard let (raw,preview)=memory.analysisCopy(cursor..<end) else {break}
                     let key="0x"+String(trace.card.registryID,radix:16)
                     let scales=preview?.registryID==key ? preview?.scales:nil
                     raw.withUnsafeBytes {buf in
-                        for i in 0...1 {
+                        for i in trace.inputs {
                             let gain=scales?[i].mvPerCode ?? 1,bias=scales?[i].zeroMV ?? 0
-                            for j in max(cursor*2,first)..<min(end*2,last) {
-                                let word=buf.loadUnaligned(fromByteOffset:Int(j-cursor*2)*4+i*2,as:Int16.self)
+                            let offset=memory.sampledInput==nil ? i*2:0
+                            for j in max(cursor*density,first)..<min(end*density,last) {
+                                let word=buf.loadUnaligned(fromByteOffset:Int(j-cursor*density)*p.bytesPerSample+offset,as:Int16.self)
                                 rows[i].append(Double(Int16(littleEndian:word)>>6)*gain+bias)
                             }
                         }
                     }
                     cursor=end
                 }
-                guard rows[0].count==range.count else {continue}
+                guard trace.inputs.allSatisfy({rows[$0].count==range.count}) else {continue}
                 samples=rows
             } else if let frame=trace.frozen {
-                samples=frame.channels.compactMap {name in frame.values[name].map {Array($0[range])}}
+                var rows=[[Double](),[Double]()]
+                for (i,name) in zip(trace.inputs,frame.channels) {
+                    if let values=frame.values[name] {rows[i]=Array(values[range])}
+                }
+                samples=rows
             } else if let data=trace.finite {
                 samples=data.withUnsafeBytes {raw in
                     (0...1).map {ch in

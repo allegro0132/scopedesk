@@ -72,6 +72,11 @@ struct ScopeFrame: Sendable {
     static func streamPairLabels(_ divisor:Int) -> [String] {
         ["Pair02D\(divisor)", "Pair13D\(divisor)"]
     }
+    static func streamInputLabels(_ divisor:Int,sampledInput:Int?) -> [String] {
+        let labels=streamPairLabels(divisor)
+        guard let sampledInput else {return labels}
+        return labels.indices.contains(sampledInput) ? [labels[sampledInput]]:[]
+    }
     static func jointStreamLabels(_ divisor:Int) -> [String] {
         ["A","B"].flatMap {card in streamPairLabels(divisor).map {card+$0}}
     }
@@ -166,7 +171,8 @@ struct ScopeFrame: Sendable {
         if let paired=jointStreamDivisor(for:names) {return paired}
         guard (1...2).contains(names.count), Set(names).count==names.count else { return nil }
         let subset=Set(names)
-        return (streamDivisors+[16,17,18,19,36,37,38]).first { subset.isSubset(of:streamPairLabels($0)) }
+        let additional=names.count==1 ? [8,10,12]:[]
+        return (streamDivisors+[16,17,18,19,36,37,38]+additional).first { subset.isSubset(of:streamPairLabels($0)) }
     }
     static func describeStreamPairs(_ divisor:Int, in details:inout [String:String],sampledInput:Int?=nil) {
         details["divisor"]=String(divisor)
@@ -298,13 +304,28 @@ struct ScopeFrame: Sendable {
             let info=metadata.details
             let joint=Self.jointStreamDivisor(for:channels) != nil
             let stride=Int(info["liveStride"] ?? "") ?? 1
+            let single=info["layout"]=="single"
+            if single {
+                guard !joint,metadata.format=="live",let text=info["sampledInput"],
+                      let input=Int(text),(0...1).contains(input),text==String(input),
+                      channels==Self.streamInputLabels(divisor,sampledInput:input),
+                      info["streamInputLayout"]=="ch"+text,info["samplesPerGroup"]=="4",
+                      info["nominalGroupsPerSecond"]==String(625e6/Double(divisor)) else {
+                    throw ScopeError(L("Invalid CSV header, unit, or selection."))
+                }
+            } else {
+                guard divisor>=15,info["layout"]=="candidate02_13",info["streamInputLayout"]=="02_13",
+                      info["samplesPerGroup"]=="2",info["sampledInput"]==nil else {
+                    throw ScopeError(L("Invalid CSV header, unit, or selection."))
+                }
+            }
             // A wide view of Live history, or of one onboard record.
             let onboard=metadata.format=="buffer" && info["onboardSamplesPerInput"] != nil
             let reduced=info["softwareReduction"]=="liveStride" && stride.nonzeroBitCount==1 &&
-                (onboard ? (2...2048).contains(stride):metadata.format=="live" && info["preview"]=="true" && (2...512).contains(stride))
+                (onboard ? (2...2048).contains(stride):metadata.format=="live" && info["preview"]=="true" && (2...(single ? 2048:512)).contains(stride))
             guard independent==(joint && unit==Self.estimatedMV),
-                  !joint || info["relativeDelayVerified"]=="false", info["layout"]=="candidate02_13", info["streamInputLayout"]=="02_13",
-                  info["divisor"]==String(divisor), info["samplesPerGroup"]=="2",
+                  !joint || info["relativeDelayVerified"]=="false",
+                  info["divisor"]==String(divisor),
                   info["sampleOrderVerified"]=="false", info["orderVerified"]=="false",
                   info["timebaseVerified"]=="false", info["physicalChannelsVerified"]=="false",
                   info["calibrated"]=="false", info["voltageVerified"]=="false",
@@ -320,7 +341,7 @@ struct ScopeFrame: Sendable {
                     throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
                 }
             }
-        } else if metadata.details["layout"]=="candidate02_13" && metadata.format != "math" {
+        } else if ["candidate02_13","single"].contains(metadata.details["layout"] ?? "") && metadata.format != "math" {
             throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
         let namesOK = independent ?

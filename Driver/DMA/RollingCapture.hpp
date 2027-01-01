@@ -212,7 +212,8 @@ struct RollingState {
 template<unsigned divisor>
 struct RollingPair {
     static_assert(divisor==2500 || divisor==500 || divisor==125 || divisor==80 ||
-                  divisor==50 || divisor==40 || (divisor>=36 && divisor<=38) || divisor==25 || (divisor>=15 && divisor<=20));
+                  divisor==50 || divisor==40 || (divisor>=36 && divisor<=38) || divisor==25 || (divisor>=15 && divisor<=20) ||
+                  divisor==8 || divisor==10 || divisor==12);
     static constexpr int size=divisor<=50 ? PXIeSweep8M:PXIeSweep512K;
     using Wave=dma::WaveTransfer<true,false,true,false,2,false,true,size>;
     // The pool enforces every seek of one local lap. The next lap
@@ -233,7 +234,8 @@ struct RollingPair {
 template<class PCI,class Timer,unsigned divisor>
 struct RollingRun {
     static constexpr auto layout=divisor<=125 ? record::Layout::bulkTurns:record::Layout::ring;
-    static constexpr bool fractional=divisor%5!=0;
+    // Single-only rates use explicit ticks, never a rounded ns period.
+    static constexpr bool fractional=divisor<15 || divisor%5!=0;
     using Capture=record::Capture<PCI,Timer,true,true,layout,fractional ? 0:divisor*4/5,
                                   false,2,false,false,fractional ? divisor:0>;
     using Pair=RollingPair<divisor>;

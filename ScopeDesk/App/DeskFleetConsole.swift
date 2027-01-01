@@ -269,7 +269,7 @@ final class DeskFleetConsole: ObservableObject {
             for m in plan.members where !finished.contains(m.id) {
                 load.owners[m.id]=plan
                 guard plan.buffer==nil else {continue}
-                load.nominalMBps+=m.rate.bytesPerSecond/1e6
+                load.nominalMBps+=m.bytesPerSecond/1e6
                 if measure {
                     guard let progress=run?.memories[m.id]?.progress,progress.elapsedUS>0 else {
                         complete=false
@@ -477,6 +477,13 @@ final class DeskFleetConsole: ObservableObject {
         guard !inUse(id),let i=groups.firstIndex(where:{$0.id==id}) else {return}
         var draft=groups[i]
         body(&draft)
+        if draft.buffer != nil || draft.timing == .sharedStart {
+            for i in draft.members.indices {draft.members[i].liveInput=nil}
+        }
+        // Returning to two inputs cannot leave a mono-only clock in a draft.
+        for i in draft.members.indices where draft.members[i].liveInput==nil && draft.members[i].rate.singleOnly {
+            draft.members[i].rate = .mb667
+        }
         if draft.buffer?.analog != true {
             for i in draft.members.indices {draft.members[i].edge=nil}
         }
@@ -521,7 +528,7 @@ final class DeskFleetConsole: ObservableObject {
             else if let i=plan.members.firstIndex(where:{$0.id.port==id.port && $0.id.switchID==id.switchID}) {
                 // Rebinding requires an explicit selection of the new row.
                 let old=plan.members[i]
-                plan.members[i] = .init(id:id,rate:old.rate,windowMiB:old.windowMiB,edge:old.edge,setup:old.setup)
+                plan.members[i] = .init(id:id,rate:old.rate,windowMiB:old.windowMiB,edge:old.edge,setup:old.setup,liveInput:old.liveInput)
                 if plan.source==old.id {plan.source=id}
             }
             else {
@@ -707,24 +714,25 @@ final class DeskFleetConsole: ObservableObject {
             }
             for track in data.tracks {
                 let rec=track.recording
-                let scales=rec.scale?.scales
+                let scales=rec.scale.map {s in rec.memory.activeInputs.map {s.scales[$0]}}
                 let frame:ScopeFrame
                 if let visible,track.id==display?.0 {
                     frame=visible
                 } else {
                     guard let p=rec.memory.retained(with:memories) else {throw RollingMemory.invalid}
                     let start=shared ? visible?.startS.map {Int(($0*rec.memory.rate.samplesPerSecond).rounded())}:nil
-                    let lower=Int(p.groups.lowerBound)*2,upper=Int(p.groups.upperBound)*2
+                    let lower=Int(p.firstSample),upper=Int(p.endSample),d=p.samplesPerGroup
                     let width=min(visible?.count ?? 65536,upper-lower)
                     let first=start ?? (upper-width)
                     // Never pair a held trigger with a newer sample if the
                     // shared ring has already overwritten that interval.
                     guard width>=2,first>=lower,first<=upper-width else {continue}
-                    let at=first/2,skip=first%2==1
-                    let raw=try rec.memory.read(UInt64(at)..<UInt64(at+width/2+(skip ? 1:0)))
+                    let at=first/d,skip=first%d
+                    let raw=try rec.memory.read(UInt64(at)..<UInt64(at+(width+skip+d-1)/d))
                     frame=try DeskFeed.decode([raw],card:rec.receipt.card,first:UInt64(at),
                         divisor:rec.memory.rate.divisor,paired:true,scales:scales,estimate:true,
-                        position:p.groups.upperBound,live:true,skipSample:skip,physicalPorts:[track.id.port]).frame
+                        position:p.groups.upperBound,live:true,physicalPorts:[track.id.port],
+                        sampledInput:p.sampledInput,trimStart:skip,requested:width).frame
                 }
                 result[track.id]=DeskFeed.Clip(frame,scales:scales)
             }
@@ -740,7 +748,8 @@ final class DeskFleetConsole: ObservableObject {
     }
     func displayed(_ frame:ScopeFrame,card:FleetBinding,memory:RollingMemory) {
         let plan=selected
-        guard running[plan.id]?.memories[card]===memory,frame.channels.count==2,
+        guard running[plan.id]?.memories[card]===memory,frame.channels.count==memory.activeInputs.count,
+              frame.metadata.details["sampledInput"]==memory.sampledInput.map(String.init),
               frame.metadata.details["physicalPort"]==String(card.port),
               frame.metadata.details["liveStride"]==nil,(2...1048576).contains(frame.count),
               frame.count.isMultiple(of:2),let dt=frame.intervalS,

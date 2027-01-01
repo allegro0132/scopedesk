@@ -281,7 +281,10 @@ struct DeskLivePanel:View {
         #endif
         return ready && desk.pointCaptureReady
     }
-    private var span:Int {showPoints ? points/2:SD200LiveRecording.pageGroups}
+    private var density:Int {buffer?.samplesPerGroup ?? 2}
+    private var bytesPerSample:Int {8/density}
+    private var payloadRate:Double {rate.samplesPerSecond*Double(bytesPerSample)}
+    private var span:Int {showPoints ? points/density:SD200LiveRecording.pageGroups}
     private var detail:RollingDetail? {
         guard showPoints else {return nil}
         if let rec=recording {
@@ -296,7 +299,7 @@ struct DeskLivePanel:View {
     }
     private func duration(_ bytes:UInt64,_ rate:RollingRate)->String {
         if bytes==0 {return "0 s"}
-        let seconds=Double(bytes)/rate.bytesPerSecond
+        let seconds=Double(bytes)/(rate.samplesPerSecond*Double(bytesPerSample))
         if seconds>=1 {return String(format:"%.3f s",seconds)}
         if seconds>=0.001 {return String(format:"%.2f ms",seconds*1000)}
         return seconds>=1e-6 ? String(format:"%.2f µs",seconds*1e6):String(format:"%.0f ns",seconds*1e9)
@@ -421,7 +424,7 @@ struct DeskLivePanel:View {
             if active && desk.continuous==nil {
                 Menu(L("Timed recording")) {
                     ForEach([0.1,0.5,1.0,2.0,5.0,10.0,30.0,60.0,300.0],id:\.self) {seconds in
-                        Button(compact(seconds,"s")+" · "+storage(UInt64(rate.bytesPerSecond*seconds*Double(recordingCount)))) {
+                        Button(compact(seconds,"s")+" · "+storage(UInt64(payloadRate*seconds*Double(recordingCount)))) {
                             desk.recordSeconds=seconds
                             desk.recordLive()
                         }
@@ -472,7 +475,7 @@ struct DeskLivePanel:View {
                 Picker(L("Capture range"),selection:$desk.clipSamples) {
                     Text(L("Measurement range")).tag(0)
                     ForEach([8192,32768,131072,524288,1000000,2000000],id:\.self) {n in
-                        Text(String(n)+" · "+duration(UInt64(n)*4,rate)).tag(n)
+                        Text(String(n)+" · "+duration(UInt64(n*bytesPerSample),rate)).tag(n)
                     }
                 }.disabled(copying)
                 if active && desk.clipSamples>0 {
@@ -496,7 +499,7 @@ struct DeskLivePanel:View {
                         TextField("",value:$timedSeconds,format:.number).multilineTextAlignment(.trailing)
                         Text("s")
                     }
-                    if valid {Text(storage(UInt64(rate.bytesPerSecond*timedSeconds*Double(recordingCount))))}
+                    if valid {Text(storage(UInt64(payloadRate*timedSeconds*Double(recordingCount))))}
                     else {Text("0.001 – 86400 s").foregroundStyle(DeskColor.amber)}
                 } else {
                     Text(L("Until stopped"))
@@ -728,7 +731,7 @@ struct DeskLivePanel:View {
                 TimelineView(.periodic(from:.now,by:0.2)) { _ in
                     HStack {
                         Label(L("Recording"),systemImage:"record.circle").foregroundStyle(.red)
-                        Text(compact(Double(writer.groups)*2/writer.memory.rate.samplesPerSecond,"s"))
+                        Text(compact(Double(writer.groups)*Double(writer.memory.samplesPerGroup)/writer.memory.rate.samplesPerSecond,"s"))
                         Text(storage(writer.groups*8*UInt64(writer.cards.count)))
                         Text(writer.url.lastPathComponent).lineLimit(1).foregroundStyle(DeskColor.muted)
                         Spacer()
@@ -856,7 +859,7 @@ struct DeskLivePanel:View {
                         marker:showPoints ? nil:recording.map{r in
                             let n=Double(r.groups)
                             return Double(destination)/n...Double(min(r.groups,destination+SD200LiveRecording.pageGroups))/n
-                        },choose:{selected=$0})
+                        },choose:{selected=$0},sampledInput:buffer?.sampledInput)
                         .frame(minHeight:224)
                     times
                     if buffer == nil {plannedWindow} else {counters}
@@ -905,7 +908,7 @@ struct DeskLivePanel:View {
             if showPoints {
                 Picker(L("Samples per input"),selection:$points) {
                     ForEach(RollingDetail.sizes,id:\.self) {n in
-                        Text(verbatim:"\(n) · "+duration(UInt64(4*n),rate)).tag(n)
+                        Text(verbatim:"\(n) · "+duration(UInt64(bytesPerSample*n),rate)).tag(n)
                     }
                 }.labelsHidden().frame(width:156).disabled(held)
             } else if active {
@@ -958,7 +961,7 @@ struct DeskLivePanel:View {
                     .disabled(destination==0).help(L("Back half a window"))
                 Button {shift(1)} label:{Image(systemName:"chevron.right")}
                     .disabled(end>=rec.groups).help(L("Forward half a window"))
-                Text(L("{0} of {1} samples in RAM",String(2*span),String(2*rec.groups)))
+                Text(L("{0} of {1} samples in RAM",String(density*min(span,rec.groups)),String(rec.receipt.retainedSamples)))
                     .monospacedDigit().foregroundStyle(DeskColor.muted)
                 Spacer()
                 Button(L("Latest")) {selected=1}.disabled(end>=rec.groups)
@@ -979,7 +982,7 @@ struct DeskLivePanel:View {
     private var times:some View {
         HStack {
             if let view {
-                let first=view.firstSample*4,end=view.endSample*4
+                let first=view.firstSample*UInt64(bytesPerSample),end=view.endSample*UInt64(bytesPerSample)
                 if view.detail != nil {
                     Text(verbatim:"#\(view.firstSample)")
                     Spacer()
@@ -1019,7 +1022,7 @@ struct DeskLivePanel:View {
             HStack {
                 metric(L("Waveform memory"),storage(boards*perCard))
                 metric(L("Samples per input"),perInput)
-                metric(L("Total nominal rate"),String(format:"%.2f MB/s",Double(boards)*rate.bytesPerSecond/1e6))
+                metric(L("Total nominal rate"),String(format:"%.2f MB/s",Double(boards)*payloadRate/1e6))
                 metric(L("Window duration"),duration(perCard,rate))
             }
         }
@@ -1072,15 +1075,15 @@ struct DeskLivePanel:View {
 
     private func analysisWindow(_ memory:RollingMemory)->some View {
         let capacity=memory.capacity
-        let selected=analysis.liveWindowSamples(capacityBytes:capacity)
+        let selected=analysis.liveWindowSamples(capacityBytes:capacity,bytesPerSample:memory.bytesPerSample)
         return Menu {
             Text(L("Analysis window"))
-            ForEach(DeskModel.analysisChoices(capacityBytes:capacity),id:\.self) { n in
+            ForEach(DeskModel.analysisChoices(capacityBytes:capacity,bytesPerSample:memory.bytesPerSample),id:\.self) { n in
                 Button {
                     guard activeMemory===memory else {return}
                     analysis.setAnalysisWindow(n,memory:memory)
                 } label:{
-                    let label=sampleCountText(n)+" · "+duration(UInt64(n)*4,memory.rate)
+                    let label=sampleCountText(n)+" · "+duration(UInt64(n*memory.bytesPerSample),memory.rate)
                     if n==selected {Label(label,systemImage:"checkmark")} else {Text(verbatim:label)}
                 }
             }
@@ -1127,7 +1130,8 @@ struct DeskLivePanel:View {
                 Spacer()
                 Image(systemName:"lock.fill").font(.caption).foregroundStyle(DeskColor.muted)
             }
-            Text(L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
+            Text(verbatim:buffer?.sampledInput.map {"CH \($0) · 1 Vpp · DC · 1 MΩ · 20 MHz"} ??
+                 L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
                 .font(.caption).foregroundStyle(DeskColor.muted)
             if paired {
                 Text(L("PXI_Trig0 · shared start only")).font(.caption).foregroundStyle(DeskColor.amber)
@@ -1223,7 +1227,8 @@ struct DeskLivePanel:View {
         let choices=RollingRate.choices(paired:desk.liveCard=="AB",version:desk.liveTarget?.version)
         return Group {
             modulePicker
-            Text(L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
+            Text(verbatim:buffer?.sampledInput.map {"CH \($0) · 1 Vpp · DC · 1 MΩ · 20 MHz"} ??
+                 L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
                 .font(.caption).foregroundStyle(DeskColor.muted)
             #if PXIE_NATIVE_DESK
             if desk.squareSource==nil,desk.liveGroup.command != nil {
