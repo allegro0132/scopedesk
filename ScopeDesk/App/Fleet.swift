@@ -309,6 +309,12 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
         var liveInput:Int?
         var bytesPerSecond:Double {rate.bytesPerSecond/(liveInput==nil ? 1:2)}
         var historySeconds:Double {Double(windowMiB<<20)/bytesPerSecond}
+        // CH 0, CH 1 and a dual stream can have the same rate key and
+        // capacity. Only a matching physical input can use this lease.
+        func matchesLive(_ memory:RollingMemory)->Bool {
+            memory.sampledInput==liveInput && memory.rate==rate && memory.capacity==windowMiB<<20 &&
+            memory.companion==nil && memory.stopAfterBytes==nil
+        }
         var reservedBytes: Int {
             let n = windowMiB << 20
             return n + (1 << 20) + n / RollingMemory.tile * MemoryLayout<PXIeRollingTile>.stride +
@@ -624,8 +630,8 @@ final class FleetCoordinator: @unchecked Sendable {
         try draft.validate()
         let ids=shared ? lease.devices:[member]
         let boards=try ids.map {id -> RollingMemory in
-            guard let ring=rings[id],ring.companion==nil,ring.rate==target.rate,
-                  ring.progress.retained>0,ring.capacity==target.windowMiB<<20,!ring.stopRequested else {throw RollingMemory.invalid}
+            guard let ring=rings[id],target.matchesLive(ring),ring.progress.retained>0,!ring.stopRequested
+            else {throw RollingMemory.invalid}
             return ring
         }
         try lock.withLock {

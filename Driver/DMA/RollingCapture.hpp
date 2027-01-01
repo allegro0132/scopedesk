@@ -30,6 +30,18 @@ struct RollingState {
     PXIeRollingPath last{};
     uint32_t startup=0;
     uint32_t seekWaits=0, confirmWaits=0, lastConfirmFrame=0;
+    // A peak of four says nothing about which slot was outstanding when
+    // the next transfer timed out. Snapshot the CPU page on that path only.
+    // Neither field grants credit or changes the terminal receipt.
+    uint64_t paceGapUS=0;
+    uint32_t pacePending=0;
+    void notePaceTimeout(uint64_t at) {
+        if (step!=Step::pace || result.error!=record::Error::timeout || at<=latest || !q.control) return;
+        const auto ack=PXIeRingCopied(q.control);
+        if (ack<q.acknowledged || ack>q.next || q.next-ack>PXIeBulkSlots) return;
+        paceGapUS=at-latest;
+        pacePending=q.next-ack;
+    }
     uint32_t lastDiscarded=0, lastFirst=0, lastSecond=0;
     Step step=Step::entry;
     BlockIssue issue=BlockIssue::none;
@@ -444,7 +456,10 @@ struct RollingRun {
             const auto i=q.next;
             PXIeRollingPath p{};
             s.step=Step::pace;
-            if (!PXIeRollingAt(s.method,i,&p) || !wait(p)) return r.fail(Error::count);
+            if (!PXIeRollingAt(s.method,i,&p) || !wait(p)) {
+                if (r.error==Error::timeout) s.notePaceTimeout(now());
+                return r.fail(Error::count);
+            }
             if (s.stopHere()) break;
             if (!squareUpdate()) return r.fail(Error::unsafe);
             s.step=Step::cursor;

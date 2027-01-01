@@ -622,7 +622,34 @@ import SwiftUI
         }
         return panel
     }
+    private static func rollingTimeout() {
+        let method=RollingRate.singleD9.selector(for:1)!
+        let old=["RollingRound":3,"RollingStop":128]
+        let fault=["RollingRound":4,"RollingPrevious":128,"RollingMethod":Int(method),
+                   "RollingReady":0,"RollingStage":5,"RollingFailure":7,"RollingIssue":0,
+                   "PCICommand":0,"RollingRetained":0,"RollingRestored":1,"RollingReturned":1,
+                   "RollingFrames":1923,"RollingHighWater":4,"RollingPacePending":4,
+                   "RollingPaceGapUS":Int(PXIeRollingWindowUS(method))+1500]
+        func detail(_ override:[String:Int]=[:])->String? {
+            FleetNative.rollingTimeout(old,fault.merging(override) {_,b in b},selector:method)
+        }
+        let full=detail(),caughtUp=detail(["RollingPacePending":0])
+        precondition(full != nil && caughtUp != nil && full != caughtUp)
+        for (key,bad) in ["RollingRound":3,"RollingPrevious":0,
+                          "RollingMethod":Int(RollingRate.singleD9.selector(for:0)!),
+                          "RollingReady":1,"RollingStage":12,"RollingFailure":0,"RollingIssue":3,
+                          "PCICommand":2,"RollingRetained":1,"RollingRestored":0,"RollingReturned":0,
+                          "RollingFrames":3,"RollingHighWater":3,"RollingPacePending":5,"RollingPaceGapUS":249999] {
+            precondition(detail([key:bad])==nil,key)
+        }
+        for key in fault.keys {
+            var absent=fault
+            absent[key]=nil
+            precondition(FleetNative.rollingTimeout(old,absent,selector:method)==nil,key)
+        }
+    }
     private static func streamMeters(_ a:FleetBinding,_ b:FleetBinding)async throws {
+        rollingTimeout()
         let initial=FleetPlan(id:UUID(),name:"Two packed inputs",members:[
             .init(id:a,rate:.mb556,windowMiB:16,liveInput:0),
             .init(id:b,rate:.mb556,windowMiB:16,liveInput:1)])
@@ -638,6 +665,16 @@ import SwiftUI
         try await FleetDesktopTests.awaitState {tick().allSatisfy {$0.seconds>0}}
         let before=tick()
         precondition(before[0].warning==nil && before[1].warning != nil && !before[1].finished)
+        let original=run.memories
+        precondition(initial.members[0].matchesLive(original[a]!) && !initial.members[0].matchesLive(original[b]!))
+        for changed in [0,1] {
+            var wrong=initial
+            wrong.members[0].rate = .singleD9
+            wrong.members[changed].liveInput=1-changed
+            do {try run.change(wrong,pins:[a]);preconditionFailure("A rate edit replaced the input")} catch {}
+            precondition(run.plan==initial && run.memories[a]===original[a] && run.memories[b]===original[b])
+            precondition(original.values.allSatisfy {!$0.stopRequested})
+        }
         run.stop(b)
         try await FleetDesktopTests.awaitState {tick()[1].finished}
         let frozen=tick()[1]
@@ -1010,6 +1047,28 @@ import SwiftUI
         precondition(ids.map {rings[$0]!.capacity>>20}==[16,16,32])
         try manager.resize(individual,member:c,rings:rings,size:16)
         manager.finish(individual)
+        var packed=local
+        packed.members[0].liveInput=1
+        var available=devices
+        available[0].supportsSingleLive=true
+        let singleClaim=try manager.begin(.capture(packed),inventory:available)
+        var substituted=rings
+        // Same module, capacity and divisor. Refuse a dual or CH 0 ring
+        // for a CH 1 reservation before allocating any extra banks.
+        rejected {try manager.resize(singleClaim,member:a,rings:substituted,size:32)}
+        for ch in 0...1 {
+            let memory=try RollingMemory(rate:.mb80,capacityMiB:16,sampledInput:ch)
+            try memory.append(Data(count:65536),tail:Data(),at:0,frames:1,highWater:1,us:10) {true}
+            substituted[a]=memory
+            if ch==0 {
+                rejected {try manager.resize(singleClaim,member:a,rings:substituted,size:32)}
+                precondition(singleClaim.windowPlan==nil && memory.capacity==16<<20)
+            } else {
+                try manager.resize(singleClaim,member:a,rings:substituted,size:32)
+                precondition(memory.capacity==32<<20 && memory.progress.samples==32768)
+            }
+        }
+        manager.finish(singleClaim)
         let stopping=try manager.begin(.capture(plan),inventory:devices)
         rings[c]!.requestStop()
         rejected {try manager.resize(stopping,member:b,rings:rings,size:32)}

@@ -881,7 +881,7 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
                   ids.indices.allSatisfy({i in
                       let m=memories[i]
                       return !lease.cancelled(ids[i]) && group.members.contains(where:{
-                          $0.id==ids[i] && $0.rate==m.rate && $0.windowMiB<<20==m.capacity
+                          $0.id==ids[i] && $0.matchesLive(m)
                       })
                   }) else {throw RollingMemory.invalid}
             if paired {try snapshot.verifyGroup(ids)}

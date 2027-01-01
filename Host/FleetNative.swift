@@ -202,6 +202,23 @@ enum FleetNative {
         }
     }
 
+    // Diagnostics only, after discarding the failed ring. The caller pins
+    // both scans to the same service by holding the slot reservation.
+    static func rollingTimeout(_ old:[String:Int],_ p:[String:Int],selector:UInt64) -> String? {
+        guard let method=Int(exactly:selector),PXIeRollingDivisor(selector)>0,
+              let prior=old["RollingRound"] ?? (old["RollingMethod"]==nil ? 0:nil),
+              (0..<65535).contains(prior),p["RollingRound"]==prior+1,
+              p["RollingPrevious"]==(old["RollingStop"] ?? 0),
+              p["RollingMethod"]==method,p["RollingReady"]==0,
+              p["RollingStage"]==5,p["RollingFailure"]==7,p["RollingIssue"]==0,
+              p["PCICommand"]==0,p["RollingRetained"]==0,p["RollingRestored"]==1,p["RollingReturned"]==1,
+              let frames=p["RollingFrames"],(0...Int(PXIeRollingMaxFrames)).contains(frames),
+              let peak=p["RollingHighWater"],(0...min(frames,PXIeBulkSlots)).contains(peak),
+              let pending=p["RollingPacePending"],(0...peak).contains(pending),
+              let us=p["RollingPaceGapUS"],us>=Int(PXIeRollingWindowUS(selector)) else {return nil}
+        return L("Live went {0} ms without a transfer. {1} of {2} buffers were unacknowledged. Reset and initialize this module.",us/1000,pending,PXIeBulkSlots)
+    }
+
     static func failure(_ p:[String:Int]) -> String? {
         let fields=p.keys.filter {($0.hasSuffix("Failure") || $0.hasSuffix("Retained")) && p[$0] != 0}
         return fields.sorted().first.map {"\($0) = \(p[$0] ?? -1)"}
@@ -638,6 +655,11 @@ final class FleetRun: @unchecked Sendable {
             lock.withLock {for item in tracks {completed[item.id]=item}}
         } catch {
             for ring in rings {ring.discard()}
+            if !shared,ids.count==1,let original=try? snapshot.fleetEndpoint(ids[0]),
+               let latest=try? Chassis.scan().fleetEndpoint(ids[0]),
+               let detail=FleetNative.rollingTimeout(original.probe,latest.probe,selector:rings[0].selector) {
+                throw ScopeError(detail)
+            }
             throw error
         }
     }

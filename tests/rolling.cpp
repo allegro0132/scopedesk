@@ -420,10 +420,17 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
             assert(!out.next && !out.launched && !c.lineWrites && !c.pulsed && !c.reads);
             if (fault!=LiveFault::wrongWarmSelection) assert(!c.routeWrites);
         }
-        if (fault==LiveFault::noAck) assert(out.next==4 && c.reads==4);
+        if (fault==LiveFault::noAck) {
+            assert(out.next==4 && c.reads==4);
+            assert(s.step==topaz::stream::Step::pace && s.result.error==topaz::record::Error::timeout);
+            assert(s.pacePending==PXIeBulkSlots && s.paceGapUS>=PXIeRollingWindowUS(method));
+            // The failure path must not grant the missing credits.
+            assert(!out.acknowledged && !s.accepted && !s.stop);
+        }
         if (fault==LiveFault::behind) assert(!out.next);
         return;
     }
+    assert(!s.paceGapUS && !s.pacePending);
     assert(out.next>=stop && out.next-stop<=3 && out.next==copied && out.next==c.reads);
     if (testSeekWaits) {
         assert(s.seekWaits==2 && s.confirmWaits==1 && s.lastConfirmFrame==3);
@@ -621,6 +628,8 @@ int main(int argc,char **argv) {
         trial<8>(single(PXIeRollingCH0D8),book,PXIeRollingLapSize(PXIeRollingCH0D8)*2+2);
         auto broken=book;
         trial<125>(single(PXIeRolling80),broken,6,LiveFault::clock);
+        auto stalled=book;
+        trial<9>(single(PXIeRollingCH0D9),stalled,6,LiveFault::noAck);
     }
     trial<125>(PXIeRolling80,book,3);
     puts("Independent Live: 2 inputs x 20 logical rates, cold/dual handoff, lap and clock faults passed");

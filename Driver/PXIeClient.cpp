@@ -642,6 +642,8 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
             put(fields,"PXIeRollingPrevious",session.previous) &&
             put(fields,"PXIeRollingBytes",session.last.end) &&
             put(fields,"PXIeRollingHighWater",session.q.highWater) &&
+            put(fields,"PXIeRollingPaceGapUS",session.paceGapUS) &&
+            put(fields,"PXIeRollingPacePending",session.pacePending) &&
             put(fields,"PXIeRollingRestored",(r.flags&topaz::record::restored)!=0) &&
             put(fields,"PXIeRollingRetained",state->quarantine!=nullptr) &&
             put(fields,"PXIeRollingStage",uint32_t(session.step)) &&

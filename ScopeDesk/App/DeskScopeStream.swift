@@ -136,7 +136,7 @@ struct DeskStreamRate:View {
     }
     var running:Bool {console.inUse(plan.id) || (!hardware && scope.softwareEntry?.plan.id==plan.id)}
     var shared:Bool {plan.timing == .sharedStart}
-    var current:FleetBinding? {scope.analysisInput(plan)?.card}
+    var current:FleetBinding? {scope.analysisInput(plan,rolling:!hardware)?.card}
     var capture:DeskFleetConsole.Item? {console.displayedRecording}
     var frozen:DeskFleetConsole.Freeze? {hardware || capture != nil ? nil:console.frozen}
     var frozenClip:DeskFeed.Clip? {current.flatMap {frozen?.clips[$0]}}
@@ -376,18 +376,28 @@ private struct DeskStreamMeters:View {
             let readings=DeskStreamReading.snapshot(run,order:order)
             ForEach(readings) {row in
                 let progress=row.progress,id=row.id
-                HStack {
-                    Text(verbatim:id.label)
+                HStack(spacing:5) {
+                    Text(verbatim:id.label).fixedSize()
                     Text(verbatim:compact(row.seconds,"s")).font(mono(11))
+                        .frame(width:56,alignment:.trailing)
                         .accessibilityIdentifier("scope.stream.retained.\(id.port)")
                     ProgressView(value:Double(progress.retained),total:Double(progress.capacity))
+                        .frame(minWidth:16,maxWidth:.infinity).layoutPriority(-1)
                     Text(verbatim:String(format:"%.1f MB/s",progress.throughput)).font(mono(11))
+                        .frame(width:70,alignment:.trailing)
                         .accessibilityIdentifier("scope.stream.throughput.\(id.port)")
-                    if !shared && !row.finished {
-                        Button(L("Stop module")) {run.stop(id)}
-                            .accessibilityIdentifier("scope.stream.stopModule.\(id.port)")
+                    if !shared {
+                        ZStack {
+                            if row.finished {
+                                Text(L("Stopped")).font(.caption).foregroundStyle(DeskColor.muted)
+                                    .accessibilityIdentifier("scope.stream.stopped.\(id.port)")
+                            } else {
+                                Button(L("Stop module")) {run.stop(id)}
+                                    .accessibilityIdentifier("scope.stream.stopModule.\(id.port)")
+                            }
+                        }.frame(width:78)
                     }
-                }
+                }.lineLimit(1).minimumScaleFactor(0.85)
                 if let message=row.warning {
                     Text(verbatim:message).font(.callout).foregroundStyle(DeskColor.amber)
                         .accessibilityIdentifier("scope.stream.warning.\(id.port)")

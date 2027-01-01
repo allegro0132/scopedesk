@@ -83,10 +83,18 @@ final class DeskRateRun:FleetPreview,@unchecked Sendable {
     func change(_ draft:FleetPlan,pins:Set<FleetBinding>)throws {
         try draft.validate()
         let targets=try lock.withLock {() throws -> [any FleetPreview] in
-            guard entered,!resizing,pending.isEmpty,draft.id==current.id,!pins.isEmpty,
-                  draft.buffer==nil,draft.source==current.source,draft.timing==current.timing,
-                  draft.members.map(\.id)==current.members.map(\.id),
+            guard entered,!resizing,pending.isEmpty,!pins.isEmpty,
+                  draft.members.count==current.members.count,
                   current.source==nil || pins==Set(current.members.map(\.id)) else {throw SD200Plan.changed}
+            // A rate request cannot silently switch CH 0/CH 1, change a
+            // stopped peer, or shrink history. Check before the first STOP.
+            var expected=current
+            for i in current.members.indices where pins.contains(current.members[i].id) {
+                let rate=draft.members[i].rate
+                expected.members[i].rate=rate
+                expected.members[i].windowMiB=max(current.members[i].windowMiB,rate.minimumWindowMiB)
+            }
+            guard draft==expected else {throw SD200Plan.changed}
             let ids=current.source.map {Set([$0])} ?? pins
             var plans=[FleetBinding:FleetPlan]()
             for id in ids {
@@ -167,7 +175,11 @@ final class DeskRateRun:FleetPreview,@unchecked Sendable {
                 if !resume {return}
             }
         } catch {
-            lock.withLock {errors[id]=error.scopeDescription}
+            // FleetRun's aggregate error includes the module name already.
+            // The per-module issues view supplies the label itself.
+            let job=lock.withLock {jobs[id]}
+            let detail=job?.failures[id] ?? error.scopeDescription
+            lock.withLock {errors[id]=detail}
         }
     }
 }
