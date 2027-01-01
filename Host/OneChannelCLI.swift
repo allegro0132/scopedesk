@@ -67,7 +67,10 @@ enum OneChannelCLI {
     }
     static func run(_ args:[String],stop:StreamStop)throws->Report {
         guard let q=OneChannel.Request(args,id:try LiveRefCLI.pin(args)) else {throw ScopeError("Usage:"+help)}
-        let s=q.settings
+        var s=q.settings
+        if s.io.analogCorrection,s.io.oneChannel?.input==s.input,(-16...16).contains(s.steps) {
+            s.correction=LiveRefAlignmentCache.load(s.id,source:s.source,steps:s.steps,quadInput:s.input)
+        }
         guard !FileManager.default.fileExists(atPath:q.file.path) else {
             throw ScopeError("The file already exists: "+q.file.path)
         }

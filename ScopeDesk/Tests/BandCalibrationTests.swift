@@ -297,6 +297,30 @@ extension FleetDesktopTests {
                     precondition(detail.description.contains(source.label) &&
                                  detail.description.contains(["23.000","7.000","5.000"][change]))
                 }
+                if band==nil {
+                    let input=source.input
+                    let dualKey=LiveRefAlignmentCache.key(id,source,nil)
+                    let quadKey=LiveRefAlignmentCache.key(id,source,nil,quadInput:input)
+                    precondition(quadKey != dualKey)
+                    let four=points.map {p in LiveRefAlignment.Point(ordinal:p.ordinal,steps:p.steps,
+                        reference:p.reference,tableMV:p.tableMV,beforeMV:p.beforeMV,afterMV:p.afterMV,
+                        evenMV:p.evenMV,oddMV:p.oddMV,peerMV:nil,
+                        quarterMeansMV:[p.evenMV,p.oddMV,p.evenMV,p.oddMV],source:source)}
+                    let run=LiveRefCalibrationRun(id,source:source,oneChannel:OneChannel(input))
+                    precondition(run.first.input==input && run.first.io.oneChannel?.input==input &&
+                        run.first.traverse && run.first.diagnostic && run.first.choice != nil && !run.first.io.drives)
+                    func data(_ p:[LiveRefAlignment.Point])throws->Data {
+                        try JSONEncoder().encode(LiveRefAlignment(id:id,tableSHA256:hash,boot:boot,points:p,source:source))
+                    }
+                    func pick(_ i:Int?,_ key:String,_ bytes:Data)->LiveRefCorrection? {
+                        LiveRefAlignmentCache.resolve(id,source:source,hash:hash,bandMHz:nil,
+                            steps:16,board:nil,quadInput:i) {$0==key ? bytes:nil}
+                    }
+                    let quad=try data(four),dual=try data(points)
+                    precondition(quad.count<=32768 && pick(input,quadKey,quad)?.quadInput==input)
+                    precondition(pick(input,quadKey,dual)==nil && pick(nil,dualKey,quad)==nil)
+                    precondition(pick(nil,quadKey,quad)==nil && pick(1-input,quadKey,quad)==nil)
+                }
                 var corrupt=points
                 let last=corrupt.removeLast()
                 let y=last.meanMV+9

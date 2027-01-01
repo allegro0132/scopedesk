@@ -378,21 +378,30 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     printf("Live front I/O at %u MHz: %u captures, %u rejected routes, event output fault cleanup passed\n",band,n,bad);
     // Separate selector and ticket. A 5 GS/s diagnostic only accepts
     // the local 20 MHz step with a fixed midpoint and matched comparator.
-    for (unsigned input:{0u,1u}) for (bool rising:{false,true}) {
+    for (unsigned input:{0u,1u}) for (bool rising:{false,true}) for (bool full:{false,true}) {
         const auto route=pxieLiveOneKey(input,band);
         const auto key=pxieInputSetpoint(1000,rising?-16:16,input,rising,PXIeStampAPI);
-        const auto token=PXIeLiveRefPosition(PXIeLiveRefRequest(1,key,16,1),2);
+        const auto ticket=[full](unsigned k,unsigned tiles) {
+            return full ? PXIeLiveRefSpan(1,k,tiles):PXIeLiveRefRequest(1,k,tiles,1);
+        };
+        const auto token=PXIeLiveRefPosition(ticket(key,16),2);
         lr::Choice choice{};
         lr::Journal book{};
         assert(!book.select(token,false,choice,route));
         assert(!book.select(token,true,choice,pxieLiveOneKey(1-input,band)));
         assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,1),2),true,choice,route));
         for (unsigned tiles:{1u,4u,16u}) for (unsigned pos:{0u,1u,2u,3u}) {
-            const auto t=PXIeLiveRefPosition(PXIeLiveRefRequest(1,key,tiles,1),pos);
+            const auto t=PXIeLiveRefPosition(ticket(key,tiles),pos);
             assert(book.select(t,true,choice,route)==(band==20 && t==token));
         }
         if (band!=20) continue;
-        assert(book.select(token,true,choice,route) && choice.test && !choice.hold && !choice.oneRecord);
+        for (int step=-25;step<=25;++step) {
+            const auto k=pxieInputSetpoint(1000,step,input,rising,PXIeStampAPI);
+            assert(book.select(PXIeLiveRefPosition(ticket(k,16),2),true,choice,route)==
+                   (full ? step>=-24 && step<=24:step==(rising?-16:16)));
+        }
+        assert(book.select(token,true,choice,route) && choice.test && !choice.hold && !choice.oneRecord &&
+               choice.traverse==full);
         auto bus=std::make_unique<RefBus>(s,choice);
         auto &d=*bus;
         d.incoming=true;

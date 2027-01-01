@@ -3890,7 +3890,7 @@ extension TopazClient {
         }
         if let correction=settings.correction {
             guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,bandMHz:settings.io.bandMHz,
-                                             steps:settings.steps)==correction
+                                             steps:settings.steps,quadInput:settings.io.oneChannel?.input)==correction
             else {throw LiveRefAlignment.invalid}
         }
         let decoder=try RecordRing.Decoder(LiveRefDecoder(settings,profile:profile,binding:module.serviceID),
@@ -4137,9 +4137,12 @@ extension TopazClient {
         if let q=settings.io.clockInput {
             guard q.qualified(p),calibration==nil else {throw ClockCheck.unqualified}
         }
-        if settings.io.oneChannel != nil {
-            guard OneChannel.supported(p),!settings.diagnostic || p["OneStepProtocol"]==Int(PXIeOneStepProtocol),
-                  bus==nil,calibration==nil,core==nil else {throw OneChannel.Failure.unsupported}
+        if let one=settings.io.oneChannel {
+            guard OneChannel.supported(p),!settings.diagnostic ||
+                    (!automatic && p["OneStepProtocol"]==Int(PXIeOneStepProtocol)),
+                  bus==nil,core==nil,calibration==nil || (settings.diagnostic && settings.traverse &&
+                    calibration?.oneChannel==one && settings.input==one.input)
+            else {throw OneChannel.Failure.unsupported}
         }
         guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
               let priorValue=UInt64(exactly:p["LiveRefReference"] ?? 0),
@@ -4169,7 +4172,7 @@ extension TopazClient {
         }
         if let correction=settings.correction {
             guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,bandMHz:settings.io.bandMHz,
-                                             steps:settings.steps)==correction
+                                             steps:settings.steps,quadInput:settings.io.oneChannel?.input)==correction
             else {throw LiveRefAlignment.invalid}
         }
         if let calibration {
@@ -4205,6 +4208,9 @@ extension TopazClient {
         }
         defer {_=releaseControl()}
         let initialOrdinal=ordinal
+        // A later converter alignment can decline before ARM. Compare
+        // against the last independently verified record in this sweep.
+        var priorProbe=p
         var rejected:LiveRefAlignment.Rejected?
         while !stop.requested && !lease.cancelled(module) {
             let ticket=try decoder.settings.request(ordinal+1)
@@ -4240,7 +4246,7 @@ extension TopazClient {
                 try map.finishDepth("Before CLK IN arm")
                 let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe
                 guard declined.matches(new),new["LiveRefInFlight"]==0,
-                      ["LiveRefReference","LiveRefOrdinal","RollingRound","LiveRefIO","LiveRefBatch"].allSatisfy({p[$0]==new[$0]}),
+                      ["LiveRefReference","LiveRefOrdinal","RollingRound","LiveRefIO","LiveRefBatch"].allSatisfy({priorProbe[$0]==new[$0]}),
                       updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
                       try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
                 throw ClockCheck.Rejected(afterAlignment:declined.result == .armDrift)
@@ -4251,7 +4257,7 @@ extension TopazClient {
                 try map.finishDepth("Before one-channel arm")
                 let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe
                 guard new["LiveRefInFlight"]==0,new["OneChannelRestored"]==1,new["OneChannelVerified"]==0,
-                      ["LiveRefReference","LiveRefOrdinal","RollingRound","LiveRefIO","LiveRefBatch"].allSatisfy({p[$0]==new[$0]}),
+                      ["LiveRefReference","LiveRefOrdinal","RollingRound","LiveRefIO","LiveRefBatch"].allSatisfy({priorProbe[$0]==new[$0]}),
                       updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
                       try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
                 throw cause
@@ -4274,11 +4280,14 @@ extension TopazClient {
             prior=frame.lastReference
             ordinal=frame.ordinal
             guard try receive(frame) else {break}
-            if settings.io.clockInput != nil || settings.io.oneChannel != nil {break}
+            if settings.io.clockInput != nil || (settings.io.oneChannel != nil && calibration==nil) {break}
             if let calibration {
+                priorProbe=bound.probe
                 let hash=profile.sha256
                 do {
                     guard let next=try calibration.next(frame,hash:hash) else {break}
+                    guard next.io==settings.io,next.input==settings.input,next.traverse,next.diagnostic,
+                          next.route==settings.route else {throw LiveRefAlignment.invalid}
                     decoder=try LiveRefDecoder(next,profile:profile,binding:module.serviceID)
                 } catch let cause as LiveRefAlignment.Rejected {
                     // Still demand a verified unmap and a valid binding.

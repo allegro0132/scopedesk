@@ -134,6 +134,30 @@ import Foundation
                 }
                 let fit=try verify()
                 precondition(fit.source==source && fit.deltaSteps==expected)
+                var quad=rows.map {p in Model.Point(ordinal:p.ordinal,steps:p.steps,reference:p.reference,
+                    tableMV:p.tableMV,beforeMV:p.beforeMV,afterMV:p.afterMV,
+                    evenMV:p.evenMV,oddMV:p.oddMV,peerMV:nil,
+                    quarterMeansMV:[p.evenMV,p.oddMV,p.evenMV,p.oddMV],source:source)}
+                func checkQuad(_ channel:Int?)throws->LiveRefCorrection {
+                    let record=Model(id:id,tableSHA256:hash,boot:session,points:quad,source:source)
+                    return try record.checked(for:id,boot:session,hash:hash,quadInput:channel)
+                }
+                let four=try checkQuad(input)
+                precondition(four.quadInput==input && four.deltaSteps==expected)
+                precondition((try? checkQuad(nil))==nil && (try? checkQuad(1-input))==nil)
+                var hold=LiveRefSettings(id:id,input:input,rising:rising,steps:16,points:4096,
+                          hold:true,correction:four,quarter:2,io:LiveRefIO(oneChannel:OneChannel(input)))
+                precondition(hold.choice != nil)
+                hold.correction=fit
+                precondition(hold.choice==nil)
+                hold.io.oneChannel=nil
+                precondition(hold.choice != nil)
+                hold.correction=four
+                precondition(hold.choice==nil)
+                quad[1].quarterMeansMV?[2]+=7
+                precondition((try? checkQuad(input))==nil)
+                quad[1]=rows[1]
+                precondition((try? checkQuad(input))==nil)
                 for band:UInt32 in [175,300] {
                     var wide=rows
                     for i in wide.indices {wide[i].bandMHz=band}
@@ -821,23 +845,28 @@ import Foundation
     /// decoder. The samples are then replaced by a known 5 GS/s waveform.
     static func oneChannel(_ file:FullRecordInput,_ id:FleetBinding,_ front:StreamFrontPlan,band:Int)throws {
         var checked=0
-        for input in 0...1 {for rising in [false,true] {
+        for input in 0...1 {for rising in [false,true] {for full in [false,true] {
             var io=LiveRefIO(oneChannel:OneChannel(input)!)
             io.bandMHz=band==20 ? nil:UInt32(band)
             let s=LiveRefSettings(id:id,input:input,rising:rising,steps:rising ? -16:16,
-                                  points:65536,diagnostic:true,quarter:2,io:io)
+                                  points:65536,diagnostic:true,traverse:full,quarter:2,io:io)
             var wrong=s
             wrong.io.oneChannel=OneChannel(1-input)
             precondition(wrong.choice==nil)
             for pos in [0,1,3] {wrong=s;wrong.quarter=pos;precondition(wrong.choice==nil)}
             wrong=s;wrong.batch=true;precondition(wrong.choice==nil)
             if band != 20 {precondition(s.choice==nil);continue}
+            for step in -25...25 {
+                wrong=LiveRefSettings(id:id,input:input,rising:rising,steps:step,points:65536,
+                                      diagnostic:true,traverse:full,quarter:2,io:io)
+                precondition((wrong.choice != nil)==(full ? abs(step)<=24:step==s.steps))
+            }
             let decoder=try LiveRefDecoder(s,front:front)
             let data=try file.read(256+s.points*4)
             let row=try decoder.decode(FullAnalogAudit.words(data,0,16),data,ordinal:1,prior:0)
             precondition(row.hit && row.inputs==[input] && row.points==131072 && row.header[22] != 0)
             precondition(row.millivolts(input).count==131072 && row.millivolts(1-input).isEmpty)
-        }}
+        }}}
         for input in 0...1 {for trigger in 0...1 {for quarter in 1...3 {
             let one=OneChannel(input)!,points=[4096,16384,65536][quarter-1]
             var io=LiveRefIO(oneChannel:one)
@@ -845,7 +874,7 @@ import Foundation
             let s=LiveRefSettings(id:id,input:trigger,rising:trigger==0,steps:trigger==0 ? 16:-16,points:points,
                                   hold:true,quarter:quarter,io:io)
             precondition(s.choice != nil && s.io.sampleNS==0.2 && s.density==2 && s.io.baseClock==0x10df)
-            precondition(s.route==UInt64(pxieLiveOneKey(UInt32(input),UInt32(band))) && !s.io.analogCorrection)
+            precondition(s.route==UInt64(pxieLiveOneKey(UInt32(input),UInt32(band))) && s.io.analogCorrection==(band==20))
             let decoder=try LiveRefDecoder(s,front:front)
             var plain=s;plain.io=LiveRefIO(bandMHz:io.bandMHz)
             let data=try file.read(256+points*4)

@@ -65,7 +65,7 @@ static inline uint32_t pxieLiveIOWithBand(uint32_t base,uint32_t mhz) {
 // names an input, never a converter mode. Bits 14 and 15 are the filter of
 // the prepared high impedance front, as above. The key is disjoint from
 // every clock, panel, bus and rate code. pxieLiveOneInput() is one-based.
-enum { PXIeLiveOneProtocol=1, PXIeOneStepProtocol=1, PXIeOneRecordProtocol=1, PXIeLiveOneTag=0x4f4e4531 };
+enum { PXIeLiveOneProtocol=1, PXIeOneStepProtocol=2, PXIeOneRecordProtocol=1, PXIeLiveOneTag=0x4f4e4531 };
 static inline uint32_t pxieLiveOneKey(uint32_t input,uint32_t mhz) {
     const uint32_t preset=pxieTomicLivePreset(1000,mhz);
     return input<2 && preset ? 0xd0050000u|(preset&0xc000u)|input : UINT32_MAX;

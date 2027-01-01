@@ -144,6 +144,8 @@ extension Chassis {
                 result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==2
                 result.supportsOneChannel=refFront && result.livePhaseStep==0 && OneChannel.supported(p)
                 result.supportsOneRecord=refFront && result.livePhaseStep==0 && OneChannel.supportsRing(p)
+                result.supportsQuadComparator=result.supportsOneChannel && preset.field==PXIeRollingFront &&
+                    p["OneStepProtocol"]==Int(PXIeOneStepProtocol)
                 result.supportsQuadReference=result.supportsOneRecord && p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol)
                 if result.supportsOneRecord {result.recordMemory = .mib2048}
                 result.liveAvailable=live && result.livePhaseStep==0

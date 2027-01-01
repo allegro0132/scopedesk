@@ -738,7 +738,7 @@ struct DeskLiveReferenceButton:View {
     var source:LiveRefComparator {LiveRefComparator(input:input,rising:rising)}
     private func changeSource() {
         let selected=source
-        correction=LiveRefAlignmentCache.load(id,source:selected,bandMHz:io.bandMHz,steps:steps)
+        correction=LiveRefAlignmentCache.load(id,source:selected,bandMHz:io.bandMHz,steps:steps,quadInput:io.oneChannel?.input)
         useCorrection=abs(steps)<=16 && (preferences[selected] ?? true)
         widthNotice=nil
         // Preserve the chosen voltage across changes of polarity.
@@ -761,13 +761,16 @@ struct DeskLiveReferenceButton:View {
     private func checkLevel() {
         widthNotice=nil
         if correction?.exactStep != nil || LiveRefAlignment.canCheck(steps,source,io.bandMHz) {
-            correction=LiveRefAlignmentCache.load(id,source:source,bandMHz:io.bandMHz,steps:steps)
+            correction=LiveRefAlignmentCache.load(id,source:source,bandMHz:io.bandMHz,steps:steps,quadInput:io.oneChannel?.input)
         }
         // A wide-range level carried over from another comparator must
         // not silently switch to a different scale while moving the knob.
         if abs(steps)>16 && useCorrection {useCorrection=false}
     }
-    var corrected:Bool {io.analogCorrection && useCorrection && correction?.source==source && correction?.bandMHz==io.bandMHz && correction?.covers(steps)==true}
+    var corrected:Bool {
+        io.analogCorrection && useCorrection && correction?.source==source && correction?.bandMHz==io.bandMHz &&
+        correction?.quadInput==io.oneChannel?.input && correction?.covers(steps)==true
+    }
     var levelRange:ClosedRange<Int> {
         corrected ? -16...16 : LiveRefSettings.stepRange(rising:rising,hysteresis:hysteresis)
     }
@@ -1239,8 +1242,10 @@ struct DeskLiveReferenceButton:View {
         if let exactStep {
             guard steps==exactStep,LiveRefAlignment.canCheck(exactStep,source,io.bandMHz) else {return}
         }
+        let one=io.oneChannel
         guard !running,source.valid,io.analogCorrection,!io.drives,!console.reserved.contains(id),
-              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
+              one==nil || (one?.input==input && !console.squareModules.contains(id) && canSelectQuad),
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && (one==nil || $0.supportsQuadComparator)}) else {return}
         let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation,selected=source
         let band=io.bandMHz
         stop=cancel
@@ -1252,15 +1257,16 @@ struct DeskLiveReferenceButton:View {
                 try await console.ownReference(module,stop:cancel)
                 let worker=Task.detached(priority:.userInitiated) { [self] in
                     let entry=try LiveRefRun.calibrate(module,source:selected,stop:cancel,generation:generation,
-                                                       bandMHz:band,exactStep:exactStep) { _ in
+                                                       bandMHz:band,exactStep:exactStep,oneChannel:one) { _ in
                         Task { @MainActor in
                             if self.stop === cancel,let n=self.calibrationStep {self.calibrationStep=n+1}
                         }
                     }
-                    return try entry.checked(for:module,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256,bandMHz:band)
+                    return try entry.checked(for:module,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256,
+                                             bandMHz:band,quadInput:one?.input)
                 }
                 let accepted=try await worker.value
-                if selected==source && io.bandMHz==band && (exactStep==nil || steps==exactStep) {
+                if selected==source && io.bandMHz==band && io.oneChannel==one && (exactStep==nil || steps==exactStep) {
                     correction=accepted
                     useCorrection=abs(steps)<=16
                 }
@@ -2597,9 +2603,10 @@ struct DeskLiveRefDetails:View {
         case .calibration:
             if row?.supportsInternalCal==true || rx.boardStep != nil || rx.checkingTemperature {selfCalibration}
             if row?.supportsADCBalance==true || rx.balanceStep != nil {balancePanel}
-            if rx.io.analogCorrection && (rx.io.bandMHz==nil || row?.supportsInternalCal==true) {
+            if rx.io.analogCorrection && (rx.io.bandMHz==nil || row?.supportsInternalCal==true) &&
+                (rx.io.oneChannel==nil || row?.supportsQuadComparator==true) {
                 Divider()
-                Text(L("Trigger calibration")).font(.headline)
+                Text(L("Trigger calibration")+(rx.io.oneChannel==nil ? "":" · 5 GS/s")).font(.headline)
                 alignment.disabled(rx.running || row?.adcCheckNotice != nil)
             }
         }

@@ -25,11 +25,17 @@ struct LiveRefCorrection:Codable,Equatable,Sendable {
     /// Only this requested 2.5 mV step is verified. Never interpolate an
     /// exact reading or use it as one of the five full-profile nodes.
     var exactStep:Int?=nil
+    /// Nil is the original dual-input comparator fit. Four-core captures
+    /// have their own gain path and must be checked on the selected jack.
+    var quadInput:Int?=nil
     func covers(_ steps:Int)->Bool {
         if let exactStep {return valid && steps==exactStep}
         return valid && (-16...16).contains(steps)
     }
     var valid:Bool {
+        if let quadInput {
+            guard source.input==quadInput,bandMHz==nil,exactStep==nil,measurementLeadPS==nil else {return false}
+        }
         if let exactStep {
             guard LiveRefAlignment.canCheck(exactStep,source,bandMHz),measurementLeadPS != nil
             else {return false}
@@ -65,7 +71,9 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     struct Point:Codable,Equatable,Sendable {
         let ordinal,steps:Int
         let reference:UInt64
-        let tableMV,beforeMV,afterMV,evenMV,oddMV,peerMV:Double
+        let tableMV,beforeMV,afterMV,evenMV,oddMV:Double
+        let peerMV:Double?
+        var quarterMeansMV:[Double]?=nil
         var source:LiveRefComparator = .ch1Falling
         var bandMHz:UInt32?=nil
         var internalSample:InternalSample?=nil
@@ -95,26 +103,40 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
             let sign:Double=source.rising ? 1:-1
             return source.valid && LiveRefIO.calibrationBand(bandMHz) && (1..<Int(UInt32.max)).contains(ordinal) && reference>0 && reference<1<<61 &&
             (-24...24).contains(steps) && abs(tableMV-Double(steps)*2.5)<1 &&
-            abs(evenMV-oddMV)<6 && abs(peerMV)<15 &&
+            abs(evenMV-oddMV)<6 && inputsValid &&
             abs(beforeMV)<160 && abs(afterMV)<160 && (envelopeMV-beforeMV)*sign>4 &&
             (afterMV-envelopeMV)*sign>4
         }
+        private var inputsValid:Bool {
+            guard let lanes=quarterMeansMV else {return peerMV.map {abs($0)<15} ?? false}
+            guard peerMV==nil,bandMHz==nil,internalSample==nil,lanes.count==4,
+                  lanes.allSatisfy({$0.isFinite}),let low=lanes.min(),let high=lanes.max() else {return false}
+            return high-low<6 && abs((lanes[0]+lanes[2])*0.5-evenMV)<1e-6 &&
+                abs((lanes[1]+lanes[3])*0.5-oddMV)<1e-6
+        }
         static func measure(_ frame:LiveRefFrame,forWindow:Bool=false)throws->Self {
-            let s=frame.settings
+            let s=frame.settings,quad=s.io.oneChannel != nil
             guard frame.hit,s.diagnostic,s.traverse,!s.batch,s.source.valid,s.correction==nil,
                   s.io.analogCorrection,!s.io.drives,s.io.dcSlot==nil,
-                  s.quarter==0,s.hysteresis == .automatic,
-                  frame.points==65536,frame.scales.count==2 else {throw invalid}
-            let y=frame.millivolts(s.input),m=y.count/2,k=y.count/8
-            var even=0.0,odd=0.0,peer=0.0
-            for j in stride(from:m-512,to:m+512,by:2) {
-                even+=y[j];odd+=y[j+1]
-                peer+=frame.value(j,input:1-s.input)+frame.value(j+1,input:1-s.input)
+                  s.quarter==(quad ? 2:0),s.hysteresis == .automatic,
+                  !quad || (!forWindow && s.input==s.io.oneChannel?.input && s.io.bandMHz==nil && frame.quad==nil),
+                  s.points==65536,frame.points==s.samples,frame.scales.count==2 else {throw invalid}
+            // Equal time aperture (409.6 ns) for either sampling mode.
+            // No peer channel exists in a four-core record.
+            let y=frame.millivolts(s.input),m=y.count/2,k=y.count/8,n=512*s.density
+            guard y.count==s.samples else {throw invalid}
+            var sums=[Double](repeating:0,count:4),peer=0.0
+            for j in (m-n)..<(m+n) {
+                sums[j%4]+=y[j]
+                if !quad {peer+=frame.value(j,input:1-s.input)}
             }
+            let means=sums.map {$0/Double(n/2)}
             let result=Self(ordinal:frame.ordinal,steps:s.steps,reference:frame.reference,
                 tableMV:frame.activeMV,beforeMV:y.prefix(k).reduce(0,+)/Double(k),
-                afterMV:y.suffix(k).reduce(0,+)/Double(k),evenMV:even/512,oddMV:odd/512,
-                peerMV:peer/1024,source:s.source,bandMHz:s.io.bandMHz)
+                afterMV:y.suffix(k).reduce(0,+)/Double(k),
+                evenMV:(means[0]+means[2])*0.5,oddMV:(means[1]+means[3])*0.5,
+                peerMV:quad ? nil:peer/Double(2*n),quarterMeansMV:quad ? means:nil,
+                source:s.source,bandMHz:s.io.bandMHz)
             guard forWindow ? result.canMeasureWindow : result.valid else {throw invalid}
             return result
         }
@@ -199,6 +221,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     let tableSHA256,boot:String
     let points:[Point]
     var timing:Timing?=nil
+    var quadInput:Int? {points.first?.quarterMeansMV == nil ? nil:source.input}
     var firstPoint:Point? {timing?.controls.first?.point ?? points.first}
     var bandMHz:UInt32? {points.first?.bandMHz}
     var source:LiveRefComparator = .ch1Falling
@@ -285,7 +308,8 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         let shifts=try settings(rows,pass:i/check.count,anchor:anchor,plan:plan)
         return target+shifts[plan.index(target)]
     }
-    func checked(for module:FleetBinding,boot session:String,hash:String,bandMHz expected:UInt32?=nil)throws->LiveRefCorrection {
+    func checked(for module:FleetBinding,boot session:String,hash:String,bandMHz expected:UInt32?=nil,
+                 quadInput expectedInput:Int?=nil)throws->LiveRefCorrection {
         let plan=try Schedule(exactStep)
         if let exactStep {
             guard timing != nil,Self.canCheck(exactStep,source,expected),
@@ -293,7 +317,9 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         }
         guard id==module,id.valid,boot==session,!session.isEmpty,tableSHA256==hash,hash.utf8.count==64,
               source.valid,bandMHz==expected,points.count==plan.count,
-              points.allSatisfy({$0.valid && $0.source==source && $0.bandMHz==expected}),
+              quadInput==expectedInput,expectedInput==nil || (expected==nil && timing==nil && exactStep==nil),
+              points.allSatisfy({$0.valid && $0.source==source && $0.bandMHz==expected &&
+                  ($0.quarterMeansMV != nil)==(expectedInput != nil)}),
               zip(points,points.dropFirst()).allSatisfy({$1.ordinal==$0.ordinal+1 && $1.reference>$0.reference})
         else {throw Self.invalid}
         let (delta,bias)=try Self.fitOffset(Array(points.prefix(Self.fit.count)))
@@ -310,7 +336,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         }
         let correction=LiveRefCorrection(deltaSteps:delta,biasMV:bias,maximumMedianErrorMV:worst,
                                          nodeSteps:shifts,nodeBiasMV:offsets,source:source,bandMHz:expected,
-                                         measurementLeadPS:timing?.leadPS,exactStep:exactStep)
+                                         measurementLeadPS:timing?.leadPS,exactStep:exactStep,quadInput:quadInput)
         let improved=abs(bias)<5 || worst<abs(bias)*0.75
         guard largest<=7.5,correction.valid,improved else {
             let n=points.count+(timing?.controls.count ?? 0)

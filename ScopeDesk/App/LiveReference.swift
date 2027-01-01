@@ -33,7 +33,10 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var needsIO2:Bool {source == .pfi0Fine || event.rawValue>7}
     var localComparator:Bool {bus != .listener && source == .local && reject == .off && clockInput==nil && oneChannel==nil}
     static func calibrationBand(_ band:UInt32?)->Bool {band==nil || band==175 || band==300}
-    var analogCorrection:Bool {localComparator && Self.calibrationBand(bandMHz)}
+    var analogCorrection:Bool {
+        if oneChannel != nil {return key != .max && frontKey==0}
+        return localComparator && Self.calibrationBand(bandMHz)
+    }
     var wideSweep:Bool {bus==nil && bandMHz != nil && analogCorrection && dcSlot==nil && !drives && pin==0}
     var drives:Bool {event != .off || clockOut}
     var key:UInt32 {
@@ -255,7 +258,7 @@ struct LiveRefSettings: Equatable, Sendable {
         // The disconnected four-core check reuses the existing one-step
         // command only on the standard front, with no output or listener.
         let singleStep = diagnostic && io.oneChannel?.input==input && io.frontKey==0 &&
-            points==65536 && quarter==2 && !hold && !batch && !dual && !traverse &&
+            points==65536 && quarter==2 && !hold && !batch && !dual &&
             !incompleteTest && hysteresis == .automatic
         guard io.key != UInt32.max,let d=UInt32(exactly:io.divider),pxieTriggerDivider(d) != 0,
               io.divider==1 || (batch && hold && quarter>0 && !diagnostic && !io.drives &&
@@ -292,7 +295,8 @@ struct LiveRefSettings: Equatable, Sendable {
             guard traverse,(rising ? -steps:steps)+4*hysteresis.percent<=28 else {return nil}
         }
         if let correction {
-            guard correction.covers(steps),source==correction.source,correction.bandMHz==io.bandMHz,!diagnostic else {return nil}
+            guard correction.covers(steps),source==correction.source,correction.bandMHz==io.bandMHz,
+                  correction.quadInput==io.oneChannel?.input,!diagnostic else {return nil}
         }
         return SenseChoice.request(rangeMV:1000,input:input,rising:rising,
                                    steps:steps+(correction?.shift(steps) ?? 0),hysteresis:hysteresis,preset:preset)
