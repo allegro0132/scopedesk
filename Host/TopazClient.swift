@@ -4138,7 +4138,8 @@ extension TopazClient {
             guard q.qualified(p),calibration==nil else {throw ClockCheck.unqualified}
         }
         if settings.io.oneChannel != nil {
-            guard OneChannel.supported(p),bus==nil,calibration==nil,core==nil else {throw OneChannel.Failure.unsupported}
+            guard OneChannel.supported(p),!settings.diagnostic || p["OneStepProtocol"]==Int(PXIeOneStepProtocol),
+                  bus==nil,calibration==nil,core==nil else {throw OneChannel.Failure.unsupported}
         }
         guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
               let priorValue=UInt64(exactly:p["LiveRefReference"] ?? 0),

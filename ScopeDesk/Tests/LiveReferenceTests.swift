@@ -821,6 +821,23 @@ import Foundation
     /// decoder. The samples are then replaced by a known 5 GS/s waveform.
     static func oneChannel(_ file:FullRecordInput,_ id:FleetBinding,_ front:StreamFrontPlan,band:Int)throws {
         var checked=0
+        for input in 0...1 {for rising in [false,true] {
+            var io=LiveRefIO(oneChannel:OneChannel(input)!)
+            io.bandMHz=band==20 ? nil:UInt32(band)
+            let s=LiveRefSettings(id:id,input:input,rising:rising,steps:rising ? -16:16,
+                                  points:65536,diagnostic:true,quarter:2,io:io)
+            var wrong=s
+            wrong.io.oneChannel=OneChannel(1-input)
+            precondition(wrong.choice==nil)
+            for pos in [0,1,3] {wrong=s;wrong.quarter=pos;precondition(wrong.choice==nil)}
+            wrong=s;wrong.batch=true;precondition(wrong.choice==nil)
+            if band != 20 {precondition(s.choice==nil);continue}
+            let decoder=try LiveRefDecoder(s,front:front)
+            let data=try file.read(256+s.points*4)
+            let row=try decoder.decode(FullAnalogAudit.words(data,0,16),data,ordinal:1,prior:0)
+            precondition(row.hit && row.inputs==[input] && row.points==131072 && row.header[22] != 0)
+            precondition(row.millivolts(input).count==131072 && row.millivolts(1-input).isEmpty)
+        }}
         for input in 0...1 {for trigger in 0...1 {for quarter in 1...3 {
             let one=OneChannel(input)!,points=[4096,16384,65536][quarter-1]
             var io=LiveRefIO(oneChannel:one)

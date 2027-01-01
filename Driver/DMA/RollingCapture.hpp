@@ -213,7 +213,7 @@ template<unsigned divisor>
 struct RollingPair {
     static_assert(divisor==2500 || divisor==500 || divisor==125 || divisor==80 ||
                   divisor==50 || divisor==40 || (divisor>=36 && divisor<=38) || divisor==25 || (divisor>=15 && divisor<=20) ||
-                  divisor==8 || divisor==10 || divisor==12);
+                  (divisor>=8 && divisor<=10) || divisor==12);
     static constexpr int size=divisor<=50 ? PXIeSweep8M:PXIeSweep512K;
     using Wave=dma::WaveTransfer<true,false,true,false,2,false,true,size>;
     // The pool enforces every seek of one local lap. The next lap

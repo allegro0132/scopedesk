@@ -591,8 +591,8 @@ int main(int argc,char **argv) {
     assert(!PXIeRollingSingleMethod(PXIeRollingPair4,0) && !PXIeRollingSingleMethod(PXIeRolling4,2));
     assert(!PXIeRollingDivisor(PXIeRollingCH0-1) && !PXIeRollingDivisor(PXIeRollingCH0+16) &&
            !PXIeRollingDivisor(PXIeRollingCH1+16) && !PXIeRollingDivisor((1ull<<32)|PXIeRollingCH0));
-    assert(!PXIeRollingDivisor(PXIeRollingCH0D8+1) && !PXIeRollingDivisor(PXIeRollingCH1D12-1) &&
-           !PXIeRollingDivisor(PXIeRollingCH1D8+1) && !PXIeRollingDivisor((1ull<<32)|PXIeRollingCH0D12));
+    assert(!PXIeRollingDivisor(PXIeRollingCH0D9+1) && !PXIeRollingDivisor(PXIeRollingCH1D12-1) &&
+           !PXIeRollingDivisor(PXIeRollingCH1D9+1) && !PXIeRollingDivisor((1ull<<32)|PXIeRollingCH0D12));
     for (auto input:{0u,1u}) {
         auto single=[input](unsigned base) {
             auto method=PXIeRollingSingleMethod(base,input);
@@ -617,12 +617,13 @@ int main(int argc,char **argv) {
         trial<15>(single(PXIeRolling667),book,PXIeRollingLapSize(PXIeRolling667)-2);
         trial<12>(single(PXIeRollingCH0D12),book,6);
         trial<10>(single(PXIeRollingCH0D10),book,6);
+        trial<9>(single(PXIeRollingCH0D9),book,PXIeRollingLapSize(PXIeRollingCH0D9)*2+2);
         trial<8>(single(PXIeRollingCH0D8),book,PXIeRollingLapSize(PXIeRollingCH0D8)*2+2);
         auto broken=book;
         trial<125>(single(PXIeRolling80),broken,6,LiveFault::clock);
     }
     trial<125>(PXIeRolling80,book,3);
-    puts("Independent Live: 2 inputs x 19 logical rates, cold/dual handoff, lap and clock faults passed");
+    puts("Independent Live: 2 inputs x 20 logical rates, cold/dual handoff, lap and clock faults passed");
     for (auto f:{LiveFault::stall,LiveFault::falseAck,LiveFault::drop,LiveFault::shortRead,LiveFault::seam,LiveFault::behind,
                 LiveFault::control,LiveFault::stale,LiveFault::retained,LiveFault::staleHigh,LiveFault::clock,LiveFault::wrongWidth,
                 LiveFault::late,LiveFault::noAck}) {

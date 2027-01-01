@@ -2769,9 +2769,9 @@ extension SD200Target {
         }
         guard let n=p["RollingRound"],(1...65535).contains(n),
               let selector=p["RollingMethod"],selector>0,
-              PXIeRollingInput(UInt64(selector))==0 || p["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol),
               let rate=RollingRate.allCases.first(where:{$0.selector==PXIeRollingBase(UInt64(selector)) ||
                   (version>=RollingRate.pairVersion && $0.pairSelector==UInt64(selector) && p["RollingHighWater"]==1)}),
+              PXIeRollingInput(UInt64(selector))==0 || (version>=309 && rate.admitsSingleReceipt(p["SingleLiveProtocol"])),
               version>=rate.firstVersion,
               let frames=p["RollingFrames"],(1...Int(PXIeRollingMaxFrames)).contains(frames),
               let stop=p["RollingStop"],let raw=p["RollingRaw"],stop>=raw,raw>0,

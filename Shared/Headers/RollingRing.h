@@ -87,15 +87,15 @@ static inline int PXIeRollingPaired(uint64_t method) {
 // 0 is the standard pair, 1/2 select physical CH 0/1. Never accept an
 // arbitrary flag mask or extend a linked-start selector into this space.
 static inline uint32_t PXIeRollingInput(uint64_t method) {
-    if (method-PXIeRollingCH0D12<=PXIeRollingCH0D8-PXIeRollingCH0D12) return 1;
-    if (method-PXIeRollingCH1D12<=PXIeRollingCH1D8-PXIeRollingCH1D12) return 2;
+    if (method-PXIeRollingCH0D12<=PXIeRollingCH0D9-PXIeRollingCH0D12) return 1;
+    if (method-PXIeRollingCH1D12<=PXIeRollingCH1D9-PXIeRollingCH1D12) return 2;
     if (method-PXIeRollingCH0<=PXIeRolling270-PXIeRolling4) return 1;
     if (method-PXIeRollingCH1<=PXIeRolling270-PXIeRolling4) return 2;
     return 0;
 }
 static inline uint32_t PXIeRollingSingleMethod(uint64_t base,uint32_t input) {
     if (input>1) return 0;
-    if (base-PXIeRollingCH0D12<=PXIeRollingCH0D8-PXIeRollingCH0D12)
+    if (base-PXIeRollingCH0D12<=PXIeRollingCH0D9-PXIeRollingCH0D12)
         return (input ? PXIeRollingCH1D12:PXIeRollingCH0D12)+(uint32_t)(base-PXIeRollingCH0D12);
     if (base<PXIeRolling4 || base>PXIeRolling270) return 0;
     return (input ? PXIeRollingCH1:PXIeRollingCH0)+(uint32_t)(base-PXIeRolling4);
@@ -131,6 +131,7 @@ static inline uint32_t PXIeRollingDivisor(uint64_t method) {
     case PXIeRollingCH0D12: return 12;
     case PXIeRollingCH0D10: return 10;
     case PXIeRollingCH0D8: return 8;
+    case PXIeRollingCH0D9: return 9;
     default: return 0;
     }
 }

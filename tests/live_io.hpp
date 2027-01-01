@@ -376,6 +376,38 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     }
     assert(n==(band==20 ? 307u:308u) && bad==346);
     printf("Live front I/O at %u MHz: %u captures, %u rejected routes, event output fault cleanup passed\n",band,n,bad);
+    // Separate selector and ticket. A 5 GS/s diagnostic only accepts
+    // the local 20 MHz step with a fixed midpoint and matched comparator.
+    for (unsigned input:{0u,1u}) for (bool rising:{false,true}) {
+        const auto route=pxieLiveOneKey(input,band);
+        const auto key=pxieInputSetpoint(1000,rising?-16:16,input,rising,PXIeStampAPI);
+        const auto token=PXIeLiveRefPosition(PXIeLiveRefRequest(1,key,16,1),2);
+        lr::Choice choice{};
+        lr::Journal book{};
+        assert(!book.select(token,false,choice,route));
+        assert(!book.select(token,true,choice,pxieLiveOneKey(1-input,band)));
+        assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,1),2),true,choice,route));
+        for (unsigned tiles:{1u,4u,16u}) for (unsigned pos:{0u,1u,2u,3u}) {
+            const auto t=PXIeLiveRefPosition(PXIeLiveRefRequest(1,key,tiles,1),pos);
+            assert(book.select(t,true,choice,route)==(band==20 && t==token));
+        }
+        if (band!=20) continue;
+        assert(book.select(token,true,choice,route) && choice.test && !choice.hold && !choice.oneRecord);
+        auto bus=std::make_unique<RefBus>(s,choice);
+        auto &d=*bus;
+        d.incoming=true;
+        auto run=std::make_unique<lr::Sweep>();
+        assert(run->start(book,0,choice));
+        run->acquire(&d,7,d,&d.board.available,&cal,&s,d,nullptr,nullptr);
+        assert(run->check(book) && run->hit() && run->result.testUS && run->result.testBefore &&
+               d.returned==1 && !d.cmd && d.masterStarts==1);
+        auto page=readPage(run,book);
+        assert(run->header[28]>>32==route);
+        if (file.is_open()) {
+            file.write(reinterpret_cast<const char *>(page.get()),lr::words*8+65536*4);
+            assert(file);
+        }
+    }
     // All cores on one input. Same comparator, front and transfer layout as
     // an ordinary single hold. Only the route in the record names the mode.
     for (unsigned one:{0u,1u}) for (unsigned input:{0u,1u}) for (unsigned pos:{1u,2u,3u}) {

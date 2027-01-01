@@ -252,6 +252,11 @@ struct LiveRefSettings: Equatable, Sendable {
     var levelMV:Double {Double(steps)*2.5*Double(io.levelScale)}
     var programmedMV:Double {levelMV+Double(correction?.shift(steps) ?? 0)*2.5}
     var choice:SenseChoice? {
+        // The disconnected four-core check reuses the existing one-step
+        // command only on the standard front, with no output or listener.
+        let singleStep = diagnostic && io.oneChannel?.input==input && io.frontKey==0 &&
+            points==65536 && quarter==2 && !hold && !batch && !dual && !traverse &&
+            !incompleteTest && hysteresis == .automatic
         guard io.key != UInt32.max,let d=UInt32(exactly:io.divider),pxieTriggerDivider(d) != 0,
               io.divider==1 || (batch && hold && quarter>0 && !diagnostic && !io.drives &&
                   io.clockInput==nil && io.dcSlot==nil && (io.bus==nil || grouped) && !io.clockPilot &&
@@ -265,8 +270,8 @@ struct LiveRefSettings: Equatable, Sendable {
               io.dcSlot==nil || (diagnostic && !dual && quarter==2 && points==65536 && !traverse &&
                                 hysteresis == .automatic && !hold && batch),
               io.clockInput != nil || io.oneChannel != nil ?
-                 (hold && (!batch ? !dual : io.oneChannel != nil && RecordRing.passive(self)) &&
-                  !incompleteTest && !diagnostic && !traverse && quarter>0):
+                 (singleStep || (hold && (!batch ? !dual : io.oneChannel != nil && RecordRing.passive(self)) &&
+                  !incompleteTest && !diagnostic && !traverse && quarter>0)):
                  (io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.localComparator)) ||
                     (traverse && io.wideSweep && !batch && !hold && !dual && quarter==0 &&
                      points==65536 && hysteresis == .automatic)),

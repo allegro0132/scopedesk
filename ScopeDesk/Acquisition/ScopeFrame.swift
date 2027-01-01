@@ -171,7 +171,7 @@ struct ScopeFrame: Sendable {
         if let paired=jointStreamDivisor(for:names) {return paired}
         guard (1...2).contains(names.count), Set(names).count==names.count else { return nil }
         let subset=Set(names)
-        let additional=names.count==1 ? [8,10,12]:[]
+        let additional=names.count==1 ? [8,9,10,12]:[]
         return (streamDivisors+[16,17,18,19,36,37,38]+additional).first { subset.isSubset(of:streamPairLabels($0)) }
     }
     static func describeStreamPairs(_ divisor:Int, in details:inout [String:String],sampledInput:Int?=nil) {

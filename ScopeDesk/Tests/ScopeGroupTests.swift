@@ -961,8 +961,14 @@ import SwiftUI
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
         defer {try? FileManager.default.removeItem(at:root)}
-        let rates:[RollingRate]=[.mb80,.singleD12,.singleD10,.singleD8]
-        precondition(RollingRate.choices(paired:false,version:309,single:true).count==19)
+        let rates:[RollingRate]=[.mb80,.singleD12,.singleD10,.singleD9,.singleD8]
+        let picks=RollingRate.choices(paired:false,version:309,single:true)
+        precondition(picks.count==19 && picks.last == .singleD9 && !picks.contains(.singleD8))
+        for revision in 0...4 {
+            precondition(RollingRate.mb4.admitsSingleReceipt(revision)==(1...3).contains(revision))
+            precondition(RollingRate.singleD10.admitsSingleReceipt(revision)==(2...3).contains(revision))
+            precondition(RollingRate.singleD9.admitsSingleReceipt(revision)==(revision==3))
+        }
         precondition(RollingRate.choices(paired:false,version:309).count==16)
         precondition(RollingRate.choices(paired:true,version:309,single:true).allSatisfy {!$0.singleOnly})
         for (ch,rate) in [0,1].flatMap({ ch in rates.map {(ch,$0)} }) {
@@ -1047,7 +1053,7 @@ import SwiftUI
         precondition(scope.setSampling(nil,on:id,console:panel))
         precondition(panel.selected.members.first?.liveInput==nil)
         precondition(panel.selected.members.first?.rate == .mb667)
-        print("Single-input Live: 20, 208.33, 250 and 312.5 MS/s, both physical channels, trigger phases 0...3, frozen history, RAM, group and .scope round trips passed")
+        print("Single-input Live: 20, 208.33, 250, 277.78 and 312.5 MS/s, both physical channels, trigger phases 0...3, frozen history, RAM, group and .scope round trips passed")
     }
 
     private static func rollingBands(_ id:FleetBinding)async throws {

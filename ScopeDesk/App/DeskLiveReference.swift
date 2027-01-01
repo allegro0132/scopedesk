@@ -194,9 +194,9 @@ struct DeskQuadDetails:View {
     return panel.runModal() == .OK ? panel.url:nil
 }
 
-/// Editing this control only changes the next hardware trigger request.
-/// The toolbar edits a physical receiver, independently of plot focus.
-/// The software stream always retains both of its original inputs.
+/// The menu edits a physical receiver independently of plot focus.
+/// A hardware selection also seeds the independent Live input. Changing
+/// the Live input on its own never changes how a hardware record is armed.
 struct DeskInterleavingMenu:View {
     @ObservedObject var scope:DeskScopeGroup
     @ObservedObject var console:DeskFleetConsole

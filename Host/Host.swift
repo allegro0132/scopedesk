@@ -184,12 +184,12 @@ enum PXIeHost {
         help += "\nPXIeHost module-adc-tone-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. Both inputs switch to 50 ohms. Read 8 internal FIFO frames, no trims."
         help += "\nPXIeHost module-temperature <port> <0xentryID> <serviceID>    Read the local sensor on an idle, initialized 5160"
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
-        help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate key> <window MiB> <500..60000 ms> [ch0|ch1] [--levels]    Independent rolling RAM capture. Keys through 667 match dual MB/s. Single input halves traffic. Single only: 833/1000/1250 for 208.33/250/312.5 MS/s. Optional last-page levels."
+        help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate key> <window MiB> <500..60000 ms> [ch0|ch1] [--levels]    Independent rolling RAM capture. Keys through 667 match dual MB/s. Single input halves traffic. Single only: 833/1000/1111 for 208.33/250/277.78 MS/s. 1250 is a short throughput diagnostic (312.5 MS/s, may stop early). Optional last-page levels."
         help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre<percent> clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
-        help += OneChannelCLI.help+OneChannelCLI.referenceHelp
+        help += OneChannelCLI.help+OneChannelCLI.referenceHelp+OneChannelCLI.stepHelp
         help += "\nPXIeHost live-pilot <source port ID service> <listener port ID service> prepare-disconnected|clk-out-open-disconnected|clk-out-common-10x|external-common-100mhz|external-common-100mhz-ch1-open|external-open-disconnected|bus-stability-disconnected|clock-align-disconnected [hold-60s|hold-300s|hold-900s]|home"
         help += "\nPXIeHost live-phase-home <port ID service>"
         help += "\nPXIeHost live-clock-pair-disconnected <source port ID service> <listener port ID service> <1..64 shared pulses>"
@@ -356,6 +356,8 @@ enum PXIeHost {
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
         case ("live-ref-stream",9...20):
             try emit(interruptibleStream {try RecordRingCLI.run(args,stop:$0)})
+        case (OneChannelCLI.stepCommand,6):
+            try emit(interruptibleStream {try OneChannelCLI.step(args,stop:$0)})
         case (OneChannelCLI.referenceCommand,6...9):
             try emit(interruptibleStream {try OneChannelCLI.reference(args,stop:$0)})
         case (OneChannelCLI.command,12...13):

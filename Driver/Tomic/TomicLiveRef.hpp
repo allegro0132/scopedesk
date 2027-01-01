@@ -277,7 +277,12 @@ struct Choice {
             // Comparator input and sampled input are independent. Every
             // batched request must use the guarded Multi-Record session.
             PXIeLiveIOPlan extra{};
-            if (test || !hold || batch!=oneRecord || !quarter || incomplete || traverse ||
+            // A separate disconnected self-test may apply exactly one
+            // calibrated bias step to the digitized input. No ordinary
+            // trigger, multi-record or routed front end may request it.
+            if (test && (hold || batch || quarter!=2 || tiles!=16 || width ||
+                p.input+1u!=oneInput() || frontCode())) return false;
+            if ((!test && !hold) || batch!=oneRecord || !quarter || incomplete || traverse ||
                 (!oneRecord && (dual || holdoff || resident || compactGroup)) ||
                 (dual && !resident && !compactGroup) ||
                 (frontCode() && !pxieLiveIOSetting(frontCode(),key,&extra))) return false;
