@@ -55,6 +55,8 @@ int main(int argc,char **argv) {
             (n>=PXIeFullBegin && n<=PXIeFullCommit) ||
             (n>=PXIeInputBegin && n<=PXIeInputQuery) ||
             (n>=PXIeManualBegin && n<=PXIeManualQuery) ||
+            (n>=PXIeRollingCH0 && n<PXIeRollingCH0+16) ||
+            (n>=PXIeRollingCH1 && n<PXIeRollingCH1+16) ||
             n==PXIeClockAlign || n==PXIeRolling4 || n==PXIeRolling20 || n==PXIeRolling80 || n==PXIeRolling125 ||
             n==PXIeRolling200 || n==PXIeRolling400 || n==PXIeRolling500 || n==PXIeRolling667 ||
             n==PXIeRolling556 || n==PXIeRolling625 ||

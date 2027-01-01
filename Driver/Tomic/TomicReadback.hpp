@@ -1,6 +1,7 @@
 #pragma once
 #include "../Topaz/TopazAnalog.hpp"
 #include "TomicAdjust.hpp"
+#include "../../Shared/Headers/RollingRing.h"
 
 // A fixed ADC transfer on initialization or after a clock reset. No external codes, addresses or
 // timing parameters. It never enables bus mastering or changes an input relay.
@@ -108,8 +109,7 @@ inline bool permitsTrim(const TrimProof *proof,uint64_t selector) {
         (selector>=PXIeInputBegin && selector<=PXIeInputQuery) ||
         (selector>=PXIeManualBegin && selector<=PXIeManualQuery) ||
         (selector>=PXIeRingFour && selector<=PXIeRingLast) ||
-        (selector>=PXIeRolling4 && selector<=PXIeRolling270) ||
-        (selector>=PXIeRollingPair4 && selector<=PXIeRollingPair270) ||
+        PXIeRollingDivisor(selector)!=0 ||
         (selector>=PXIeJointBegin && selector<=PXIeJointSixteenCommit) ||
         (selector>=PXIeJointInputEightBegin && selector<=PXIeJointInputSixteenCommit);
 }
