@@ -153,7 +153,24 @@ struct Lane {
         return names.enumerated().compactMap { k, name in
             guard let index=desk.page.index(name),let m=desk.page.metrics[name] else {return nil}
             let fixed = name == desk.primary ? reference?.metrics : nil
-            let bounds=desk.liveLevels[name] ?? (m.minimum...m.maximum)
+            // Hardware history can move from a flat plateau to an edge.
+            // Fit the loaded window, including every bin's low/high, instead
+            // of the retained overview used to stabilize rolling Live.
+            let bounds:ClosedRange<Double>
+            if desk.stacked,desk.liveReferenceGuide != nil {
+                let range=desk.viewport.range.clamped(to:index.samples.indices)
+                if range.isEmpty || range==index.samples.indices {
+                    bounds=m.minimum...m.maximum
+                } else if let summary=desk.page.moments[name] {
+                    let part=summary.measure(range,timing:m,dt:desk.frame.intervalS ?? 1)
+                    bounds=part.minimum...part.maximum
+                } else {
+                    let pair=index.extrema(range)
+                    bounds=index.samples[pair.low]...index.samples[pair.high]
+                }
+            } else {
+                bounds=desk.liveLevels[name] ?? (m.minimum...m.maximum)
+            }
             let low = min(bounds.lowerBound, fixed?.minimum ?? bounds.lowerBound)
             let high = max(bounds.upperBound, fixed?.maximum ?? bounds.upperBound)
             let center = desk.stacked ? (high + low) * 0.5 : sharedCenter

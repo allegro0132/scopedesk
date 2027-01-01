@@ -54,11 +54,18 @@ extension ScopeInput {
         order.insert(key,at:n)
         scope.layout.order=order
     }
+    // The idle editor has no samples. On STOP the new reader still has
+    // its placeholder channels until the frozen page is installed. Wait
+    // for DeskLiveStage's ready transition to bind the real channel and
+    // scale before restoring the search or writing back its settings.
+    private var editingWithoutSamples:Bool {
+        !running && console.displayedRecording==nil && console.frozen==nil
+    }
     func restoreSoftware(_ desk:DeskModel) {
         guard rolling,let input else {return}
         let saved=scope.software[input]
         if desk.serial==1 {
-            guard !running,console.displayedRecording==nil else {return}
+            guard editingWithoutSamples else {return}
             let setup=saved ?? .init()
             desk.trigger=setup.settings
             desk.armed=setup.armed
@@ -80,7 +87,7 @@ extension ScopeInput {
             key=ScopeInput(card:input.card,channel:i)
             mv=desk.frame.unit==ScopeFrame.estimatedMV
         } else {
-            guard !running,console.displayedRecording==nil else {return}
+            guard editingWithoutSamples else {return}
             key=input;mv=scope.software[input]?.millivolts ?? false
         }
         scope.software[key] = .init(settings:desk.trigger,armed:desk.armed,millivolts:mv)

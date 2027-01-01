@@ -175,7 +175,10 @@ struct DeskStreamRate:View {
             for i in minimum.members.indices {minimum.members[i].windowMiB=minimum.members[i].rate.minimumWindowMiB}
         }
         if let reason=console.reason(minimum) {return reason}
-        if route == .unavailable {return L("Stop PFI 1 or select a compatible Live group.")}
+        // A running software group drives PFI through its own ring. It
+        // cannot acquire a second launch lease while that ring is active.
+        // Only test the launch route before starting, never as a fault probe.
+        if !console.inUse(plan.id) && route == .unavailable {return L("Stop PFI 1 or select a compatible Live group.")}
         return nil
     }
     var canStart:Bool {

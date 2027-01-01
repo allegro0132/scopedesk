@@ -16,7 +16,7 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
                                                     'com.apple.developer.system-extension.install']])
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
 FLEET = os.getenv('TOPAZ_FLEET') == '1'
-FLEET_BUILDS = {'APPL': '437', 'DEXT': '436'}
+FLEET_BUILDS = {'APPL': '439', 'DEXT': '436'}
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')
@@ -90,7 +90,7 @@ def refresh_desk(app):
     probes = list((app / "Contents/Library/SystemExtensions").glob("*.dext/Contents/Info.plist"))
     probe_build = plistlib.loads(probes[0].read_bytes()).get("CFBundleVersion") if len(probes) == 1 else None
     if (info.get("PXIeFleetProtocol") == 1 and probe_build == FLEET_BUILDS["DEXT"]
-            and info.get("CFBundleVersion")==FLEET_BUILDS["DEXT"]):
+            and info.get("CFBundleVersion") in {FLEET_BUILDS["DEXT"],"437","438"}):
         info["CFBundleVersion"] = FLEET_BUILDS["APPL"]
     documents = desk_document_types()
     info.update(CFBundleName="ScopeDesk", CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns",

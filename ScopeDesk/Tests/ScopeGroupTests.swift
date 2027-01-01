@@ -162,12 +162,14 @@ import SwiftUI
         await streamSelection(list)
         try await recordingSelection()
         try await stoppedFrames()
+        try await frozenTriggers()
         try await softwareEntries()
         try await quickSelection()
         try await squareOwnership()
         try ramAndWriter()
         try await rollingBands(a)
         cursorBoundaries(a)
+        try await stackedHistory()
         triggerMotion()
         trackpadPinch()
         if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_GROUP_RECEIPTS"] {
@@ -312,13 +314,22 @@ import SwiftUI
         scope.toggle(b,console:panel,rolling:true)
         panel.start()
         try await FleetDesktopTests.awaitState {panel.running[panel.selected.id]?.memories[b]?.progress.retained ?? 0 > 0}
+        let live=DeskScopeCapture(desk:owner,console:panel,scope:scope,hardware:false,switchTrigger:{})
+        precondition(live.running && !live.canStart && live.blocked==nil)
         owner.startSquare("B")
+        precondition(owner.squareSources==["B"] && live.current==a && live.blocked==nil && !live.canStart)
         owner.startSquare("A")
         precondition(owner.squareSources==["A","B"] && panel.squareModules.isEmpty)
+        precondition(live.blocked==nil && !live.canStart)
         owner.stopSquare("A")
-        precondition(owner.squareSources==["B"])
+        precondition(owner.squareSources==["B"] && live.blocked==nil)
         panel.stopAll()
         try await FleetDesktopTests.awaitState {!panel.busy && owner.squareSources.isEmpty}
+        precondition(!live.running && live.blocked==nil)
+        precondition(panel.claimSquare(b))
+        precondition(live.blocked != nil && !live.canStart)
+        panel.releaseSquare(b)
+        precondition(live.blocked==nil)
         print("PFI: independent slots, hardware exclusion both orders, dual rolling controls and STOP release")
     }
 
@@ -584,6 +595,43 @@ import SwiftUI
         print("Rolling peers: 9 windows, odd ends, wrap, pulse extrema, step boundaries, gaps and stale reads")
     }
 
+    private static func frozenTriggers()async throws {
+        let list=rows([2]),card=list[0].id
+        let panel=DeskFleetConsole(inventory:{_ in list},prepare:{Burst($0)})
+        await panel.refresh()
+        let scope=DeskScopeGroup()
+        scope.reconcile(panel)
+        let link=ScopeLiveLink(scope:scope,console:panel,rolling:true,running:false,scene:{nil})
+        for rate in [RollingRate.mb588,.mb200] {
+            panel.change(card,rate:rate,window:16)
+            panel.start()
+            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+            guard let clip=panel.frozen?.clips[card] else {fatalError(panel.groupIssues.description)}
+            for i in 0...1 {
+                let key=ScopeInput(card:card,channel:i)
+                scope.inspect(key,console:panel)
+                var setup=DeskScopeGroup.SoftwareSetup()
+                setup.armed=true
+                setup.settings.holdoff=15000
+                scope.software[key]=setup
+                let analysis=DeskModel()
+                link.applySelection(analysis,force:true)
+                link.restoreSoftware(analysis)
+                let reader=DeskFeedReader(source:.clip(clip),samples:8192,estimate:false,held:false)
+                var failure:String?
+                await reader.follow(analysis,wiring:nil) {failure=$0}
+                guard analysis.serial>1 else {fatalError(failure ?? "Frozen trigger page missing")}
+                link.applySelection(analysis,force:true)
+                link.restoreSoftware(analysis)
+                let name=ScopeFrame.streamPairLabels(rate.divisor)[i]
+                precondition(failure==nil && analysis.armed && analysis.triggerChannel==name)
+                precondition(analysis.trigger==setup.settings && analysis.frame.values==clip.frame.values)
+                precondition(analysis.page.metrics[name] != nil && panel.records.isEmpty && panel.unsaved==0)
+            }
+        }
+        print("Frozen software trigger: both inputs at divisors 17 and 50, exact frame and trigger restored")
+    }
+
     private static func stoppedFrames()async throws {
         let panel=try await recordedPanel()
         let ids=panel.records.map(\.id),size=panel.totalRecordBytes
@@ -653,6 +701,34 @@ import SwiftUI
         panel.release(b)
         precondition(panel.unsaved==0 && panel.records.first?.number==3)
         print("Group recordings: equal-size duplicates, selection, exact setup, save, release and reopen passed")
+    }
+
+    private static func stackedHistory() async throws {
+        let desk=DeskModel(),trigger=DeepViewTests.points/2
+        let record=try DeepViewTests.record(trigger,ordinal:1)
+        desk.stacked=true
+        _=try await desk.refreshDeep(record,corrected:false)
+        let overview=desk.liveLevels
+        for start in [trigger+40,trigger+490,trigger+600,trigger-10,trigger+40] {
+            var view=desk.horizontalView
+            view.set(first:start,count:80)
+            desk.moveHorizontal(view,panning:false)
+            _=try await desk.refreshDeep(record,corrected:false)
+            let lanes=Lane.make(desk)
+            precondition(lanes.count==2 && desk.liveLevels==overview)
+            for lane in lanes {
+                let m=desk.page.metrics[lane.name]!
+                precondition(lane.center==(m.minimum+m.maximum)/2)
+                precondition(abs(lane.y(m.minimum)+lane.y(m.maximum)-2*lane.position)<1e-9)
+            }
+            if start==trigger+490 || start==trigger-10 {
+                precondition(lanes[0].center==0 && lanes[0].division==60)
+            } else {precondition(abs(lanes[0].center)==100)}
+        }
+        desk.resetTime()
+        _=try await desk.refreshDeep(record,corrected:false)
+        precondition(Lane.make(desk)[0].center==0)
+        print("Stacked hardware history: high, falling, low, rising, return and whole record centered")
     }
 
     private static func triggerMotion() {
@@ -1177,7 +1253,12 @@ import SwiftUI
         try await FleetDesktopTests.awaitState {counter.value==2 && panel.usingHardware && !model.hardwareCanvas}
         try await FleetDesktopTests.awaitState {modelAtPlot(host)?.livePort==ports[0] && (modelAtPlot(host)?.serial ?? 0)>1}
         try await Task.sleep(nanoseconds:180_000_000)
-        let last=modelAtPlot(host)!.frame
+        let runningPlot=modelAtPlot(host)!
+        runningPlot.trigger.holdoff=15000
+        runningPlot.armed=true
+        let focus=model.scopeGroup.analysisInput(panel.selected)!
+        try await FleetDesktopTests.awaitState {model.scopeGroup.software[focus]?.armed==true}
+        let last=runningPlot.frame
         panel.keepOnStop(true,group:panel.selected.id)
         panel.keepOnStop(false,group:panel.selected.id)
         capture.stop()
@@ -1186,6 +1267,8 @@ import SwiftUI
         precondition(counter.value==2 && panel.unsaved==0 && panel.records.isEmpty && !capture.running)
         precondition(last.values==capture.frozenClip?.frame.values && panel.frozen?.clips.count==ports.count)
         try await Task.sleep(nanoseconds:240_000_000)
+        guard let stopped=modelAtPlot(host) else {fatalError("Missing frozen plot")}
+        precondition(stopped.armed && stopped.trigger.holdoff==15000 && stopped.frame.values==last.values)
         try FleetDesktopTests.save(host,prefix+"-frozen",folder)
         print("Root startup:",ports,"auto-run, hardware idle, software resumes once, frozen frame without history")
     }
