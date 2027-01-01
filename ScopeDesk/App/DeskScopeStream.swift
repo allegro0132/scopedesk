@@ -117,8 +117,7 @@ struct DeskScopeStream:View {
             guard !hardware else {return}
             while !Task.isCancelled {
                 if !desk.devicesSleeping,!desk.replacingDriver,!running,!scope.configuring {
-                    await console.refresh()
-                    configure()
+                    if await scope.discover(console,desk:desk) {configure()}
                 }
                 do {try await Task.sleep(nanoseconds:2_000_000_000)} catch {return}
             }

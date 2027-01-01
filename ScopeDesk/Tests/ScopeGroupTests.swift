@@ -112,9 +112,47 @@ import SwiftUI
         precondition(passive.selected.members.count==2 && !pair.anyRunning)
         pair.choose(.shared,console:passive)
         precondition(pair.reason(passive)==nil)
+        try await discovery(Array(list.prefix(2)))
         try await replacement(list)
         try await geometry(list)
         print("Scope group: single, arbitrary ports, 16 lengths, independent rates, shared source reversal, phase guard, hot replacement, common timeline")
+    }
+
+    static func discovery(_ rows:[FleetDevice])async throws {
+        let desk=DeskModel(),group=desk.scopeGroup,count=Counter()
+        let console=DeskFleetConsole(inventory:{_ in _=count.next();return rows})
+        // Retain an unfinished legacy handshake on the main actor. Neither
+        // the idle poll nor the explicit launch may open a competing lease.
+        desk.deviceRead=Task {DeskObservation(.idle)}
+        let idle=await group.discover(console,desk:desk)
+        precondition(!idle && console.rows.isEmpty && count.value==0)
+        let launch=Task {await group.discover(console,desk:desk,force:true,launch:true)}
+        try await FleetDesktopTests.awaitState {group.resolvingLaunch}
+        precondition(!console.scanning && count.value==0)
+        let second=await group.discover(console,desk:desk,force:true,launch:true)
+        precondition(!second)
+        desk.deviceRead=nil
+        let denied=DeskDiscovery(inventory:{fatalError("Concurrent legacy query")},stamp:{[]},
+                                 check:{fatalError()},connect:{fatalError()})
+        await desk.refreshDevices(force:true,using:denied)
+        let complete=await launch.value
+        precondition(complete && !group.resolvingLaunch && count.value==1)
+        precondition(console.selected.members.map(\.id)==rows.map(\.id))
+        let first=group.selected(console.selected)!
+        let plan=try LiveBusPlan(first.settings,listener:rows[1].id)
+        try group.adopt(plan,aligned:false,console:console)
+        precondition(group.mode(console.selected) == .shared && first.busPlan==plan)
+        desk.deviceRead=Task {DeskObservation(.idle)}
+        let cancelled=Task {await group.discover(console,desk:desk,force:true,launch:true)}
+        try await FleetDesktopTests.awaitState {group.resolvingLaunch}
+        cancelled.cancel()
+        let done=await cancelled.value
+        precondition(!done && !group.resolvingLaunch && count.value==1 && !group.anyRunning)
+        desk.deviceRead=nil
+        desk.devicesSleeping=true
+        let sleeping=await group.discover(console,desk:desk,force:true,launch:true)
+        precondition(!sleeping && count.value==1)
+        print("Inventory handoff: legacy first, group first, duplicate, cancellation, sleep and pinned launch passed")
     }
 
     static func replacement(_ rows:[FleetDevice])async throws {
@@ -250,6 +288,7 @@ import SwiftUI
     private final class Counter:@unchecked Sendable {
         private let lock=NSLock()
         private var count=0
+        var value:Int {lock.withLock {count}}
         func next()->Int {lock.withLock {count+=1;return count}}
     }
     static func render(_ folder:URL)async throws {

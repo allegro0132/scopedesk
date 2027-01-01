@@ -1166,7 +1166,7 @@ struct DeskLiveReference:View {
                     DeskNavigation(desk:desk,hardware:{desk.hardwareCanvas=false;desk.openHardwareSettings()},
                         live:{exiting=true},navigationLocked:console.usingHardware)
                     moduleActions
-                    Button {Task {await console.refresh(force:true)}} label:{Image(systemName:"arrow.clockwise")}
+                    Button {Task {_=await group.discover(console,desk:desk,force:true)}} label:{Image(systemName:"arrow.clockwise")}
                         .help(L("Rescan")).disabled(console.scanning)
                     DeskTriggerModePicker(hardware:true,rolling:desk.groupStream || desk.fleetPreferred) {
                         desk.showSoftwareTriggerOnReturn=true
@@ -1180,7 +1180,7 @@ struct DeskLiveReference:View {
         }
         .foregroundStyle(DeskColor.ink).background(DeskColor.background)
         .tint(DeskColor.accent).preferredColorScheme(.dark)
-        .disabled(exiting)
+        .disabled(exiting || group.resolvingLaunch)
         .task(id:exiting) {
             guard exiting else {return}
             // Release trigger leases before rolling Live reopens the same cards.
@@ -1207,17 +1207,10 @@ struct DeskLiveReference:View {
         .onAppear {reconcile()}
         .task {
             let request=DeskBusStartup.take(),plan=request?.plan
-            if plan != nil {
-                for _ in 0..<60 where console.scanning && !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds:50_000_000)
-                }
-            }
-            guard !Task.isCancelled else {return}
-            await console.refresh(force:true)
-            reconcile()
+            let complete=await group.discover(console,desk:desk,force:true,launch:plan != nil)
             guard !Task.isCancelled,!exiting,let plan else {return}
             do {
-                guard !console.scanning,let receiver=receivers[plan.source.id] else {throw SD200Plan.changed}
+                guard complete,!console.scanning,let receiver=receivers[plan.source.id] else {throw SD200Plan.changed}
                 try group.adopt(plan,aligned:request?.align==true,console:console)
                 if request?.align==true {
                     receiver.pilot(console,.detector,expected:plan.listener.id,thenNormal:plan)
@@ -1227,8 +1220,20 @@ struct DeskLiveReference:View {
                 guard receiver.running else {throw SD200Plan.changed}
             } catch {
                 receivers[plan.source.id]?.message=error.scopeDescription
-                console.message=error.scopeDescription
+                let text=L("Could not arm {0} and {1}. No other module was started.",plan.source.id.label,plan.listener.id.label)
+                group.issue=text+" "+error.scopeDescription
+                console.message=group.issue
                 FileHandle.standardError.write(Data(("ScopeDesk: "+error.scopeDescription+"\n").utf8))
+            }
+        }
+        .task {
+            // Refresh idle rows after hot-plug or a temporary lock. This
+            // refresh never adopts a new service into an existing draft.
+            while !Task.isCancelled {
+                do {try await Task.sleep(nanoseconds:2_000_000_000)} catch {return}
+                if !exiting,!console.usingHardware,!group.anyRunning,!group.configuring {
+                    _=await group.discover(console,desk:desk)
+                }
             }
         }
         .onChange(of:desk.liveActive != nil) {active in
@@ -1236,12 +1241,11 @@ struct DeskLiveReference:View {
             Task {
                 while console.scanning && !Task.isCancelled {try? await Task.sleep(nanoseconds:50_000_000)}
                 guard !Task.isCancelled,desk.liveActive==nil else {return}
-                await console.refresh(force:true)
-                reconcile()
+                _=await group.discover(console,desk:desk,force:true)
             }
         }
         .onChange(of:console.squareModule) {module in
-            if module==nil {Task {await console.refresh(force:true)}}
+            if module==nil {Task {_=await group.discover(console,desk:desk,force:true)}}
             else {reconcile()}
         }
         .onChange(of:console.rows) {_ in reconcile()}
@@ -1842,7 +1846,7 @@ struct DeskLiveRefDetails:View {
     private func groupSummary(_ scope:DeskScopeGroup)->some View {
         let group=console.selected
         let active=scope.busy(group)
-        let warning = !active && scope.reason(console) != nil
+        let warning = !active && (scope.issue != nil || scope.reason(console) != nil)
         return HStack(spacing:7) {
             Circle().fill(warning ? DeskColor.amber:active ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
             Text(warning ? L("Check settings"):rx.status).lineLimit(1)

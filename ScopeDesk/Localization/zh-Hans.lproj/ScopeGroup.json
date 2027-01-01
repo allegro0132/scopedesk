@@ -16,6 +16,7 @@
   "Choose a rolling group or switch to hardware trigger.": "请选择滚动采集组，或切换到硬件触发。",
   "Clock alignment required": "时钟待对齐",
   "Clock setup…": "时钟设置…",
+  "Could not arm {0} and {1}. No other module was started.": "未能武装 {0} 和 {1}。没有启动其他板卡。",
   "Devices and recordings": "设备与记录",
   "Devices and recordings…": "设备与记录…",
   "Display only. Trigger levels refer to the BNC input.": "倍率仅用于显示。触发电平以 BNC 输入端为准。",

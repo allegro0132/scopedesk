@@ -70,6 +70,29 @@ final class DeskScopeGroup: ObservableObject {
     @Published var configuring=false
     @Published var layout=ScopeLayout()
     @Published var issue:String?
+    @Published private(set) var resolvingLaunch=false
+
+    /// The legacy handshake opens both devices under the chassis lock.
+    /// A fleet probe of the first slot can otherwise race our own startup.
+    /// Only wait for a read in this process. Never retry an arm, a failed
+    /// handshake or an unavailable device on behalf of a launch request.
+    func discover(_ console:DeskFleetConsole,desk:DeskModel,force:Bool=false,launch:Bool=false)async->Bool {
+        guard !resolvingLaunch else {return false}
+        if launch {resolvingLaunch=true}
+        defer {if launch {resolvingLaunch=false}}
+        for _ in 0..<100 {
+            guard !Task.isCancelled,!desk.devicesSleeping,!desk.replacingDriver else {return false}
+            if desk.deviceRead==nil && !desk.readingTables && !console.scanning {
+                await console.refresh(force:force)
+                guard !Task.isCancelled,!desk.devicesSleeping,!desk.replacingDriver else {return false}
+                reconcile(console)
+                return true
+            }
+            if !force {return false}
+            do {try await Task.sleep(nanoseconds:50_000_000)} catch {return false}
+        }
+        return false
+    }
 
     func mode(_ plan:FleetPlan)->Mode {
         guard plan.members.count>1,plan.timing == .sharedStart else {return .independent}

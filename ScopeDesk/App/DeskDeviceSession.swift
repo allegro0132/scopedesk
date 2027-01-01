@@ -717,7 +717,13 @@ extension DeskModel {
     func refreshDevices(force: Bool = false, using override: DeskDiscovery? = nil) async {
         guard !Task.isCancelled, !locked, !devicesSleeping, deviceRead == nil, !readingTables else { return }
         #if PXIE_NATIVE_DESK && os(macOS)
-        guard !fleet.usingHardware else {return}
+        guard !fleet.usingHardware,!scopeGroup.anyRunning else {return}
+        // The legacy link and group inventory both check the same service.
+        // The reverse ordering is handled by DeskScopeGroup.discover.
+        if fleet.scanning || scopeGroup.resolvingLaunch {
+            scheduleInventory()
+            return
+        }
         #endif
         #if PXIE_NATIVE_DESK
         guard squareLease==nil else {return}

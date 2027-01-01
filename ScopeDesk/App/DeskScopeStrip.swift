@@ -40,7 +40,7 @@ struct DeskScopeStrip:View {
             Divider()
             Button(L("Select all available")) {configure {console.selectAvailable()}}
                 .disabled(locked || console.selectable.isEmpty)
-            Button(L("Rescan")) {Task {await console.refresh(force:true)}}
+            Button(L("Rescan")) {Task {_=await scope.discover(console,desk:desk,force:true)}}
                 .disabled(console.scanning || editingLocked)
             Button(L("Devices and recordings…")) {scope.configuring=true}
                 .disabled(editingLocked || scope.anyRunning || console.referenceCount>0)
@@ -67,7 +67,7 @@ struct DeskScopeStrip:View {
         let detail=console.operations[id] ?? row?.detail ?? L("Driver service disconnected.")
         let label=HStack(spacing:6) {
             Text(verbatim:id.label).font(mono(12,.semibold))
-            if stale {Text(L("Offline")).font(.caption)}
+            if stale {Text(row==nil ? L("Offline"):L("Unavailable")).font(.caption)}
             else if row?.state == .cold {Text(L("Cold")).font(.caption)}
             else if reserved {Circle().fill(DeskColor.accent).frame(width:6,height:6)}
             else {Text(verbatim:"5160").font(mono(11)).foregroundStyle(DeskColor.muted)}
