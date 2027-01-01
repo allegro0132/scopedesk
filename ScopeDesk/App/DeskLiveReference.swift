@@ -1152,7 +1152,7 @@ struct DeskLiveReference:View {
             if console.referenceCount>0 {
                 Button(L("Stop all triggers")) {receivers.values.forEach {$0.halt()}}
             }
-            if console.scanning {ProgressView().controlSize(.small)}
+            if console.showingScan {ProgressView().controlSize(.small)}
         }
     }
     var body:some View {
@@ -1168,7 +1168,7 @@ struct DeskLiveReference:View {
             } else if let rx=group.selected(console.selected) {
                 DeskLiveRefDetails(rx:rx,console:console,
                     owner:desk,language:language,
-                    modules:console.referenceCount>0 || console.scanning ? AnyView(moduleActions):nil,
+                    modules:console.referenceCount>0 || console.showingScan ? AnyView(moduleActions):nil,
                     sourceCards:group.cards(console.selected),
                     selectCard:{group.select($0,console:console)},scope:group,
                     controlsEnabled:outputReady || console.usingHardware,
@@ -1520,8 +1520,10 @@ struct HardwareTriggerSource:Hashable {
     }
 
     @MainActor func enabled(_ console:DeskFleetConsole)->Bool {
-        !console.scanning && !console.reserved.contains(card) &&
-        console.rows.contains {$0.id==card && $0.adcCheckNotice==nil}
+        // Selecting a connector edits only the draft for this exact
+        // service. A background read cannot arm it or replace its binding.
+        !console.showingScan && !console.reserved.contains(card) &&
+        console.rows.contains {$0.id==card && $0.state != .unavailable && $0.state != .fault && $0.adcCheckNotice==nil}
     }
 }
 
@@ -2192,7 +2194,7 @@ struct DeskLiveRefDetails:View {
             ForEach(choices,id:\.self) {source in
                 Text(verbatim:source.label).tag(source).disabled(!source.enabled(console))
             }
-        }.pickerStyle(.menu).disabled(rx.running || console.scanning)
+        }.pickerStyle(.menu).disabled(rx.running || console.showingScan)
             .accessibilityIdentifier("desk.liveRef.source")
     }
 

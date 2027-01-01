@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// No driver access. Exercise the same model that the main toolbar uses,
@@ -116,6 +117,7 @@ import SwiftUI
         pair.choose(.shared,console:passive)
         precondition(pair.reason(passive)==nil)
         try await discovery(Array(list.prefix(2)))
+        try await idlePoll(Array(list.prefix(2)))
         try await replacement(list)
         try await geometry(list)
         await streamSelection(list)
@@ -536,6 +538,74 @@ import SwiftUI
         let sleeping=await group.discover(console,desk:desk,force:true,launch:true)
         precondition(!sleeping && count.value==1)
         print("Inventory handoff: legacy first, group first, duplicate, cancellation, sleep and pinned launch passed")
+    }
+
+    // Keep a real read pending while the user edits the trigger, requests
+    // a rescan or claims the receiver. The injected reader never opens IOKit.
+    private static func idlePoll(_ rows:[FleetDevice])async throws {
+        let desk=DeskModel(),group=desk.scopeGroup,reads=Counter(),gate=DispatchSemaphore(value:0)
+        let console=DeskFleetConsole(inventory:{_ in
+            let n=reads.next()
+            if (2...5).contains(n) {precondition(gate.wait(timeout:.now()+10) == .success)}
+            if n==5 {return []} // stale result after an acquisition has claimed the card
+            if n==7 {return [rows[0],rows[1].blocked("Disconnected")]}
+            if n>=8 {throw SD200Plan.changed}
+            return rows
+        },prepare:{_ in fatalError("Unexpected acquisition")})
+        await console.refresh(force:true)
+        group.reconcile(console)
+        let cards=group.cards(console.selected),a=cards[0],b=cards[1]
+        let input=ScopeInput(card:a.id,channel:1)
+        group.inspect(input,console:console)
+        let target=HardwareTriggerSource(card:b.id,connector:1)
+        let changes=Counter()
+        let tokens=[console.objectWillChange,group.objectWillChange,a.objectWillChange,b.objectWillChange].map {
+            $0.sink {_ in _=changes.next()}
+        }
+        defer {tokens.forEach {$0.cancel()}}
+        let poll=Task {await group.discover(console,desk:desk)}
+        try await FleetDesktopTests.awaitState {reads.value==2}
+        precondition(console.scanning && !console.showingScan && target.enabled(console))
+        let duplicate=await group.discover(console,desk:desk)
+        precondition(!duplicate && reads.value==2 && changes.value==0)
+        gate.signal()
+        let completed=await poll.value
+        precondition(completed && !console.scanning && changes.value==0 && group.analysisInput(console.selected)==input)
+
+        let second=Task {await group.discover(console,desk:desk)}
+        try await FleetDesktopTests.awaitState {reads.value==3}
+        precondition(target.select(in:cards,console:console,current:a)==b.id)
+        group.select(b.id,console:console)
+        let manual=Task {await group.discover(console,desk:desk,force:true)}
+        gate.signal()
+        _=await second.value
+        try await FleetDesktopTests.awaitState {reads.value==4}
+        precondition(console.scanning && console.showingScan && !target.enabled(console))
+        precondition(group.focus(console.selected)==b.id && b.connector==1 && !group.anyRunning)
+        gate.signal()
+        let refreshed=await manual.value
+        precondition(refreshed && !console.scanning && !console.showingScan && target.enabled(console))
+
+        let third=Task {await group.discover(console,desk:desk)}
+        try await FleetDesktopTests.awaitState {reads.value==5}
+        let stop=StreamStop(),claims=Counter()
+        let lease=Task {try await console.ownReference(b.id,stop:stop);_=claims.next()}
+        try await FleetDesktopTests.awaitState {console.reserved.contains(b.id)}
+        precondition(claims.value==0 && console.scanning && !target.enabled(console))
+        gate.signal()
+        _=await third.value
+        try await lease.value
+        precondition(claims.value==1 && console.rows==rows && !target.enabled(console))
+        await console.endReference(b.id,stop:stop)
+        precondition(reads.value==6 && target.enabled(console) && b.connector==1)
+        _=await group.discover(console,desk:desk)
+        precondition(!target.enabled(console) && group.reason(console) != nil)
+        _=await group.discover(console,desk:desk)
+        precondition(console.rows.isEmpty && !target.enabled(console) && console.message != nil)
+        let afterError=changes.value
+        _=await group.discover(console,desk:desk)
+        precondition(reads.value==9 && changes.value==afterError && !console.scanning && !console.showingScan)
+        print("Idle inventory: stable controls, editable source, manual refresh, exclusive claim and disconnect passed")
     }
 
     static func replacement(_ rows:[FleetDevice])async throws {

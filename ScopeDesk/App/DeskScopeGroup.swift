@@ -247,9 +247,10 @@ final class DeskScopeGroup: ObservableObject {
         let groupIDs=Set(console.groups.map(\.id))
         nextRates=nextRates.filter {console.groups.contains($0.value.plan)}
         active=active.filter {groupIDs.contains($0.key)}
-        analysisInputs=analysisInputs.filter {groupID,input in
+        let keptInputs=analysisInputs.filter {groupID,input in
             console.groups.contains { $0.id==groupID && $0.members.contains {$0.id==input.card} }
         }
+        if keptInputs.count != analysisInputs.count {analysisInputs=keptInputs}
         independent=independent.filter {groupIDs.contains($0.key)}
         phasePair=phasePair.filter {groupIDs.contains($0.key)}
         let plan=console.selected

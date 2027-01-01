@@ -94,10 +94,12 @@ struct DeskFleetPanel:View {
             #if PXIE_NATIVE_DESK
             Text(verbatim:"PXIe-8379  /  \(console.rows.count) × PXIe-5160")
                 .monospacedDigit().foregroundStyle(DeskColor.muted)
-            if console.scanning {ProgressView().controlSize(.small)}
+            if console.showingScan {ProgressView().controlSize(.small)}
             if close==nil {DeskLiveReferenceButton(desk:desk)}
-            Button {Task {await console.refresh(force:true)}} label:{Label(L("Rescan"),systemImage:"arrow.clockwise")}
-                .disabled(console.scanning)
+            Button {Task {_=await desk.scopeGroup.discover(console,desk:desk,force:true)}} label:{
+                Label(L("Rescan"),systemImage:"arrow.clockwise")
+            }
+                .disabled(console.showingScan)
             #endif
             Button {open()} label:{Label(L("Open group…"),systemImage:"folder")}
                 .disabled(console.opening)

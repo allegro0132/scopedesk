@@ -67,7 +67,7 @@ struct DeskScopeStrip:View {
             Button(L("Select all available")) {configure {console.selectAvailable()}}
                 .disabled(locked || console.selectable.isEmpty)
             Button(L("Rescan")) {Task {_=await scope.discover(console,desk:desk,force:true)}}
-                .disabled(console.scanning || editingLocked)
+                .disabled(console.showingScan || editingLocked)
             Button(L("Devices and recordings…")) {scope.configuring=true}
                 .disabled(editingLocked || scope.anyRunning || console.referenceCount>0)
         } label:{
@@ -164,7 +164,7 @@ struct DeskScopeStrip:View {
                 menu
                 DeskDivider(vertical:true).frame(height:18)
                 cards
-                if console.scanning {ProgressView().controlSize(.small)}
+                if console.showingScan {ProgressView().controlSize(.small)}
                 if devices.count>1 {modePicker}
                 focus
                 Button {scope.configuring=true} label:{

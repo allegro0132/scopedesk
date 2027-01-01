@@ -52,7 +52,6 @@ final class DeskFleetConsole: ObservableObject {
     @Published private(set) var groupIssues=[UUID:String]()
     @Published private(set) var records=[Item]()
     @Published var shown:UUID?
-    @Published private(set) var scanning=false
     @Published private(set) var opening=false
     @Published var processing=false
     @Published private(set) var presets=[FleetBinding:TomicFrontPreset]()
@@ -174,7 +173,11 @@ final class DeskFleetConsole: ObservableObject {
     }
     private let inventory:@Sendable (Set<FleetBinding>,[FleetDevice]) throws -> [FleetDevice]
     private var lastIdle=[FleetDevice]()
+    // A passive poll must still exclude competing reads and be joined
+    // before acquisition. Only an explicit inventory check blocks editing.
     private var scanTask:Task<[FleetDevice],Error>?
+    var scanning:Bool {scanTask != nil}
+    @Published private(set) var showingScan=false
     private let prepare:@Sendable (FleetPlan) throws -> any FleetPreview
     init(inventory:(@Sendable (Set<FleetBinding>) throws -> [FleetDevice])?=nil,
          prepare:@escaping @Sendable (FleetPlan) throws -> any FleetPreview = {plan in
@@ -193,13 +196,16 @@ final class DeskFleetConsole: ObservableObject {
 
     func refresh(force:Bool=false) async {
         guard !scanning else {return}
-        scanning=true
-        defer {scanning=false;scanTask=nil}
         let generation=request,occupied=reserved,scan=inventory
         let previous=force ? []:lastIdle
         do {
             let task=Task.detached(priority:.utility) {try scan(occupied,previous)}
             scanTask=task
+            if force {showingScan=true}
+            defer {
+                scanTask=nil
+                if force {showingScan=false}
+            }
             let devices=try await task.value
             guard generation==request else {return}
             lastIdle=devices.filter {$0.state != .unavailable && !occupied.contains($0.id)}
@@ -212,7 +218,11 @@ final class DeskFleetConsole: ObservableObject {
                 discovered=true
             }
         } catch {
-            if generation==request {lastIdle=[];rows=[];message=error.scopeDescription}
+            guard generation==request else {return}
+            lastIdle=[]
+            if !rows.isEmpty {rows=[]}
+            let notice=error.scopeDescription
+            if message != notice {message=notice}
         }
     }
 
