@@ -124,7 +124,9 @@ struct ScopeGrid:Equatable,Sendable {
         guard desk.serial>1,let dt=desk.frame.intervalS,dt>0,dt.isFinite else {return nil}
         let step=dt*1e9
         var first=desk.frame.startS.map {$0*1e9} ?? 0
-        if let (_,progress)=trace.streaming {
+        if trace.frozen != nil {
+            first = -Double(desk.frame.count-1)*step
+        } else if let (_,progress)=trace.streaming {
             // Shared pulses have a common group index. In independent
             // mode the only comparable origin is each card's own tail.
             if shared || desk.frame.metadata.details["retainedGroups"] != nil {

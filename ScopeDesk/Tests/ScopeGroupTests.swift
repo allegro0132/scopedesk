@@ -16,7 +16,7 @@ import SwiftUI
         var row=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,
                             detail:"PXI_Clk10",version:TomicFrontPreset.current)
         row.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
-        row.supportsLiveBus=true;row.liveRefAvailable=true;row.supportsLiveIO2=true
+        row.passiveSquare=true;row.supportsLiveBus=true;row.liveRefAvailable=true;row.supportsLiveIO2=true
         row.supportsLivePilot=true;row.supportsClockDetector=true
         row.recordMemory = .mib2048;row.passiveRate=true;row.freePosition=true
         row.recordDepths=true;row.recordGroups=true;row.recordRing=true
@@ -313,7 +313,10 @@ import SwiftUI
         try await geometry(list)
         await streamSelection(list)
         try await recordingSelection()
+        try await stoppedFrames()
         try await softwareEntries()
+        try await quickSelection()
+        try await squareOwnership()
         try ramAndWriter()
         try await rollingBands(a)
         cursorBoundaries(a)
@@ -397,17 +400,114 @@ import SwiftUI
     }
     private static func recordedPanel()async throws->DeskFleetConsole {
         let devices=rows([2,3])
-        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{Burst($0)})
+        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in
+            let memories=try Dictionary(uniqueKeysWithValues:plan.members.map {
+                ($0.id,try RollingMemory(rate:$0.rate,capacityMiB:$0.windowMiB))
+            })
+            return Burst(plan,memories:memories)
+        })
         await panel.refresh()
         for number in 1...2 {
             panel.start()
             precondition(panel.usingHardware && panel.displayedRecording==nil)
+            try await FleetDesktopTests.awaitState {panel.running[panel.selected.id] != nil}
+            precondition(panel.keeping.isEmpty)
+            panel.keepOnStop(true,group:panel.selected.id)
+            panel.stop(panel.selected.id)
             try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
             precondition(panel.records.count==number && panel.displayedRecording?.number==number,
                          panel.notice ?? "Missing recording")
         }
         return panel
     }
+    private static func squareOwnership()async throws {
+        let devices=rows([2,3,7]),a=devices[0].id,b=devices[1].id
+        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in
+            let rings=try Dictionary(uniqueKeysWithValues:plan.members.map {
+                ($0.id,try RollingMemory(rate:$0.rate,capacityMiB:$0.windowMiB))
+            })
+            return Burst(plan,memories:rings)
+        })
+        let reader=DeskDiscovery(inventory:{fatalError()},stamp:{[]},check:{fatalError()},connect:{fatalError()})
+        let owner=DeskModel(discovery:reader,fleet:panel)
+        owner.hardwareCanvas=true
+        await panel.refresh()
+        let scope=owner.scopeGroup
+        scope.reconcile(panel)
+        scope.toggle(devices[2].id,console:panel)
+        scope.toggle(b,console:panel)
+        precondition(owner.squareNames==["A","B","P7"])
+        precondition(owner.canStartSquare("A") && owner.canStartSquare("B") && owner.canStartSquare("P7"))
+        let stop=StreamStop()
+        try await panel.ownReference(a,stop:stop)
+        precondition(!owner.canStartSquare("A") && owner.canStartSquare("B"))
+        precondition(!panel.claimSquare(a) && panel.claimSquare(b))
+        await panel.endReference(a,stop:stop)
+        precondition(owner.canStartSquare("A") && !owner.canStartSquare("B"))
+        precondition(panel.claimSquare(a) && panel.squareModules==[a,b])
+        precondition(scope.reason(panel) != nil)
+        panel.releaseSquare(a)
+        precondition(panel.squareModules==[b] && !panel.reserved.contains(a))
+        panel.releaseSquare(b)
+        owner.hardwareCanvas=false
+        owner.groupStream=true
+        owner.showingLive=true
+        scope.toggle(b,console:panel,rolling:true)
+        panel.start()
+        try await FleetDesktopTests.awaitState {panel.running[panel.selected.id]?.memories[b]?.progress.retained ?? 0 > 0}
+        owner.startSquare("B")
+        owner.startSquare("A")
+        precondition(owner.squareSources==["A","B"] && panel.squareModules.isEmpty)
+        owner.stopSquare("A")
+        precondition(owner.squareSources==["B"])
+        panel.stopAll()
+        try await FleetDesktopTests.awaitState {!panel.busy && owner.squareSources.isEmpty}
+        print("PFI: independent slots, hardware exclusion both orders, dual rolling controls and STOP release")
+    }
+
+    private static func quickSelection()async throws {
+        let devices=rows([2,3]),a=devices[0].id,b=devices[1].id
+        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{Burst($0)})
+        await panel.refresh()
+        let desk=DeskModel(),scope=desk.scopeGroup
+        scope.reconcile(panel)
+        let capture=DeskScopeCapture(desk:desk,console:panel,scope:scope,hardware:false,switchTrigger:{})
+        precondition(panel.claimSquare(b))
+        let route=DeskScopeCapture.route
+        precondition(route(panel.selected,b,false) == .unavailable)
+        panel.start()
+        precondition(!panel.inUse(panel.selected.id))
+        scope.toggle(b,console:panel,rolling:true)
+        precondition(capture.current==a && route(panel.selected,b,false) == .group)
+        precondition(route(panel.selected,nil,false) == .unavailable)
+        precondition(route(panel.selected,a,true) == .direct)
+        let rebound=FleetBinding(switchID:a.switchID,controller:a.controller,port:a.port,
+            registryID:a.registryID,serviceID:994,bdf:a.bdf)
+        precondition(route(panel.selected,rebound,false) == .unavailable)
+        precondition(!scope.canAdd(b,console:panel,rolling:false))
+        precondition(scope.canAdd(b,console:panel,rolling:true))
+        panel.start()
+        precondition(panel.inUse(panel.selected.id))
+        scope.toggle(b,console:panel,rolling:true)
+        precondition(panel.selected.members.map { $0.id }==[a])
+        try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+        precondition(panel.squareModules==[b] && panel.reserved.contains(b) && panel.frozen?.clips[a] != nil)
+        scope.toggle(b,console:panel,rolling:true)
+        scope.toggle(a,console:panel,rolling:true)
+        precondition(capture.current==b && capture.frozenClip==nil && route(panel.selected,b,true) == .direct)
+        precondition(route(panel.selected,b,false) == .unavailable)
+        panel.releaseSquare(b)
+        for pin in [b,a] {
+            capture.start()
+            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+            precondition(capture.current==pin && capture.frozenClip != nil && desk.error==nil)
+            scope.toggle(pin,console:panel,rolling:true)
+            precondition(capture.current==nil && !capture.canStart)
+            scope.toggle(pin==b ? a:b,console:panel,rolling:true)
+        }
+        print("Quick selection: P3 output and P2 Live, direct handoff, busy pins, stale service, P3 → empty → P2")
+    }
+
     private static func softwareEntries()async throws {
         let devices=rows([2,3]),counter=Counter(),desk=DeskModel()
         let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in _=counter.next();return Burst(plan)})
@@ -427,7 +527,12 @@ import SwiftUI
         precondition(scope.softwareEntry==request && live.running)
         await live.startOnEntry(request)
         try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
-        precondition(scope.softwareEntry==nil && counter.value==1 && panel.records.count==1)
+        precondition(scope.softwareEntry==nil && counter.value==1 && panel.records.isEmpty && panel.unsaved==0)
+        guard let frozen=panel.frozen,let scene=live.scene(segment:0) else {fatalError("Missing stopped page")}
+        precondition(frozen.clips.count==2 && scene.traces.count==2 && live.recording==nil)
+        precondition(scene.traces.allSatisfy {$0.streaming==nil && $0.frozen != nil && $0.clock.samples<=65536})
+        let lines=try await ScopeSampler().read(scene,window:scene.full)
+        precondition(lines.count==4 && lines.values.allSatisfy {!$0.bands.isEmpty})
         live.stop()
         live.configure()
         await panel.refresh()
@@ -452,7 +557,8 @@ import SwiftUI
         scope.requestLive(panel)
         await live.startOnEntry(scope.softwareEntry!)
         try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
-        precondition(panel.records.count==2 && counter.value==2 && panel.unsaved==2 && !live.running)
+        precondition(panel.records.isEmpty && counter.value==2 && panel.unsaved==0 && !live.running)
+        precondition(panel.totalRecordBytes==0 && panel.frozen != nil && panel.frozen?.id != frozen.id)
         let oldPlan=panel.selected
         scope.suggest(.mb200,for:devices[0].id,in:oldPlan)
         precondition(panel.selected==oldPlan && scope.suggestedRate(oldPlan,member:devices[0].id) == .mb200)
@@ -610,6 +716,34 @@ import SwiftUI
             fatalError("Reused a range evicted by wrap")
         } catch {}
         print("Rolling peers: 9 windows, odd ends, wrap, pulse extrema, step boundaries, gaps and stale reads")
+    }
+
+    private static func stoppedFrames()async throws {
+        let panel=try await recordedPanel()
+        let ids=panel.records.map(\.id),size=panel.totalRecordBytes
+        let member=panel.selected.members[0].id
+        var page:UUID?
+        for n in 0..<5 {
+            panel.start()
+            try await FleetDesktopTests.awaitState {panel.running[panel.selected.id] != nil}
+            let current={ [weak ring=panel.running[panel.selected.id]?.memories[member]] in ring }
+            precondition(current() != nil && panel.frozen==nil && panel.keeping.isEmpty)
+            try await FleetDesktopTests.awaitState {(current()?.progress.retained ?? 0)>0}
+            // A held page need not be the newest DMA block. Keep that exact
+            // interval, including when its first sample is odd.
+            let raw=try current()!.read(2..<2051)
+            let frame=try DeskFeed.decode([raw],card:"A",first:2,divisor:current()!.rate.divisor,
+                paired:true,scales:nil,estimate:false,position:2051,live:true,skipSample:true,physicalPorts:[member.port]).frame
+            panel.displayed(frame,card:member,memory:current()!)
+            if n.isMultiple(of:2) {panel.stopAll()} else {panel.stop(panel.selected.id)}
+            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning && current()==nil}
+            guard let frozen=panel.frozen,let clip=frozen.clips[member] else {fatalError("Missing frozen input")}
+            precondition(clip.frame.first==5 && clip.frame.values==frame.values && frozen.id != page)
+            precondition(panel.records.map(\.id)==ids && panel.totalRecordBytes==size && panel.unsaved==2)
+            precondition(panel.displayedRecording==nil && panel.keeping.isEmpty)
+            page=frozen.id
+        }
+        print("Live STOP: 5 rings released, one frozen page, two explicit recordings unchanged")
     }
 
     private static func recordingSelection()async throws {
@@ -1103,29 +1237,37 @@ import SwiftUI
         let capture=DeskScopeCapture(desk:model,console:panel,scope:model.scopeGroup,hardware:false,switchTrigger:{})
         if pair {
             // Switch while both rings are running. The handler must wait
-            // for STOP and publish the completed group before changing tabs.
+            // for STOP and freeze the last frame before changing tabs.
             pickTrigger(1)
         } else {
             capture.stop()
-            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning && panel.records.count==1}
+            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning && panel.frozen != nil}
             await model.refreshDevices(force:true)
-            try await FleetDesktopTests.awaitState {modelAtPlot(host)?.frame.metadata.details["retainedGroups"] != nil}
+            try await FleetDesktopTests.awaitState {modelAtPlot(host)?.frame.metadata.details["physicalPort"]==String(ports[0]) && modelAtPlot(host)?.serial != 1}
             checkPort()
             precondition(counter.value==1 && !capture.running)
             model.openBuffer()
         }
         try await FleetDesktopTests.awaitState {model.hardwareCanvas && modelAtPlot(host)?.serial==1}
         precondition(!model.scopeGroup.anyRunning && !panel.usingHardware && counter.value==1)
-        precondition(model.inGroupWorkspace && !model.showingFleet && panel.unsaved==1)
-        guard case .live(let first)=panel.records.first?.capture else {fatalError("Lost prior RAM recording")}
-        precondition(first.tracks.map { $0.id.port }==ports)
+        precondition(model.inGroupWorkspace && !model.showingFleet && panel.unsaved==0 && panel.records.isEmpty)
+        precondition(panel.frozen?.clips.keys.map(\.port).sorted()==ports)
         try FleetDesktopTests.save(host,prefix+"-hardware",folder)
         pickTrigger(0)
         try await FleetDesktopTests.awaitState {counter.value==2 && panel.usingHardware && !model.hardwareCanvas}
+        try await FleetDesktopTests.awaitState {modelAtPlot(host)?.livePort==ports[0] && (modelAtPlot(host)?.serial ?? 0)>1}
+        try await Task.sleep(nanoseconds:180_000_000)
+        let last=modelAtPlot(host)!.frame
+        panel.keepOnStop(true,group:panel.selected.id)
+        panel.keepOnStop(false,group:panel.selected.id)
         capture.stop()
-        try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning && panel.records.count==2}
-        precondition(counter.value==2 && panel.unsaved==2 && !capture.running)
-        print("Root startup:",ports,"auto-run, hardware idle, software resumes once, both runs retained")
+        try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning && panel.frozen != nil}
+        try await FleetDesktopTests.awaitState {modelAtPlot(host)?.frame.metadata.details["physicalPort"]==String(ports[0])}
+        precondition(counter.value==2 && panel.unsaved==0 && panel.records.isEmpty && !capture.running)
+        precondition(last.values==capture.frozenClip?.frame.values && panel.frozen?.clips.count==ports.count)
+        try await Task.sleep(nanoseconds:240_000_000)
+        try FleetDesktopTests.save(host,prefix+"-frozen",folder)
+        print("Root startup:",ports,"auto-run, hardware idle, software resumes once, frozen frame without history")
     }
 
     private final class CapturedGroup:FleetPreview {
@@ -1204,6 +1346,14 @@ import SwiftUI
             let panel:DeskFleetConsole
             if name=="scope-recordings" {
                 panel=try await recordedPanel()
+                let retained=panel.records.map(\.id),selection=panel.shown
+                scope.panel = .devices
+                try await FleetDesktopTests.render(panel,name:"scope-devices",size:NSSize(width:1040,height:680),folder:folder)
+                precondition(retained.count==2 && selection != nil && panel.shown==selection && panel.records.map(\.id)==retained)
+                scope.panel=nil
+                scope.showRecordings(panel)
+                precondition(scope.panel == .recordings && panel.shown==selection)
+                scope.panel=nil
                 try await FleetDesktopTests.render(panel,name:"scope-library",size:NSSize(width:1130,height:735),folder:folder)
             } else if name=="scope-quad" {
                 var list=rows(ports);list[0].supportsOneRecord=true;list[0].supportsQuadReference=true

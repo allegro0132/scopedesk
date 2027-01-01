@@ -503,7 +503,7 @@ enum FleetDesktopTests {
         } else if name=="comparison",case .live(let group)=console.recording?.capture {
             content=AnyView(DeskFleetPhase(desk:desk,console:console,capture:.live(group)))
         } else {
-            content=AnyView(DeskFleetPanel(desk:desk,console:console))
+            content=AnyView(DeskFleetPanel(desk:desk,console:console,pageMode:["scope-library","history","partial","buffer-replay"].contains(name) ? .recordings:.devices))
         }
         func sized(_ size:NSSize)->some View {
             content.frame(width:size.width,height:size.height)
@@ -684,7 +684,7 @@ enum FleetDesktopTests {
         let first=solo.fleetID(solo.cards[0])
         let arms=Chassis([F.bridge(),device(9,fields:["LiveRefProtocol":PXIeLiveRefVersion]),
                                      device(5,fields:["LiveRefProtocol":PXIeLiveRefVersion])])
-        let armRows=arms.fleetDevices()
+        let armRows=arms.fleetDevices().map { row in var copy=row;copy.passiveSquare=true;return copy }
         precondition(armRows.count==2 && armRows.allSatisfy {$0.liveRefAvailable && !$0.liveRefPending})
         for width:CGFloat in [154,320,1000] {
             let plot=PlotGeometry(CGSize(width:width+76,height:220))
@@ -789,9 +789,9 @@ enum FleetDesktopTests {
         precondition(options.prefix(4).map(\.connector)==[0,1,0,1])
         precondition(options[3].select(in:sources,console:legacyLive,current:a)==b.id)
         precondition(b.input==1 && a.input==0)
-        legacyLive.squareModule=b.id
+        precondition(legacyLive.claimSquare(b.id))
         precondition(options[2].select(in:sources,console:legacyLive,current:a)==nil && b.input==1)
-        legacyLive.squareModule=nil
+        legacyLive.releaseSquare(b.id)
         a.selectPoints(LiveRefSettings.largestRecord)
         b.selectPoints(LiveRefSettings.largestRecord)
         let local=HardwareTriggerSource.choices(sources,console:legacyLive,current:a)
@@ -1018,14 +1018,14 @@ enum FleetDesktopTests {
         let live=DeskFleetConsole(inventory:{_ in armRows},prepare:{_ in fatalError("No hardware operation")})
         await live.refresh()
         let s0=StreamStop(),s1=StreamStop()
-        live.squareModule=armRows[1].id
+        precondition(live.claimSquare(armRows[1].id))
         do {
             try await live.ownReference(armRows[1].id,stop:s1)
             fatalError("The PFI output card cannot also acquire")
         } catch {}
         try await live.ownReference(armRows[0].id,stop:s0)
         precondition(live.reserved==Set(armRows.map(\.id)) && live.referenceCount==1)
-        live.squareModule=nil
+        live.releaseSquare(armRows[1].id)
         precondition(live.reserved==[armRows[0].id] && !s0.requested)
         try await live.ownReference(armRows[1].id,stop:s1)
         precondition(live.busy && live.referenceCount==2 && live.selectable.isEmpty)

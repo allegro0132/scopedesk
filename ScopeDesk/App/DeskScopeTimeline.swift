@@ -155,6 +155,7 @@ struct ScopeTrace:Sendable {
     var calibration:LiveRefDC.Checked?
     var revision:UUID?
     var streaming:(RollingMemory,RollingMemory.Progress)?
+    var frozen:ScopeFrame?
     var finite:Data?
     var segmentIndex:Int?
 
@@ -278,6 +279,19 @@ actor ScopeSampler {
     }
     private func render(_ trace:ScopeTrace,_ range:Range<Int>)async throws->[ScopeLine] {
         if let (memory,p)=trace.streaming {return try rolling(trace,memory,p,range)}
+        if let frozen=trace.frozen {
+            let width=max(1,(range.count+4095)/4096)
+            return frozen.channels.enumerated().compactMap {i,name in
+                guard let values=frozen.values[name] else {return nil}
+                var bands=[ScopeBand]()
+                for a in stride(from:range.lowerBound,to:range.upperBound,by:width) {
+                    let b=min(a+width,range.upperBound),slice=values[a..<b]
+                    bands.append(.init(first:a,last:b-1,low:slice.min()!,high:slice.max()!))
+                }
+                return ScopeLine(input:.init(card:trace.card,channel:i),clock:trace.clock,bands:bands,
+                    millivolts:frozen.unit==ScopeFrame.estimatedMV,corrected:false,lanes:name)
+            }
+        }
         if let body=trace.finite {return try finite(trace,body,range)}
         guard let frame=trace.frame,frame.hit else {return []}
         if let view=trace.display {return tracks(view,trace,range)}
@@ -487,6 +501,8 @@ extension ScopeSampler {
                 }
                 guard rows[0].count==range.count else {continue}
                 samples=rows
+            } else if let frame=trace.frozen {
+                samples=frame.channels.compactMap {name in frame.values[name].map {Array($0[range])}}
             } else if let data=trace.finite {
                 samples=data.withUnsafeBytes {raw in
                     (0...1).map {ch in

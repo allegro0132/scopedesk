@@ -6,7 +6,10 @@ import UniformTypeIdentifiers
 struct DeskFleetPanel:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var console:DeskFleetConsole
+    let pageMode:DeskFleetPage
     var close:(()->Void)?=nil
+    @State private var editingName:UUID?
+    @FocusState private var nameFocused:Bool
     @State private var maintenance:Pending?
     @State private var releasing:DeskFleetConsole.Item?
     @State private var estimate=false
@@ -19,15 +22,12 @@ struct DeskFleetPanel:View {
     }
     private var draft:FleetPlan {console.selected}
     private var running:Bool {console.inUse(draft.id)}
-    private var triggerBinding:Binding<FleetBinding?> {
-        Binding(get:{draft.source},set:{value in console.edit {$0.source=value}})
-    }
 
     var body:some View {
         VStack(spacing:0) {
             header
             #if PXIE_NATIVE_DESK
-            if desk.driverStep != nil {
+            if pageMode == .devices,desk.driverStep != nil {
                 DeskDriverGuide(desk:desk).disabled(console.usingHardware)
             }
             #endif
@@ -36,23 +36,22 @@ struct DeskFleetPanel:View {
                 sidebar.frame(width:235)
                 Divider()
                 VStack(spacing:0) {
-                    if let warning=console.notice {
+                    if let warning=console.message ?? (pageMode == .devices ? console.groupIssues[draft.id]:nil) {
                         HStack {
                             Image(systemName:"exclamationmark.triangle")
                             Text(warning).textSelection(.enabled).lineLimit(4)
                             Spacer()
-                            Button {console.dismissNotice()} label:{Image(systemName:"xmark")}
+                            Button {console.dismissNotice(devices:pageMode == .devices)} label:{Image(systemName:"xmark")}
                                 .buttonStyle(.plain).accessibilityLabel(L("Dismiss"))
                         }.padding(12).foregroundStyle(DeskColor.amber).background(DeskColor.amber.opacity(0.08))
                     }
-                    if let item=console.recording {history(item)}
-                    else {
-                        #if PXIE_NATIVE_DESK
-                        editor
-                        #else
-                        Button(L("Open group…")) {open()}.padding(18)
-                        #endif
+                    if pageMode == .recordings {
+                        if let item=console.recording {history(item)}
+                        else {Text(L("No recording selected")).foregroundStyle(DeskColor.muted).padding(18)}
                     }
+                    #if PXIE_NATIVE_DESK
+                    if pageMode == .devices {moduleList}
+                    #endif
                 }
                 .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             }
@@ -60,7 +59,8 @@ struct DeskFleetPanel:View {
         .background(DeskColor.background)
         .onChange(of:console.shown) {_ in track=nil;page=0;estimate=false}
         #if PXIE_NATIVE_DESK
-        .task {
+        .task(id:pageMode) {
+            guard pageMode == .devices else {return}
             while !Task.isCancelled {
                 if !desk.devicesSleeping && !desk.replacingDriver {await console.refresh()}
                 do {try await Task.sleep(nanoseconds:2_000_000_000)} catch {return}
@@ -88,28 +88,26 @@ struct DeskFleetPanel:View {
             } label:{Label(close==nil ? "ScopeDesk":L("Done"),systemImage:"chevron.left")}
                 .buttonStyle(.plain).disabled(desk.locked)
             Divider().frame(height:18)
-            Label(close==nil ? L("Acquisition groups"):L("Devices and recordings"),systemImage:"square.stack.3d.up")
+            Label(pageMode == .recordings ? L("Recordings"):L("Devices"),systemImage:pageMode == .recordings ? "memorychip":"slider.horizontal.3")
                 .font(.system(size:16,weight:.semibold))
             Spacer()
-            #if PXIE_NATIVE_DESK
-            Text(verbatim:"PXIe-8379  /  \(console.rows.count) × PXIe-5160")
-                .monospacedDigit().foregroundStyle(DeskColor.muted)
-            if console.showingScan {ProgressView().controlSize(.small)}
-            if close==nil {DeskLiveReferenceButton(desk:desk)}
-            Button {Task {_=await desk.scopeGroup.discover(console,desk:desk,force:true)}} label:{
-                Label(L("Rescan"),systemImage:"arrow.clockwise")
+            if pageMode == .recordings {
+                Button {open()} label:{Label(L("Open group…"),systemImage:"folder")}
+                    .disabled(console.opening)
             }
-                .disabled(console.showingScan)
-            #endif
-            Button {open()} label:{Label(L("Open group…"),systemImage:"folder")}
-                .disabled(console.opening)
             #if PXIE_NATIVE_DESK
-            if !console.plans.isEmpty || console.referenceCount>0 {
-                Button(L("Stop all")) {console.stopAll()}.tint(.red)
-            }
-            #else
-            if !console.plans.isEmpty {
-                Button(L("Stop all")) {console.stopAll()}.tint(.red)
+            if pageMode == .devices {
+                Text(verbatim:"PXIe-8379  /  \(console.rows.count) × PXIe-5160")
+                    .monospacedDigit().foregroundStyle(DeskColor.muted)
+                if console.showingScan {ProgressView().controlSize(.small)}
+                if close==nil {DeskLiveReferenceButton(desk:desk)}
+                Button {Task {_=await desk.scopeGroup.discover(console,desk:desk,force:true)}} label:{
+                    Label(L("Rescan"),systemImage:"arrow.clockwise")
+                }
+                    .disabled(console.showingScan)
+                if !console.plans.isEmpty || console.referenceCount>0 {
+                    Button(L("Stop all")) {console.stopAll()}.tint(.red)
+                }
             }
             #endif
         }.padding(.horizontal,18).frame(height:58).background(DeskColor.panel)
@@ -118,51 +116,54 @@ struct DeskFleetPanel:View {
         ScrollView {
             VStack(alignment:.leading,spacing:8) {
                 #if PXIE_NATIVE_DESK
-                if !console.plans.isEmpty {
-                    TimelineView(.periodic(from:.now,by:1)) {_ in resources(console.usage(measure:true))}
+                if pageMode == .devices {
+                    if !console.plans.isEmpty {
+                        TimelineView(.periodic(from:.now,by:1)) {_ in resources(console.usage(measure:true))}
+                    }
+                    HStack {
+                        Text(L("Groups")).font(.headline)
+                        Spacer()
+                        Menu {
+                            Button(L("Load group settings…")) {settings(load:true)}
+                            Button(L("Save group settings…")) {settings(load:false)}
+                                .disabled(draft.members.isEmpty)
+                        } label:{Image(systemName:"ellipsis.circle")}
+                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .help(L("Group settings"))
+                        Button {console.create()} label:{Image(systemName:"plus")}
+                            .accessibilityLabel(L("New group")).accessibilityIdentifier("fleet.new")
+                    }.padding(.bottom,4)
+                    ForEach(console.groups) {group in
+                        let active=console.inUse(group.id)
+                        let issue=console.groupIssues[group.id]
+                        let mode=group.buffer==nil ? "Live":"Buffer"
+                        let source=group.source.map {" · "+$0.label+" ↑"} ?? ""
+                        entry(group.name,mode+" · "+L("{0} modules",group.members.count)+source,
+                              symbol:issue != nil ? "exclamationmark.triangle":active ? "waveform":"square.stack.3d.up",
+                              warning:issue != nil,
+                              selected:group.id==draft.id,active:active) {
+                            console.select(group.id)
+                        }.help(issue ?? group.members.map(\.id.label).joined(separator:" · "))
+                    }
                 }
-                HStack {
-                    Text(L("Groups")).font(.headline)
-                    Spacer()
-                    Menu {
-                        Button(L("Load group settings…")) {settings(load:true)}
-                        Button(L("Save group settings…")) {settings(load:false)}
-                            .disabled(draft.members.isEmpty)
-                    } label:{Image(systemName:"ellipsis.circle")}
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                        .help(L("Group settings"))
-                    Button {console.create()} label:{Image(systemName:"plus")}
-                        .accessibilityLabel(L("New group")).accessibilityIdentifier("fleet.new")
-                }.padding(.bottom,4)
-                ForEach(console.groups) {group in
-                    let active=console.inUse(group.id)
-                    let issue=console.groupIssues[group.id]
-                    let mode=group.buffer==nil ? "Live":"Buffer"
-                    let source=group.source.map {" · "+$0.label+" ↑"} ?? ""
-                    entry(group.name,mode+" · "+L("{0} modules",group.members.count)+source,
-                          symbol:issue != nil ? "exclamationmark.triangle":active ? "waveform":"square.stack.3d.up",
-                          warning:issue != nil,
-                          selected:console.recording==nil && group.id==draft.id,active:active) {
-                        console.select(group.id)
-                    }.help(issue ?? group.members.map(\.id.label).joined(separator:" · "))
-                }
-                Divider().padding(.vertical,10)
                 #endif
-                Text(L("Recordings")).font(.headline)
-                if !console.records.isEmpty {
-                    Text(verbatim:console.recordingSummary).fixedSize(horizontal:false,vertical:true)
-                        .monospacedDigit().font(.caption).foregroundStyle(DeskColor.muted)
-                }
-                if console.records.isEmpty {
-                    Text(L("Stopped captures stay in RAM until saved or released."))
-                        .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
-                }
-                ForEach(console.records.reversed()) {item in
-                    let r=item.capture
-                    let mode=r.plan.buffer == nil ? "Live":"Buffer"
-                    entry(item.title,mode+" · "+item.sizeMiB+" MiB · "+(item.saved==nil ? L("RAM"):L("Saved")),
-                          symbol:item.saved==nil ? "memorychip":"doc",selected:item.id==console.shown,active:false) {
-                        console.shown=item.id
+                if pageMode == .recordings {
+                    Text(L("Recordings")).font(.headline)
+                    if !console.records.isEmpty {
+                        Text(verbatim:console.recordingSummary).fixedSize(horizontal:false,vertical:true)
+                            .monospacedDigit().font(.caption).foregroundStyle(DeskColor.muted)
+                    }
+                    if console.records.isEmpty {
+                        Text(L("To keep the rolling window, choose Keep group recording on stop in Record Live."))
+                            .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+                    }
+                    ForEach(console.records.reversed()) {item in
+                        let r=item.capture
+                        let mode=r.plan.buffer == nil ? "Live":"Buffer"
+                        entry(item.title,mode+" · "+item.sizeMiB+" MiB · "+(item.saved==nil ? L("RAM"):L("Saved")),
+                              symbol:item.saved==nil ? "memorychip":"doc",selected:item.id==console.shown,active:false) {
+                            console.shown=item.id
+                        }
                     }
                 }
             }.padding(14)
@@ -206,56 +207,6 @@ struct DeskFleetPanel:View {
             }
         } catch {console.message=error.scopeDescription}
     }
-    private var editor:some View {
-        VStack(spacing:0) {
-            VStack(alignment:.leading,spacing:12) {
-                HStack(spacing:12) {
-                    TextField(L("Group name"),text:Binding(get:{draft.name},set:{v in console.edit {$0.name=v}}))
-                        .font(.system(size:21,weight:.medium)).textFieldStyle(.plain)
-                        .frame(maxWidth:300).disabled(running)
-                    Button {console.remove()} label:{Image(systemName:"trash")}
-                        .help(L("Delete group")).disabled(running || console.groups.count==1)
-                    Spacer()
-                    Picker(L("Mode"),selection:Binding(get:{draft.buffer != nil},set:{v in
-                        console.edit {$0.buffer=v ? .init():nil}
-                    })) {
-                        Text(verbatim:"Live").tag(false)
-                        Text(verbatim:"Buffer").tag(true)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width:160).disabled(running)
-                    if running {
-                        Button {console.stop(draft.id)} label:{Label(L("Stop group"),systemImage:"stop.fill")}
-                            .tint(.red).buttonStyle(.borderedProminent).controlSize(.large)
-                            .accessibilityIdentifier("fleet.stop")
-                    } else {
-                        Button {console.start()} label:{Label(L("Start group"),systemImage:"play.fill")}
-                            .buttonStyle(.borderedProminent).controlSize(.large)
-                            .disabled(console.reason(draft) != nil || desk.locked || desk.devicesSleeping || desk.replacingDriver)
-                            .accessibilityIdentifier("fleet.start")
-                    }
-                }
-                if let spec=draft.buffer {
-                    DeskFleetBufferControls(console:console,settings:spec).disabled(running)
-                    if spec.analog && spec.segments>1 {groupTiming}
-                } else {groupTiming}
-                if let reason=console.reason(draft) {
-                    Text(reason).foregroundStyle(DeskColor.amber)
-                } else if draft.buffer != nil && draft.timing == .sharedStart {
-                    Text(L("PXI_Clk10 · One analog source. Every listener must confirm the same event count."))
-                        .foregroundStyle(DeskColor.muted)
-                } else if draft.buffer != nil {
-                    Text(L("Local full-rate segments · Each module has its own trigger. In-progress records finish before release."))
-                        .foregroundStyle(DeskColor.muted)
-                } else {
-                    Text(draft.timing == .sharedStart ?
-                         L("PXI_Clk10 · One source, all listeners armed before the pulse. Phase needs a common signal.") :
-                         L("PXI_Clk10 · Independent starts and rates. RAM only."))
-                    .foregroundStyle(DeskColor.muted)
-                }
-            }.padding(18).background(DeskColor.panel)
-            moduleList
-        }
-    }
-
     private func resources(_ load:DeskFleetConsole.Usage)->some View {
         VStack(alignment:.leading,spacing:7) {
             Label(L("{0} groups · {1} in use",console.plans.count,load.owners.count),systemImage:"waveform")
@@ -276,64 +227,77 @@ struct DeskFleetPanel:View {
         .background(DeskColor.well,in:RoundedRectangle(cornerRadius:8)).padding(.bottom,6)
     }
 
-    private var groupTiming:some View {
-        HStack(spacing:14) {
-                    Picker(L("Start"),selection:Binding(get:{draft.timing},set:{v in console.edit {$0.timing=v}})) {
-                        Text(L("Independent")).tag(FleetPlan.Timing.independent)
-                        Text(L("Shared trigger")).tag(FleetPlan.Timing.sharedStart)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width:265)
-                        .disabled(running || draft.members.count<2)
-                    if draft.timing == .sharedStart {
-                        Picker(L("Trigger source"),selection:triggerBinding) {
-                            ForEach(draft.members) {m in Text(m.id.label).tag(Optional(m.id))}
-                        }.frame(width:140).disabled(running)
-                        Text(verbatim:"PXI_Trig0").font(.system(.body,design:.monospaced))
-                    }
-                    Spacer()
-                    if let throughput=draft.liveBytesPerSecond {
-                        Text(verbatim:String(format:"Σ %.4g MB/s",throughput/1e6))
-                            .monospacedDigit().foregroundStyle(DeskColor.muted)
-                            .help(L("Combined nominal payload before PCIe overhead. Actual throughput depends on the shared link."))
-                        Label("\(draft.members.reduce(0){$0+$1.windowMiB}) MiB",systemImage:"memorychip")
-                            .monospacedDigit()
-                    }
-        }
-    }
-    private var moduleList:some View {
-        VStack(spacing:0) {
-            DeskDivider()
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:10) {
-                    if let run=console.running[draft.id] {
-                        if draft.buffer != nil {DeskFleetBufferProgress(run:run)}
-                        else {FleetWaveforms(plan:draft,memories:run.memories,run:run)}
-                    }
-                    HStack {
-                        Text(L("Chassis modules")).font(.headline)
-                        Spacer()
-                        Button(L("Select available")) {console.selectAvailable()}
-                            .disabled(running || console.selectable.isEmpty)
-                        Button(L("Clear selection")) {console.edit {$0.members=[]}}
-                            .disabled(running || draft.members.isEmpty)
-                    }
-                    if console.rows.isEmpty {
-                        Label(L("No PXIe-5160 detected. Connect the chassis to scan automatically."),
-                              systemImage:"cable.connector").foregroundStyle(DeskColor.muted).padding(.vertical,20)
-                    }
-                    ForEach(draft.members.filter { member in !console.rows.contains(where:{$0.id==member.id})}) {item in
-                        HStack {
-                            Label(L("Reselect {0} after reconnection.",item.id.label),systemImage:"cable.connector.slash")
-                                .foregroundStyle(DeskColor.amber)
-                            Spacer()
-                            Button(L("Remove")) {console.toggle(item.id)}.disabled(running)
-                        }
-                    }
-                    let owners=console.usage().owners
-                    ForEach(Array(console.rows.enumerated()),id:\.offset) {_,row in
-                        module(row,owner:owners[row.id])
-                    }
-                }.padding(18)
+    // The first text field in a macOS sheet can be selected automatically.
+    // Create the editor only after a deliberate rename on this group.
+    private var groupName:some View {
+        let id=draft.id
+        return Group {
+            if editingName==id && !running {
+                TextField(L("Group name"),text:Binding(get:{draft.name},set:{value in
+                    guard console.selected.id==id else {return}
+                    console.edit {$0.name=value}
+                }))
+                .textFieldStyle(.plain)
+                .focused($nameFocused)
+                .task {
+                    // Let the button action complete and AppKit install the
+                    // replacement text field before requesting first responder.
+                    do {try await Task.sleep(nanoseconds:50_000_000)} catch {return}
+                    guard editingName==id,console.selected.id==id,!running else {return}
+                    nameFocused=true
+                }
+                .onSubmit {editingName=nil}
+                .onChange(of:nameFocused) {focused in
+                    if !focused && editingName==id {editingName=nil}
+                }
+            } else {
+                Button {editingName=id} label:{
+                    Text(verbatim:draft.name.isEmpty ? L("Group name"):draft.name)
+                        .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(running)
             }
+        }
+        .font(.title3.weight(.medium))
+        .frame(maxWidth:240,alignment:.leading)
+        .accessibilityIdentifier("fleet.name")
+        .onChange(of:id) {_ in editingName=nil}
+        .onChange(of:running) {if $0 {editingName=nil}}
+    }
+
+    private var moduleList:some View {
+        ScrollView {
+            LazyVStack(alignment:.leading,spacing:10) {
+                if draft.buffer != nil,let run=console.running[draft.id] {
+                    DeskFleetBufferProgress(run:run)
+                }
+                HStack(spacing:10) {
+                    groupName
+                    Button {console.remove()} label:{Image(systemName:"trash")}
+                        .help(L("Delete group")).disabled(running || console.groups.count==1)
+                    Spacer()
+                    Button(L("Select available")) {console.selectAvailable()}
+                        .disabled(running || console.selectable.isEmpty)
+                    Button(L("Clear selection")) {console.edit {$0.members=[]}}
+                        .disabled(running || draft.members.isEmpty)
+                }
+                if console.rows.isEmpty {
+                    Label(L("No PXIe-5160 detected. Connect the chassis to scan automatically."),
+                          systemImage:"cable.connector").foregroundStyle(DeskColor.muted).padding(.vertical,20)
+                }
+                ForEach(draft.members.filter { member in !console.rows.contains(where:{$0.id==member.id})}) {item in
+                    HStack {
+                        Label(L("Reselect {0} after reconnection.",item.id.label),systemImage:"cable.connector.slash")
+                            .foregroundStyle(DeskColor.amber)
+                        Spacer()
+                        Button(L("Remove")) {console.toggle(item.id)}.disabled(running)
+                    }
+                }
+                let owners=console.usage().owners
+                ForEach(Array(console.rows.enumerated()),id:\.offset) {_,row in
+                    module(row,owner:owners[row.id])
+                }
+            }.padding(18)
         }
     }
 
@@ -358,6 +322,9 @@ struct DeskFleetPanel:View {
                     Button {console.select(owner.id)} label:{
                         Label(owner.name,systemImage:"waveform").lineLimit(1).foregroundStyle(DeskColor.accent)
                     }.buttonStyle(.plain).help(L("{0} is in use by {1}.",id.label,owner.name))
+                    if owner.buffer==nil,owner.timing == .independent,let run=console.running[owner.id] {
+                        Button(L("Stop module")) {run.stop(id)}
+                    }
                 } else {
                     let state=stateTitle(row)
                     Label(state,systemImage:row.state == .ready ? "checkmark.circle":"circle")
@@ -533,8 +500,7 @@ struct DeskFleetPanel:View {
                 }.disabled(desk.locked)
             }
             ScrollView {
-                FleetWaveforms(plan:plan,memories:Dictionary(uniqueKeysWithValues:tracks.map {($0.id,$0.recording.memory)}),
-                               run:nil)
+                FleetRecordingPreview(plan:plan,memories:Dictionary(uniqueKeysWithValues:tracks.map {($0.id,$0.recording.memory)}))
             }
         }
     }
@@ -561,13 +527,10 @@ struct DeskFleetPanel:View {
 
 /// Rendering consumes reduced immutable tiles, never a live DMA page.
 /// In shared mode show only the intersection that every board still holds.
-private struct FleetWaveforms:View {
+private struct FleetRecordingPreview:View {
     let plan:FleetPlan
     let memories:[FleetBinding:RollingMemory]
-    let run:(any FleetPreview)?
     @State private var frames=[FleetBinding:RollingMemory.View]()
-    @State private var done=Set<FleetBinding>()
-    @State private var errors=[FleetBinding:String]()
     private var identity:[ObjectIdentifier] {plan.ordered.compactMap {memories[$0.id].map(ObjectIdentifier.init)}}
     var body:some View {
         LazyVStack(alignment:.leading,spacing:12) {
@@ -584,15 +547,9 @@ private struct FleetWaveforms:View {
                                             member.rate.samplesPerSecond/1e6,frame.progress.throughput,
                                             Double(frame.progress.retained)/1048576)).monospacedDigit()
                             }
-                            if let run,plan.timing == .independent,!done.contains(member.id) {
-                                Button(L("Stop module")) {run.stop(member.id)}
-                            }
                         }
-                        if let error=errors[member.id] {Text(error).foregroundStyle(DeskColor.amber)}
-                        else {
-                            FleetTrace(frame:frames[member.id]).frame(height:128)
-                                .background(DeskColor.well,in:RoundedRectangle(cornerRadius:6))
-                        }
+                        FleetTrace(frame:frames[member.id]).frame(height:128)
+                            .background(DeskColor.well,in:RoundedRectangle(cornerRadius:6))
                     }
                 }
             }
@@ -600,28 +557,22 @@ private struct FleetWaveforms:View {
         .task(id:identity) {
             frames=[:]
             let data=memories,shared=plan.timing == .sharedStart
-            while !Task.isCancelled {
-                let views=await Task.detached(priority:.utility) { () -> [FleetBinding:RollingMemory.View] in
-                    var common:RollingMemory.Progress?
-                    if shared {
-                        for memory in data.values {
-                            let p=memory.progress
-                            if let old=common {
-                                guard let both=old.intersection(p) else {return [:]}
-                                common=both
-                            } else {common=p}
-                        }
+            let views=await Task.detached(priority:.utility) { () -> [FleetBinding:RollingMemory.View] in
+                var common:RollingMemory.Progress?
+                if shared {
+                    for memory in data.values {
+                        let p=memory.progress
+                        if let old=common {
+                            guard let both=old.intersection(p) else {return [:]}
+                            common=both
+                        } else {common=p}
                     }
-                    let next=data.compactMapValues {$0.view(columns:1400,shared:common)}
-                    return shared && next.count != data.count ? [:]:next
-                }.value
-                guard !Task.isCancelled else {return}
-                frames.merge(views) {_,new in new}
-                guard let run else {return}
-                done=run.finished
-                errors=run.failures
-                do {try await Task.sleep(nanoseconds:100_000_000)} catch {return}
-            }
+                }
+                let next=data.compactMapValues {$0.view(columns:1400,shared:common)}
+                return shared && next.count != data.count ? [:]:next
+            }.value
+            guard !Task.isCancelled else {return}
+            frames=views
         }
     }
 }

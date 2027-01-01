@@ -22,12 +22,14 @@ import SwiftUI
     }
     var identity:Identity {
         .init(group:plan.id,hardware:hardware,pins:plan.members.map(\.id),source:plan.source,
-              reader:current,run:console.running[plan.id].map(ObjectIdentifier.init),recording:hardware && plan.members.count<=2 ? nil:capture?.id)
+              reader:current,run:console.running[plan.id].map(ObjectIdentifier.init),recording:hardware && plan.members.count<=2 ? nil:(capture?.id ?? frozen?.id))
     }
     var running:Bool {console.inUse(plan.id) || (!hardware && scope.softwareEntry?.plan.id==plan.id)}
     var shared:Bool {plan.timing == .sharedStart}
     var current:FleetBinding? {scope.analysisInput(plan)?.card}
     var capture:DeskFleetConsole.Item? {console.displayedRecording}
+    var frozen:DeskFleetConsole.Freeze? {hardware || capture != nil ? nil:console.frozen}
+    var frozenClip:DeskFeed.Clip? {current.flatMap {frozen?.clips[$0]}}
     var active:RollingMemory? {current.flatMap {console.running[plan.id]?.memories[$0]}}
     var recording:SD200LiveRecording? {
         guard let item=capture,case .live(let data)=item.capture else {return nil}
@@ -44,16 +46,40 @@ import SwiftUI
     }
     var rate:RollingRate {plan.members.first {$0.id==current}?.rate ?? .mb80}
     var role:String {shared && current != plan.source ? "B":"A"}
+    // Leave a separately leased PFI output running when only other slots
+    // are selected. A different service on the same slot is not a peer.
+    enum Route {case group,direct,unavailable}
+    static func route(_ plan:FleetPlan,output:FleetBinding?,directReady:Bool)->Route {
+        if let output,!plan.members.isEmpty,plan.buffer==nil,plan.members.allSatisfy({
+            let pin=$0.id
+            return pin.valid && output.valid && pin.bdf != output.bdf &&
+                pin.switchID==output.switchID && pin.controller==output.controller &&
+                pin.port != output.port && pin.registryID != output.registryID && pin.serviceID != output.serviceID
+        }) {return .group}
+        return directReady ? .direct:.unavailable
+    }
+    private var route:Route {
+        guard desk.squareSource != nil else {return console.squareModules.isEmpty ? .group:.unavailable}
+        if desk.hasModuleOutputs && !console.squareModules.isEmpty {
+            let overlap=console.squareModules.intersection(plan.members.map(\.id))
+            if overlap.isEmpty {return .group}
+            guard !hardware,plan.buffer==nil,overlap.allSatisfy({
+                desk.squareIsActive(DeskLiveGroup.roles[$0.port] ?? $0.label)
+            }) else {return .unavailable}
+            return .group
+        }
+        guard !hardware else {return .unavailable}
+        return Self.route(plan,output:desk.independentSquareModule,directReady:desk.readyDirectCommand(plan) != nil)
+    }
     var blocked:String? {
         if plan.members.isEmpty {return L("Select one or more modules.")}
         if hardware && (plan.buffer?.analog != true || !shared || plan.members.count<3) {
             return L("Select an analog source and two or more listeners.")
         }
         if !hardware && plan.buffer != nil {return L("Choose a rolling group or switch to hardware trigger.")}
-        if desk.squareSource != nil && (hardware || desk.directCommand(plan)==nil) {
-            return L("Turn off PFI 1 or include its output card.")
-        }
-        return console.reason(plan)
+        if let reason=console.reason(plan) {return reason}
+        if route == .unavailable {return L("Stop PFI 1 or select a compatible Live group.")}
+        return nil
     }
     var canStart:Bool {
         !running && blocked==nil && !desk.locked && !desk.readingTables && !desk.devicesSleeping &&
@@ -63,11 +89,13 @@ import SwiftUI
         guard canStart else {return}
         if !hardware {scope.applyRates(console)}
         guard canStart else {return}
-        if desk.squareSource != nil {
-            // Only the original, exactly matched transport owns this lease.
-            guard desk.useDirectPlan(plan) else {desk.error=SD200Plan.changed.scopeDescription;return}
+        switch route {
+        case .group:console.start(outputs:desk)
+        case .direct:
+            guard desk.useDirectPlan(plan) else {return}
             desk.startLive()
-        } else {console.start()}
+        case .unavailable:return
+        }
     }
     func stop() {
         scope.cancelLive()
@@ -120,6 +148,14 @@ import SwiftUI
             let traces=data.tracks.compactMap {ScopeTrace.segment($0,segment,key:item.id)}
             return ScopeScene(traces:traces,timing:L("Shared event · sample phase unverified"))
         }
+        if let frozen {
+            let traces=plan.members.compactMap {member -> ScopeTrace? in
+                guard let frame=frozen.clips[member.id]?.frame else {return nil}
+                return ScopeTrace(card:member.id,clock:.init(samples:frame.count,stepNS:1e9/member.rate.samplesPerSecond,
+                    zero:Double(frame.count-1),latest:true),lanes:frame.channels,revision:frozen.id,frozen:frame)
+            }
+            return ScopeScene(traces:traces,timing:L("Stopped"),warning:traces.count != plan.members.count)
+        }
         let memories:[FleetBinding:RollingMemory]
         if let run=console.running[plan.id] {memories=run.memories}
         else if let item=capture,case .live(let data)=item.capture {
@@ -171,6 +207,9 @@ struct DeskScopeAcquisition:View {
     private var capture:DeskFleetConsole.Item? {captureState.capture}
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
+            if captureState.frozenClip != nil {
+                Label(L("Frozen"),systemImage:"pause.circle").foregroundStyle(DeskColor.muted)
+            }
             if !running,let last=console.records.last {
                 recordings(last)
                 Divider()
@@ -216,7 +255,7 @@ struct DeskScopeAcquisition:View {
                 .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
             Button(L("View recordings…")) {
                 console.shown=(current ?? last).id
-                scope.configuring=true
+                scope.panel = .recordings
             }.accessibilityIdentifier("scope.recordings")
         }
     }

@@ -138,7 +138,7 @@
   "Stop group": "停止本组",
   "Stop module": "停止此卡",
   "This trigger route needs the module-group driver.": "当前触发路径需要支持采集组的驱动。",
-  "Stopped captures stay in RAM until saved or released.": "停止后记录保留在内存中，可单独保存或释放。",
+  "To keep the rolling window, choose Keep group recording on stop in Record Live.": "如需保留滚动窗口，请在采集时勾选「录制 → 停止时保留整组记录」。",
   "{0} is busy.": "{0} 正忙。",
   "{0} is in use by {1}.": "{0} 正由「{1}」使用。",
   "{0} groups · {1} in use": "{0} 个组 · 使用 {1} 张卡",

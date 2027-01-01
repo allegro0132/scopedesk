@@ -143,7 +143,7 @@ struct DeskWorkspace: View {
         Group {
             #if os(macOS)
             if desk.showingFleet {
-                DeskFleetPanel(desk:desk,console:desk.fleet)
+                DeskFleetPanel(desk:desk,console:desk.fleet,pageMode:desk.fleetPage)
             } else {
                 #if PXIE_NATIVE_DESK
                 if desk.inGroupWorkspace {
@@ -242,7 +242,6 @@ struct DeskWorkspace: View {
             }
             DeskDivider()
             #if PXIE_NATIVE_DESK
-            if desk.devices.displaying {DeskRecoveryBar(desk:desk)}
             if desk.devices.displaying && desk.devices.bufferMode && desk.sdTransfer == nil &&
                 desk.sdOpening == nil && desk.sdStartReport == nil {
                 DeskBufferBar(desk:desk)

@@ -2,6 +2,11 @@
 import Foundation
 import Combine
 
+enum DeskFleetPage:Identifiable {
+    case devices,recordings
+    var id:Self {self}
+}
+
 protocol FleetPreview: AnyObject, Sendable {
     var plan:FleetPlan {get}
     var memories:[FleetBinding:RollingMemory] {get}
@@ -77,13 +82,16 @@ final class DeskFleetConsole: ObservableObject {
     var displayedRecording:Item? {
         let plan=selected
         guard !inUse(plan.id) else {return nil}
+        #if PXIE_NATIVE_DESK
+        if frozen != nil {return nil}
+        #endif
         if let item=recording,item.capture.plan==plan {return item}
         return records.last {$0.capture.plan==plan}
     }
     var notice:String? {message ?? (recording==nil ? groupIssues[selected.id]:nil)}
-    func dismissNotice() {
+    func dismissNotice(devices:Bool=false) {
         if message != nil {message=nil}
-        else if recording==nil {groupIssues[selected.id]=nil}
+        else if devices || recording==nil {groupIssues[selected.id]=nil}
     }
     var plans:[FleetPlan] {Array(starting.values)+running.values.map(\.plan)}
     struct Usage {
@@ -119,10 +127,21 @@ final class DeskFleetConsole: ObservableObject {
         if measure,complete,load.nominalMBps>0 {load.measuredMBps=observed}
         return load
     }
-    @Published var squareModule:FleetBinding?
+    @Published private(set) var squareModules=Set<FleetBinding>()
+    func claimSquare(_ id:FleetBinding)->Bool {
+        guard !reserved.contains(id),rows.contains(where:{$0.id==id && $0.state == .ready && $0.passiveSquare}) else {return false}
+        squareModules.insert(id)
+        return true
+    }
+    func releaseSquare(_ id:FleetBinding) {squareModules.remove(id)}
+    func rollingOutput(_ id:FleetBinding)->RollingMemory? {
+        guard let plan=usage().owners[id],plan.buffer==nil,let run=running[plan.id],
+              !run.finished.contains(id),let memory=run.memories[id],!memory.stopRequested else {return nil}
+        return memory
+    }
     var reserved:Set<FleetBinding> {
         var ids=Set(operations.keys).union(usage().owners.keys)
-        if let squareModule {ids.insert(squareModule)}
+        ids.formUnion(squareModules)
         return ids
     }
     func inUse(_ id:UUID) -> Bool {starting[id] != nil || running[id] != nil}
@@ -286,6 +305,9 @@ final class DeskFleetConsole: ObservableObject {
     func remove() {
         guard groups.count>1,!inUse(selected.id) else {return}
         let id=selected.id
+        #if PXIE_NATIVE_DESK
+        stoppedPages[id]=nil
+        #endif
         groups.removeAll {$0.id==id}
         groupIssues[id]=nil
         select(groups[0].id)
@@ -491,20 +513,89 @@ final class DeskFleetConsole: ObservableObject {
         }
     }
 
-    func start() {
+    // Stop only needs the last displayed page, never a reference to the
+    // entire rolling ring. Keep explicit recordings separate from this page.
+    struct Freeze:Sendable {
+        let id=UUID()
+        let plan:FleetPlan
+        let clips:[FleetBinding:DeskFeed.Clip]
+
+        init(_ data:FleetRecording,display:(FleetBinding,ScopeFrame)?)throws {
+            plan=data.plan
+            let shared=data.plan.timing == .sharedStart
+            let memories=shared ? data.tracks.map { $0.recording.memory }:[]
+            var result=[FleetBinding:DeskFeed.Clip]()
+            let visible=display.flatMap {id,frame in
+                data.tracks.contains(where:{$0.id==id}) ? frame:nil
+            }
+            for track in data.tracks {
+                let rec=track.recording
+                let scales=rec.scale?.scales
+                let frame:ScopeFrame
+                if let visible,track.id==display?.0 {
+                    frame=visible
+                } else {
+                    guard let p=rec.memory.retained(with:memories) else {throw RollingMemory.invalid}
+                    let start=shared ? visible?.startS.map {Int(($0*rec.memory.rate.samplesPerSecond).rounded())}:nil
+                    let lower=Int(p.groups.lowerBound)*2,upper=Int(p.groups.upperBound)*2
+                    let width=min(visible?.count ?? 65536,upper-lower)
+                    let first=start ?? (upper-width)
+                    // Never pair a held trigger with a newer sample if the
+                    // shared ring has already overwritten that interval.
+                    guard width>=2,first>=lower,first<=upper-width else {continue}
+                    let at=first/2,skip=first%2==1
+                    let raw=try rec.memory.read(UInt64(at)..<UInt64(at+width/2+(skip ? 1:0)))
+                    frame=try DeskFeed.decode([raw],card:rec.receipt.card,first:UInt64(at),
+                        divisor:rec.memory.rate.divisor,paired:true,scales:scales,estimate:true,
+                        position:p.groups.upperBound,live:true,skipSample:skip,physicalPorts:[track.id.port]).frame
+                }
+                result[track.id]=DeskFeed.Clip(frame,scales:scales)
+            }
+            clips=result
+        }
+    }
+    private var lastPages=[UUID:(FleetBinding,ScopeFrame)]()
+    private var stoppedPages=[UUID:Freeze]()
+    @Published private(set) var keeping=Set<UUID>()
+    func keepOnStop(_ enabled:Bool,group:UUID) {
+        guard let run=running[group],run.plan.buffer==nil else {return}
+        if enabled {keeping.insert(group)} else {keeping.remove(group)}
+    }
+    func displayed(_ frame:ScopeFrame,card:FleetBinding,memory:RollingMemory) {
         let plan=selected
-        guard !inUse(plan.id),reason(plan)==nil else {return}
+        guard running[plan.id]?.memories[card]===memory,frame.channels.count==2,
+              frame.metadata.details["physicalPort"]==String(card.port),
+              frame.metadata.details["liveStride"]==nil,(2...1048576).contains(frame.count),
+              frame.count.isMultiple(of:2),let dt=frame.intervalS,
+              abs(dt*memory.rate.samplesPerSecond-1)<1e-6 else {return}
+        lastPages[plan.id]=(card,frame)
+    }
+    var frozen:Freeze? {
+        let plan=selected
+        guard !inUse(plan.id),let page=stoppedPages[plan.id],page.plan==plan else {return nil}
+        return page
+    }
+
+    func start(outputs:DeskModel?=nil) {
+        let plan=selected
+        let pins=squareModules.intersection(plan.members.map(\.id))
+        guard !inUse(plan.id),reason(plan)==nil,
+              pins.isEmpty || (plan.buffer==nil && outputs?.fleet===self) else {return}
         message=nil
         groupIssues[plan.id]=nil
         shown=nil
+        stoppedPages[plan.id]=nil
         starting[plan.id]=plan
         request+=1
         let selectedIDs=Set(plan.members.map(\.id))
         lastIdle.removeAll {selectedIDs.contains($0.id)}
         Task { [prepare,check=scanTask] in
             defer {
+                outputs?.finishRollingTransfer(pins,commit:false)
                 starting[plan.id]=nil
                 running[plan.id]=nil
+                lastPages[plan.id]=nil
+                if keeping.contains(plan.id) {keeping.remove(plan.id)}
                 stopPending.remove(plan.id)
                 request+=1
                 Task {await refresh()}
@@ -512,16 +603,28 @@ final class DeskFleetConsole: ObservableObject {
             do {
                 _=await check?.result
                 guard !stopPending.contains(plan.id) else {return}
+                if !pins.isEmpty {
+                    try await outputs?.releaseToRolling(pins)
+                    guard !stopPending.contains(plan.id) else {return}
+                }
                 let run=try await Task.detached(priority:.userInitiated) {try prepare(plan)}.value
                 guard run.plan==plan else {throw SD200Plan.changed}
                 guard !stopPending.contains(plan.id) else {return}
                 running[plan.id]=run
                 starting[plan.id]=nil
+                outputs?.finishRollingTransfer(pins,commit:true)
                 let result=try await Task.detached(priority:.userInitiated) {try run.acquire()}.value
                 guard result.plan==run.plan,result.plan.sameAcquisition(as:plan) else {throw SD200Plan.changed}
                 publishGeometry(result.plan)
-                let item=retain(result)
-                if selected.id==plan.id && shown==nil {shown=item.id}
+                if case .live(let live)=result,!keeping.contains(plan.id) {
+                    let display=lastPages[plan.id]
+                    stoppedPages[plan.id]=try await Task.detached(priority:.userInitiated) {
+                        try Freeze(live,display:display)
+                    }.value
+                } else {
+                    let item=retain(result)
+                    if selected.id==plan.id && shown==nil {shown=item.id}
+                }
                 if !run.failures.isEmpty {
                     groupIssues[plan.id]=run.failures.map {$0.key.label+" · "+$0.value}.sorted().joined(separator:"\n")
                 }

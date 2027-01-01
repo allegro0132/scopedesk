@@ -76,17 +76,7 @@ struct DeskNavigation: View {
             #if PXIE_NATIVE_DESK
             if desk.hardwareCanvas || desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
                 (inLive || !desk.devices.bufferMode)) {
-                if navigationLocked,let source=desk.squareSource {
-                    // Keep output shutdown accessible while a trigger holds the input.
-                    Menu {
-                        Button(L("Turn off card {0}",source)) {desk.stopSquare()}
-                            .accessibilityIdentifier("desk.trigger.squareOff")
-                    } label:{
-                        Label("PFI 1 · "+source,systemImage:"waveform.path").foregroundStyle(DeskColor.amber)
-                    }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal,5)
-                } else {
-                    DeskSquareOutput(desk:desk,hardwareOptions:hardwareOptions).disabled(navigationLocked)
-                }
+                DeskSquareOutput(desk:desk,hardwareOptions:hardwareOptions,outputsOnly:navigationLocked)
             }
             #endif
         }.padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
@@ -275,7 +265,7 @@ struct DeskLivePanel:View {
     private var pointReady:Bool {
         #if PXIE_NATIVE_DESK && os(macOS)
         if let capture {
-            return !capture.hardware && capture.canStart && desk.directCommand(capture.plan) != nil
+            return !capture.hardware && capture.canStart && desk.readyDirectCommand(capture.plan) != nil
         }
         #endif
         return ready && desk.pointCaptureReady
@@ -400,7 +390,7 @@ struct DeskLivePanel:View {
                     if active {desk.recordLive(samples:n);return}
                     #if PXIE_NATIVE_DESK
                     #if os(macOS)
-                    if let capture,!desk.useDirectPlan(capture.plan) {desk.error=SD200Plan.changed.scopeDescription;return}
+                    if let capture,!desk.useDirectPlan(capture.plan) {return}
                     #endif
                     desk.captureLivePoints(n)
                     #endif
@@ -435,6 +425,16 @@ struct DeskLivePanel:View {
             if let writer=desk.continuous {
                 Button(L("Stop recording")) {writer.finish()}.disabled(writer.finishing)
             }
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if let capture,active {
+                let group=capture.plan.id
+                Toggle(L("Keep group recording on stop"),isOn:Binding(
+                    get:{capture.console.keeping.contains(group)},
+                    set:{capture.console.keepOnStop($0,group:group)}))
+            }
+            Button(L("View recordings…")) {desk.scopeGroup.showRecordings(desk.fleet)}
+                .disabled(active || copying || desk.continuous != nil)
+            #endif
             if let url=desk.lastContinuous {Button(L("Open last recording")) {desk.reviewContinuous(url)}}
             if desk.streamClip != nil {Button(L("Last clip")) {showClip=true}}
         } label:{
@@ -506,7 +506,9 @@ struct DeskLivePanel:View {
 
     private func captureClip() {
         guard let feed,!copying,analysis.serial>1 else {return}
-        let count=finite ? 0:desk.clipSamples,position=historyPosition,port=analysis.livePort
+        let count:Int
+        if case .clip=feed {count=0} else {count=desk.clipSamples}
+        let position=historyPosition,port=analysis.livePort
         #if PXIE_NATIVE_DESK && os(macOS)
         let shared=scopes?.rollingGroup ?? []
         #else
@@ -621,6 +623,9 @@ struct DeskLivePanel:View {
 
     private var feed:DeskFeed? {
         if finite {return segmentClip.map { .clip($0) }}
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let clip=capture?.frozenClip {return .clip(clip)}
+        #endif
         if let recording {
             return .saved(recording,Int((Double(max(0,recording.groups-1))*selected).rounded()))
         }
@@ -674,9 +679,6 @@ struct DeskLivePanel:View {
 
     var body:some View {
         VStack(spacing:0) {
-            #if PXIE_NATIVE_DESK
-            if capture==nil && recording?.replay != true && desk.liveSetup==nil {DeskRecoveryBar(desk:desk)}
-            #endif
             if let clip=desk.streamClip,showClip {
                 DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip,navigation:AnyView(navigation),
                     stop:running ? stopCapture:nil)
