@@ -28,6 +28,11 @@ DIVIDER = {4: 2500, 20: 500, 80: 125, 125: 80, 200: 50, 400: 25, 500: 20, 667: 1
            250: 40, 278: 36, 526: 19, 588: 17, 263: 38, 270: 37}
 PERIOD = {key: div * 4 / 5 for key, div in DIVIDER.items()}
 METHOD = {rate: 0x3ee00 + i for i, rate in enumerate(DIVIDER)}
+# The first 16 rates also have a two-input selector. Keys are legacy
+# rate names, not physical MB/s. D9 was allocated after D8.
+SINGLE_DIVIDER = {**DIVIDER, 833: 12, 1000: 10, 1250: 8, 1111: 9}
+SINGLE_METHOD = {rate: (0x3ee40+i if i < 16 else 0x3ee80+i-16)
+                 for i, rate in enumerate(SINGLE_DIVIDER)}
 PAIR = {4: 0x3ee20, 20: 0x3ee21, 80: 0x3ee22, 200: 0x3ee23, 250: 0x3ee24, 278: 0x3ee25, 263: 0x3ee26, 270: 0x3ee27}
 VERSIONS = (293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309)
 
@@ -72,6 +77,11 @@ def receipt(r, *, paired=False):
         extra.add("launch")
         if "parallelDMA" in r:
             extra.add("parallelDMA")
+    single = "sampledInput" in r
+    if single:
+        require(not paired and type(r["sampledInput"]) is int and r["sampledInput"] in (0, 1)
+                and r.get("version") == 309, "single input")
+        extra.add("sampledInput")
     if "resizeFloor" in r:
         extra.add("resizeFloor")
     require(set(r) == {*ints, *numbers, "centers", "card", "registryID", "restored", *extra} and
@@ -86,12 +96,13 @@ def receipt(r, *, paired=False):
         require(n <= m["measured"] <= frames and maximum < 30000 and maximum <= r["maximumMasterUS"] and
                 total <= r["elapsedUS"] and ((n == maximum == total == 0) or
                 (n and maximum and maximum+n-1 <= total <= maximum*n)), "DMA overlap bounds")
+    divisors = SINGLE_DIVIDER if single else DIVIDER
     minimum = 20 if rate < 200 else 24
     require(r["card"] in ("A", "B") and re.fullmatch("0x[1-9a-f][0-9a-f]{0,15}", r["registryID"]) and
             r["version"] in VERSIONS and (r["version"] >= 296 or rate not in (556, 625)) and
             (r["version"] >= 300 or rate not in (250, 278, 526, 588)) and
             (r["version"] >= 303 or rate not in (263, 270)) and
-            1 <= r["round"] <= 65535 and rate in PERIOD and
+            1 <= r["round"] <= 65535 and rate in divisors and
             capacity in {1 << v for v in range(minimum, 32)} and 1 <= frames <= 0x3fffff00 and
             1 <= r["peakOutstanding"] <= min(frames, 4) and 0 < r["maximumMasterUS"] < 250000 and
             r["restored"] is True and type(r["centers"]) is list and len(r["centers"]) == 2 and
@@ -128,15 +139,19 @@ def receipt(r, *, paired=False):
         require(now <= peak < STRIDE - 4096 - initial and (frames > 1 or now == peak) and
                 now < r["finalCursor"] - total - 4416 and peak < r["finalCursor"] - initial,
                 "backlog geometry")
-    require(0 < r["elapsedUS"] < frames * 250000 and r["elapsedHostUS"] > 0 and
-            r["sampleIntervalNS"] == PERIOD[rate] / 2 and
-            math.isclose(r["nominalBytesPerSecond"], 8e9 / PERIOD[rate], rel_tol=1e-14) and
+    divisor = divisors[rate]
+    window_us = 400000 if single and rate == 4 else 250000
+    require(0 < r["elapsedUS"] < frames * window_us and r["elapsedHostUS"] > 0 and
+            r["sampleIntervalNS"] == divisor * 2 / 5 and
+            math.isclose(r["nominalBytesPerSecond"], (5e9 if single else 1e10) / divisor, rel_tol=1e-14) and
             math.isclose(r["measuredBytesPerSecond"], total * 1e6 / r["elapsedUS"], rel_tol=1e-14),
             "timing or rate")
-    return dict(Method=(PAIR if paired else METHOD)[rate], Round=r["round"], Frames=frames,
+    method = SINGLE_METHOD[rate]+0x20*r["sampledInput"] if single else (PAIR if paired else METHOD)[rate]
+    ratio = (0x01000000 | 2*divisor) if single else (0x02000000 | divisor)
+    return dict(Method=method, Round=r["round"], Frames=frames,
                 Raw=r["finalCursor"], Stop=r["stopCursor"], Previous=r["previousStop"], Bytes=total,
                 HighWater=r["peakOutstanding"], Restored=1, Retained=0, Stage=18, Issue=0, Failure=0,
-                ErrorAt=0, ErrorValue=0, Clock=31, Ratio=0x02000000 | DIVIDER[rate],
+                ErrorAt=0, ErrorValue=0, Clock=31, Ratio=ratio,
                 Front=1000, Offset0=r["centers"][0], Offset1=r["centers"][1], Returned=1, Ready=1)
 
 
@@ -173,6 +188,14 @@ def window(folder, *, manifest=None):
                 commonStart="PXI_Trig0", **evidence)
 
 
+def history_bounds(r):
+    """An 8-byte group holds four samples in mono or two per input in dual."""
+    single = "sampledInput" in r
+    return dict(firstSample=r["firstGroup"] * (4 if single else 2),
+                samplesPerChannel=r["retainedBytes"] // (2 if single else 4),
+                **({"sampledInput": r["sampledInput"]} if single else {}))
+
+
 def array_member(folder, index, *, primary=False):
     fields = set("format file receipt dtype shape channels nominalTiming verifiedVoltage arraySHA256".split())
     if primary:
@@ -181,13 +204,18 @@ def array_member(folder, index, *, primary=False):
         fields.update(("estimatedScale", "tableSHA256"))
     r = index["receipt"]
     card, size = r["card"], r["retainedBytes"]
-    divisor = DIVIDER[r["rate"]]
+    ch = r.get("sampledInput")
+    divisor = (SINGLE_DIVIDER if ch is not None else DIVIDER)[r["rate"]]
+    count = 1 if ch is not None else 2
+    bounds = history_bounds(r)
+    samples = bounds["samplesPerChannel"]
+    labels = [f"Pair02D{divisor}", f"Pair13D{divisor}"]
     name = card + ".npy"
     expected = "PXIe-5160 paired rolling ADC 1" if primary else "PXIe-5160 rolling ADC 1"
     require(set(index) == fields and index["file"] == name and index["format"] == expected and
             index["dtype"] == "<i2" and index["verifiedVoltage"] is False and index["nominalTiming"] is True and
-            identical(index["shape"], [size // 4, 2]) and
-            index["channels"] == [f"Pair02D{divisor}", f"Pair13D{divisor}"], "array metadata")
+            identical(index["shape"], [samples, count]) and
+            index["channels"] == (labels if ch is None else [labels[ch]]), "array metadata")
     if "estimatedScale" in index or "tableSHA256" in index:
         scales = index["estimatedScale"]
         require(re.fullmatch("[0-9a-f]{64}", index["tableSHA256"]) and len(scales) == 2 and
@@ -196,7 +224,7 @@ def array_member(folder, index, *, primary=False):
                     type(s["zeroMV"]) in (float, int) and abs(s["zeroMV"]) < 1000
                     for i, s in enumerate(scales)) and
                 identical([v["offsetDAC"] for v in scales], r["centers"]), "level table")
-    shape = f"({size // 4}, 2)"
+    shape = f"({samples}, {count})"
     desc = "{'descr': '<i2', 'fortran_order': False, 'shape': " + shape + ", }"
     header = b"\x93NUMPY\x01\x00\x76\x00" + desc.encode().ljust(117) + b"\n"
     path = local(folder / name)
@@ -212,7 +240,7 @@ def array_member(folder, index, *, primary=False):
                 codes.byteswap()
             lo, hi = min(lo, min(codes)), max(hi, max(codes))
     require(-512 <= lo <= hi <= 511 and h.hexdigest() == index["arraySHA256"], "ADC range or digest")
-    return dict(card=card, firstSample=r["firstGroup"] * 2, samplesPerChannel=size // 4,
+    return dict(card=card, **bounds,
                 minCode=lo, maxCode=hi, arraySHA256=h.hexdigest())
 
 
@@ -265,8 +293,8 @@ def throughput(records):
                 elapsedUS=elapsed, elapsedHostUS=first["elapsedHostUS"],
                 latestPerCard=[r.get("backlog", {}).get("latestBytes") for r in records],
                 framesPerCard=first["frames"], lapsPerCard=first["laps"], uniqueBytes=size,
-                retainedPerCard=first["retainedBytes"], firstSample=first["firstGroup"]*2,
-                samplesPerChannel=first["retainedBytes"]//4, peakBytes=peak if "backlog" in first else None,
+                retainedPerCard=first["retainedBytes"], **history_bounds(first),
+                peakBytes=peak if "backlog" in first else None,
                 pressureStop=peak >= 128 << 20 if "backlog" in first else None,
                 nominalMBs=round(nominal, 5), payloadMBs=round(size/elapsed, 5),
                 hostMBs=round(size/first["elapsedHostUS"], 5), phaseVerified=False)

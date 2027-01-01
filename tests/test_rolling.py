@@ -25,7 +25,61 @@ def example(rate=4, frame=1, *, round_no=1, previous=0):
                 **(dict(backlog=dict(latestBytes=64,peakBytes=64)) if version >= 296 else {}))
 
 
+def single_example(rate=4, divisor=2500, channel=1, frame=1):
+    r = example(rate if rate in PERIOD else 500, frame)
+    us = int(r["acquiredBytes"] * divisor / 5000) + 1234
+    return dict(r, version=309, rate=rate, sampledInput=channel, elapsedUS=us, elapsedHostUS=us+500,
+                sampleIntervalNS=divisor*2/5, nominalBytesPerSecond=5e9/divisor,
+                measuredBytesPerSecond=r["acquiredBytes"]*1e6/us,
+                backlog=dict(latestBytes=64, peakBytes=64))
+
+
 class RollingAudit(unittest.TestCase):
+    def test_single_selectors_and_history(self):
+        rates = [(key, int(round(period*1.25))) for key, period in PERIOD.items()]
+        rates += [(833, 12), (1000, 10), (1250, 8), (1111, 9)]
+        for i, (rate, div) in enumerate(rates):
+            for ch in (0, 1):
+                with self.subTest(rate=rate, ch=ch):
+                    r = single_example(rate, div, ch, 4)
+                    result = receipt(r)
+                    self.assertEqual(result["Method"], (0x3ee40+i if i<16 else 0x3ee80+i-16)+0x20*ch)
+                    self.assertEqual(result["Ratio"], 0x1000000 | 2*div)
+                    report = throughput([r])
+                    self.assertEqual(report["sampledInput"], ch)
+                    self.assertEqual(report["firstSample"], r["droppedFromHistory"]//2)
+                    self.assertEqual(report["samplesPerChannel"], r["retainedBytes"]//2)
+        for fields in [dict(version=308), dict(sampledInput=True), dict(sampledInput=None),
+                       dict(sampledInput=2), dict(rate=1111), dict(nominalBytesPerSecond=4e6)]:
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                receipt(dict(single_example(), **fields))
+        with self.assertRaises(ValueError):
+            receipt(single_example(), paired=True)
+        with self.assertRaises(ValueError):
+            r = single_example(1111, 9)
+            del r["sampledInput"]
+            receipt(r)
+
+    def test_single_export(self):
+        with TemporaryDirectory() as d:
+            p = Path(d).resolve() / "single.pxlive"
+            p.mkdir()
+            desc = b"{'descr': '<i2', 'fortran_order': False, 'shape': (245760, 1), }"
+            raw = b"\x93NUMPY\x01\x00\x76\x00" + desc.ljust(117) + b"\n" + b"\xff\x01"*245760
+            (p / "A.npy").write_bytes(raw)
+            index = p / "index.json"
+            original = dict(arraySHA256=sha256(raw).hexdigest(), receipt=single_example(), shape=[245760, 1],
+                            channels=["Pair13D2500"], file="A.npy", dtype="<i2", nominalTiming=True,
+                            verifiedVoltage=False, format="PXIe-5160 rolling ADC 1")
+            index.write_text(json.dumps(original))
+            verified = window(p)
+            self.assertEqual((verified["sampledInput"], verified["samplesPerChannel"]), (1, 245760))
+            for change in [dict(shape=[122880, 2]), dict(channels=["Pair02D2500"]),
+                           dict(receipt=single_example(channel=0))]:
+                index.write_text(json.dumps(dict(original, **change)))
+                with self.assertRaises(ValueError):
+                    window(p)
+
     def test_dma_window(self):
         for rate, size in [(4, 1 << 20), (200, 16 << 20)]:
             r = example(rate, 3)
