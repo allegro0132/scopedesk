@@ -1,0 +1,752 @@
+{
+  "chassis": "PXIe-8379",
+  "modules": [
+    "P2 PXIe-5160",
+    "P3 PXIe-5160"
+  ],
+  "inputs": "Disconnected",
+  "pfiOutput": false,
+  "frontEnd": "1 Vpp, DC, 1 MOhm, 20 MHz except for the column order check",
+  "absoluteVoltageVerified": false,
+  "absoluteTimebaseVerified": false,
+  "interleaveGainAndSkewVerified": false,
+  "shortLagOrder": [
+    {
+      "host": 450,
+      "port": 2,
+      "channel": 0,
+      "bandMHz": 300,
+      "records": 2,
+      "pointsPerRecord": 131072,
+      "candidate": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "consistentWindows": 8,
+      "minimumWindowScoreMargin": 0.04403,
+      "adjacentCorrelations": [
+        0.22038,
+        0.22303
+      ],
+      "referenceFit": "weak"
+    },
+    {
+      "host": 450,
+      "port": 2,
+      "channel": 1,
+      "bandMHz": 300,
+      "records": 2,
+      "pointsPerRecord": 131072,
+      "candidate": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "consistentWindows": 8,
+      "minimumWindowScoreMargin": 0.02202,
+      "adjacentCorrelations": [
+        0.20678,
+        0.19333
+      ],
+      "referenceFit": "weak"
+    },
+    {
+      "host": 451,
+      "port": 3,
+      "channel": 0,
+      "bandMHz": 300,
+      "records": 2,
+      "pointsPerRecord": 131072,
+      "candidate": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "consistentWindows": 8,
+      "minimumWindowScoreMargin": 0.02936,
+      "adjacentCorrelations": [
+        0.18176,
+        0.18842
+      ],
+      "referenceFit": "weak"
+    },
+    {
+      "host": 451,
+      "port": 3,
+      "channel": 1,
+      "bandMHz": 300,
+      "records": 2,
+      "pointsPerRecord": 131072,
+      "candidate": [
+        0,
+        2,
+        1,
+        3
+      ],
+      "consistentWindows": 8,
+      "minimumWindowScoreMargin": 0.0444,
+      "adjacentCorrelations": [
+        0.22326,
+        0.22528
+      ],
+      "referenceFit": "weak"
+    }
+  ],
+  "internalComparatorSteps": {
+    "previousHost": 453,
+    "host": 454,
+    "nominalGSps": 5,
+    "points": 131072,
+    "targetsMV": [
+      -40,
+      -20,
+      0,
+      20,
+      40
+    ],
+    "perSetting": {
+      "initial": 9,
+      "candidateComparison": 30,
+      "heldOut": 15
+    },
+    "ordinaryWaitCount": 2,
+    "heldOutMedianAbsErrorMV": 0.98095,
+    "heldOutMaxAbsErrorMV": 4.61813,
+    "settings": [
+      {
+        "port": 2,
+        "channel": 0,
+        "edge": "falling",
+        "previousTestMV": 40,
+        "previousReadingMV": 39.26563,
+        "biasMV": -2.94534,
+        "correctionMV": [
+          2.5,
+          2.5,
+          2.5,
+          2.5,
+          5.0
+        ],
+        "medianErrorsMV": [
+          -0.59756,
+          0.22706,
+          -1.15008,
+          -1.37521,
+          1.30282
+        ],
+        "maximumAbsErrorMV": 4.61813
+      },
+      {
+        "port": 2,
+        "channel": 0,
+        "edge": "rising",
+        "previousTestMV": -40,
+        "previousReadingMV": -38.6777,
+        "biasMV": 1.28063,
+        "correctionMV": [
+          -2.5,
+          -2.5,
+          -2.5,
+          -2.5,
+          0.0
+        ],
+        "medianErrorsMV": [
+          -0.34836,
+          0.12635,
+          -0.12526,
+          -0.98428,
+          1.45753
+        ],
+        "maximumAbsErrorMV": 1.55514
+      },
+      {
+        "port": 2,
+        "channel": 1,
+        "edge": "falling",
+        "previousTestMV": 40,
+        "previousReadingMV": 30.2917,
+        "biasMV": -9.81245,
+        "correctionMV": [
+          7.5,
+          10.0,
+          10.0,
+          10.0,
+          10.0
+        ],
+        "medianErrorsMV": [
+          -2.52843,
+          0.83497,
+          0.26608,
+          -0.62754,
+          -0.67968
+        ],
+        "maximumAbsErrorMV": 3.55251,
+        "ordinaryRearm": {
+          "requestedMV": 40,
+          "activeMV": 50.00715,
+          "waitUS": 4002732,
+          "events": 0,
+          "restored": true
+        }
+      },
+      {
+        "port": 2,
+        "channel": 1,
+        "edge": "rising",
+        "previousTestMV": -40,
+        "previousReadingMV": -35.6116,
+        "biasMV": 4.71566,
+        "correctionMV": [
+          -5.0,
+          -5.0,
+          -5.0,
+          -5.0,
+          -5.0
+        ],
+        "medianErrorsMV": [
+          -0.42797,
+          -0.03564,
+          -0.64714,
+          -0.02826,
+          -0.63167
+        ],
+        "maximumAbsErrorMV": 1.34352
+      },
+      {
+        "port": 3,
+        "channel": 0,
+        "edge": "falling",
+        "previousTestMV": 40,
+        "previousReadingMV": 44.40609,
+        "biasMV": 1.68318,
+        "correctionMV": [
+          -2.5,
+          -2.5,
+          -2.5,
+          -2.5,
+          -2.5
+        ],
+        "medianErrorsMV": [
+          -1.15586,
+          0.55663,
+          -0.34156,
+          -1.15173,
+          -0.86703
+        ],
+        "maximumAbsErrorMV": 2.90405
+      },
+      {
+        "port": 3,
+        "channel": 0,
+        "edge": "rising",
+        "previousTestMV": -40,
+        "previousReadingMV": -30.06751,
+        "biasMV": 10.98261,
+        "correctionMV": [
+          -12.5,
+          -12.5,
+          -10.0,
+          -12.5,
+          -10.0
+        ],
+        "medianErrorsMV": [
+          -1.70862,
+          -1.82142,
+          1.39729,
+          -1.65273,
+          0.84568
+        ],
+        "maximumAbsErrorMV": 1.93987
+      },
+      {
+        "port": 3,
+        "channel": 1,
+        "edge": "falling",
+        "previousTestMV": 40,
+        "previousReadingMV": 21.82002,
+        "biasMV": -19.7011,
+        "correctionMV": [
+          20.0,
+          20.0,
+          20.0,
+          20.0,
+          20.0
+        ],
+        "medianErrorsMV": [
+          -0.56909,
+          0.1269,
+          -0.11696,
+          -0.9797,
+          -0.76382
+        ],
+        "maximumAbsErrorMV": 1.68432,
+        "ordinaryRearm": {
+          "requestedMV": 40,
+          "activeMV": 60.34162,
+          "waitUS": 4004849,
+          "events": 0,
+          "restored": true
+        }
+      },
+      {
+        "port": 3,
+        "channel": 1,
+        "edge": "rising",
+        "previousTestMV": -40,
+        "previousReadingMV": -47.26378,
+        "biasMV": -6.47668,
+        "correctionMV": [
+          7.5,
+          5.0,
+          7.5,
+          7.5,
+          5.0
+        ],
+        "medianErrorsMV": [
+          1.3792,
+          -1.52078,
+          1.0308,
+          0.98359,
+          -1.31304
+        ],
+        "maximumAbsErrorMV": 2.19272
+      }
+    ]
+  },
+  "noEdgeMultiRecord": {
+    "host": 454,
+    "nominalGSps": 5,
+    "verifiedDataTransfer": false,
+    "waits": [
+      {
+        "port": 2,
+        "sampledInput": 0,
+        "points": 524288,
+        "policy": "fill",
+        "recordsPerArm": 2,
+        "holdoffUS": 5000,
+        "arms": 1,
+        "armedUS": 3843157,
+        "triggers": 0,
+        "received": 0
+      },
+      {
+        "port": 2,
+        "sampledInput": 0,
+        "points": 8192,
+        "policy": "circular",
+        "recordsPerArm": 0,
+        "holdoffUS": 0,
+        "arms": 1,
+        "armedUS": 3849642,
+        "triggers": 0,
+        "received": 0
+      },
+      {
+        "port": 2,
+        "sampledInput": 1,
+        "points": 1073741248,
+        "policy": "circular",
+        "recordsPerArm": 0,
+        "holdoffUS": 0,
+        "arms": 1,
+        "armedUS": 3849694,
+        "triggers": 0,
+        "received": 0
+      },
+      {
+        "port": 3,
+        "sampledInput": 0,
+        "points": 536870336,
+        "policy": "fill",
+        "recordsPerArm": 2,
+        "holdoffUS": 5000,
+        "arms": 1,
+        "armedUS": 3821290,
+        "triggers": 0,
+        "received": 0
+      },
+      {
+        "port": 3,
+        "sampledInput": 1,
+        "points": 131072,
+        "policy": "circular",
+        "recordsPerArm": 0,
+        "holdoffUS": 0,
+        "arms": 1,
+        "armedUS": 3849321,
+        "triggers": 0,
+        "received": 0
+      },
+      {
+        "port": 3,
+        "sampledInput": 1,
+        "points": 8192,
+        "policy": "circular",
+        "recordsPerArm": 0,
+        "holdoffUS": 0,
+        "arms": 1,
+        "armedUS": 3826113,
+        "triggers": 0,
+        "received": 0
+      }
+    ]
+  },
+  "rollingRAM": {
+    "windowMiBPerCard": 32,
+    "phaseSynchronized": false,
+    "solo": [
+      {
+        "host": 452,
+        "port": 2,
+        "inputs": [
+          0
+        ],
+        "nominalMSps": 312.5,
+        "elapsedUS": 2841804,
+        "payloadMBs": 572.29189,
+        "uniqueBytes": 1626341376,
+        "samplesPerInput": 16777216,
+        "peakBytes": 142172928,
+        "pressureStop": true,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 2,
+        "inputs": [
+          0
+        ],
+        "nominalMSps": 208.33333,
+        "elapsedUS": 2114995,
+        "payloadMBs": 414.22568,
+        "uniqueBytes": 876085248,
+        "samplesPerInput": 16777216,
+        "peakBytes": 16354368,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 2,
+        "inputs": [
+          1
+        ],
+        "nominalMSps": 250.0,
+        "elapsedUS": 2505930,
+        "payloadMBs": 497.52262,
+        "uniqueBytes": 1246756864,
+        "samplesPerInput": 16777216,
+        "peakBytes": 19304576,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 2,
+        "inputs": [
+          1
+        ],
+        "nominalMSps": 250.0,
+        "elapsedUS": 7046114,
+        "payloadMBs": 496.37648,
+        "uniqueBytes": 3497525248,
+        "samplesPerInput": 16777216,
+        "peakBytes": 19422016,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 2,
+        "inputs": [
+          1
+        ],
+        "nominalMSps": 20.0,
+        "elapsedUS": 1600217,
+        "payloadMBs": 39.93058,
+        "uniqueBytes": 63897600,
+        "samplesPerInput": 16777216,
+        "peakBytes": 29120,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 2,
+        "inputs": [
+          0,
+          1
+        ],
+        "nominalMSps": 20.0,
+        "elapsedUS": 1802961,
+        "payloadMBs": 79.87714,
+        "uniqueBytes": 144015360,
+        "samplesPerInput": 8388608,
+        "peakBytes": 33856,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 3,
+        "inputs": [
+          0
+        ],
+        "nominalMSps": 250.0,
+        "elapsedUS": 4006104,
+        "payloadMBs": 498.49255,
+        "uniqueBytes": 1997012992,
+        "samplesPerInput": 16777216,
+        "peakBytes": 19229248,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 3,
+        "inputs": [
+          0
+        ],
+        "nominalMSps": 20.0,
+        "elapsedUS": 1600556,
+        "payloadMBs": 39.92213,
+        "uniqueBytes": 63897600,
+        "samplesPerInput": 16777216,
+        "peakBytes": 29248,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 3,
+        "inputs": [
+          1
+        ],
+        "nominalMSps": 312.5,
+        "elapsedUS": 2842097,
+        "payloadMBs": 572.23289,
+        "uniqueBytes": 1626341376,
+        "samplesPerInput": 16777216,
+        "peakBytes": 142512448,
+        "pressureStop": true,
+        "restored": true
+      },
+      {
+        "host": 452,
+        "port": 3,
+        "inputs": [
+          1
+        ],
+        "nominalMSps": 208.33333,
+        "elapsedUS": 2114748,
+        "payloadMBs": 414.27406,
+        "uniqueBytes": 876085248,
+        "samplesPerInput": 16777216,
+        "peakBytes": 16103360,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 453,
+        "port": 2,
+        "inputs": [
+          1
+        ],
+        "nominalMSps": 277.77778,
+        "elapsedUS": 60015790,
+        "payloadMBs": 555.1448,
+        "uniqueBytes": 33317453824,
+        "samplesPerInput": 16777216,
+        "peakBytes": 21566464,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 453,
+        "port": 2,
+        "inputs": [
+          0
+        ],
+        "nominalMSps": 277.77778,
+        "elapsedUS": 8021879,
+        "payloadMBs": 554.03346,
+        "uniqueBytes": 4444389376,
+        "samplesPerInput": 16777216,
+        "peakBytes": 21482176,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 453,
+        "port": 2,
+        "inputs": [
+          1
+        ],
+        "nominalMSps": 277.77778,
+        "elapsedUS": 6014714,
+        "payloadMBs": 552.55522,
+        "uniqueBytes": 3323461632,
+        "samplesPerInput": 16777216,
+        "peakBytes": 21299136,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 453,
+        "port": 2,
+        "inputs": [
+          0,
+          1
+        ],
+        "nominalMSps": 20.0,
+        "elapsedUS": 1600128,
+        "payloadMBs": 79.86561,
+        "uniqueBytes": 127795200,
+        "samplesPerInput": 8388608,
+        "peakBytes": 35520,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 453,
+        "port": 3,
+        "inputs": [
+          0
+        ],
+        "nominalMSps": 277.77778,
+        "elapsedUS": 60016921,
+        "payloadMBs": 555.13434,
+        "uniqueBytes": 33317453824,
+        "samplesPerInput": 16777216,
+        "peakBytes": 23665408,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 453,
+        "port": 3,
+        "inputs": [
+          0
+        ],
+        "nominalMSps": 277.77778,
+        "elapsedUS": 8021524,
+        "payloadMBs": 554.05798,
+        "uniqueBytes": 4444389376,
+        "samplesPerInput": 16777216,
+        "peakBytes": 21338176,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 453,
+        "port": 3,
+        "inputs": [
+          1
+        ],
+        "nominalMSps": 277.77778,
+        "elapsedUS": 6014818,
+        "payloadMBs": 552.54567,
+        "uniqueBytes": 3323461632,
+        "samplesPerInput": 16777216,
+        "peakBytes": 21384128,
+        "pressureStop": false,
+        "restored": true
+      },
+      {
+        "host": 453,
+        "port": 3,
+        "inputs": [
+          0,
+          1
+        ],
+        "nominalMSps": 20.0,
+        "elapsedUS": 1600130,
+        "payloadMBs": 79.86551,
+        "uniqueBytes": 127795200,
+        "samplesPerInput": 8388608,
+        "peakBytes": 32448,
+        "pressureStop": false,
+        "restored": true
+      }
+    ],
+    "concurrent": [
+      {
+        "host": 454,
+        "wallSeconds": 30.44384,
+        "sumOfPayloadMBs": 554.06662,
+        "endToEndMBs": 547.19536,
+        "cards": [
+          {
+            "port": 2,
+            "inputs": [
+              1
+            ],
+            "nominalMSps": 138.88889,
+            "elapsedUS": 30067848,
+            "payloadMBs": 277.01894,
+            "uniqueBytes": 8329363456,
+            "samplesPerInput": 16777216,
+            "peakBytes": 18797312,
+            "pressureStop": false,
+            "restored": true
+          },
+          {
+            "port": 3,
+            "inputs": [
+              0
+            ],
+            "nominalMSps": 138.88889,
+            "elapsedUS": 30064729,
+            "payloadMBs": 277.04768,
+            "uniqueBytes": 8329363456,
+            "samplesPerInput": 16777216,
+            "peakBytes": 18828160,
+            "pressureStop": false,
+            "restored": true
+          }
+        ]
+      },
+      {
+        "host": 454,
+        "wallSeconds": 15.39512,
+        "sumOfPayloadMBs": 539.59376,
+        "endToEndMBs": 526.08897,
+        "cards": [
+          {
+            "port": 2,
+            "inputs": [
+              1
+            ],
+            "nominalMSps": 250.0,
+            "elapsedUS": 15010541,
+            "payloadMBs": 499.60994,
+            "uniqueBytes": 7499415552,
+            "samplesPerInput": 16777216,
+            "peakBytes": 20337600,
+            "pressureStop": false,
+            "restored": true
+          },
+          {
+            "port": 3,
+            "inputs": [
+              0
+            ],
+            "nominalMSps": 20.0,
+            "elapsedUS": 15000706,
+            "payloadMBs": 39.98382,
+            "uniqueBytes": 599785472,
+            "samplesPerInput": 16777216,
+            "peakBytes": 485888,
+            "pressureStop": false,
+            "restored": true
+          }
+        ]
+      }
+    ]
+  }
+}
