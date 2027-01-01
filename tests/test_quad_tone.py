@@ -54,6 +54,27 @@ class QuadTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(first, second, 193.7e6, ZERO, changed)
 
+    def test_opposite_errors_do_not_cancel(self):
+        order = [0, 2, 1, 3]
+        good = tone(order)
+        early, late = SKEW.copy(), SKEW.copy()
+        early[2] -= 9
+        late[2] += 9
+        a, b = tone(order, skew=early), tone(order, skew=late)
+        drift = [x[:8192]+y[8192:] for x, y in zip(a, b)]
+        with self.assertRaisesRegex(ValueError, 'local validation'):
+            compare(good, drift, 193.7e6, ZERO)
+        shifted = [x[:4096]+y[4096:8192]+z[8192:] for x, y, z in zip(a, b, good)]
+        with self.assertRaisesRegex(ValueError, 'local validation'):
+            compare(shifted, good, 193.7e6, ZERO)
+        for gain, offset in ((.012, 0), (0., 2)):
+            offset_step = tone(order)
+            for i, sample in enumerate(good[1]):
+                sign = 1 if i < 8192 else -1
+                offset_step[1][i] = round((sample-ZERO)*(1+sign*gain)+ZERO+sign*offset)
+            with self.assertRaisesRegex(ValueError, 'local validation'):
+                compare(good, good, 193.7e6, ZERO, (good, offset_step))
+
     def test_rejected(self):
         order = [3, 0, 2, 1]
         good = tone(order)

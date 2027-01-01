@@ -528,6 +528,17 @@ enum RecordRingTests {
             precondition(abs(phase[i]-model.result.fit.skewPS[i])<0.3)
             precondition(abs(gain[i]-model.result.fit.gain[i])<0.0004)
         }
+        // Opt-in only. Keep pristine, clearly labeled examples outside
+        // the negative tests below. Never replace an existing folder.
+        if let path=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_QUAD_EXAMPLES"],!path.isEmpty {
+            let parent=URL(fileURLWithPath:path,isDirectory:true)
+            try FileManager.default.createDirectory(at:parent,withIntermediateDirectories:true)
+            let name="Synthetic-CH\(ch)-\(s.io.bandwidth)MHz"
+            let example=parent.appendingPathComponent(name,isDirectory:true)
+            try FileManager.default.copyItem(at:bundle,to:example)
+            let note="Offline synthetic data from RecordRingTests. No device was used. These coefficients are for tests only.\n"
+            try Data(note.utf8).write(to:example.appendingPathComponent("SYNTHETIC.txt"),options:.withoutOverwriting)
+        }
         let duplicate=Process()
         duplicate.executableURL=checker.executableURL
         if ch==0 {
@@ -704,9 +715,57 @@ enum RecordRingTests {
         _=try RecordFile.open(folder)
     }
 
+    /// Check the real host page planner even at 2 GiB without reserving a
+    /// second, equally large test record. Times on either side of a group
+    /// boundary exercise the fine-time borrow as well as slot wraparound.
+    static func quadSlots(_ id:FleetBinding)throws {
+        var cases=0
+        for depth in LiveRefSettings.recordSizes.dropFirst(3) {
+            let bytes=(depth+288)*4
+            var rotations=Set<Int>()
+            for position in [0,1,49,137,250,317,500,663,750,999,1000] {
+                var s=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:depth,hold:true,batch:true,
+                                      quarter:2,io:LiveRefIO(oneChannel:OneChannel(1)))
+                s.position=position
+                precondition(s.samples==2*depth && s.sampleBefore==s.visibleBefore*2)
+                for extra in [0,1,bytes/64-11,bytes/64-10,bytes/64+1] {
+                    let dt=s.leadTicks+extra,ref=UInt64(dt+100),written=(dt+s.trailTicks)*64
+                    for borrow in [false,true] {
+                        let fine=(ref<<12) | (borrow ? 0x06e:0x16e)
+                        guard let t=AnalogTiming(start:100,reference:ref,fine:fine,bounds:70...170,
+                                                 divisor:1,triggered:true) else {fatalError("quad timestamp")}
+                        let plan=try RecordRing.Slot(s,t,written:written)
+                        precondition(plan.bytes==bytes && plan.rotation==(extra*64+640-(borrow ? 8:0))%bytes)
+                        rotations.insert(plan.rotation)
+                        let sample=Double(s.sampleBefore)+(borrow ? 3.2:1.2)
+                        precondition(abs(plan.trigger*2-sample)<1e-6)
+                        let witness=plan.seek(0),reference=(dt*64-(borrow ? 8:0))%bytes
+                        precondition(witness>=0 && witness+RecordRing.Slot.check<=bytes)
+                        precondition(witness<=reference && reference+8<=witness+RecordRing.Slot.check)
+                        var prior=0
+                        for page in 1...plan.pages {
+                            let at=plan.seek(page)
+                            precondition(at%128==0 && (page==1 ? at==0 :
+                                prior<at && at+Int(PXIeStreamOverlap)<=prior+RecordRing.Slot.size))
+                            prior=at
+                        }
+                        precondition(prior+RecordRing.Slot.size==bytes)
+                        if bytes==1<<31 {precondition(plan.pages+1==4371)}
+                        rejects {_=try RecordRing.Slot(s,t,written:written+1)}
+                        cases+=1
+                    }
+                }
+            }
+            precondition(rotations.isSuperset(of:[0,bytes-8,bytes-64]))
+        }
+        precondition(cases==13*11*5*2)
+        print("Quad host: 1430 timing/rotation cases, trigger witnesses, every page and overlap through 2 GiB passed")
+    }
+
     static func quad(_ all:[Shot])throws {
         precondition(all.count==12)
         let band=all[0].decoder.settings.io.bandwidth
+        if band==20 {try quadSlots(all[0].decoder.settings.id)}
         precondition([20,175,300].contains(band) && all.allSatisfy {$0.decoder.settings.io.bandwidth==band})
         let profiles=try [reference(all[0],after:all[1]),reference(all[2],after:all[3])]
         print("Reference DMA: 2 inputs × 2 alignments × 2 records, same-fit verification, missing, repeated, reordered and drifted re-arms rejected")

@@ -258,7 +258,7 @@ final class DeskScopeGroup: ObservableObject {
         }
         for row in console.rows {receivers[row.id]?.reflectFront(row)}
         for (id,rx) in receivers where !ids.contains(id) && !rx.running && !rx.outputUncertain &&
-            !rx.balanceUnconfirmed && !rx.savingRecords && !rx.openingRecords &&
+            !rx.balanceUnconfirmed && !rx.savingRecords && !rx.savingQuad && !rx.openingRecords &&
             rx.archive==nil && rx.history.frames.isEmpty {
             receivers[id]=nil;subscriptions[id]=nil
         }

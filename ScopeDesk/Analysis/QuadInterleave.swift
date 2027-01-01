@@ -128,6 +128,34 @@ enum QuadInterleave {
         return Estimate(fit:fit,imageDBc:10*log10(max(1e-24,image/carrier)))
     }
 
+    /// Opposite phase or gain jumps can cancel in a whole-record tone
+    /// projection. Bound each local residual with the *same* four filters.
+    /// Never refit the correction or the frequency inside these windows.
+    private struct Residual {
+        var gain=0.0,offset=0.0,skew=0.0
+        mutating func include(_ fit:Fit,_ order:[Int])throws {
+            guard fit.order==order else {throw Failure.unstable}
+            for k in 0..<4 {
+                gain=max(gain,abs(fit.gain[k]-1))
+                offset=max(offset,abs(fit.offsetCode[k]))
+                skew=max(skew,abs(fit.skewPS[k]))
+            }
+            guard gain<=0.004,offset<=0.6,skew<=3 else {throw Failure.unstable}
+        }
+    }
+
+    private static func local(_ corrected:[[Double]],groups:Int,hz:Double,zero:Double,
+                              order:[Int])throws->Residual {
+        let n=corrected[0].count,parts=groups>=32768 ? 4:2
+        var peaks=Residual()
+        for i in 0..<parts {
+            let range=(i*n/parts)..<((i+1)*n/parts)
+            let check=try estimate(corrected.map {Array($0[range])},hz:hz,zero:zero)
+            try peaks.include(check.fit,order)
+        }
+        return peaks
+    }
+
     /// Fit on the leading half. The second half independently locates
     /// the frequency and order and is never used to adjust a coefficient.
     static func calibrate(_ columns:[[Double]],near nominal:Double,zero:Double)throws->Result {
@@ -140,6 +168,8 @@ enum QuadInterleave {
         let test=columns.map {Array($0.suffix(n))}
         let f=try InterleaveDSP.carrier(training[0],nominal)
         let model=try estimate(training,hz:f,zero:zero).fit
+        let (_,corrected)=try model.apply(training,zero:zero)
+        _=try local(corrected,groups:n,hz:f,zero:zero,order:model.order)
         return try verify(model,trainingHz:f,columns:test,near:nominal,zero:zero)
     }
 
@@ -156,12 +186,11 @@ enum QuadInterleave {
         guard before.fit.order==model.order else {throw Failure.unstable}
         let (_,adjusted)=try model.apply(test,zero:zero)
         let after=try estimate(adjusted,hz:g,zero:zero)
-        guard after.fit.order==model.order else {throw Failure.unstable}
+        var residual=try local(adjusted,groups:n,hz:g,zero:zero,order:model.order)
+        try residual.include(after.fit,model.order)
         let result=Result(fit:model,trainingHz:f,validationHz:g,groupsPerSet:n,
             beforeDBc:before.imageDBc,afterDBc:after.imageDBc,
-            maxGainError:after.fit.gain.map {abs($0-1)}.max()!,
-            maxOffsetCode:after.fit.offsetCode.map {abs($0)}.max()!,
-            maxSkewPS:after.fit.skewPS.map {abs($0)}.max()!)
+            maxGainError:residual.gain,maxOffsetCode:residual.offset,maxSkewPS:residual.skew)
         guard result.valid else {throw Failure.unstable}
         return result
     }

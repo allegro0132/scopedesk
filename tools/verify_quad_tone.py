@@ -61,10 +61,10 @@ def carrier(samples, target):
     return freq
 
 
-def fit_tone(lanes, target):
+def fit_tone(lanes, target, *, fixed=False):
     """Unweighted least squares for DC, cosine and sine, one column at a time."""
     n = len(lanes[0])
-    f = carrier(lanes[0], target)
+    f = target if fixed else carrier(lanes[0], target)
     a = TAU*f/GROUP_HZ
     c = [math.cos(a*k) for k in range(n)]
     s = [math.sin(a*k) for k in range(n)]
@@ -111,6 +111,31 @@ def characterize(f, z, dc, zero):
                 image_dbc=20*math.log10(max(1e-12, image/abs(sum(relative)))))
 
 
+def project(model, f, p, bias, zero):
+    corrected = [v*cmath.exp(-1j*TAU*f*model['skew_ps'][k]/PS)/model['gain'][k]
+                 for k, v in enumerate(p)]
+    centers = [zero+(v-zero-model['offset_code'][k])/model['gain'][k] for k, v in enumerate(bias)]
+    after = characterize(f, corrected, centers, zero)
+    require(after['order'] == model['order'], 'corrected column order')
+    return after
+
+
+def local_residuals(lanes, model, hz, zero, full=None):
+    """Look for opposite changes that a single averaged phasor can hide."""
+    n = len(lanes[0])
+    parts = 4 if n >= 32768 else 2
+    blocks = [full] if full is not None else []
+    for k in range(parts):
+        window = [x[n*k//parts:n*(k+1)//parts] for x in lanes]
+        _, phasors, bias = fit_tone(window, hz, fixed=True)
+        blocks.append(project(model, hz, phasors, bias, zero))
+    gain = max(abs(v-1) for b in blocks for v in b['gain'])
+    offset = max(abs(v) for b in blocks for v in b['offset_code'])
+    skew = max(abs(v) for b in blocks for v in b['skew_ps'])
+    require(gain <= .004 and offset <= .6 and skew <= 3, 'local validation outside limits')
+    return gain, offset, skew
+
+
 def compare(first, second, target, zero, rearm=()):
     """Train on part of the first record. Require two disjoint checks."""
     require(math.isfinite(target) and 50e6 <= target <= 500e6 and abs(zero) < 128, 'expected tone or scale')
@@ -119,23 +144,19 @@ def compare(first, second, target, zero, rearm=()):
     n = len(first[0])
     require(16384 <= n <= 65536 and all(len(x) == n for r in records for x in r), 'record length')
     require(all(-512 < min(x) <= max(x) < 511 for r in records for x in r), 'clipped ADC word')
-    freq, z, dc = fit_tone([x[:n//2] for x in first], target)
+    training = [x[:n//2] for x in first]
+    freq, z, dc = fit_tone(training, target)
     model = characterize(freq, z, dc, zero)
+    local_residuals(training, model, freq, zero)
     checks = []
     for block in ([x[n//2:] for x in first], second, *rearm):
         f, p, bias = fit_tone(block, target)
         require(abs(f-freq) <= max(10000, freq*1e-4), 'carrier drift')
         before = characterize(f, p, bias, zero)
         require(before['order'] == model['order'], 'column order changed')
-        corrected = [v*cmath.exp(-1j*TAU*f*model['skew_ps'][k]/PS)/model['gain'][k]
-                     for k, v in enumerate(p)]
-        centers = [zero+(v-zero-model['offset_code'][k])/model['gain'][k] for k, v in enumerate(bias)]
-        after = characterize(f, corrected, centers, zero)
-        gain = max(abs(v-1) for v in after['gain'])
-        offset = max(map(abs, after['offset_code']))
-        skew = max(map(abs, after['skew_ps']))
-        require(after['order'] == model['order'] and gain <= .004 and offset <= .6 and skew <= 3 and
-                after['image_dbc'] <= max(-58, before['image_dbc']-6), 'validation outside limits')
+        after = project(model, f, p, bias, zero)
+        gain, offset, skew = local_residuals(block, model, f, zero, after)
+        require(after['image_dbc'] <= max(-58, before['image_dbc']-6), 'image outside limits')
         checks.append(dict(hz=f, max_gain_error=gain, max_offset_code=offset, max_skew_ps=skew,
                            raw_image_dbc=before['image_dbc'], projected_image_dbc=after['image_dbc']))
     return dict(fit_hz=freq, columns=model, validation=checks, absolute_timebase_verified=False,
@@ -213,6 +234,8 @@ def analyze(folder, mhz=None, start=1, rearm=None):
     if bundle is not None:
         check_report(meta, json.loads((bundle/'report.json').read_text()), check)
         check['report_verified'] = True
+        if (bundle/'SYNTHETIC.txt').is_file():
+            check['synthetic_fixture'] = True
     check.update(sampled_input=report['sampled_input'], records=[start, start+1], groups=len(data[0][0]),
                  internal_reference=report['internal_reference'])
     return check

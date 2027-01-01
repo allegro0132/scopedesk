@@ -166,7 +166,7 @@ import SwiftUI
         row.canChooseHardwareBand=available
         return row
     }
-    private static func quadBand(_ id:FleetBinding,_ other:FleetBinding)async {
+    private static func quadBand(_ id:FleetBinding,_ other:FleetBinding)async throws {
         let panel=await console([coldQuad(id),coldQuad(other,available:false)])
         let initial=panel.selected
         precondition(panel.initializationPreset(id).bandMHz==20)
@@ -187,19 +187,47 @@ import SwiftUI
         precondition(panel.initializationPreset(id).bandMHz==20)
         panel.toggle(id)
         precondition(panel.initializationPreset(id).bandMHz==300)
+        // A manually prepared front has the quad protocol, but never
+        // advertises the passive two-input ring or its group/depth flags.
         for band in [175,300,20] {
             var warm=device(id)
             warm.supportsOneRecord=true
+            warm.supportsQuadReference=true
+            warm.recordDepths=false;warm.recordGroups=false;warm.recordRing=false
+            warm.liveAvailable=band==20
+            warm.passiveRate=false
             warm.front=TomicFrontPreset(rangeMV:1000,bandMHz:band)
-            rx.reflectFront(warm)
-            precondition(rx.selectSampling(OneChannel(1),on:warm))
-            precondition(rx.settings.io.bandwidth==band && rx.settings.inputs==[1])
+            let panel=await console([warm]),scope=DeskScopeGroup()
+            scope.reconcile(panel)
+            let receiver=scope.receivers[id]!
+            for channel in 0...1 {
+                precondition(receiver.selectSampling(OneChannel(channel),on:warm))
+                receiver.selectConnector(1-channel)
+                precondition(receiver.canCheckQuad(panel))
+                for points in LiveRefSettings.recordSizes {
+                    receiver.selectPoints(points)
+                    for dual in [false,true] {
+                        receiver.dual=dual
+                        receiver.pairHoldoff = .us5000
+                        let s=receiver.settings
+                        precondition(s.io.bandwidth==band && s.samples==2*points && s.inputs==[channel])
+                        precondition(s.input==1-channel && receiver.canArm(panel) && scope.reason(panel)==nil)
+                        if dual {
+                            let pair=try RecordGroupPlan(s,buffer:.init(policy:.fill,limit:2))
+                            precondition(pair.capacity==2 && pair.source.samples==2*points)
+                        } else {precondition(RecordRing.supports(s))}
+                    }
+                }
+            }
+            precondition(!panel.usingHardware && receiver.selectSampling(nil,on:warm))
+            precondition(!receiver.fullSlot && receiver.settings.io.oneChannel==nil)
         }
+        print("Manually prepared quad inputs: 192 plans at 20, 175 and 300 MHz, no passive ring, no acquisition")
     }
 
     static func quadReceiver()async throws {
         var devices=rows([2,7])
-        await quadBand(devices[0].id,devices[1].id)
+        try await quadBand(devices[0].id,devices[1].id)
         devices[0].supportsOneRecord=true
         devices[0].supportsQuadReference=true
         let panel=await console(devices),scope=DeskScopeGroup()
