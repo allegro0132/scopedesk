@@ -64,12 +64,6 @@ struct DeskNavigation: View {
         let inLive = desk.hardwareCanvas || (desk.showingLive && desk.playback == nil)
         let device = !desk.hardwareCanvas && desk.devices.displaying && !inLive && desk.playback == nil
         HStack(spacing: 2) {
-            #if PXIE_NATIVE_DESK && os(macOS)
-            tab(L("Groups"),"square.stack.3d.up","openGroups",false) {
-                desk.hardwareCanvas=false
-                desk.presentFleet()
-            }.disabled(desk.locked || desk.readingTables || desk.squareSource != nil || desk.squareLease != nil)
-            #endif
             tab(L("Hardware"), "cpu", "hardwareSettings", device && !desk.devices.bufferMode) {
                 if let hardware { hardware() } else { leaveResult(); desk.openHardwareSettings() }
             }.disabled(hardware == nil && desk.locked)
@@ -207,7 +201,10 @@ struct DeskLivePanel:View {
     }
     private var ready:Bool {
         #if PXIE_NATIVE_DESK
-        !desk.locked && !desk.readingTables && desk.squareCompatible(desk.liveCard) &&
+        #if os(macOS)
+        guard desk.softwareSelectionValid else {return false}
+        #endif
+        return !desk.locked && !desk.readingTables && desk.squareCompatible(desk.liveCard) &&
         desk.liveTarget?.liveAvailable(card:desk.liveCard,rate:desk.liveRate)==true
         #else
         false
@@ -519,6 +516,12 @@ struct DeskLivePanel:View {
         VStack(spacing:0) {
             #if PXIE_NATIVE_DESK
             if recording?.replay != true && desk.liveSetup==nil {DeskRecoveryBar(desk:desk)}
+            #endif
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if desk.softwareScope,recording?.replay != true,!showClip {
+                DeskScopeSoftwareStrip(desk:desk,console:desk.fleet,scope:desk.scopeGroup,
+                    blocked:active || desk.locked || desk.readingTables || desk.liveSaving || copying)
+            }
             #endif
             if let clip=desk.streamClip,showClip {
                 DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip,navigation:AnyView(navigation))
@@ -995,7 +998,14 @@ struct DeskLivePanel:View {
     private var liveParameters:some View {
         let choices=RollingRate.choices(paired:desk.liveCard=="AB",version:desk.liveTarget?.version)
         return Group {
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if !desk.softwareScope {modulePicker}
+            else if let reason=liveBlockReason {
+                Text(reason).font(.caption).foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+            }
+            #else
             modulePicker
+            #endif
             Text(L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
                 .font(.caption).foregroundStyle(DeskColor.muted)
             #if PXIE_NATIVE_DESK

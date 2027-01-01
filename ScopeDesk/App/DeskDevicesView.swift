@@ -278,7 +278,7 @@ struct DeskDeviceWorkspace: View {
             }
             #if PXIE_NATIVE_DESK && os(macOS)
             if desk.fleetPreferred {
-                Button {desk.presentFleet()} label:{Label(L("Acquisition groups"),systemImage:"square.stack.3d.up")}
+                Button {desk.enterHardwareCanvas()} label:{Label(L("Hardware trigger"),systemImage:"waveform.path.ecg")}
                     .disabled(desk.locked)
             }
             #endif

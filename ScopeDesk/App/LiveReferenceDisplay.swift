@@ -310,9 +310,17 @@ struct LiveRefPresentation:Sendable {
     let listener:LiveRefDisplay?
     let timing:LiveBusTiming?
     init(_ frame:LiveRefFrame,enabled:Bool,calibration:LiveRefDC.Checked?,
-         prior:[LiveRefFrame],pair:LiveBusHistory?,peerCal:LiveRefDC.Checked?,train:Bool)throws {
-        guard (frame.settings.io.bus == .source)==(pair != nil),
-              frame.settings.io.bus != .listener else {throw LiveRefFrame.invalid}
+         prior:[LiveRefFrame],pair:LiveBusHistory?,peerCal:LiveRefDC.Checked?,train:Bool,
+         groupMember:Bool=false)throws {
+        if groupMember {
+            // A divided short record follows the Multi-Record pair protocol.
+            // It has no legacy LiveBusHistory. Its peer was verified at seal.
+            guard frame.settings.grouped,frame.settings.io.bus != nil,frame.recordArm != nil,
+                  pair==nil else {throw LiveRefFrame.invalid}
+        } else {
+            guard (frame.settings.io.bus == .source)==(pair != nil),
+                  frame.settings.io.bus != .listener else {throw LiveRefFrame.invalid}
+        }
         source=try LiveRefDisplay(frame,enabled:enabled,calibration:calibration,prior:prior)
         if let pair {
             guard let second=pair.other(frame) else {throw LiveRefFrame.invalid}

@@ -1,0 +1,315 @@
+import AppKit
+import SwiftUI
+
+/// No driver access. Exercise the same model that the main toolbar uses,
+/// with exact service identities and verified pairs, including non-AB ports.
+@MainActor enum ScopeGroupTests {
+    static func rows(_ ports:[Int])->[FleetDevice] {
+        ports.map {port in
+            let id=FleetBinding(switchID:77,controller:78,port:port,registryID:UInt64(300+port),
+                                serviceID:UInt64(800+port),bdf:"\(30+port):0:0")
+            var row=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,
+                                detail:"PXI_Clk10",version:TomicFrontPreset.current)
+            row.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
+            row.supportsLiveBus=true;row.liveRefAvailable=true;row.supportsLiveIO2=true
+            row.supportsLivePilot=true;row.supportsClockDetector=true
+            row.recordMemory = .mib2048;row.passiveRate=true;row.freePosition=true
+            row.recordDepths=true;row.recordGroups=true;row.recordRing=true
+            row.routeCapacity=8;row.manualRound=1;row.edgeAvailable=true
+            return row
+        }
+    }
+    static func console(_ rows:[FleetDevice])async->DeskFleetConsole {
+        let result=DeskFleetConsole(inventory:{_ in rows},prepare:{_ in fatalError("Unexpected acquisition")})
+        await result.refresh()
+        return result
+    }
+    static func run()async throws {
+        let list=rows([9,2,12,7]),a=list[0].id,b=list[1].id,c=list[2].id,d=list[3].id
+        let solo=await console([list[0]]),scope=DeskScopeGroup()
+        scope.reconcile(solo)
+        precondition(solo.selected.members.map(\.id)==[a] && scope.focus(solo.selected)==a)
+        precondition(scope.reason(solo)==nil && scope.armers(solo.selected).count==1)
+        scope.choose(.phase,console:solo)
+        precondition(scope.mode(solo.selected) == .independent)
+        scope.toggle(a,console:solo)
+        await solo.refresh()
+        precondition(solo.selected.members.isEmpty && scope.reason(solo) != nil)
+        scope.toggle(a,console:solo)
+        precondition(scope.reason(solo)==nil)
+        let many=await console(list)
+        scope.reconcile(many)
+        precondition(scope.armers(many.selected).count==4)
+        scope.toggle(c,console:many)
+        scope.toggle(b,console:many)
+        scope.select(d,console:many)
+        many.change(a,rate:.mb4,window:16)
+        many.change(d,rate:.mb200,window:32)
+        let rx=scope.receivers[d]!,peer=scope.receivers[a]!
+        rx.selectPoints(65536);rx.input=1;rx.rising=false;rx.steps=16
+        rx.dual=true;rx.pairHoldoff=InputHoldoff.allCases.last!
+        peer.io.divider=RollingRate.mb80.divisor
+        let x=rx.settings,y=peer.settings
+        precondition(scope.focus(many.selected)==d && scope.reason(many)==nil)
+        scope.choose(.shared,console:many)
+        precondition(many.selected.ordered.map(\.id)==[d,a])
+        precondition(scope.armers(many.selected).map(\.id)==[d])
+        precondition(rx.listenerID==a && rx.busPlan?.listener.dual==true && scope.reason(many)==nil)
+        for n in LiveRefSettings.recordSizes {
+            rx.selectPoints(n)
+            precondition(rx.busPlan?.listener.points==n && scope.reason(many)==nil)
+        }
+        rx.selectPoints(x.points)
+        scope.choose(.phase,console:many)
+        precondition(scope.mode(many.selected) == .phase && scope.heldSession(many)==nil)
+        precondition(scope.reason(many) != nil && !scope.start(many,once:true) && !scope.anyRunning)
+        precondition(scope.supportsAlignment(many) && rx.phaseRecordSupported)
+        for n in LiveRefSettings.recordSizes {
+            rx.selectPoints(n)
+            precondition(rx.phaseRecordSupported == LiveRefSettings.sizes.contains(n))
+            if !rx.phaseRecordSupported {
+                precondition(scope.reason(many)?.contains("2.5 GS/s")==true && rx.normalAfterAlignment(many)==nil)
+            }
+        }
+        rx.selectPoints(x.points)
+        rx.io.divider=RollingRate.mb80.divisor
+        precondition(!rx.phaseRecordSupported && scope.reason(many)?.contains("2.5 GS/s")==true)
+        rx.io.divider=1
+        scope.select(a,console:many)
+        precondition(scope.mode(many.selected) == .phase && scope.heldSession(many)==nil)
+        precondition(peer.listenerID==d && rx.listenerID==nil)
+        precondition(peer.points==x.points && peer.dual && peer.pairHoldoff==x.holdoff)
+        precondition(peer.io.divider==x.io.divider && peer.input==y.input && peer.steps==y.steps)
+        peer.selectPoints(1048576)
+        peer.pretrigger=275
+        scope.choose(.independent,console:many)
+        precondition(many.selected.members.map(\.rate)==[.mb4,.mb200])
+        precondition(rx.settings==x && peer.settings==y && peer.listenerID==nil)
+        scope.choose(.shared,console:many)
+        precondition(peer.points==1048576 && peer.pretrigger==275 && peer.dual)
+        scope.select(d,console:many)
+        precondition(rx.points==1048576 && rx.pretrigger==275 && rx.input==x.input && rx.steps==x.steps)
+        scope.choose(.independent,console:many)
+        precondition(rx.settings==x && peer.settings==y)
+        scope.select(a,console:many)
+        scope.toggle(b,console:many)
+        scope.choose(.shared,console:many)
+        precondition(many.selected.buffer?.analog==true && many.selected.members.count==3)
+        precondition(scope.armers(many.selected).isEmpty && scope.reason(many)==nil)
+        scope.choose(.phase,console:many)
+        precondition(scope.mode(many.selected) == .shared)
+        scope.toggle(b,console:many)
+        precondition(scope.mode(many.selected) == .shared && peer.listenerID==d)
+        scope.toggle(d,console:many)
+        precondition(scope.mode(many.selected) == .independent && peer.listenerID==nil)
+        var wired=Array(list.prefix(2))
+        for i in wired.indices {wired[i].passiveTrigger=true}
+        let passive=await console(wired)
+        let pair=DeskScopeGroup()
+        pair.reconcile(passive)
+        pair.choose(.phase,console:passive)
+        precondition(!pair.supportsAlignment(passive) && !pair.start(passive,once:true))
+        precondition(passive.selected.members.count==2 && !pair.anyRunning)
+        pair.choose(.shared,console:passive)
+        precondition(pair.reason(passive)==nil)
+        try await replacement(list)
+        try await geometry(list)
+        print("Scope group: single, arbitrary ports, 16 lengths, independent rates, shared source reversal, phase guard, hot replacement, common timeline")
+    }
+
+    static func replacement(_ rows:[FleetDevice])async throws {
+        let a=rows[0].id,scope=DeskScopeGroup()
+        let b=FleetBinding(switchID:a.switchID,controller:a.controller,port:a.port,registryID:a.registryID,
+                           serviceID:a.serviceID+1,bdf:a.bdf)
+        var fresh=FleetDevice(id:b,state:.ready,referenceLocked:true,canReset:true,detail:"",version:rows[0].version)
+        fresh.front=rows[0].front;fresh.liveRefAvailable=true
+        let next=fresh,step=Counter()
+        let console=DeskFleetConsole(inventory:{_ in step.next()==1 ? [rows[0]]:[next]})
+        await console.refresh()
+        scope.reconcile(console)
+        precondition(scope.focus(console.selected)==a)
+        let receiver=scope.receivers[a]!
+        receiver.steps=5
+        await console.refresh(force:true)
+        scope.reconcile(console)
+        precondition(scope.focus(console.selected)==a && scope.reason(console) != nil)
+        scope.toggle(b,console:console)
+        precondition(scope.focus(console.selected)==b && scope.receivers[b]?.steps != 5)
+        precondition(scope.reason(console)==nil)
+    }
+
+    static func geometry(_ rows:[FleetDevice])async throws {
+        let scope=DeskScopeGroup()
+        let group=await console(Array(rows.prefix(2)))
+        let a=rows[0].id,b=rows[1].id
+        scope.reconcile(group)
+        let rx=scope.receivers[a]!,peer=scope.receivers[b]!
+        rx.selectPoints(4096)
+        peer.io.divider=RollingRate.mb80.divisor
+        peer.selectPoints(16384)
+        peer.pretrigger=250
+        rx.history=try RecordWindowTests.run(rx.settings,1...2,capacity:8)
+        peer.history=try RecordWindowTests.run(peer.settings,1...1,capacity:8)
+        try await FleetDesktopTests.awaitState {rx.preview != nil && peer.preview != nil}
+        let scene=scope.scene(group.selected),sampler=ScopeSampler()
+        precondition(scene.traces.count==2 && scene.traces[0].clock.stepNS==0.4)
+        precondition(scene.traces[1].clock.stepNS==Double(peer.io.divider)*0.4)
+        let full=scene.full,mid=ScopeSpan(lower:-12,upper:12)
+        let keys=ScopeInput.list([a,b])
+        var layout=ScopeLayout()
+        layout.solo(keys[1],among:keys)
+        layout.toggle(keys[1],among:keys)
+        precondition(layout.shown(keys)==[keys[1]])
+        layout.hidden.removeAll()
+        precondition(layout.shown(keys)==keys && Set(keys.map(\.name)).count==4)
+        let far=ScopeSpan(lower:214748350.4,upper:214748353.6)
+        let labels=(0...5).map {far.label(far.time(Double($0)/5))}
+        precondition(Set(labels).count==6)
+        let anchor=full.position(0)
+        layout.camera.zoom(128,full:full,anchor:anchor,minimum:scene.minimum)
+        precondition(abs(layout.camera.visible(full).time(anchor))<0.00001)
+        layout.camera.pan(-1e9,full:full)
+        precondition(layout.camera.visible(full).lower==full.lower)
+        layout.camera.pan(1e9,full:full)
+        precondition(abs(layout.camera.visible(full).upper-full.upper)<0.00001)
+        var lines=try await sampler.read(scene,window:mid)
+        precondition(lines.count==4)
+        for key in keys.filter({$0.channel==0}) {
+            let line=lines[key]!
+            precondition(line.read(0)?.low==150 && line.read(-line.clock.stepNS)?.low == -150)
+            precondition(line.read(line.clock.span.upper)==nil)
+        }
+        let remote=ScopeSpan(lower:scene.traces[0].clock.span.upper+10,upper:scene.traces[0].clock.span.upper+110)
+        lines=try await sampler.read(scene,window:remote)
+        precondition(lines.count==2 && lines.values.allSatisfy {$0.input.card==b})
+        let deep=try DeepViewTests.record(419432,ordinal:8)
+        let trace=ScopeTrace.capture(deep.arm.settings,frame:nil,archive:deep,shift:1275)
+        let deepScene=ScopeScene(traces:[trace],timing:"")
+        let overview=try await sampler.read(deepScene,window:deepScene.full)
+        let key=ScopeInput(card:a,channel:0)
+        let deepKey=ScopeInput(card:deep.arm.settings.id,channel:0)
+        precondition(overview[deepKey]!.bands.count<=4096)
+        let one=try await sampler.read(deepScene,window:mid)[deepKey]!
+        precondition(one.read(1.275)?.low==100 && one.read(0.875)?.low == -100)
+        precondition(one.read(one.clock.span.lower-1)==nil)
+        let memory=try RollingMemory(rate:.mb80,capacityMiB:16)
+        let values=(0..<16384).flatMap {i -> [Int16] in [Int16((i%511)<<6),Int16(-(i%511)<<6)]}
+        try memory.append(values.withUnsafeBytes {Data($0)},tail:Data(),at:0,frames:1,highWater:1,us:10) {true}
+        let m=FleetPlan.Member(id:a,rate:.mb80,windowMiB:16)
+        let stream=ScopeTrace.stream(m,memory,memory.progress)
+        let last=ScopeScene(traces:[stream],timing:"")
+        precondition(last.full.upper==0 && last.full.width==Double(16383)*1e9/m.rate.samplesPerSecond)
+        let tail=try await sampler.read(last,window:.init(lower:-4000,upper:0))
+        precondition(tail[key]?.read(0)?.high==Double(16383%511))
+        precondition(tail[key]?.read(-stream.clock.stepNS)?.high==Double(16382%511))
+        scope.choose(.shared,console:group)
+        let pending=scope.scene(group.selected)
+        precondition(pending.traces.allSatisfy {$0.frame==nil})
+        let plan=rx.busPlan!
+        let event=try BusMock.pair(plan,1,after:nil)
+        let origin=LiveBusTiming.Origin(event.source,event.listener)!
+        let reference=LiveBusTiming.ClockReference(
+            source:a,listener:b,sourceOrdinal:0,listenerOrdinal:1,
+            sourceTable:event.source.tableSHA256!,listenerTable:event.listener.tableSHA256!,
+            preset:plan.source.io.frontPreset!,
+            alignment:LiveBusTiming.Backplane(firstTick:origin.epoch-18,fractionalPS:1729,triggerTick:origin.epoch)!,
+            residualPS:5)
+        var paired=LiveBusHistory(plan,calibration:nil,clock:reference)
+        try paired.append(event,seconds:1)
+        rx.publish(paired)
+        try await FleetDesktopTests.awaitState {rx.presentation?.listener != nil}
+        let shared=scope.scene(group.selected)
+        precondition(shared.traces.map(\.card)==[a,b] && shared.traces.allSatisfy {$0.frame != nil})
+        let bands=try await sampler.read(shared,window:shared.full)
+        precondition(bands.count==4 && bands[key]!.clock==shared.traces[0].clock)
+        precondition(shared.traces[1].clock.shiftPS==0)
+        rx.timeAxis = .backplane
+        let corrected=scope.scene(group.selected)
+        let remoteInput=ScopeInput(card:b,channel:0)
+        let midpoint=event.listener.points/2
+        precondition(!corrected.warning && corrected.traces[1].clock.shiftPS==113571)
+        let point=try await sampler.read(corrected,window:.init(lower:110,upper:115))[remoteInput]!
+        precondition(abs(point.clock.time(midpoint)-113.571)<1e-9)
+        precondition(point.read(113.571)?.first==midpoint)
+        for shift in [-113571.0,-170.5,177.25,113571] {
+            let trace=ScopeTrace.capture(plan.listener,frame:event.listener,shift:shift)
+            let clock=trace.clock
+            let expected=LiveRefAxis(plan.listener,frame:event.listener,zoom:64,offsetPS:shift)
+            for index in [0,midpoint-2,midpoint,midpoint+1,event.listener.points-1] {
+                precondition(abs(clock.time(index)-expected.tickNS(index))<1e-9)
+                precondition(abs(clock.index(clock.time(index))-Double(index))<1e-8)
+            }
+        }
+        scope.choose(.independent,console:group)
+        let solo=scope.scene(group.selected)
+        precondition(solo.traces.first {$0.card==a}?.frame==nil)
+        precondition(solo.traces.first {$0.card==b}?.frame?.settings.id==b)
+        precondition(solo.traces.allSatisfy {$0.clock.shiftPS==0})
+    }
+
+    private final class Counter:@unchecked Sendable {
+        private let lock=NSLock()
+        private var count=0
+        func next()->Int {lock.withLock {count+=1;return count}}
+    }
+    static func render(_ folder:URL)async throws {
+        for (name,ports) in [("scope-pair",[2,3]),("scope-independent",[2,3]),("scope-phase",[2,3]),
+                             ("scope-solo",[9]),("scope-stream",[2,3,7]),("scope-joint",[2,3,7])] {
+            let desk=DeskModel(),panel=await console(rows(ports)),scope=desk.scopeGroup
+            scope.reconcile(panel)
+            desk.hardwareCanvas=name != "scope-stream"
+            desk.groupStream=true
+            desk.showingLive=true
+            desk.triggerTab=1
+            if name=="scope-pair" || name=="scope-phase" || name=="scope-joint" {
+                scope.choose(name=="scope-phase" ? .phase:.shared,console:panel)
+                if name=="scope-pair",let rx=scope.selected(panel.selected),let bus=rx.busPlan {
+                    var history=LiveBusHistory(bus)
+                    try history.append(BusMock.pair(bus,1,after:nil),seconds:1)
+                    rx.publish(history)
+                    try await FleetDesktopTests.awaitState {rx.presentation?.listener != nil}
+                }
+            } else if name=="scope-independent" || name=="scope-solo" {
+                for (i,rx) in scope.cards(panel.selected).enumerated() {
+                    rx.selectPoints(i==0 ? 262144:65536)
+                    rx.io.divider=i==0 ? 1:RollingRate.mb250.divisor
+                    rx.history=try RecordWindowTests.run(rx.settings,1...2,capacity:8)
+                }
+            }
+            let content:AnyView
+            if name=="scope-stream" {content=AnyView(DeskScopeStream(desk:desk,console:panel,scope:scope))}
+            else {content=AnyView(DeskLiveReference(desk:desk,console:panel))}
+            let bounds=NSRect(x:0,y:0,width:1130,height:735)
+            let display=content.frame(width:bounds.width,height:bounds.height)
+                .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink)
+                .background(DeskColor.background).tint(DeskColor.accent)
+            let host=NSHostingView(rootView:display)
+            let window=NSWindow(contentRect:bounds,styleMask:[.borderless],backing:.buffered,defer:false)
+            window.isReleasedWhenClosed=false
+            window.appearance=NSAppearance(named:.darkAqua)
+            host.frame=bounds;window.contentView=host
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(nanoseconds:520_000_000)
+            host.layoutSubtreeIfNeeded()
+            func receivers(_ item:NSView)->[PlotTrackpad.Receiver] {
+                if let plot=item as? PlotTrackpad.Receiver {return [plot]}
+                return item.subviews.flatMap(receivers)
+            }
+            let plots=receivers(host)
+            guard plots.count==1,let plot=plots.first else {fatalError("Expected one group time axis for \(name)")}
+            let graph=plot.convert(plot.bounds,to:host)
+            precondition(graph.minX >= -1 && graph.maxX<=bounds.width && graph.width>620 && graph.height>280,
+                         "Group canvas clipped \(name) \(graph)")
+            try FleetDesktopTests.save(host,name,folder)
+            if name=="scope-pair" {
+                scope.layout.overlay=true
+                scope.layout.solo(.init(card:panel.rows[0].id,channel:0),among:ScopeInput.list(panel.rows.map(\.id)))
+                scope.layout.toggle(.init(card:panel.rows[1].id,channel:1),among:ScopeInput.list(panel.rows.map(\.id)))
+                try await Task.sleep(nanoseconds:180_000_000)
+                try FleetDesktopTests.save(host,name+"-overlay",folder)
+            }
+            window.contentView=nil;window.close()
+        }
+        print("Single timeline rendered at 1130×735: solo, mixed rates, shared, overlay, phase, rolling, joint")
+    }
+}

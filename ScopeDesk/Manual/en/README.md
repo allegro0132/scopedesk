@@ -2,7 +2,9 @@
 
 Open ScopeDesk in Applications. The signed app includes its DriverKit extension. If prompted, choose Enable driver and approve the extension in System Settings.
 
-With automatic connection enabled, ScopeDesk selects all supported modules on the first scan, initializes them and starts Live. Signal cables can stay connected. Defaults are 200 MB/s and 128 MiB per card at 1 Vpp, 20 MHz, DC, 1 MΩ. Stopping, rescanning or waking the Mac does not restart capture.
+Choose modules directly in the **Live** toolbar. One module forms a group automatically. Use independent capture, a shared trigger or two-module phase sync with a single zoom range and cursor. See [One module or an acquisition group](Docs/Acquisition.md#one-module-or-an-acquisition-group).
+
+With automatic connection enabled, ScopeDesk selects all supported modules on the first scan, initializes them and starts Live. Signal cables can stay connected. New rolling groups default to 20 MS/s (80 MB/s) and 32 MiB per module at 1 Vpp, 20 MHz, DC, 1 MΩ. Stopping, rescanning or waking the Mac does not restart capture.
 
 Automatic setup verifies calibration tables and ADC trims and skips the unloaded bias sweep. Live uses each input’s stored gain and offset to display mV or V. Open **… → Calibration and temperature** to check the EEPROM table, ADC trims and last board temperature with its timestamp. The sensor is read before Live, never during DMA. Stop Live to refresh. A difference greater than 3 °C from the stored self-calibration temperature prompts a check. This does not certify absolute accuracy. In the Live toolbar, choose **Hardware trigger**. Rolling capture stops and its history stays in RAM. Select a card and CH 0, CH 1, TRIG or PFI input, then choose Continuous or Single. To verify all four inputs, stop Live and choose **Hardware → Full self-test**. Disconnect probes, signals, trigger and external clock cables on both cards before confirming. Keep the chassis connected.
 

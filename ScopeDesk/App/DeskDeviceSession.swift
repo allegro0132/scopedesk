@@ -773,13 +773,14 @@ extension DeskModel {
               devices.observation == result else { return }
         #if PXIE_NATIVE_DESK && os(macOS)
         let autoStart=override==nil && !force && !revalidate && previous.state == .idle
-        if fleetPreferred,let cards=result.status?.cards,cards.map(\.port) != [2,3] {
-            presentFleet()
-            guard showingFleet,autoStart,!fleet.busy,fleet.groups.count==1,
+        if fleetPreferred,let cards=result.status?.cards {
+            openGroupStream()
+            if cards.map(\.port)==[2,3] {liveCard="AB"}
+            guard showingLive,groupStream,autoStart,!fleet.busy,fleet.groups.count==1,
                   fleet.selected.members.isEmpty,fleet.selected.buffer==nil else {return}
             await fleet.refresh(force:true)
             let members=fleet.selected.members
-            guard !Task.isCancelled,showingFleet,!fleet.busy,devices.observation==result,
+            guard !Task.isCancelled,showingLive,groupStream,!hardwareCanvas,!fleet.busy,devices.observation==result,
                   members.count==cards.count, fleet.rows.count==cards.count,
                   cards.allSatisfy({ card in members.contains {
                       $0.id.registryID==card.registryID && $0.id.serviceID==card.serviceID
@@ -787,7 +788,7 @@ extension DeskModel {
             if cards.allSatisfy({SD200Target.supportsPassive($0.probe)}) {
                 await fleet.initializeLive()
             }
-            guard !Task.isCancelled,showingFleet,!fleet.busy,devices.observation==result,
+            guard !Task.isCancelled,showingLive,groupStream,!hardwareCanvas,!fleet.busy,devices.observation==result,
                   fleet.selected.members==members,fleet.selected.buffer==nil,
                   fleet.reason(fleet.selected)==nil else {return}
             fleet.start()
@@ -855,7 +856,7 @@ extension DeskModel {
            serial == 1, request == DeskRequest(), inspector == 0, plot == .time {
             selectSource(.device)
             #if PXIE_NATIVE_DESK && os(macOS)
-            if fleetPreferred,next.status?.cards.map(\.port) != [2,3] {presentFleet();return}
+            if fleetPreferred,next.status?.cards.map(\.port) != [2,3] {openGroupStream();return}
             #endif
             // Only on initial discovery. A later passive poll must respect
             // the input the user selected, even if the other card is next.

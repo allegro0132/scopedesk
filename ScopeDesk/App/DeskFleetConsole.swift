@@ -398,9 +398,11 @@ final class DeskFleetConsole: ObservableObject {
     #if PXIE_NATIVE_DESK
     func initializeLive() async {
         let plan=selected
-        guard !busy,plan.buffer==nil,let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20),
-              rows.allSatisfy({$0.state == .cold || ($0.state == .ready && $0.liveAvailable)}) else {return}
-        let cold=rows.filter {$0.state == .cold}.map(\.id)
+        let pins=Set(plan.members.map(\.id))
+        let targets=rows.filter {pins.contains($0.id)}
+        guard !busy,plan.buffer==nil,targets.count==pins.count,let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20),
+              targets.allSatisfy({$0.state == .cold || ($0.state == .ready && $0.liveAvailable)}) else {return}
+        let cold=targets.filter {$0.state == .cold}.map(\.id)
         guard !cold.isEmpty else {return}
         let generation=FleetNative.coordinator.generation
         request+=1

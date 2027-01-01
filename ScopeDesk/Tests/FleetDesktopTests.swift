@@ -582,6 +582,14 @@ enum FleetDesktopTests {
     }
 
     static func main() async throws {
+        try await ScopeGroupTests.run()
+        if ProcessInfo.processInfo.environment["SCOPEDESK_TEST_GROUP_ONLY"]=="1" {
+            if let path=CommandLine.arguments.dropFirst().first {
+                _=NSApplication.shared
+                try await ScopeGroupTests.render(URL(fileURLWithPath:path))
+            }
+            return
+        }
         try automaticBusChecks()
         let testID=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         try await DeepViewTests.run()
@@ -1141,6 +1149,7 @@ enum FleetDesktopTests {
         if let path=CommandLine.arguments.dropFirst().first {
             _=NSApplication.shared
             let folder=URL(fileURLWithPath:path)
+            try await ScopeGroupTests.render(folder)
             let single=DeskFleetConsole(inventory:{_ in solo.fleetDevices()})
             await single.refresh()
             try await render(single,name:"solo",size:NSSize(width:1130,height:735),folder:folder)

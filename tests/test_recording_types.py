@@ -131,10 +131,23 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "420")
+                self.assertEqual(desk["CFBundleVersion"], override or "421")
                 self.assertEqual(driver["CFBundleVersion"], override or "420")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
+
+                # Upgrade the installed stock 420 host with the driver untouched.
+                # A developer's unrelated 500 build keeps its own version.
+                prior = probe.read_bytes()
+                desk["CFBundleVersion"] = override or "420"
+                (app / "Info.plist").write_bytes(plistlib.dumps(desk))
+                subprocess.run([sys.executable, "-B", "-c",
+                                "import sys, pathlib; sys.path.insert(0, sys.argv[1]); "
+                                "import bundle; bundle.refresh_desk(pathlib.Path(sys.argv[2]))",
+                                str(ROOT), str(app.parent)], cwd=base, env=env, check=True)
+                updated = plistlib.loads((app / "Info.plist").read_bytes())
+                self.assertEqual(updated["CFBundleVersion"], override or "421")
+                self.assertEqual(prior, probe.read_bytes())
 
 
 if __name__ == "__main__":

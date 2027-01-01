@@ -117,6 +117,10 @@ final class DeskModel: ObservableObject {
                 placeCursors()
                 showingLive=false
                 showingFleet=false
+                #if PXIE_NATIVE_DESK
+                hardwareCanvas=false
+                scopeGroup.configuring=false
+                #endif
                 let view=value.frame.metadata.details["moduleGroupView"].flatMap(ScopeFrame.GroupView.init(rawValue:))
                 let label=view.map {$0 == .original ? L("Before correction"):
                     ($0 == .tone ? L("Phase within one cycle"):($0 == .interleave ? L("ADC interleaving"):L("After correction")))} ?? member.label
@@ -2669,7 +2673,54 @@ final class DeskModel: ObservableObject {
     @Published var showingLive=false
     @Published var hardwareCanvas=false
     #if PXIE_NATIVE_DESK && os(macOS)
-    var triggerReceivers=[FleetBinding:DeskLiveReceiver]()
+    let scopeGroup=DeskScopeGroup()
+    @Published var groupStream=false
+    @Published private(set) var softwareScope=false
+    func openGroupStream() {
+        guard !locked,!readingTables,!scopeGroup.anyRunning,playback==nil,liveActive==nil else {return}
+        devices.followStartup=false
+        devices.bufferMode=false
+        showingFleet=false
+        hardwareCanvas=false
+        softwareScope=false
+        groupStream=true
+        showingLive=true
+        if !fleet.inUse(fleet.selected.id),fleet.selected.buffer != nil {
+            fleet.edit {$0.buffer=nil}
+        }
+        scopeGroup.leavePhase(fleet)
+    }
+    func canUseSoftwareScope(_ plan:FleetPlan)->Bool {
+        let group=DeskLiveGroup(ports:Set(plan.members.map(\.id.port)))
+        guard plan.timing == .independent,plan.buffer==nil,
+              group.command != nil,let cards=devices.observation.status?.cards,
+              cards.map(\.port)==[2,3],liveTarget != nil else {return false}
+        return plan.members.allSatisfy {member in
+            cards.contains {$0.port==member.id.port && $0.registryID==member.id.registryID && $0.serviceID==member.id.serviceID}
+        }
+    }
+    func openSoftwareScope(_ plan:FleetPlan) {
+        guard plan==fleet.selected,!fleet.usingHardware,!locked,!readingTables,
+              canUseSoftwareScope(plan),squareSource==nil else {return}
+        selectLiveGroup(.init(ports:Set(plan.members.map(\.id.port))))
+        softwareScope=true
+        groupStream=false
+        hardwareCanvas=false
+        showingLive=true
+        showSoftwareTriggerOnReturn=true
+        triggerTab=1
+    }
+    var softwareSelectionValid:Bool {
+        guard softwareScope else {return true}
+        let plan=fleet.selected
+        return canUseSoftwareScope(plan) && Set(plan.members.map(\.id.port))==liveGroup.ports
+    }
+    func syncSoftwareSelection() {
+        guard softwareScope,!hardwareCanvas,!locked,!readingTables else {return}
+        let plan=fleet.selected
+        let ports=canUseSoftwareScope(plan) ? Set(plan.members.map(\.id.port)):[]
+        if ports != liveGroup.ports {selectLiveGroup(.init(ports:ports))}
+    }
     var showSoftwareTriggerOnReturn=false
     // Reserve the same trailing space so changing acquisition modes does
     // not reflow the plot tabs or shift the language and export menus.
@@ -2680,6 +2731,10 @@ final class DeskModel: ObservableObject {
     // Keep the open inspector tab when changing the trigger mode.
     var triggerTab:Int?
     func resumeLiveAfterTrigger(binding:DeskBinding?) {
+        if groupStream || softwareScope || (fleetPreferred && squareSource==nil) {
+            openGroupStream()
+            return
+        }
         hardwareCanvas=false
         presentLive()
         // Only this explicit return replaces the frozen rolling buffer.
@@ -2836,11 +2891,12 @@ final class DeskModel: ObservableObject {
     func presentLive() {
         guard !locked else {return}
         #if PXIE_NATIVE_DESK && os(macOS)
-        if fleetPreferred && devices.observation.status?.cards.map(\.port) != [2,3] {
-            presentFleet()
-            if showingFleet {fleet.showMode(buffer:false)}
+        if fleetPreferred && liveRecording==nil && playback==nil {
+            openGroupStream()
             return
         }
+        groupStream=false
+        softwareScope=false
         #endif
         devices.bufferMode=false
         if liveRecording==nil {
@@ -3045,6 +3101,9 @@ final class DeskModel: ObservableObject {
     #if PXIE_NATIVE_DESK
     func startLive(replacing:Bool=false,readSensors:Bool=false,acquire:@escaping @Sendable (SD200Target,String,RollingMemory)throws ->
                    (SD200LiveRecording,InstrumentStatus?)) {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        guard softwareSelectionValid else {liveError=SD200Plan.changed.scopeDescription;return}
+        #endif
         guard !locked,!readingTables,showingLive,squareCompatible(liveCard),replacing || liveRecording==nil,
               let t=liveTarget,t.liveAvailable(card:liveCard,rate:liveRate) else {return}
         let card=liveCard

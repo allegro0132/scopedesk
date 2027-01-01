@@ -138,6 +138,8 @@ struct DeskWorkspace: View {
                 #if PXIE_NATIVE_DESK
                 if desk.hardwareCanvas {
                     DeskLiveReference(desk:desk,console:desk.fleet,language:language)
+                } else if desk.groupStream,desk.showingLive,desk.liveActive==nil,desk.playback==nil {
+                    DeskScopeStream(desk:desk,console:desk.fleet,scope:desk.scopeGroup)
                 } else {instrument}
                 #else
                 instrument
@@ -156,6 +158,7 @@ struct DeskWorkspace: View {
         .frame(minWidth: 1130, minHeight: 735)
         .preferredColorScheme(.dark)
         #if PXIE_NATIVE_DESK && os(macOS)
+        .background(DeskScopeOptions(desk:desk,scope:desk.scopeGroup))
         .onAppear {
             if openTriggerOnLaunch {
                 openTriggerOnLaunch=false

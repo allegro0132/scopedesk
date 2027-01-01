@@ -8,17 +8,18 @@ import UniformTypeIdentifiers
 struct DeskTriggerModePicker:View {
     @Environment(\.toolbarWidth) private var width
     let hardware:Bool
+    var rolling=false
     let switchMode:()->Void
     var body:some View {
         let dense=width<1350
         Picker(L("Trigger"),selection:Binding(get:{hardware},set:{next in
             if next != hardware {switchMode()}
         })) {
-            Text(dense ? L("SW trigger"):L("Software trigger")).tag(false)
+            Text(rolling ? L("Rolling memory"):dense ? L("SW trigger"):L("Software trigger")).tag(false)
             Text(dense ? L("HW trigger"):L("Hardware trigger")).tag(true)
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()
-        .help(L("Software trigger")+" / "+L("Hardware trigger"))
+        .help((rolling ? L("Rolling memory"):L("Software trigger"))+" / "+L("Hardware trigger"))
         .accessibilityIdentifier("desk.trigger.mode")
     }
 }
@@ -70,6 +71,7 @@ struct DeskLiveReferenceButton:View {
     }
     @Published private(set) var busHistory:LiveBusHistory?
     @Published private(set) var groupListener:LiveRefHistory?
+    private(set) var groupOrigin:LiveBusTiming.Origin?
     @Published var showListener=false {
         didSet {
             guard oldValue != showListener else {return}
@@ -83,6 +85,7 @@ struct DeskLiveReferenceButton:View {
     var groupSelection:LiveRefSettings {busPlan?.source ?? settings}
     private var peerPinned:LiveRefFrame?
     private var listenerCalibration:LiveRefDC.Checked?
+    var peerADC:LiveRefDC.Checked? {listenerCalibration}
     var busPlan:LiveBusPlan? {
         guard let listenerID else {return nil}
         var s=settings
@@ -90,6 +93,17 @@ struct DeskLiveReferenceButton:View {
         // Divided pairs use the same finite MR route as long captures.
         if !s.paged && s.io.divider != 1 {s.compactGroup=true}
         return try? LiveBusPlan(s,listener:listenerID)
+    }
+    func canArm(_ console:DeskFleetConsole)->Bool {
+        let s=settings
+        guard !running,!openingRecords,!balanceUnconfirmed,!outputUncertain,
+              !console.reserved.contains(id),s.choice != nil,canShare(console),
+              let row=console.rows.first(where:{$0.id==id}),row.liveRefAvailable,
+              row.state == .ready,row.front==s.io.frontPreset,row.adcCheckNotice==nil,
+              row.accepts(position:s.position,deep:s.paged),
+              s.io.divider==1 || row.passiveRate else {return false}
+        return !s.paged || (row.recordDepths && row.recordMemory == .mib2048 &&
+            (groupSelection.grouped ? row.recordGroups:RecordRing.supports(s)))
     }
     func canShare(_ console:DeskFleetConsole)->Bool {
         guard let busPlan else {return listenerID==nil}
@@ -389,10 +403,11 @@ struct DeskLiveReferenceButton:View {
         let train=enabled && usePrevious
         let prior=train ? displayHistory.training(for:frame):[]
         let pair=busHistory,peerCal=listenerCalibration
+        let groupMember=matchedGroup != nil
         Task {
             let work=Task.detached(priority:.userInitiated) {
                 try LiveRefPresentation(frame,enabled:enabled,calibration:checked,prior:prior,
-                                        pair:pair,peerCal:peerCal,train:train)
+                                        pair:pair,peerCal:peerCal,train:train,groupMember:groupMember)
             }
             do {
                 let ready=try await work.value
@@ -437,8 +452,15 @@ struct DeskLiveReferenceButton:View {
     }
     /// Snapshot the user's ordinary trigger separately from the internal
     /// diagnostic plan. Both paths are checked against the same devices.
+    var phaseRecordSupported:Bool {
+        // The driver rejects Multi-Record while the adjustment is held.
+        // This also excludes short pairs routed via the divided MR path.
+        let s=groupSelection
+        return !s.grouped && !s.compactGroup && !s.paged && s.io.divider==1 &&
+            LiveRefSettings.sizes.contains(s.points) && !s.diagnostic && s.io.clockInput==nil
+    }
     func normalAfterAlignment(_ console:DeskFleetConsole)->LiveBusPlan? {
-        guard let plan=busPlan,let check=pilotPlan(console,.detector),
+        guard phaseRecordSupported,let plan=busPlan,let check=pilotPlan(console,.detector),
               !plan.source.diagnostic,plan.source.hold,!plan.source.io.drives,
               plan.devices==check.devices,plan.source.io.frontPreset==check.source.io.frontPreset,
               console.availableForBus(plan) else {return nil}
@@ -758,6 +780,7 @@ struct DeskLiveReferenceButton:View {
         }
     }
     private struct GroupDisplay:Sendable {
+        var origin:LiveBusTiming.Origin?
         var source:LiveRefHistory
         var listener:LiveRefHistory?
     }
@@ -778,6 +801,9 @@ struct DeskLiveReferenceButton:View {
                 let seconds=ProcessInfo.processInfo.systemUptime-start
                 try display.source.appendGroup(group.source,partial:group.partial,seconds:seconds)
                 if let peer=group.listener {
+                    if display.origin==nil,let a=group.source.frames.first,let b=peer.frames.first {
+                        display.origin=LiveBusTiming.Origin(a,b)
+                    }
                     try display.listener?.appendGroup(peer,partial:group.partial,seconds:seconds)
                 }
                 relay.yield(display)
@@ -785,6 +811,7 @@ struct DeskLiveReferenceButton:View {
             }
         }
         for await display in updates {
+            groupOrigin=display.origin
             groupListener=display.listener
             history=display.source
         }
@@ -809,11 +836,12 @@ struct DeskLiveReferenceButton:View {
     }
     /// A `limit` ends the run after that many records.
     func start(_ console:DeskFleetConsole,once:Bool,limit:Int?=nil,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
-        if let limit {guard !once,clock==nil,requiredPhase==nil,listenerID==nil || groupSelection.grouped,
+        if let limit {guard !once,clock==nil,listenerID==nil || groupSelection.grouped,
                             limit%settings.segments==0 else {return}}
         if let requiredPhase {
-            guard !once,clock==nil,listenerID != nil,requiredPhase==pilotReport?.sessionUS,
-                  pilotReport?.detector?.held==true else {return}
+            guard clock==nil,phaseRecordSupported,listenerID != nil,requiredPhase>0,requiredPhase==pilotReport?.sessionUS,
+                  pilotReport?.source==id,pilotReport?.listener==listenerID,
+                  pilotReport?.detector?.held==true,pilotReport?.detector?.reference != nil else {return}
         }
         guard listenerID==nil || (clock==nil && canShare(console)) else {return}
         let bus=busPlan
@@ -868,6 +896,7 @@ struct DeskLiveReferenceButton:View {
                 archive=nil
                 busHistory=group==nil ? bus.map(LiveBusHistory.init):nil
                 groupListener=nil;showListener=false;groupProgress=nil
+                groupOrigin=nil
                 history=bus==nil || group != nil ? empty():LiveRefHistory()
                 if let group {
                     listenerCalibration=bus.flatMap {NativeBoardCalibration.latest($0.listener.id,bandMHz:$0.listener.io.bandMHz)?.adc}
@@ -1090,53 +1119,22 @@ private final class LiveBusCollector:@unchecked Sendable {
 struct DeskLiveReference:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var console:DeskFleetConsole
-    @State private var receivers=[FleetBinding:DeskLiveReceiver]()
-    @State private var selected:FleetBinding?
+    @ObservedObject private var group:DeskScopeGroup
     @State private var exiting=false
-    var language:DeskLanguage?=nil
+    var language:DeskLanguage?
 
-    private var available:[FleetBinding] {
-        let connected=console.rows.map(\.id)
-        let held=receivers.values.filter {$0.running || $0.outputUncertain || $0.balanceUnconfirmed || !$0.history.frames.isEmpty}.map(\.id)
-        return Set(connected+held).sorted {($0.port,$0.serviceID)<($1.port,$1.serviceID)}
+    init(desk:DeskModel,console:DeskFleetConsole,language:DeskLanguage?=nil) {
+        self.desk=desk;self.console=console;self.language=language
+        group=desk.scopeGroup
     }
-    private func reconcile() {
-        let ids=available
-        for id in ids where receivers[id]==nil {
-            if let saved=desk.triggerReceivers[id] {receivers[id]=saved;continue}
-            let rx=DeskLiveReceiver(id)
-            receivers[id]=rx
-        }
-        for row in console.rows {receivers[row.id]?.reflectFront(row)}
-        receivers=receivers.filter {ids.contains($0.key)}
-        desk.triggerReceivers=receivers
-        if selected==nil {
-            let preferred=desk.liveCard=="B" ? 3:2
-            let port=desk.squareSource.map {$0=="A" ? 3:2} ?? preferred
-            selected=console.rows.first {$0.id.port==port && $0.liveRefAvailable}?.id ??
-                console.rows.first(where:\.liveRefAvailable)?.id ?? ids.first
-        }
-        // Never silently move an arm to the same port after a rebind.
-        if let key=selected,!ids.contains(key) {selected=nil}
-    }
+    private var receivers:[FleetBinding:DeskLiveReceiver] {group.receivers}
+    private func reconcile() {group.reconcile(console)}
     private var outputReady:Bool {
         !desk.squareStopping && (desk.squareSource==nil || (console.squareModule != nil && desk.squareActive))
     }
 
-    /// Only for the view without a selected card. Otherwise the trigger
-    /// source also selects the card.
-    private var cardTabs:some View {
-        ScrollView(.horizontal,showsIndicators:false) {
-            HStack(spacing:8) {
-                ForEach(available,id:\.self) {key in
-                    if let rx=receivers[key] {
-                        LiveRefTab(rx:rx,selection:$selected,connected:console.rows.contains {$0.id==key},
-                                   owner:console.liveSources[key])
-                            .disabled(console.squareModule==key)
-                    }
-                }
-            }
-        }.frame(height:30)
+    private var strip:some View {
+        DeskScopeStrip(desk:desk,console:console,scope:group)
     }
     private var moduleActions:some View {
         HStack(spacing:8) {
@@ -1150,12 +1148,14 @@ struct DeskLiveReference:View {
     var body:some View {
         VStack(spacing:0) {
             DeskRecoveryBar(desk:desk)
-            if let selected,let rx=receivers[console.liveSources[selected] ?? selected] {
+            if console.selected.members.count>2 && group.mode(console.selected) == .shared {
+                DeskScopeStream(desk:desk,console:console,scope:group,hardware:true)
+            } else if let rx=group.selected(console.selected) {
                 DeskLiveRefDetails(rx:rx,console:console,
                     owner:desk,language:language,
                     modules:console.referenceCount>0 || console.scanning ? AnyView(moduleActions):nil,
-                    sourceCards:available.compactMap {receivers[$0]},
-                    selectCard:{self.selected=$0},
+                    sourceCards:group.cards(console.selected),
+                    selectCard:{group.select($0,console:console)},scope:group,
                     controlsEnabled:outputReady || console.usingHardware,
                     softwareTrigger:{
                         desk.showSoftwareTriggerOnReturn=true
@@ -1165,16 +1165,16 @@ struct DeskLiveReference:View {
                 HStack {
                     DeskNavigation(desk:desk,hardware:{desk.hardwareCanvas=false;desk.openHardwareSettings()},
                         live:{exiting=true},navigationLocked:console.usingHardware)
-                    cardTabs
                     moduleActions
                     Button {Task {await console.refresh(force:true)}} label:{Image(systemName:"arrow.clockwise")}
                         .help(L("Rescan")).disabled(console.scanning)
-                    DeskTriggerModePicker(hardware:true) {
+                    DeskTriggerModePicker(hardware:true,rolling:desk.groupStream || desk.fleetPreferred) {
                         desk.showSoftwareTriggerOnReturn=true
                         exiting=true
                     }
                 }.padding(.horizontal).frame(height:60)
-                Text(console.notice ?? L("Select a connected PXIe-5160."))
+                strip
+                Text(console.notice ?? L("Select one or more modules."))
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
@@ -1218,8 +1218,7 @@ struct DeskLiveReference:View {
             guard !Task.isCancelled,!exiting,let plan else {return}
             do {
                 guard !console.scanning,let receiver=receivers[plan.source.id] else {throw SD200Plan.changed}
-                selected=receiver.id
-                try DeskBusStartup.apply(plan,to:receiver,console:console)
+                try group.adopt(plan,aligned:request?.align==true,console:console)
                 if request?.align==true {
                     receiver.pilot(console,.detector,expected:plan.listener.id,thenNormal:plan)
                 } else {
@@ -1243,11 +1242,12 @@ struct DeskLiveReference:View {
         }
         .onChange(of:console.squareModule) {module in
             if module==nil {Task {await console.refresh(force:true)}}
-            else if selected==module {selected=nil;reconcile()}
+            else {reconcile()}
         }
         .onChange(of:console.rows) {_ in reconcile()}
+        .onChange(of:console.selected) {_ in reconcile()}
         .onChange(of:console.usingHardware) {busy in if !busy {desk.scheduleInventory()} }
-        .onDisappear {receivers.values.forEach {$0.halt()}}
+        .onDisappear {group.stopAll()}
     }
 }
 
@@ -1454,37 +1454,13 @@ private struct LivePilotPanel:View {
     }
 }
 
-private struct LiveRefTab:View {
-    @ObservedObject var rx:DeskLiveReceiver
-    @Binding var selection:FleetBinding?
-    let connected:Bool
-    let owner:FleetBinding?
-    var body:some View {
-        Button {selection=owner ?? rx.id} label:{
-            HStack(spacing:7) {
-                Circle().fill(!connected ? DeskColor.amber:rx.running || owner != nil ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
-                Text(verbatim:rx.id.port==2 ? "A · P2":rx.id.port==3 ? "B · P3":rx.id.label)
-                if !connected {Text(L("Offline"))}
-                else if let owner {Text(verbatim:"← "+owner.label)}
-                else if rx.pilotMode?.output==true || (rx.running && rx.io.drives) {
-                    Image(systemName:"bolt.fill").foregroundStyle(DeskColor.amber)
-                } else if rx.outputUncertain || rx.balanceUnconfirmed {
-                    Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(DeskColor.amber)
-                } else if rx.running {Text(verbatim:"\(rx.history.hits)").monospacedDigit()}
-            }.padding(.horizontal,11).frame(height:30)
-                .background(selection==rx.id ? DeskColor.accent.opacity(0.15):DeskColor.raised,in:RoundedRectangle(cornerRadius:7))
-        }.buttonStyle(.plain).accessibilityIdentifier("desk.liveRef.\(rx.id.label)")
-    }
-}
-
 struct HardwareTriggerSource:Hashable {
     let card:FleetBinding
     let connector:Int
 
     var label:String {
-        let module=card.port==2 ? "A":card.port==3 ? "B":card.label
-        let input=["CH0","CH1","TRIG · BNC","PFI 0","PFI 1","PFI 0 · TDC"][connector]
-        return L("Card {0} · {1}",module,input)
+        let input=["CH 0","CH 1","TRIG · BNC","PFI 0","PFI 1","PFI 0 · TDC"][connector]
+        return card.label+" · "+input
     }
 
     @MainActor static func choices(_ cards:[DeskLiveReceiver],console:DeskFleetConsole,
@@ -1526,6 +1502,7 @@ struct DeskLiveRefDetails:View {
     let modules:AnyView?
     let sourceCards:[DeskLiveReceiver]
     let selectCard:(FleetBinding)->Void
+    let scope:DeskScopeGroup?
     let controlsEnabled:Bool
     let softwareTrigger:(()->Void)?
     @StateObject private var analysis=DeskModel()
@@ -1534,12 +1511,17 @@ struct DeskLiveRefDetails:View {
     @State private var showClip=false
     @State private var copying=false
     private var canvasReady:Bool {analysis.serial>1}
-    private var showsCanvas:Bool {canvasReady && rx.busHistory==nil}
+    private let inspectRequested:Bool
+    private var needsAnalysis:Bool {
+        scope==nil || (rx.busHistory==nil && (inspectRequested || rx.replayingRecords))
+    }
+    private var groupCanvas:Bool {scope != nil && (!needsAnalysis || !canvasReady)}
+    private var showsCanvas:Bool {canvasReady && rx.busHistory==nil && !groupCanvas}
 
     init(rx:DeskLiveReceiver,console:DeskFleetConsole,
          owner:DeskModel?=nil,language:DeskLanguage?=nil,modules:AnyView?=nil,
          sourceCards:[DeskLiveReceiver]?=nil,selectCard:@escaping (FleetBinding)->Void={_ in},
-         controlsEnabled:Bool=true,
+         scope:DeskScopeGroup?=nil,controlsEnabled:Bool=true,
          softwareTrigger:(()->Void)?=nil) {
         self.rx=rx
         self.console=console
@@ -1548,6 +1530,8 @@ struct DeskLiveRefDetails:View {
         self.modules=modules
         self.sourceCards=sourceCards ?? [rx]
         self.selectCard=selectCard
+        self.scope=scope
+        self.inspectRequested=scope?.inspecting ?? false
         self.controlsEnabled=controlsEnabled
         self.softwareTrigger=softwareTrigger
     }
@@ -1586,19 +1570,28 @@ struct DeskLiveRefDetails:View {
     }
     private var toolbarActions:some View {
         HStack(spacing:10) {
+            if let scope,!rx.replayingRecords,rx.busHistory==nil,
+               scope.inspecting || rx.archive != nil || rx.showing?.hit==true {
+                Button {scope.inspecting.toggle()} label:{
+                    Label(scope.inspecting ? L("All channels"):L("Analyze {0}",rx.id.label),
+                          systemImage:scope.inspecting ? "waveform.path":"chart.xyaxis.line")
+                        .labelStyle(ToolbarLabelStyle())
+                }.help(scope.inspecting ? L("All channels"):L("Analyze {0}",rx.id.label))
+                    .accessibilityIdentifier("scope.analysis")
+            }
             if owner != nil {recordMenu}
             Button {rx.showsHistory=true} label:{
                 Label(L("History"),systemImage:"waveform").labelStyle(ToolbarLabelStyle())
             }.help(L("Show the whole record")).accessibilityIdentifier("desk.liveRef.history")
             if let softwareTrigger {
-                DeskTriggerModePicker(hardware:true) {
+                DeskTriggerModePicker(hardware:true,rolling:owner?.groupStream==true || (owner?.fleetPreferred==true && owner?.liveRecording==nil)) {
                     owner?.triggerPlot=analysis.plot
                     owner?.triggerTab=analysis.inspector
                     softwareTrigger()
                 }
             }
             ZStack(alignment:.trailing) {
-                if rx.running {idleActions.disabled(true).hidden().accessibilityHidden(true)}
+                if scope==nil && rx.running {idleActions.disabled(true).hidden().accessibilityHidden(true)}
                 actions.disabled(!controlsEnabled)
             }.frame(minWidth:owner?.liveRunWidth ?? 0,alignment:.trailing)
         }
@@ -1619,18 +1612,23 @@ struct DeskLiveRefDetails:View {
         panel.message=message
         return panel.runModal() == .OK ? panel.url:nil
     }
+    private var groupLimitReady:Bool {
+        guard let scope else {return true}
+        return scope.armers(console.selected).count==1 && scope.reason(console)==nil
+    }
     private var recordMenu:some View {
         Menu {
-            Button(L("Capture history"),action:captureClip).disabled(copying || !canvasReady || rx.busHistory != nil)
+            Button(L("Capture history"),action:captureClip).disabled(copying || !showsCanvas)
             Menu(L("Record by trigger count")) {
                 Text(L("Keep every record, then stop."))
                 Divider()
                 ForEach(recordCounts,id:\.self) {n in
                     Button(L("{0} records",n)+" · "+DeskStreamPlan.storage(n*rx.points*4)) {
-                        if recordReady {rx.start(console,once:false,limit:n)}
+                        if let scope {scope.start(console,once:false,limit:n)}
+                        else if recordReady {rx.start(console,once:false,limit:n)}
                     }
                 }
-            }.disabled(rx.running || recordCounts.isEmpty || (rx.listenerID != nil && !rx.groupSelection.grouped) || !recordReady || !controlsEnabled)
+            }.disabled(!groupLimitReady || rx.running || recordCounts.isEmpty || (rx.listenerID != nil && !rx.groupSelection.grouped) || !recordReady || !controlsEnabled)
             Divider()
             if !rx.windowed {
                 Button(L("Save this record as CSV…")) {rx.save()}.disabled(!rx.canExport)
@@ -1780,7 +1778,11 @@ struct DeskLiveRefDetails:View {
         .onChange(of:rx.fullSlot) {_ in syncRate()}
         .onChange(of:rx.windowed) {_ in frozen=canvasReady}
         .onChange(of:rx.window) {_ in if rx.windowed {analysis.returnToDeep()}}
-        .task(id:rx.windowed) {await followFrames()}
+        .task(id:[rx.windowed,needsAnalysis]) {
+            // A group overview already reads the resident slot. Decode a
+            // second inspection window only when analysis is requested.
+            if needsAnalysis {await followFrames()}
+        }
         .task(id:analysis.key) {
             if analysis.serial>1 && analysis.current==nil {await analysis.refreshForView()}
         }
@@ -1791,21 +1793,27 @@ struct DeskLiveRefDetails:View {
         return VStack(spacing:0) {
             GeometryReader {size in
                 Group {
-                    if canvasReady || owner?.liveRecording != nil {
+                    if !groupCanvas && (canvasReady || owner?.liveRecording != nil) {
                         workspace.toolbar(dense:size.size.width<1350,feedActions:AnyView(toolbarActions),
                             feedName:"Live",hardwareButton:AnyView(navigation))
                     } else {
                         HStack {
                             navigation
                             Spacer()
+                            if let scope {groupSummary(scope);Spacer()}
                             toolbarActions.fixedSize()
                         }.padding(.horizontal).frame(height:60)
                     }
                 }.environment(\.toolbarWidth,size.size.width)
             }.frame(height:60)
+            if let owner,let scope {
+                DeskScopeStrip(desk:owner,console:console,scope:scope)
+            }
             DeskDivider()
             HStack(spacing:0) {
-                if showsCanvas {
+                if let scope,groupCanvas {
+                    groupPlot(scope)
+                } else if showsCanvas {
                     workspace.signalWorkspace(receiving:rx.running && !frozen && !rx.held,hardwareAxes:hardwareAxes,
                                               hold:hold,analysisMenu:AnyView(canvasMenus),
                                               sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil,
@@ -1831,6 +1839,41 @@ struct DeskLiveRefDetails:View {
         }
     }
 
+    private func groupSummary(_ scope:DeskScopeGroup)->some View {
+        let group=console.selected
+        let active=scope.busy(group)
+        let warning = !active && scope.reason(console) != nil
+        return HStack(spacing:7) {
+            Circle().fill(warning ? DeskColor.amber:active ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
+            Text(warning ? L("Check settings"):rx.status).lineLimit(1)
+            if rx.history.hits>0 {
+                Text(L("{0} triggers",rx.history.hits)).foregroundStyle(DeskColor.muted)
+            }
+        }.font(.system(size:12,weight:.medium)).monospacedDigit()
+            .accessibilityIdentifier("scope.status")
+    }
+
+    private func groupPlot(_ scope:DeskScopeGroup)->some View {
+        let plan=console.selected
+        return VStack(spacing:0) {
+            DeskScopePlot(scope:scope,members:plan.members.map(\.id),
+                scene:{scope.scene(console.selected)},running:scope.busy(plan))
+                .id(ScopePlotID(id:plan.id,source:plan.source,mode:scope.mode(plan)))
+            DeskDivider()
+            HStack(spacing:10) {
+                recordSelector
+                if let progress=recordProgress {progress}
+                Spacer()
+                if rateAvailable {triggerRateMenu}
+                Text(verbatim:compact(rx.recordSeconds,"s")).font(mono(11)).foregroundStyle(DeskColor.muted)
+            }.padding(.horizontal,16).frame(height:36)
+        }
+    }
+    private struct ScopePlotID:Hashable {
+        let id:UUID
+        let source:FleetBinding?
+        let mode:DeskScopeGroup.Mode
+    }
     private var previewSummary:some View {
         DeskSection(L("Display"), "waveform") {
             if let bus=rx.busHistory {
@@ -1890,9 +1933,48 @@ struct DeskLiveRefDetails:View {
         }
     }
 
+    @ViewBuilder private func scopeStatus(_ scope:DeskScopeGroup)->some View {
+        let plan=console.selected
+        let mode=scope.mode(plan)
+        if mode == .independent && plan.members.count>1 {
+            ForEach(scope.cards(plan)) {card in
+                DeskScopeCardStatus(rx:card,active:card.id==rx.id) {scope.select(card.id,console:console)}
+            }
+        } else if mode != .independent {
+            if let peer=rx.listenerID {
+                Label(rx.id.label+" → PXI_Trig0 → "+peer.label,systemImage:"point.3.connected.trianglepath.dotted")
+                    .font(mono(12,.semibold)).foregroundStyle(DeskColor.accent)
+            }
+            if mode == .phase {
+                let ready=scope.heldSession(console) != nil
+                HStack {
+                    Text(ready ? L("Internal clocks aligned"):L("Clock alignment required"))
+                        .foregroundStyle(ready ? DeskColor.accent:DeskColor.amber)
+                    Spacer()
+                    if scope.supportsAlignment(console) {
+                        Button(L("Clock setup…")) {hardwarePane = .clock}
+                            .disabled(rx.running).accessibilityIdentifier("scope.clock")
+                    } else {
+                        Button(L("Devices…")) {scope.configuring=true}
+                            .disabled(rx.running).accessibilityIdentifier("scope.prepareClock")
+                    }
+                }
+                Text(L("Backplane only. Analog input and probe delays are not measured."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            } else {
+                Text(L("Shared event · sample phase unverified"))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            }
+        }
+        if !scope.busy(plan),let problem=scope.issue ?? scope.reason(console),problem != blocked {
+            Text(verbatim:problem).foregroundStyle(DeskColor.amber)
+                .fixedSize(horizontal:false,vertical:true).font(.caption)
+        }
+    }
+
     private var acquisition:some View {
         VStack(alignment:.leading,spacing:12) {
-            modules
+            if let scope {scopeStatus(scope)} else {modules}
             triggerStatus
             issue
             triggerPointMenu
@@ -1914,7 +1996,9 @@ struct DeskLiveRefDetails:View {
 
     private var triggerSettings:some View {
         VStack(alignment:.leading,spacing:10) {
+                if let scope {scopeStatus(scope)}
                 triggerSourcePicker
+                if scope != nil {triggerPointMenu}
                 Divider()
                 issue
                 setup.disabled(rx.running || row?.adcCheckNotice != nil)
@@ -2157,7 +2241,12 @@ struct DeskLiveRefDetails:View {
             saved.hysteresis != rx.hysteresis
     }
     private var triggerSourcePicker:some View {
-        let choices=HardwareTriggerSource.choices(sourceCards,console:console,current:rx)
+        let choices=HardwareTriggerSource.choices(sourceCards,console:console,current:rx).filter {item in
+            // In a linked group the source comparator is analog. Do not
+            // offer a setting that would silently drop the receiver.
+            scope==nil || rx.listenerID==nil || item.connector<3 ||
+                (item.card==rx.id && item.connector==rx.connector)
+        }
         let selection=Binding<HardwareTriggerSource>(get:{
             HardwareTriggerSource(card:rx.id,connector:rx.connector)
         },set:{source in
@@ -2175,7 +2264,7 @@ struct DeskLiveRefDetails:View {
 
     private var setup:some View {
         VStack(alignment:.leading,spacing:10) {
-            sharing
+            if scope==nil {sharing}
             Picker(L("Edge"),selection:$rx.rising) {
                 Text(L("Rising")).tag(true)
                 Text(L("Falling")).tag(false)
@@ -2231,7 +2320,7 @@ struct DeskLiveRefDetails:View {
             Text(differentTrigger ? L("Next level"):L("Level"))
             Spacer()
             Text(verbatim:SenseChoice.text(mv:rx.settings.levelMV)+" mV").font(mono(14,.semibold))
-                .foregroundStyle(rx.io.source == .local ? DeskColor.trace("A\(rx.input)"):DeskColor.accent)
+                .foregroundStyle(rx.io.source == .local ? ScopeInput(card:rx.id,channel:rx.input).color:DeskColor.accent)
             Stepper(L("Level"),value:$rx.steps,in:rx.levelRange).labelsHidden()
         }
         Slider(value:Binding(get:{Double(rx.steps)},set:{rx.steps=Int($0.rounded())}),
@@ -2245,6 +2334,7 @@ struct DeskLiveRefDetails:View {
             Text(verbatim:"+\(rx.levelRange.upperBound*5*scale/2)")
         }.font(mono(11)).foregroundStyle(DeskColor.muted)
     }
+    private var phaseMode:Bool {scope?.mode(console.selected) == .phase}
     private var rateAvailable:Bool {
         guard owner != nil,row?.passiveRate==true else {return false}
         if let peer=rx.listenerID {
@@ -2254,23 +2344,25 @@ struct DeskLiveRefDetails:View {
         return !rx.io.drives && rx.io.clockInput==nil
     }
     private func syncRate() {
-        guard !rx.running,let owner else {return}
+        guard !rx.running,let owner,scope==nil else {return}
         let d=rateAvailable ? owner.triggerDivider:1
         if rx.io.divider != d {rx.io.divider=d}
     }
     @ViewBuilder private var triggerRateMenu:some View {
         if let owner {
-            let rates=RollingRate.allCases.filter {pxieTriggerDivider(UInt32($0.divisor)) != 0}
+            let rates=RollingRate.allCases.filter {
+                (!phaseMode || $0.divisor==1) && pxieTriggerDivider(UInt32($0.divisor)) != 0
+            }
             let current=analysis.acquiredIntervalS
-            let changed=canvasReady && current.map {abs($0*2.5e9-Double(rx.io.divider))>0.00001} ?? false
+            let changed=showsCanvas && current.map {abs($0*2.5e9-Double(rx.io.divider))>0.00001} ?? false
             HStack(spacing:6) {
                 if changed,let current {Text(verbatim:compact(1/current,"S/s")).font(mono())}
                 Menu {
                     Text(L("Sample rate"))
                     ForEach(rates,id:\.self) {rate in
                         Button {
-                            owner.selectTriggerRate(rate)
-                            syncRate()
+                            if scope != nil {rx.io.divider=rate.divisor}
+                            else {owner.selectTriggerRate(rate);syncRate()}
                         } label:{
                             let title=compact(rate.samplesPerSecond,"S/s",digits:5)
                             if rx.io.divider==rate.divisor {Label(title,systemImage:"checkmark")}
@@ -2279,8 +2371,8 @@ struct DeskLiveRefDetails:View {
                     }
                     Divider()
                     Button {
-                        owner.selectTriggerRate(nil)
-                        syncRate()
+                        if scope != nil {rx.io.divider=1}
+                        else {owner.selectTriggerRate(nil);syncRate()}
                     } label:{
                         if rx.io.divider==1 {Label("2.5 GS/s",systemImage:"checkmark")}
                         else {Text(verbatim:"2.5 GS/s")}
@@ -2294,6 +2386,7 @@ struct DeskLiveRefDetails:View {
         }
     }
     private var pointChoices:[Int] {
+        if phaseMode {return LiveRefSettings.sizes}
         guard row?.recordDepths==true,rx.io.bandwidth==20,!rx.io.drives,rx.io.clockInput==nil else {return LiveRefSettings.sizes}
         if let peer=rx.listenerID {
             guard row?.recordGroups==true,console.rows.contains(where:{$0.id==peer && $0.recordGroups})
@@ -2317,6 +2410,9 @@ struct DeskLiveRefDetails:View {
             ?? analysis.historyTrace?.span ?? analysis.frame.count:rx.recordShape.points
         return VStack(alignment:.leading,spacing:5) {
             Picker(L("Points per input"),selection:Binding(get:{rx.recordPoints},set:{rx.selectPoints($0)})) {
+                if !pointChoices.contains(rx.recordPoints) {
+                    Text(verbatim:pointLabel(rx.recordPoints)).tag(rx.recordPoints).disabled(true)
+                }
                 ForEach(pointChoices,id:\.self) {n in
                     Text(verbatim:pointLabel(n)).tag(n)
                 }
@@ -2678,7 +2774,9 @@ struct DeskLiveRefDetails:View {
         rx.start(console,once:once)
     }
     @ViewBuilder private var actions:some View {
-        if rx.running {
+        if let scope {
+            DeskScopeRun(scope:scope,console:console,rx:rx,enabled:controlsEnabled)
+        } else if rx.running {
             HStack(spacing:10) {
             if rx.showing != nil && rx.busHistory==nil {
                 Button {rx.hold(!rx.held)} label:{

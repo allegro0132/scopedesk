@@ -16,6 +16,7 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
                                                     'com.apple.developer.system-extension.install']])
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
 FLEET = os.getenv('TOPAZ_FLEET') == '1'
+FLEET_BUILDS = {'APPL': '421', 'DEXT': '420'}
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')
@@ -35,7 +36,7 @@ def bundle(path, name, identifier, kind, **extra):
     (contents / 'MacOS').mkdir(parents=True, exist_ok=True)
     shutil.copy2(BUILD / name, contents / 'MacOS' / name)
     # Host-only releases keep the original fleet extension and wire ABI.
-    build = {'APPL': '420', 'DEXT': '420'}[kind] if FLEET else VERSION[0]
+    build = FLEET_BUILDS[kind] if FLEET else VERSION[0]
     info = dict(CFBundleIdentifier=identifier, CFBundleName=extra.get("CFBundleDisplayName", name),
                 CFBundleExecutable=name, CFBundlePackageType=kind,
                 CFBundleVersion=os.environ.get('BUILD_NUMBER', build),
@@ -84,6 +85,10 @@ def refresh_desk(app):
     desk_resources(app)
     path = app / 'Contents/Info.plist'
     info = plistlib.loads(path.read_bytes())
+    # A host-only rebuild preserves the signed extension and any custom
+    # build number. Advance the matching stock app independently.
+    if info.get("PXIeFleetProtocol") == 1 and info.get("CFBundleVersion") == FLEET_BUILDS["DEXT"]:
+        info["CFBundleVersion"] = FLEET_BUILDS["APPL"]
     documents = desk_document_types()
     info.update(CFBundleName="ScopeDesk", CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns",
                 CFBundleDocumentTypes=documents["CFBundleDocumentTypes"],

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct DeskFleetPanel:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var console:DeskFleetConsole
+    var close:(()->Void)?=nil
     @State private var maintenance:Pending?
     @State private var releasing:DeskFleetConsole.Item?
     @State private var estimate=false
@@ -82,17 +83,19 @@ struct DeskFleetPanel:View {
 
     private var header:some View {
         HStack(spacing:14) {
-            Button {desk.showingFleet=false} label:{Label("ScopeDesk",systemImage:"chevron.left")}
+            Button {
+                if let close {close()} else {desk.showingFleet=false}
+            } label:{Label(close==nil ? "ScopeDesk":L("Done"),systemImage:"chevron.left")}
                 .buttonStyle(.plain).disabled(desk.locked)
             Divider().frame(height:18)
-            Label(L("Acquisition groups"),systemImage:"square.stack.3d.up")
+            Label(close==nil ? L("Acquisition groups"):L("Devices and recordings"),systemImage:"square.stack.3d.up")
                 .font(.system(size:16,weight:.semibold))
             Spacer()
             #if PXIE_NATIVE_DESK
             Text(verbatim:"PXIe-8379  /  \(console.rows.count) × PXIe-5160")
                 .monospacedDigit().foregroundStyle(DeskColor.muted)
             if console.scanning {ProgressView().controlSize(.small)}
-            DeskLiveReferenceButton(desk:desk)
+            if close==nil {DeskLiveReferenceButton(desk:desk)}
             Button {Task {await console.refresh(force:true)}} label:{Label(L("Rescan"),systemImage:"arrow.clockwise")}
                 .disabled(console.scanning)
             #endif
