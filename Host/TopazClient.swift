@@ -3867,18 +3867,25 @@ extension TopazClient {
         let passive=SD200Target.passiveReady(p)
         guard !quadReference || (p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol) &&
                   QuadReference.accepts(settings) && buffer==QuadReference.buffer && group==nil),
-              (passive || settings.io.oneChannel != nil),settings.matchesFront(p),memory==buffer.memory,
-              settings.io.divider==1 || p["PassiveRateProtocol"]==1,
+              settings.matchesFront(p),memory==buffer.memory,
+              settings.io.divider==1 || p[passive ? "PassiveRateProtocol":"PreparedRateProtocol"]==1,
               !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
               !settings.io.needsIO2 || p["LiveIOProtocol"]==2,
               (p["MultiRecordInFlight"] ?? 0)==0,(p["LiveRefInFlight"] ?? 0)==0,
-              scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+              let device=scan.fleetDevices().first(where:{$0.id==module && $0.liveRefAvailable}),
               try Chassis.driverBinding(module.registryID)==module.serviceID,
               let prior=UInt64(exactly:p["LiveRefReference"] ?? 0) else {throw SD200Plan.changed}
         let ordinal=p["LiveRefOrdinal"] ?? 0
         guard (0..<Int(UInt32.max)-1).contains(ordinal),
               ordinal==0 ? prior==0:(p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 && p["LiveRefRetained"]==0 &&
                 p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
+        if !passive && settings.io.oneChannel==nil {
+            // The normal MR selector is passive-only. No connection has
+            // been opened yet. liveRefSession rechecks the prepared front.
+            guard first,base == .init(),group==nil,!quadReference,
+                  RecordRing.usesPreparedReceiver(settings,on:device) else {throw SD200Plan.changed}
+            return nil
+        }
         let profile:TomicProfile
         if passive {
             let (table,trim)=try passiveCalibration(card,binding:module.serviceID)

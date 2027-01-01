@@ -21,6 +21,18 @@ enum RecordRing {
         !s.grouped && passive(s) && PXIeRecordRingCapacity(UInt32(clamping:s.points)) != 0 && s.choice != nil
     }
 
+    /// A manually prepared front can advertise the four-core ring while
+    /// ordinary short captures still require the compact Live receiver.
+    /// Choose that receiver before the first arm only, never after a failure
+    /// or in the middle of draining a record list.
+    static func usesPreparedReceiver(_ s:LiveRefSettings,on row:FleetDevice)->Bool {
+        guard s.io.oneChannel==nil,!s.paged,LiveRefSettings.sizes.contains(s.points),
+              supports(s),row.id==s.id,row.state == .ready,row.referenceLocked,
+              row.liveRefAvailable,!row.passiveTrigger,!row.recordRing,
+              row.front==s.io.frontPreset,row.front != nil else {return false}
+        return s.io.divider==1 || row.passiveRate
+    }
+
     /// Onboard memory that the driver divides into record slots.
     enum Memory:Int,CaseIterable,Sendable {
         /// Driver build 407. It does not publish the size.

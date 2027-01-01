@@ -215,6 +215,7 @@ import SwiftUI
                         let s=receiver.settings
                         precondition(s.io.bandwidth==band && s.samples==2*points && s.inputs==[channel])
                         precondition(s.input==1-channel && receiver.canArm(panel) && scope.reason(panel)==nil)
+                        precondition(!RecordRing.usesPreparedReceiver(s,on:warm))
                         if dual {
                             let pair=try RecordGroupPlan(s,buffer:.init(policy:.fill,limit:2))
                             precondition(pair.capacity==2 && pair.source.samples==2*points)
@@ -224,8 +225,32 @@ import SwiftUI
             }
             precondition(!panel.usingHardware && receiver.selectSampling(nil,on:warm))
             precondition(!receiver.fullSlot && receiver.settings.io.oneChannel==nil)
+            // A compact two-input arm after 5 GS/s must not go through
+            // the passive ring just because that protocol is published.
+            receiver.dual=false
+            for points in LiveRefSettings.sizes {
+                receiver.selectPoints(points)
+                let s=receiver.settings
+                precondition(receiver.canArm(panel) && s.inputs==[0,1] && s.points==points)
+                precondition(RecordRing.usesPreparedReceiver(s,on:warm)==(band==20))
+                var automatic=warm
+                automatic.recordRing=true;automatic.passiveTrigger=true
+                precondition(!RecordRing.usesPreparedReceiver(s,on:automatic))
+                var stale=warm
+                stale.liveRefAvailable=false
+                precondition(!RecordRing.usesPreparedReceiver(s,on:stale))
+                stale=warm;stale.front=TomicFrontPreset(rangeMV:1000,bandMHz:175)
+                precondition(!RecordRing.usesPreparedReceiver(s,on:stale))
+                let deep=LiveRefSettings(id:id,input:s.input,rising:true,steps:16,points:1<<18,
+                                         hold:true,batch:true,io:s.io)
+                precondition(!RecordRing.usesPreparedReceiver(deep,on:warm))
+                var divided=s;divided.io.divider=20
+                precondition(!RecordRing.usesPreparedReceiver(divided,on:warm))
+                var prepared=warm;prepared.passiveRate=true
+                precondition(RecordRing.usesPreparedReceiver(divided,on:prepared)==(band==20))
+            }
         }
-        print("Manually prepared quad inputs: 192 plans at 20, 175 and 300 MHz, no passive ring, no acquisition")
+        print("Manually prepared quad inputs: 192 plans at 20, 175 and 300 MHz, return to compact dual input, no acquisition")
     }
 
     static func quadReceiver()async throws {
