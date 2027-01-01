@@ -171,6 +171,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var passiveTrigger=false
     var passiveRate=false
     var recordDepths=false
+    var recordGroups=false
     // The trigger can be anywhere in a record, in steps of 0.1%.
     var freePosition=false
     /// An older driver has three positions for short records and one for deep ones.

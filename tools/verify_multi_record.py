@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline verification of ScopeDesk.Records.2. No driver, NI software or NumPy."""
+"""Offline verification of ScopeDesk.Records.2 and grouped .3. No driver, NI software or NumPy."""
 import argparse
 import hashlib
 import json
@@ -107,14 +107,68 @@ def check_edge(raw, index, n, zero, divider, scale, rising):
     return (crossings[0]-zero)*0.4*divider, checked
 
 
-def verify(folder, square=False):
+def check_arm(record, s, index, physical, previous):
+    a, e, h = record['arm'], record['event'], record['header']
+    u, role = record['ordinal'], s.get('bus', 0)
+    preset = s['holdoff']
+    ticks = (0, 390625, 781250, 1562500, 3125000)[preset]
+    flags = (0x1002 if s['source'] == 4 else s['source']) | (s['reject'] << 2)
+    io = ((0x51600000 if flags else 0), 0x53ac0000, 0x53ca0000)[role] | flags
+    tag = 0x59 if not s['dual'] else (0x5a if not preset else 0x60 + 4*(preset-1))
+    quarter = {250: 1, 500: 2, 750: 3}.get(s['position'], 4)
+    require(h[2] >> 56 == tag and (h[2] >> 53) & 7 == 3+quarter and
+            (h[2] >> 48) & 31 == 4 and (h[2] >> 16) & 0xffffffff == u, 'group ticket')
+    require(u == a['ordinal'] == a['armed'] == a['stopped'] and a['io'] == io and a['role'] == role and
+            a['count'] == physical and 0 < a['armedUS'] == e['armedUS'] <= a['stoppedUS'] and
+            e['missed'] == e['run'] == 0 and e['record'] == index % physical and
+            a['holdoffTicks'] == (ticks if physical == 2 and role != 2 else 0), 'finite arm')
+    if role == 1:
+        require(a['peerOrdinal'] > 0 and 0 < a['peerReadyUS'] <= a['enabledUS'] <= a['armedUS'] and
+                a['armedUS']-a['peerReadyUS'] < 250000 and a['peerClosed'] == u and
+                a['idleChecks'] == 2 and a['stoppedUS'] <= a['releasedUS'] and
+                a['enableRead'] in (0, 0x2322), 'source release')
+    else:
+        require(not any(a[k] for k in ('peerOrdinal', 'peerReadyUS', 'enabledUS', 'releasedUS',
+                                        'idleChecks', 'enableRead', 'peerClosed')), 'unexpected shared drive')
+    if role == 2:
+        require(a['ready'] == u and a['armedUS'] <= a['readyUS'] <= a['stoppedUS'] and
+                64 <= a['readyBytes'] < 1 << 56 and not a['readyBytes'] % 8, 'receiver not ready')
+    else:
+        require(not any(a[k] for k in ('ready', 'readyUS', 'readyBytes')), 'unexpected receiver')
+    if a['testOnUS']:
+        require(role == 2 and a['testChecks'] == 2 and
+                a['readyUS'] <= a['testOnUS'] <= a['testOffUS'] <= a['stoppedUS'] and
+                a['testOffUS'] - a['testOnUS'] <= 1000000, 'fixture release')
+    else:
+        require(not (a['testOffUS'] or a['testChecks']), 'unexpected fixture')
+    if previous:
+        last = previous['arm']
+        require(previous['event']['number'] + 1 == e['number'] and
+                (a == last if index % physical else
+                 u == last['ordinal'] + 1 and last['stoppedUS'] < a['armedUS']), 'group discontinuity')
+        if record['segment']:
+            require(h[15] - previous['header'][15] + (role == 2) >= ticks, 'holdoff')
+
+
+def verify(folder, square=False, receiver=False):
     meta = json.loads((folder/'records.json').read_text())
     s = meta['setup']
     n, d, position = s['points'], s['divider'], s['position']
     records = meta['records']
-    require(meta['format'] == 'ScopeDesk.Records.2' and not s['dual'], 'not a paged multi-record folder')
-    require((n == 2**29 - 288 or (2**18 <= n <= 2**28 and n & (n - 1) == 0)) and d in DIVIDERS and
-            0 <= position <= 1000 and 1 <= len(records) <= 2**29 // (n + 288), 'geometry')
+    role, segments = s.get('bus', 0), (2 if s['dual'] else 1)
+    grouped = bool(role or s['dual'])
+    slots = 2**29 // (n + 288)
+    physical = 2 if s['dual'] and slots >= 2 else 1
+    capacity = max(segments, (min(32, slots) if role else slots) // segments * segments)
+    require(role in (0, 1, 2) and (role == 2) == receiver and s['holdoff'] in range(5) and
+            (not s['holdoff'] or s['dual']) and meta['format'] ==
+            ('ScopeDesk.Records.3' if grouped else 'ScopeDesk.Records.2'), 'record mode')
+    require((n in (2**29-288, 2**28-288) or (2**18 <= n <= 2**28 and n & (n - 1) == 0)) and d in DIVIDERS and
+            0 <= position <= 1000 and 1 <= len(records) <= capacity and not len(records) % segments, 'geometry')
+    if grouped:
+        totals = meta['counters']
+        require(not totals['overwritten'] and totals['triggers'] == totals['received'] + totals['discarded']
+                and totals['received'] == records[-1]['event']['number'] >= len(records), 'group totals')
     require(meta['sampleRateHz'] == (5_000_000_000+d)//(2*d), 'rate')
     layout = 'CH0[n,n+1] CH1[n,n+1]' if d == 1 else 'CH0[n] CH1[n] CH0[n+1] CH1[n+1]'
     require(meta['layout'] == 'chronological int16 LE, signed 10-bit << 6, ' + layout, 'ADC layout')
@@ -136,10 +190,12 @@ def verify(folder, square=False):
         require(digest.hexdigest() == meta['sha256'], 'SHA-256')
         for i, record in enumerate(records):
             h, e = record['header'], record['event']
-            zero, half = coordinate(record, n, pre, d, s['source'] in (2, 3))
+            if grouped:
+                check_arm(record, s, i, physical, last)
+            zero, half = coordinate(record, n, pre, d, role == 2 or s['source'] in (2, 3))
             require(h[1] == s['id']['registryID'] and (h[3] & 0xffffffff) == n//2 and
                     h[3] >> 32 == e['transfers'] == pages + 1, 'binding or page count')
-            require(0 < record['ordinal'] <= 0xffffffff and record['segment'] == 0 and
+            require(0 < record['ordinal'] <= 0xffffffff and record['segment'] == i % segments and
                     0 <= e['missed'] < e['number'] and 0 <= e['record'] < (1 if 2**29//(n+288) == 1 else 2*(2**29//(n+288))) and
                     min(e['run'], e['backlog'], e['dmaUS']) >= 0 and
                     0 <= e['armedUS'] <= e['observedUS'] <= e['readUS'] <= e['publishedUS'], 'event order')
@@ -163,6 +219,31 @@ def verify(folder, square=False):
     if offsets:
         report.update(crossing_minus_ref_ns=[round(min(offsets), 3), round(max(offsets), 3)],
                       checked_tail_samples=tail, checked_tail_blocks=blocks_checked)
+    if grouped:
+        report.update(segments=segments, records_per_arm=physical, holdoff=s['holdoff'],
+                      comparator_ticks=records[0]['arm']['holdoffTicks'])
+    if role == 1:
+        peer = folder/'receiver'
+        require(peer.is_dir() and not peer.is_symlink(), 'missing receiver')
+        report['receiver'] = verify(peer, receiver=True)
+        rx = json.loads((peer/'records.json').read_text())
+        t = rx['setup']
+        require(all(t[k] == s[k] for k in ('points', 'divider', 'position', 'dual', 'holdoff')) and
+                all(s['id'][k] == t['id'][k] for k in ('controller', 'switchID')) and
+                all(s['id'][k] != t['id'][k] for k in ('registryID', 'serviceID', 'port', 'bdf')) and
+                len(rx['records']) == len(records), 'member identity')
+        prior, errors = None, []
+        for a, b in zip(records, rx['records']):
+            tx, listener = a['arm'], b['arm']
+            require(tx['peerOrdinal'] == listener['ordinal'] and tx['peerReadyUS'] == listener['readyUS'] and
+                    listener['stoppedUS'] <= tx['releasedUS'] and a['event']['number'] == b['event']['number'] and
+                    (not listener['testOnUS'] or listener['testOnUS'] >= tx['armedUS']), 'unmatched receiver')
+            offset = a['header'][15] - b['header'][15]
+            if prior is not None:
+                errors.append(abs(offset-prior))
+            prior = offset
+        require(max(errors, default=0) <= 1, 'shared REF interval')
+        report['max_tick_error'] = max(errors, default=None)
     return report
 
 

@@ -42,6 +42,12 @@ enum {
     // the same ARM may use a full slot. Each CPU packet then carries one
     // bounded DMA window, never the whole slot. One slot can be 2 GiB.
     PXIeRecordRingDepthProtocol = 2,
+    // One finite hardware ARM per group member. With only one DRAM
+    // slot the host requests a second arm after both readers return.
+    PXIeRecordGroupProtocol = 1,
+    PXIeRecordGroupProbe = 0x50464931,
+    PXIeRecordGroupProbeUS = 900000,
+    PXIeRecordGroupGraceUS = 750000,
     PXIeRecordRingPacketBytes = 512*1024,
     // In the otherwise unused part of the Live control page.
     PXIeRecordRingControlOffset = 256,
@@ -54,6 +60,24 @@ typedef enum {
     PXIeRecordRingIdle = 0, PXIeRecordRingArming = 1, PXIeRecordRingRunning = 2,
     PXIeRecordRingClosed = 3, PXIeRecordRingFailed = 4
 } PXIeRecordRingState;
+
+// Read-only. An ordinal publishes the associated fields, once, with
+// release ordering. A peer grant identifies the actual receiver ARM.
+// All times except hardware REF counters are monotonic host microseconds.
+typedef struct {
+    uint32_t version, role, ordinal, io, holdoffTicks, peerOrdinal;
+    uint64_t readyUS, readyBytes, enabledUS, peerReadyUS, armedUS, stoppedUS, releasedUS;
+    uint64_t testOnUS, testOffUS;
+    uint32_t idleChecks, enableRead, count, testChecks;
+    uint32_t ready, armed, stopped, peerClosed;
+} PXIeRecordGroupStamp;
+
+static inline void PXIeRecordGroupPublish(uint32_t *word,uint32_t ordinal) {
+    __atomic_store_n(word,ordinal,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeRecordGroupLoad(const uint32_t *word) {
+    return __atomic_load_n(word,__ATOMIC_ACQUIRE);
+}
 
 // Counters of the whole request, including all of its software ARMs.
 typedef struct {
@@ -90,6 +114,7 @@ typedef struct {
     uint64_t progress;
     // Valid only with priorReference. Earlier drivers zero this padding.
     uint64_t priorTrailTicks;
+    PXIeRecordGroupStamp group;
 } PXIeRecordRingHeader;
 
 enum { PXIeRecordRingFirst = 1, PXIeRecordRingWitnessed = 2, PXIeRecordRingWrapped = 4 };
@@ -119,7 +144,12 @@ typedef struct {
 // after STOP asks for every surviving closed record. A rejected receipt
 // revokes this opt-in even while draining. Neither value is a DMA credit.
 enum { PXIeRecordRingKeepClosed = 1, PXIeRecordRingAbort = 2 };
-typedef struct { uint32_t consumed, heartbeat, policy, limit, onStop; } PXIeRecordRingControl;
+typedef struct {
+    uint32_t consumed, heartbeat, policy, limit, onStop;
+    // Both fixed test words are zero in ScopeDesk. The loopback CLI can
+    // request one bounded pulse train on a listening card, after TX ARM.
+    uint32_t group, fixture, testReady;
+} PXIeRecordRingControl;
 
 static inline int PXIeRecordRingPaged(uint32_t points) {
     return pxieRecordLength(points);
@@ -159,6 +189,22 @@ static inline uint32_t PXIeRecordRingSlots(uint32_t points) {
 }
 static inline uint32_t PXIeRecordRingTotal(uint32_t points,uint32_t policy,uint32_t limit) {
     return PXIeRecordRingTotalOf(points,PXIeRecordRingMiB,policy,limit);
+}
+// A group has exactly one or two closed, non-overlapping slots. The
+// maximum pair mode and the two existing single-slot lengths are distinct.
+static inline uint32_t PXIeRecordGroupCount(uint32_t points,int dual) {
+    const uint32_t slots=PXIeRecordRingSlots(points);
+    return PXIeRecordRingPaged(points) && slots ? (dual && slots>=2 ? 2u:1u):0u;
+}
+static inline uint32_t PXIeRecordGroupArmed(const PXIeRecordRingHeader *h) {return PXIeRecordGroupLoad(&h->group.armed);}
+static inline uint32_t PXIeRecordGroupReady(const PXIeRecordRingHeader *h) {return PXIeRecordGroupLoad(&h->group.ready);}
+static inline uint32_t PXIeRecordGroupStopped(const PXIeRecordRingHeader *h) {return PXIeRecordGroupLoad(&h->group.stopped);}
+static inline void PXIeRecordGroupChoose(PXIeRecordRingControl *c,int fixture) {
+    c->fixture=fixture ? (uint32_t)PXIeRecordGroupProbe:0;
+    PXIeRecordGroupPublish(&c->group,PXIeRecordGroupProtocol);
+}
+static inline void PXIeRecordGroupTestReady(PXIeRecordRingControl *c,uint32_t ordinal) {
+    PXIeRecordGroupPublish(&c->testReady,ordinal);
 }
 static inline PXIeRecordRingControl *PXIeRecordRingControlAt(void *controlPage) {
     return (PXIeRecordRingControl*)((uint8_t*)controlPage+PXIeRecordRingControlOffset);

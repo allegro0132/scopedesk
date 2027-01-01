@@ -94,11 +94,12 @@ struct LiveRefSettings: Equatable, Sendable {
     }
     // Check the same input path before arming and after the final DMA receipt.
     func matchesFront(_ row:[String:Int])->Bool {
-        guard let preset=io.frontPreset else {return false}
+        guard let preset=io.frontPreset,!grouped || (row["RecordGroupProtocol"]==Int(PXIeRecordGroupProtocol) &&
+            row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row)) else {return false}
         if row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row) {
             return preset.field==PXIeRollingFront && !diagnostic && hold && batch &&
                 !io.drives && io.dcSlot==nil && io.clockInput==nil && !io.clockPilot && !io.stepPilot &&
-                (io.bus==nil || (Self.automaticBus(row) && io.divider==1 && !paged &&
+                (io.bus==nil || (Self.automaticBus(row) && (grouped || io.divider==1) &&
                   quarter>0 && !traverse && !incompleteTest && choice != nil))
         }
         return TomicFrontPreset(snapshot:row)==preset
@@ -186,7 +187,7 @@ struct LiveRefSettings: Equatable, Sendable {
     var holdoff:InputHoldoff = .off
     var io=LiveRefIO()
     var segments:Int {dual ? 2:1}
-    var headerWords:Int {dual ? PXIeLiveRefPairWords:PXIeLiveRefWords}
+    var headerWords:Int {dual && !paged ? PXIeLiveRefPairWords:PXIeLiveRefWords}
     var diagnosticSteps:Int {diagnostic ? (incompleteTest ? 1:segments):0}
     var source:LiveRefComparator {LiveRefComparator(input:input,rising:rising)}
     // Explicit widths must leave the requested reset threshold within
@@ -197,7 +198,16 @@ struct LiveRefSettings: Equatable, Sendable {
     }
     static let sizes=[4096,16384,65536]
     static let largestRecord=Int(PXIeRecordMaxPoints)
-    static let recordSizes=sizes + (18...28).map {1 << $0} + [largestRecord]
+    static let largestPair=Int(PXIeRecordPairPoints)
+    static let recordSizes=sizes + (18...27).map {1 << $0} + [largestPair,1<<28,largestRecord]
+    /// One shared REF or a pair of REFs. Short captures use their compact receipts.
+    var grouped:Bool {paged && (dual || io.bus != nil)}
+    var armRecords:Int {grouped ? Int(PXIeRecordGroupCount(UInt32(points),dual ? 1:0)):segments}
+    var splitPair:Bool {grouped && dual && armRecords==1}
+    /// Only the source comparator can suppress REF. No second onboard slot
+    /// is needed to guarantee the interval when the record itself is longer.
+    var holdoffTicks:UInt64 {UInt64(holdoff.us)*625/4}
+    var comparatorTicks:UInt64 {io.bus == .listener || splitPair ? 0:holdoffTicks}
     var paged:Bool {PXIeRecordRingPaged(UInt32(clamping:points)) != 0}
     var visibleBefore:Int {
         if paged {
@@ -220,7 +230,7 @@ struct LiveRefSettings: Equatable, Sendable {
     var choice:SenseChoice? {
         guard io.key != UInt32.max,let d=UInt32(exactly:io.divider),pxieTriggerDivider(d) != 0,
               io.divider==1 || (batch && hold && quarter>0 && !diagnostic && !io.drives &&
-                  io.clockInput==nil && io.dcSlot==nil && io.bus==nil && !io.clockPilot &&
+                  io.clockInput==nil && io.dcSlot==nil && (io.bus==nil || grouped) && !io.clockPilot &&
                   !io.stepPilot && io.frontPreset != nil),
               !io.stepPilot || (input==1 && !rising && steps==16 && points==65536 && quarter==2 && !dual &&
                   diagnostic && !hold && batch && hysteresis == .automatic && correction==nil),
@@ -772,6 +782,7 @@ struct LiveRefFrame: Sendable, Identifiable {
     var rolling:LiveRefRollingStop?=nil
     // One of many records of a single ARM. The number counts triggers.
     var event:RecordRing.Event?=nil
+    var recordArm:RecordArm?=nil
     // A short circular run may fall back to individual hardware arms.
     // Its display sequence continues, but the actual ARM ordinal, receipt
     // and optional DMA event always belong to the original producer.
@@ -1090,6 +1101,14 @@ struct LiveRefHistory:Sendable {
 
     /// Records of a hardware-rearmed session. Trigger numbers may skip
     /// records that were overwritten on the card, but never repeat.
+    mutating func appendGroup(_ member:RecordGroupUpdate.Member,partial:Bool,seconds:Double)throws {
+        guard member.frames.isEmpty || (member.frames.count==member.frames[0].settings.segments &&
+            capacity%member.frames.count==0 && (policy == .circular || hits+member.frames.count<=capacity))
+        else {throw RecordRing.invalid}
+        try append(member.frames,member.counters,seconds:seconds)
+        if partial {partials+=1}
+        discardedAtStop=member.counters.discarded
+    }
     mutating func append(_ records:[LiveRefFrame],_ counters:RecordRing.Counters,seconds:Double) throws {
         guard seconds.isFinite,seconds>=self.seconds,softwareRearm==nil,latest==nil || stream != nil else {throw LiveRefFrame.invalid}
         for frame in records {

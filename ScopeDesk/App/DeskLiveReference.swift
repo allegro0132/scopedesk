@@ -55,6 +55,12 @@ struct DeskLiveReferenceButton:View {
         didSet {if oldValue != listenerID {pilotMessage=nil;timeAxis = .local}}
     }
     @Published private(set) var busHistory:LiveBusHistory?
+    @Published private(set) var groupListener:LiveRefHistory?
+    @Published var showListener=false
+    @Published private var groupProgress:RecordRing.Progress?
+    var displayHistory:LiveRefHistory {showListener ? groupListener ?? history:history}
+    var groupSelection:LiveRefSettings {busPlan?.source ?? settings}
+    private var peerPinned:LiveRefFrame?
     private var listenerCalibration:LiveRefDC.Checked?
     var busPlan:LiveBusPlan? {
         guard let listenerID else {return nil}
@@ -110,7 +116,7 @@ struct DeskLiveReferenceButton:View {
     var fullSlot:Bool {PXIeRecordRingPaged(UInt32(clamping:points)) != 0}
     func selectPoints(_ count:Int) {
         guard !running,LiveRefSettings.recordSizes.contains(count),
-              count<=65536 || (listenerID==nil && !io.drives && io.clockInput==nil) else {return}
+              count<=65536 || (!io.drives && io.clockInput==nil) else {return}
         points=count
     }
     // The selected record, not the next request, determines the renderer.
@@ -125,7 +131,7 @@ struct DeskLiveReferenceButton:View {
     var recordProgress:RecordRing.Progress? {
         if let checkingArchive {return .checking(checkingArchive)}
         guard running,fullSlot else {return nil}
-        return history.stream?.progress ?? .waiting
+        return groupProgress ?? history.stream?.progress ?? .waiting
     }
     var rateHz:Double {1e9/settings.io.sampleNS}
     var recordSeconds:Double {Double(points)/rateHz}
@@ -149,7 +155,7 @@ struct DeskLiveReferenceButton:View {
                 guard !running else {return}
                 position=nil
                 history=LiveRefHistory()
-                busHistory=nil
+                busHistory=nil;groupListener=nil;showListener=false
                 single=true
                 savedRecords=directory
                 replayingRecords=true
@@ -168,7 +174,10 @@ struct DeskLiveReferenceButton:View {
     }
     /// Records that stay available. Two linked cards keep fewer.
     var bufferCapacity:Int {
-        listenerID != nil ? LiveRefHistory.paired:buffer(once:false).capacity(points)
+        let s=groupSelection
+        if s.grouped {return RecordGroupPlan.capacity(s)}
+        let n=listenerID != nil ? LiveRefHistory.paired:buffer(once:false).capacity(points)
+        return max(s.segments,n/s.segments*s.segments)
     }
     /// The last run ended by itself with every record in place.
     var bufferFull:Bool {!running && !single && history.full}
@@ -184,6 +193,7 @@ struct DeskLiveReferenceButton:View {
     @Published var position:Int? {
         didSet {
             pinned=position.flatMap {id in history.frames.index(of:id).map {history.frames[$0]}}
+            peerPinned=groupListener.flatMap {peer in position.flatMap {id in peer.frames.index(of:id).map {peer.frames[$0]}}}
             scheduleDisplay()
         }
     }
@@ -316,13 +326,14 @@ struct DeskLiveReferenceButton:View {
     }
     var settings:LiveRefSettings {
         var s=LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
-                              correction:corrected ? correction:nil,hysteresis:hysteresis,dual:dual && !fullSlot,
-                              holdoff:dual && !fullSlot ? pairHoldoff:.off,io:io)
+                              correction:corrected ? correction:nil,hysteresis:hysteresis,dual:dual,
+                              holdoff:dual ? pairHoldoff:.off,io:io)
         s.position=recordPosition
         return s
     }
     var showing:LiveRefFrame? {
         // Linked cards need the matching record of the other card, too.
+        if showListener,let groupListener {return peerPinned ?? groupListener.frames.last}
         if let pinned,busHistory==nil || history.frames.index(of:pinned.id) != nil {return pinned}
         return history.frames.last
     }
@@ -720,7 +731,47 @@ struct DeskLiveReferenceButton:View {
             stop=nil
         }
     }
+    private struct GroupDisplay:Sendable {
+        var source:LiveRefHistory
+        var listener:LiveRefHistory?
+    }
+    // A slow fit or refresh may skip an intermediate view. The actual
+    // history and both cards are advanced together on the worker.
+    private func receiveGroups(_ plan:RecordGroupPlan,stop:StreamStop,generation:UUID)async throws {
+        let (updates,relay)=AsyncStream<GroupDisplay>.makeStream(bufferingPolicy:.bufferingNewest(1))
+        let (progress,stages)=AsyncStream<RecordRing.Progress>.makeStream(bufferingPolicy:.bufferingNewest(1))
+        let monitor=Task {for await value in progress {groupProgress=value}}
+        let worker=Task.detached(priority:.userInitiated) {
+            defer {stages.finish();relay.finish()}
+            let empty=LiveRefHistory(capacity:plan.capacity,policy:plan.buffer.policy)
+            var display=GroupDisplay(source:empty,listener:plan.bus==nil ? nil:empty)
+            let start=ProcessInfo.processInfo.systemUptime
+            try RecordGroupRun.run(plan,stop:stop,generation:generation,progress:{id,stage in
+                if id==plan.source.id,let stage {stages.yield(stage)}
+            }) {group in
+                let seconds=ProcessInfo.processInfo.systemUptime-start
+                try display.source.appendGroup(group.source,partial:group.partial,seconds:seconds)
+                if let peer=group.listener {
+                    try display.listener?.appendGroup(peer,partial:group.partial,seconds:seconds)
+                }
+                relay.yield(display)
+                return !stop.requested
+            }
+        }
+        for await display in updates {
+            groupListener=display.listener
+            history=display.source
+        }
+        await monitor.value
+        try await worker.value
+    }
+    var matchedGroup:(source:LiveRefFrame,listener:LiveRefFrame)? {
+        guard let a=pinned ?? history.frames.last,let b=peerPinned ?? groupListener?.frames.last,
+              a.id==b.id,a.segment==b.segment,let tx=a.recordArm,let rx=b.recordArm,tx.matches(rx) else {return nil}
+        return (a,b)
+    }
     func publish(_ update:LiveBusHistory) {
+        groupListener=nil;showListener=false
         guard update.plan.source.id==id,update.plan.listener.id==listenerID else {return}
         busHistory=update
         history=update.source
@@ -732,7 +783,8 @@ struct DeskLiveReferenceButton:View {
     }
     /// A `limit` ends the run after that many records.
     func start(_ console:DeskFleetConsole,once:Bool,limit:Int?=nil,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
-        if limit != nil {guard !once,clock==nil,requiredPhase==nil,listenerID==nil else {return}}
+        if let limit {guard !once,clock==nil,requiredPhase==nil,listenerID==nil || fullSlot,
+                            limit%settings.segments==0 else {return}}
         if let requiredPhase {
             guard !once,clock==nil,listenerID != nil,requiredPhase==pilotReport?.sessionUS,
                   pilotReport?.detector?.held==true else {return}
@@ -748,9 +800,20 @@ struct DeskLiveReferenceButton:View {
         guard !running,!openingRecords,request.choice != nil,!console.reserved.contains(id),
               let row=console.rows.first(where:{$0.id==id && $0.liveRefAvailable && $0.front==request.io.frontPreset}),
               row.accepts(position:request.position,deep:request.paged),
-              !request.paged || (row.recordDepths && row.recordMemory == .mib2048 && listenerID==nil &&
-                  (row.passiveRate || request.io.divider==1) && RecordRing.supports(request)) else {return}
+              !request.paged || (row.recordDepths && row.recordMemory == .mib2048 &&
+                  (row.passiveRate || request.io.divider==1) &&
+                  (groupSelection.grouped ? row.recordGroups:RecordRing.supports(request))) else {return}
         recordMemory=row.recordMemory
+        let selected=bus?.source ?? request
+        var requestedBuffer=self.buffer(once:once)
+        if once && selected.grouped {requestedBuffer.limit=selected.segments}
+        if let limit {
+            requestedBuffer = .init(policy:.fill,limit:min(max(selected.segments,limit),bufferCapacity),memory:recordMemory)
+        }
+        let buffer=requestedBuffer
+        let group:RecordGroupPlan?
+        do {group=selected.grouped ? try RecordGroupPlan(selected,bus:bus,buffer:buffer):nil}
+        catch {message=error.scopeDescription;return}
         let cancel=StreamStop()
         let generation=FleetNative.coordinator.generation
         calibrationReport=NativeBoardCalibration.latest(id,bandMHz:request.io.bandMHz)
@@ -763,14 +826,12 @@ struct DeskLiveReferenceButton:View {
         replayingRecords=false
         savedRecords=nil
         message=nil
-        let buffer=limit.map {RecordRing.Buffer(policy:.fill,limit:min(max(request.segments,$0),recordMemory.slots(request.points)),memory:recordMemory)}
-            ?? self.buffer(once:once)
         let policy=bufferPolicy
         // One acquisition engine for every policy. CLK IN and panel outputs
         // need a new arm per event.
         let stream=clock==nil && !request.io.drives
         // A pair of edges is one event with two records.
-        let room=max(buffer.capacity(request.points),request.segments)
+        let room=group?.capacity ?? max(buffer.capacity(request.points)/request.segments*request.segments,request.segments)
         func empty()->LiveRefHistory {LiveRefHistory(capacity:room,policy:buffer.policy)}
         Task {
             var submitted=false
@@ -778,9 +839,13 @@ struct DeskLiveReferenceButton:View {
                 try await console.ownReference(id,stop:cancel,bus:bus)
                 submitted=true
                 archive=nil
-                busHistory=bus.map(LiveBusHistory.init)
-                history=bus==nil ? empty():LiveRefHistory()
-                if let bus {
+                busHistory=group==nil ? bus.map(LiveBusHistory.init):nil
+                groupListener=nil;showListener=false;groupProgress=nil
+                history=bus==nil || group != nil ? empty():LiveRefHistory()
+                if let group {
+                    listenerCalibration=nil
+                    try await receiveGroups(group,stop:cancel,generation:generation)
+                } else if let bus {
                     listenerCalibration=NativeBoardCalibration.latest(bus.listener.id,bandMHz:bus.listener.io.bandMHz)?.adc
                     let phase=pilotReport
                     let (stream,relay)=AsyncStream<LiveBusHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
@@ -842,6 +907,7 @@ struct DeskLiveReferenceButton:View {
             }
             rearm=nil
             await console.endReference(id,stop:cancel)
+            groupProgress=nil
             runningClock=nil
             stopping=false
             stop=nil
@@ -866,13 +932,13 @@ struct DeskLiveReferenceButton:View {
     }
     func saveRecords(in folder:URL) {
         guard canSaveRecords else {return}
-        let list=history
+        let list=history,peer=groupListener
         savingRecords=true
         savedRecords=nil
         message=nil
         Task {
             defer {savingRecords=false}
-            do {savedRecords=try await Task.detached(priority:.utility) {try RecordFile.save(list,in:folder)}.value}
+            do {savedRecords=try await Task.detached(priority:.utility) {try RecordFile.save(list,listener:peer,in:folder)}.value}
             catch {message=error.scopeDescription}
         }
     }
@@ -888,15 +954,16 @@ struct DeskLiveReferenceButton:View {
         Task {
             defer {openingRecords=false}
             do {
-                let list=try await Task.detached(priority:.userInitiated) {try RecordFile.open(folder)}.value
+                let list=try await Task.detached(priority:.userInitiated) {try RecordFile.openGroup(folder)}.value
                 guard !running else {return}
                 archive=nil
                 position=nil
-                busHistory=nil
+                busHistory=nil;groupListener=nil;showListener=false
                 single=false
                 savedRecords=nil
                 replayingRecords=true
-                history=list
+                groupListener=list.listener;showListener=false
+                history=list.source
             } catch {message=error.scopeDescription}
         }
     }
@@ -1454,6 +1521,7 @@ struct DeskLiveRefDetails:View {
     private var blocked:String? {
         if rx.running {return nil}
         guard let row else {return L("Driver service disconnected.")}
+        if rx.groupSelection.grouped && !row.recordGroups {return L("Update the driver to use long edge pairs and shared triggers.")}
         if rx.fullSlot && !row.recordDepths {return L("All record lengths require the 2 GiB multi-record driver.")}
         if console.reserved.contains(rx.id) {return L("{0} is busy.",rx.id.label)}
         if row.liveRefAvailable {
@@ -1496,7 +1564,7 @@ struct DeskLiveRefDetails:View {
 
     // Memory for this many records of the selected length, below the buffer.
     private var recordCounts:[Int] {
-        [2,3,4,5,8,10,16,20,32,50,64,100,128,200,256,500,512,1000,1024,2000,5000].filter {$0<rx.bufferCapacity}
+        [2,3,4,5,8,10,16,20,32,50,64,100,128,200,256,500,512,1000,1024,2000,5000].filter {$0<rx.bufferCapacity && $0%rx.settings.segments==0}
     }
     private func chooseFolder(_ message:String,creating:Bool)->URL? {
         let panel=NSOpenPanel()
@@ -1518,7 +1586,7 @@ struct DeskLiveRefDetails:View {
                         if recordReady {rx.start(console,once:false,limit:n)}
                     }
                 }
-            }.disabled(rx.running || recordCounts.isEmpty || rx.listenerID != nil || !recordReady || !controlsEnabled)
+            }.disabled(rx.running || recordCounts.isEmpty || (rx.listenerID != nil && !rx.fullSlot) || !recordReady || !controlsEnabled)
             Divider()
             if !rx.windowed {
                 Button(L("Save this record as CSV…")) {rx.save()}.disabled(!rx.canExport)
@@ -1613,6 +1681,13 @@ struct DeskLiveRefDetails:View {
         if showWindow || rx.history.frames.count>1 {
             HStack(spacing:9) {
                 DeskDivider(vertical:true).frame(height:13)
+                if let pair=rx.matchedGroup {
+                    Picker(L("Analysis module"),selection:$rx.showListener) {
+                        Text(verbatim:pair.source.settings.id.label).tag(false)
+                        Text(verbatim:pair.listener.settings.id.label).tag(true)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                        .accessibilityIdentifier("desk.liveRef.groupDisplay")
+                }
                 if showWindow {DeskRecordWindowMenu(rx:rx)}
                 recordSelector
             }
@@ -1801,7 +1876,9 @@ struct DeskLiveRefDetails:View {
                 setup.disabled(rx.running || row?.adcCheckNotice != nil)
                 Divider()
                 recordBuffer.disabled(rx.running || row?.adcCheckNotice != nil)
-                Text(rx.settings.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
+                Text(rx.settings.splitPair ? L("Two arms per pair. Readout interrupts triggering. The record duration exceeds all holdoff settings.") :
+                     rx.fullSlot && rx.dual ? L("Both edges use one hardware arm. The first record can transfer while waiting for the second edge.") :
+                     rx.settings.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
                      hardwareRearm ? L("The FPGA rearms itself after each edge. Records are read while it waits for the next one.") :
                                L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
                     .foregroundStyle(DeskColor.muted).font(.caption)
@@ -1925,7 +2002,8 @@ struct DeskLiveRefDetails:View {
     private var candidates:[FleetBinding] {
         console.rows.filter {d in
             d.id.switchID==rx.id.switchID && d.id.controller==rx.id.controller &&
-            d.id.port != rx.id.port && d.supportsLiveBus && d.front==rx.io.frontPreset
+            d.id.port != rx.id.port && d.supportsLiveBus && d.front==rx.io.frontPreset &&
+            (!rx.fullSlot || (row?.recordGroups==true && d.recordGroups))
         }.map(\.id)
     }
     @ViewBuilder private var sharing:some View {
@@ -2009,12 +2087,16 @@ struct DeskLiveRefDetails:View {
                     Text(L("{0} waits",rx.history.waits)).foregroundStyle(DeskColor.muted)
                 }
                 let discarded=rx.history.discarded
+                if let peer=rx.groupListener,peer.discarded>0 {
+                    Text(L("Receiver discarded {0}",peer.discarded)).foregroundStyle(DeskColor.amber)
+                }
                 if discarded>0 {
                     Text(L("{0} discarded at stop",discarded)).foregroundStyle(DeskColor.amber)
                 }
                 if rx.history.partials>0 {
                     Text(L("{0} incomplete",rx.history.partials)).foregroundStyle(DeskColor.amber)
-                        .help(L("One edge arrived before timeout or Stop. No data was read for that pair."))
+                        .help(rx.fullSlot ? L("Wait for both edges. Stop discards incomplete groups.") :
+                          L("One edge arrived before timeout or Stop. No data was read for that pair."))
                 }
             }
         }
@@ -2055,7 +2137,7 @@ struct DeskLiveRefDetails:View {
 
     private var setup:some View {
         VStack(alignment:.leading,spacing:10) {
-            if !rx.fullSlot {sharing}
+            sharing
             Picker(L("Edge"),selection:$rx.rising) {
                 Text(L("Rising")).tag(true)
                 Text(L("Falling")).tag(false)
@@ -2072,15 +2154,15 @@ struct DeskLiveRefDetails:View {
             triggerPosition
             Text(verbatim:"CH 0 + CH 1 · "+compact(rx.rateHz,"S/s")+" · "+compact(rx.recordSeconds,"s"))
                 .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
-            if !rx.fullSlot {
-                Picker(L("Records per arm"),selection:$rx.dual) {
+            if !rx.fullSlot || row?.recordGroups==true || rx.dual {
+                Picker(L("Records per group"),selection:$rx.dual) {
                     Text(L("One edge")).tag(false)
                     Text(L("Edge pair")).tag(true)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("desk.liveRef.pair")
             }
-            if !rx.fullSlot && rx.dual {
+            if rx.dual {
                 Picker(L("Hardware trigger holdoff"),selection:$rx.pairHoldoff) {
                     ForEach(InputHoldoff.allCases,id:\.rawValue) {value in
                         Text(verbatim:value == .off ? L("Off"):String(format:"%g ms",Double(value.us)/1000))
@@ -2089,7 +2171,9 @@ struct DeskLiveRefDetails:View {
                 }.pickerStyle(.menu)
                     .accessibilityIdentifier("desk.liveRef.holdoff")
                     .help(L("Minimum time between the two hardware references in one pair. Does not delay the first edge."))
-                Text(L("Two edges in 4 s. Incomplete pairs are counted and discarded."))
+                Text(rx.settings.splitPair ? L("Use 268,435,168 points or fewer for an uninterrupted pair.") :
+                     rx.fullSlot ? L("Wait for both edges. Stop discards incomplete groups.") :
+                     L("Two edges in 4 s. Incomplete pairs are counted and discarded."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             }
             if !rx.io.digital {
@@ -2124,7 +2208,11 @@ struct DeskLiveRefDetails:View {
         }.font(mono(11)).foregroundStyle(DeskColor.muted)
     }
     private var rateAvailable:Bool {
-        guard owner != nil,row?.passiveRate==true,rx.listenerID==nil else {return false}
+        guard owner != nil,row?.passiveRate==true else {return false}
+        if let peer=rx.listenerID {
+            guard rx.fullSlot,row?.recordGroups==true,
+                  console.rows.contains(where:{$0.id==peer && $0.recordGroups && $0.passiveRate}) else {return false}
+        }
         return !rx.io.drives && rx.io.clockInput==nil
     }
     private func syncRate() {
@@ -2168,12 +2256,17 @@ struct DeskLiveRefDetails:View {
         }
     }
     private var pointChoices:[Int] {
-        guard row?.recordDepths==true,rx.listenerID==nil,rx.io.bandwidth==20,
-              !rx.io.drives,rx.io.clockInput==nil else {return LiveRefSettings.sizes}
-        return LiveRefSettings.recordSizes
+        guard row?.recordDepths==true,rx.io.bandwidth==20,!rx.io.drives,rx.io.clockInput==nil else {return LiveRefSettings.sizes}
+        if let peer=rx.listenerID {
+            guard row?.recordGroups==true,console.rows.contains(where:{$0.id==peer && $0.recordGroups})
+            else {return LiveRefSettings.sizes}
+        }
+        return LiveRefSettings.recordSizes.filter {row?.recordGroups==true || $0 != LiveRefSettings.largestPair}
     }
     private func pointLabel(_ n:Int)->String {
         let count=n.formatted(.number.grouping(.automatic))
+        if n==LiveRefSettings.largestPair {return count+" · "+L("Largest single-arm pair")}
+        if rx.dual && n>LiveRefSettings.largestPair {return count+" · "+L("Two arms")}
         return n<=65536 ? count:count+" · "+RecordRing.capacity(n)
     }
     private func pointCount(_ n:Int)->String {
@@ -2534,13 +2627,13 @@ struct DeskLiveRefDetails:View {
     }
     private var recordReady:Bool {
         canStart && !rx.openingRecords && row?.adcCheckNotice==nil && pointChoices.contains(rx.points) &&
-            (!rx.fullSlot || RecordRing.supports(rx.settings))
+            (!rx.fullSlot || (rx.groupSelection.grouped ? row?.recordGroups==true:RecordRing.supports(rx.settings)))
     }
     private var fills:Bool {rx.bufferPolicy == .fill}
     private func runLabel(_ policy:RecordRing.Policy)->String {policy == .fill ? L("Fill"):L("Continuous")}
     private var runHint:String {
         if fills {return L("Record until the buffer is full, then stop.")}
-        return !rx.fullSlot && rx.dual ? L("Rearm after each complete pair."):L("Rearm after each edge. Hold the last trace while waiting.")
+        return rx.dual ? L("Rearm after each complete pair."):L("Rearm after each edge. Hold the last trace while waiting.")
     }
     private func startRecord(once:Bool) {
         guard recordReady else {return}
@@ -2573,7 +2666,7 @@ struct DeskLiveRefDetails:View {
             Button {startRecord(once:true)} label:{
                 Text(L("Single")).modifier(LiveActionLabel(secondary:true))
             }
-                .help(!rx.fullSlot && rx.dual ? L("Wait for one complete pair, then stop."):L("Wait for one verified edge, then stop."))
+                .help(rx.dual ? L("Wait for one complete pair, then stop."):L("Wait for one verified edge, then stop."))
                 .accessibilityIdentifier("desk.liveRef.single")
             Button {startRecord(once:false)} label:{
                 Label(runLabel(fills ? .fill:.circular),systemImage:"play.fill").modifier(LiveActionLabel())

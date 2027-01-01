@@ -30,6 +30,8 @@ struct MultiBus {
     bool fullSlot=false;
     double periodUS=50;
     bool digital=false,triggers=true;
+    unsigned role=0,txChanges=0,pinChanges=0;
+    bool permitFixture=false,ignoreHoldoff=false,periodic=false;
     uint32_t receiver=0x200148;
     std::mt19937 random{7};
     double bytesPerNS=0.9;
@@ -93,6 +95,7 @@ struct MultiBus {
     uint64_t tick() const {return tickOrigin+ns*10/64;}
     uint64_t periodTicks() {
         const double p=periodUS*1000/6.4;
+        if (periodic) return uint64_t(p);
         return std::max<uint64_t>(1,uint64_t(p*(0.8+0.4*double(random()%1000)/1000)));
     }
     std::vector<uint64_t> wire;       // timestamp FIFO, words not yet moved
@@ -119,7 +122,9 @@ struct MultiBus {
         while (state!=idle && state!=complete) {
             auto &x=records.back();
             if (!x.reference) {
-                const uint64_t ready=x.start+lead;
+                uint64_t ready=x.start+lead;
+                if (done && !ignoreHoldoff)
+                    ready=std::max(ready,records[done-1].reference+reg(0x201cc));
                 if (now<ready) {state=fill;break;}
                 state=waiting;
                 if (software || !triggers) break;
@@ -312,9 +317,9 @@ struct MultiBus {
         if (a==0x26800 && active(streamError) && stampOpen()) x|=8;
         if (a==0x201a0) x=shownState;
         if (a==0x2109c || a==0x210a0 || a==0x210a4 || a==0x210a8) x=reg(a);
-        if (a==0x201f8) x=state==idle || state==complete ? 0xc03:0x803;
+        if (a==0x201f8) x=state==idle || state==complete || state==waiting ? 0xc03:0x803;
         if (a==0x201f8 && active(statusBit)) x|=0x100;
-        if (a==0x20a58) x=reg(0x20b1c)==0x6000f && selected ? (digital ? 3u:reg(0x20e00)==PXIeClockControl ? 0x3c076u:0x46u):
+        if (a==0x20a58) x=reg(0x20b1c)==0x6000f && selected ? (digital && role!=2 ? 3u:reg(0x20e00)==PXIeClockControl ? 0x3c076u:0x46u):
             warm || selected ? 0x3c076u:2u;
         if (a==0x21030) x=memoryStatus();
         *v=x;
@@ -457,9 +462,23 @@ struct MultiBus {
         case 0x20e54: serial(v);return;
         case 0x20a58:
             assert(state==idle);
-            if (v==receiver) selected=true;
+            if (v==receiver || (role==1 && v==0x200148)) selected=true;
             break;
-        case 0x20a10: assert(!"no trigger output is allowed");break;
+        case 0x20a10:
+            assert(role==1 && cmd==2 && txChanges<3 &&
+                   v==(txChanges==0 ? 0x2322u:txChanges==1 ? 0x2022u:0u));
+            assert(state==idle && reg(0x20a58)==0x640148);
+            ++txChanges;
+            break;
+        case 0x20a34:
+            assert(role==2 && permitFixture && !reg(0x20a10) && pinChanges<3 &&
+                   v==(pinChanges==0 ? 0x130u:pinChanges==1 ? 0x30u:0u));
+            ++pinChanges;
+            break;
+        case 0x20e20:
+            assert(role==2 && permitFixture && pinChanges==1 && (v==1 || v==2));
+            if (v==2) assert(state==waiting);
+            break;
         }
         reg(a)=v;
     }

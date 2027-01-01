@@ -1,5 +1,5 @@
 #pragma once
-#include "TomicLiveRef.hpp"
+#include "TomicRecordGroup.hpp"
 #include "../DMA/DMAChannel.hpp"
 #include "../../Shared/Headers/RecordRing.h"
 
@@ -36,6 +36,9 @@ struct Geometry {
     LiveDepth depth{};
     SlotRing board{};
     uint32_t points=0,capacity=0;
+    uint32_t role=0;
+    bool grouped=false;
+    record::Holdoff spacing{};
     constexpr uint32_t frameBytes() const {return depth.resident ? PXIeBulkWindowBytes:depth.transfer()*8;}
     constexpr uint32_t visibleBytes() const {return points*4;}
     constexpr uint32_t extent() const {return depth.tiles==1 ? PXIeWaveBufferBytes:PXIeBulkBufferBytes;}
@@ -43,10 +46,18 @@ struct Geometry {
         return (c.resident ? c.residentGroups:c.depth().groups())*2;
     }
     bool make(const liveRef::Choice &c) {
-        return make(c,PXIeRecordRingTotal(length(c),PXIeRecordRingCircular,0));
+        return make(c,c.groupInput() ? PXIeRecordGroupCount(length(c),c.dual):
+                        PXIeRecordRingTotal(length(c),PXIeRecordRingCircular,0));
     }
     bool make(const liveRef::Choice &c,uint32_t total) {
-        if (!c.passiveInput() || c.dual || c.holdoff || !c.quarter) return false;
+        grouped=c.groupInput();
+        if (!c.quarter || (!grouped && (!c.passiveInput() || c.dual || c.holdoff))) return false;
+        role=pxieLiveBusRole(c.io);
+        if (grouped && total!=PXIeRecordGroupCount(length(c),c.dual)) return false;
+        // The listener takes REF directly. Only the source comparator
+        // must ignore edges within the programmed interval.
+        spacing={grouped && total==2 && role!=PXIeLiveBusListener ? c.holdoff:0u};
+        if (!spacing.valid(2,2)) return false;
         depth=c.depth();
         if (!depth.valid() || !depth.enabled()) return false;
         points=length(c);
@@ -70,7 +81,7 @@ inline bool selectDepth(liveRef::Choice &choice,uint64_t points) {
     if (choice.resident || points>UINT32_MAX || !PXIeRecordRingPaged(uint32_t(points)) || choice.tiles!=4) return false;
     choice.resident=true;
     choice.residentGroups=uint32_t(points/2);
-    return choice.passiveInput();
+    return choice.groupInput() || choice.passiveInput();
 }
 
 // NI k8844 stores each timestamp word by the occurrence of its tag. The
@@ -239,7 +250,8 @@ static_assert(Pages::size<=PXIeRecordRingPacketBytes && witnessBytes%256==0);
 enum class Fault : uint32_t {
     none,context,buffers,command,identity,isolate,select,front,window,master,stream,link,grant,
     layout,arm,state,status,count,event,late,plan,seek,transfer,payload,witness,host,offline,
-    stop,drain,halt,quiet,erase,revert,neutral,release,restore,unmap
+    stop,drain,halt,quiet,erase,revert,neutral,release,restore,unmap,
+    routing,gate,spacing,fixture
 };
 enum class Step : uint32_t {start,buffers,open,arm,stream,stop,close,final};
 enum class End : uint32_t {none,cancelled,abandoned,exhausted,failed,full};
@@ -297,6 +309,7 @@ class Session {
     uint64_t pulseAt=0,closedAt=0,stateSince=0;
     uint32_t lastState=0;
     Pages pages{};
+    RecordGroup group{};
     bool windowed=false,gated=false,mastered=false,entered=false,configured=false,readout=false,fresh=false;
 
     bool online() const {return !c.lost && __atomic_load_n(c.online,__ATOMIC_ACQUIRE);}
@@ -350,10 +363,11 @@ class Session {
         if (!wave.select() || !stamp.select()) return fail(Fault::select);
         entered=true;
         c.board=out.geometry.board;
-        const bool ready=sense::prepare(b,{},{},false,2,nullptr,out.geometry.depth);
+        const bool ready=sense::prepare(b,{},out.geometry.spacing,false,2,nullptr,out.geometry.depth);
         configured=(r.flags&record::memory)!=0;
         if (!ready) return fail(Fault::front,uint32_t(r.error));
         if (!b.e.active.route && !b.e.fixedSelection()) return fail(Fault::front,uint32_t(record::Error::mode));
+        if (!group.open(b)) return fail(Fault::routing);
         uint32_t v=0;
         renew();
         if (!c.get(0xa4,v) || v!=link::originalMode) return fail(Fault::window);
@@ -397,6 +411,7 @@ class Session {
         prefix=parsed=uint32_t(early/8);
         if (!(runs ? rearm():c.arm())) return fail(Fault::arm,uint32_t(r.error));
         armedAt=c.timer.nowUS();
+        if (!group.armed(armedAt)) return fail(Fault::gate);
         if (runs) out.totals.gapUS+=armedAt-closedAt;
         latchedAt=armedAt;
         ++runs;
@@ -460,12 +475,14 @@ class Session {
         if (sealed) return true;
         uint32_t state=0;
         uint64_t raw=0,n=0;
+        if (!group.silence(c)) return fail(Fault::fixture);
         if (!c.stopAndCount(state,out.status,raw,n)) return fail(Fault::stop,state);
         if (!completeAt) completeAt=c.timer.nowUS();
         // Latch *after* STOP. One more record can have closed since the
         // preceding read. Never use an incomplete slot or just a REF.
         if (!latch(&n) || !collect()) return false;
         if (!record::inputMatches(out.status,0)) return fail(Fault::status,out.status);
+        if (!group.stopped(done,c.timer.nowUS())) return fail(Fault::gate);
         sealed=fresh=true;
         out.totals.state=state;
         out.totals.seen|=1u<<state;
@@ -478,6 +495,7 @@ class Session {
         if (sealed) return stamp.flowing() || fail(Fault::stream);
         if (!c.put(0x20184,0x28) || !c.get(0x201a0,r.state) || !c.put(0x20184,8)) return fail(Fault::state);
         if ((r.state<2 && done!=total) || r.state>16) return fail(Fault::state,r.state);
+        if (!group.observe(c,r.state)) return fail(Fault::gate,r.state);
         if (out.geometry.depth.resident) {
             const auto now=c.timer.nowUS();
             if (lastState!=r.state) {stateSince=now; lastState=r.state;}
@@ -690,6 +708,8 @@ class Session {
             record ? out.timeline.at(record-1,Timeline::reference):previous,b.e.bounds,
             record ? g.depth.trail():out.lastTrailTicks);
         if (issue!=Plan::Issue::none) return fail(Fault::plan,uint32_t(issue));
+        if (record && g.spacing.code && out.timeline.at(record,Timeline::reference)-
+            out.timeline.at(record-1,Timeline::reference)<g.spacing.ticks()) return fail(Fault::spacing);
         auto &receipt=const_cast<PXIeRecordRingReceipt&>(*PXIeRecordRingReceiptAt(ring,place));
         auto *data=const_cast<uint8_t*>(PXIeRecordRingDataAt(ring,g.points,place));
         __atomic_store_n(&receipt.commit,0u,__ATOMIC_RELEASE);
@@ -760,6 +780,12 @@ class Session {
             const uint32_t held=packets-PXIeRecordRingConsumed(host);
             if (held>out.geometry.capacity) return fail(Fault::host,held);
             if (!fresh && !observe()) return false;
+            if (out.geometry.grouped && !sealed) {
+                if (!group.poll(c,done,total)) return fail(Fault::fixture);
+                // This count is finite. Freeze both acquisition engines
+                // before waiting for delayed DMA or the host's final ACK.
+                if (done==total && !seal()) return false;
+            }
             fresh=false;
             report();
             if (next==total) {
@@ -806,6 +832,7 @@ class Session {
         }
         if (!stamp.drain() || stamp.drainError) return fail(Fault::drain,2);
         if (!stamp.halt(bytes) || bytes>granted) return fail(Fault::halt,uint32_t(bytes));
+        if (!group.closed(c)) return fail(Fault::gate);
         const bool whole=done==total && next==total;
         if (whole && bytes!=uint64_t(prefix+total*(out.timeline.digital ? 4u:5u))*8)
             return fail(Fault::event,uint32_t(bytes));
@@ -861,15 +888,17 @@ class Session {
         prove(still,Report::quiet,Fault::quiet);
         renew();
         const bool off=prove(s.set(2),Report::masterOff,Fault::master);
+        const bool ioSafe=off && group.release(c);
+        if (!ioSafe) fail(Fault::routing);
         if (gated && off && mode(link::modeLA)) gated=false;
         const bool clean=still && off;
         prove(clean && wave.erase() && stamp.erase(),Report::erased,Fault::erase);
         const bool halted=prove(clean && wave.reset() && stamp.reset() && allStopped(),Report::idle,Fault::halt);
         if (prove(halted && !gated && (!windowed || mode(link::originalMode)),Report::reverted,Fault::revert)) windowed=false;
         renew();
-        prove(!configured || ((out.flags&Report::stopped) && halted && !windowed && neutral()),Report::neutral,Fault::neutral);
+        prove(!configured || (ioSafe && (out.flags&Report::stopped) && halted && !windowed && neutral()),Report::neutral,Fault::neutral);
         const bool narrow=off && wave.release();
-        prove(off && stamp.release() && narrow,Report::routes,Fault::release);
+        prove(off && stamp.release() && narrow && ioSafe,Report::routes,Fault::release);
         renew();
         prove(!entered || (off && b.restore(false)),Report::frontend,Fault::restore);
         prove(s.set(0),Report::decodeOff,Fault::command);
@@ -906,6 +935,7 @@ public:
         const uint32_t records=PXIeRecordRingTotal(Geometry::length(choice),policy,limit);
         // Tests shorten a circular run. The FPGA count of Fill is the limit.
         if (!ring || !control || !c.online || !cal || !cal->ok() || !records ||
+            !RecordGroup::accepts(choice,control,host,records) ||
             !out.geometry.make(choice,out.filling || run==maxRun ? records:run) ||
             !r.begin() || PXIeRecordRingConsumed(host)) {
             fail(Fault::context);
@@ -955,6 +985,7 @@ public:
         h.beganUS=began;
         h.priorReference=book.lastReference;
         h.priorTrailTicks=book.lastTrailTicks;
+        group.init(choice,h,control,host,g.spacing.ticks());
         h.version=PXIeRecordRingProtocol;
         h.signature=PXIeRecordRingSignature;
         PXIeRecordRingSetPhase(header,PXIeRecordRingArming);

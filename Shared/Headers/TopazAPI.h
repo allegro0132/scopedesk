@@ -495,6 +495,8 @@ enum {
     PXIeRecordLeadGuard = 160, PXIeRecordTrailGuard = 128,
     PXIeRecordGuard = PXIeRecordLeadGuard+PXIeRecordTrailGuard,
     PXIeRecordMaxPoints = 2*PXIeDeepGroups-PXIeRecordGuard,
+    // Exactly two guarded 1 GiB slots in the two-input 2 GiB memory.
+    PXIeRecordPairPoints = PXIeDeepGroups-PXIeRecordGuard,
     PXIeClockInput = 0x3ef12, PXIeClockInputTag = 0x434c4b00u,
     PXIeBoardTemperature = 0x3ef13, PXIeTemperatureTag = 0x54454d50u,
     PXIePanelOutput = 0x3ef14, PXIePanelOutputTag = 0x4f555400u,
@@ -833,7 +835,7 @@ static constexpr int pxieRecordLength(unsigned points) {
 #else
 static inline int pxieRecordLength(unsigned points) {
 #endif
-    return points==PXIeRecordMaxPoints ||
+    return points==PXIeRecordMaxPoints || points==PXIeRecordPairPoints ||
         (points>=2u*PXIeDeepMinGroups && points<PXIeRecordMaxPoints && !(points&(points-1)));
 }
 

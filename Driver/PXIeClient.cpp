@@ -1713,15 +1713,17 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     multi::Geometry geometry{};
     const uint64_t route=args->scalarInputCount>=4 ? args->scalarInput[3]:0;
     if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=PXIeRecordRingWords ||
-        (args->scalarInputCount==4 && !route) || !s->liveRef.select(args->scalarInput[2],false,choice,route) ||
-        (args->scalarInputCount==5 && !multi::selectDepth(choice,args->scalarInput[4])) ||
+        (args->scalarInputCount==4 && !route) || (args->scalarInputCount==5 && !args->scalarInput[4]) ||
+        !s->liveRef.select(args->scalarInput[2],false,choice,route,args->scalarInputCount==5 ? args->scalarInput[4]:0) ||
         !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
         PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
         return kIOReturnBadArgument;
     // The session reads both words again and checks them itself.
     const auto *wish=PXIeRecordRingControlAt(client->refStop);
-    if (!PXIeRecordRingTotal(geometry.points,__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE),
-                             __atomic_load_n(&wish->limit,__ATOMIC_RELAXED))) return kIOReturnBadArgument;
+    const uint32_t count=PXIeRecordRingTotal(geometry.points,__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE),
+                                           __atomic_load_n(&wish->limit,__ATOMIC_RELAXED));
+    if (!count || !multi::RecordGroup::accepts(choice,client->refStop,wish,count) ||
+        (geometry.grouped && count!=geometry.board.total)) return kIOReturnBadArgument;
     if (s->livePhase.active()) return kIOReturnBusy;
     // The same conditions as a passive batch. No front setting is changed
     // apart from the trigger route, and that one is returned at the end.
@@ -1796,6 +1798,8 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
             put(m,"PXIeMultiRecordSlots",r.geometry.board.slots) &&
             put(m,"PXIeMultiRecordPolicy",r.filling ? PXIeRecordRingFill:PXIeRecordRingCircular) &&
             put(m,"PXIeMultiRecordRequested",r.geometry.board.total) &&
+            put(m,"PXIeRecordGroupRole",r.geometry.role) &&
+            put(m,"PXIeRecordGroupHoldoff",r.geometry.spacing.ticks()) &&
             put(m,"PXIeMultiRecordArms",t.runs) &&
             put(m,"PXIeMultiRecordTriggers",registryCounter(t.triggers)) &&
             put(m,"PXIeMultiRecordPublished",registryCounter(t.published)) &&

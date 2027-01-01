@@ -744,10 +744,10 @@ enum FleetDesktopTests {
         let ns=LiveRefAxis(shortAxis,frame:nil,zoom:64)
         precondition(ns.scale.unit=="ns" && ns.cursorLabel(Int(ns.zero)+1)=="+0.400 ns")
         // The rate is shared with short records. It never changes the depth.
-        precondition(RecordRing.supports(singleDeep) && singleDeep.io.divider==50 && singleDeep.points==LiveRefSettings.largestRecord &&
+        precondition(singleDeep.splitPair && singleDeep.armRecords==1 && singleDeep.io.divider==50 && singleDeep.points==LiveRefSettings.largestRecord &&
                      depthRx.rateHz==5e7 && abs(depthRx.recordSeconds-10.73741248)<1e-9 && singleDeep.position==500 &&
                      singleDeep.input==1 && !singleDeep.rising && singleDeep.levelMV==150 &&
-                     singleDeep.segments==1 && !singleDeep.io.drives)
+                     singleDeep.segments==2 && !singleDeep.io.drives)
         let legacyLive=DeskFleetConsole(inventory:{_ in armRows},prepare:{_ in fatalError("No hardware operation")})
         await legacyLive.refresh()
         let sources=armRows.map {DeskLiveReceiver($0.id)}
@@ -807,7 +807,8 @@ enum FleetDesktopTests {
             depthRx.selectConnector(pin)
             let live=depthRx.settings
             depthRx.selectPoints(LiveRefSettings.largestRecord)
-            precondition(RecordRing.supports(depthRx.settings) && depthRx.settings.io==live.io &&
+            precondition(depthRx.settings.grouped && depthRx.settings.choice != nil && depthRx.settings.splitPair &&
+                         depthRx.settings.io==live.io &&
                          depthRx.settings.levelMV==live.levelMV && depthRx.connector==pin)
             depthRx.selectPoints(live.points)
             precondition(depthRx.settings==live && depthRx.connector==pin)

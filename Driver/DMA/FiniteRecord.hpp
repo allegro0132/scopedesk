@@ -550,15 +550,16 @@ struct Capture {
             if (!edgeInput || origin.code || window || holdoff.code || liveDepth.enabled() ||
                 !r.handoff.fromRef || r.handoff.fromPair || !r.rearmed) return r.fail(Error::context);
         }
+        const bool boardPair=board.enabled() && board.total==2 && board.slots>=2 && liveDepth.resident;
         if (!liveDepth.valid() || (liveDepth.resident && (!board.enabled() || window!=2)) || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
             (slots==2 && window!=2) || !shared || !edgeInput ||
-            !restoreAnalog || jointListener || origin.code || (holdoff.code && slots!=2) || window==1)))
+            !restoreAnalog || jointListener || origin.code || (holdoff.code && slots!=2 && !boardPair) || window==1)))
             return r.fail(Error::context);
         if (!board.valid() || (board.enabled() && (slots!=1 || !shared || !restoreAnalog || jointListener ||
-            !edgeInput || window!=2 || !liveDepth.enabled() || origin.code || holdoff.code ||
+            !edgeInput || window!=2 || !liveDepth.enabled() || origin.code || (holdoff.code && !boardPair) ||
             board.span!=PXIeRecordRingSpan((liveDepth.resident ? liveDepth.residentGroups:liveDepth.groups())*2))))
             return r.fail(Error::context);
-        if (!holdoff.valid(slots,window) || ((window || holdoff.code) && (!shared || !edgeInput || !restoreAnalog || jointListener)))
+        if (!holdoff.valid(boardPair ? 2:slots,window) || ((window || holdoff.code) && (!shared || !edgeInput || !restoreAnalog || jointListener)))
             return r.fail(Error::context);
         if (!origin.valid() || (origin.code && (!shared || !edgeInput || (!restoreAnalog && !(jointListener && origin.joint())))))
             return r.fail(Error::context);

@@ -3,9 +3,11 @@ import Foundation
 
 /// All records of one hardware trigger run. The folder has the unchanged
 /// codes of both inputs and the settings, scales and receipt of each record,
-/// so it opens again like the run itself. Two linked cards are not included.
+/// so it opens again like the run itself. A grouped run stores the listener
+/// below the source and publishes both through a single directory rename.
 enum RecordFile {
     static let format="ScopeDesk.Records.1",fullSlots="ScopeDesk.Records.2",manifest="records.json",codes="samples.i16le"
+    static let groups="ScopeDesk.Records.3",receiver="receiver"
     static var invalid:ScopeError {ScopeError("Saved trigger records are damaged or incomplete")}
 
     /// Panel outputs are left out: a replay never drives a connector.
@@ -17,15 +19,16 @@ enum RecordFile {
         let dual:Bool
         let holdoff:Int
         let source,reject:UInt32
+        let bus:UInt32?
         let divider:Int
         let bandMHz:UInt32?
         let correction:LiveRefCorrection?
 
         init(_ s:LiveRefSettings)throws {
-            guard s.io.bus==nil,s.io.clockInput==nil,!s.diagnostic,s.hold,s.batch else {throw invalid}
+            guard s.io.bus==nil || s.grouped,s.io.clockInput==nil,!s.diagnostic,s.hold,s.batch else {throw invalid}
             id=s.id;input=s.input;rising=s.rising;steps=s.steps;points=s.points;position=s.position
             hysteresis=s.hysteresis.rawValue;dual=s.dual;holdoff=s.holdoff.rawValue
-            source=s.io.source.rawValue;reject=s.io.reject.rawValue
+            source=s.io.source.rawValue;reject=s.io.reject.rawValue;bus=s.io.bus?.rawValue
             divider=s.io.divider;bandMHz=s.io.bandMHz;correction=s.correction
         }
         func settings()throws->LiveRefSettings {
@@ -36,6 +39,10 @@ enum RecordFile {
             var s=LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
                                   correction:correction,hysteresis:width,dual:dual,holdoff:wait)
             s.position=position
+            if let bus {
+                guard s.paged,let role=LiveRefIO.Bus(rawValue:bus) else {throw invalid}
+                s.io.bus=role
+            }
             s.io.source=source
             s.io.reject=reject
             s.io.divider=divider
@@ -53,6 +60,7 @@ enum RecordFile {
         let event:RecordRing.Event?
         // Only individual arms following a short multi-record run.
         let continuedTrigger:Int?
+        let arm:RecordArm?
     }
     struct Manifest:Codable {
         let format:String
@@ -99,8 +107,58 @@ enum RecordFile {
         return slot.trigger
     }
 
+    private static func check(_ history:LiveRefHistory)throws {
+        guard let s=history.frames.first?.settings else {throw invalid}
+        guard s.grouped else {
+            guard history.frames.allSatisfy({$0.recordArm==nil}) else {throw invalid}
+            return
+        }
+        guard history.frames.count%s.segments==0,history.frames.count<=RecordGroupPlan.capacity(s),
+              let totals=history.stream,totals.overwritten==0,totals.discarded>=0,
+              totals.triggers>=totals.received,totals.triggers-totals.received==totals.discarded,
+              totals.received>=history.frames.count,totals.received<=Int(UInt32.max)*2,
+              history.frames.last?.id==totals.received else {throw invalid}
+        var previous:LiveRefFrame?
+        for (i,f) in history.frames.enumerated() {
+            guard let proof=f.recordArm,let e=f.event,f.settings==s,f.header.count==PXIeLiveRefWords,
+                  f.segment==i%s.segments,e.run==0,e.record==i%s.armRecords,e.missed==0,e.armedUS==proof.armedUS,
+                  e.number>0,e.number<=totals.received,f.cycle==nil,f.continuedTrigger==nil else {throw invalid}
+            try proof.verify(s,ordinal:f.ordinal,count:s.armRecords,fixture:proof.testOnUS>0)
+            if let a=previous,let last=a.recordArm {
+                let same=i%s.armRecords != 0
+                guard f.id==a.id+1,f.header[14]==a.reference,f.reference>a.reference,
+                      f.ordinal==a.ordinal+(same ? 0:1),same ? last==proof:last.stoppedUS<proof.armedUS,
+                      f.segment==0 || f.reference-a.reference+(s.io.bus == .listener ? 1:0)>=s.holdoffTicks
+                else {throw invalid}
+            }
+            previous=f
+        }
+    }
+    private static func match(_ source:LiveRefHistory,_ listener:LiveRefHistory?)throws {
+        guard var s=source.frames.first?.settings else {throw invalid}
+        if s.io.bus==nil {guard listener==nil else {throw invalid};return}
+        guard s.io.bus == .source,let listener,let rx=listener.frames.first?.settings,
+              listener.frames.count==source.frames.count else {throw invalid}
+        s.io.bus=nil
+        let plan=try LiveBusPlan(s,listener:rx.id)
+        guard plan.source==source.frames.first?.settings,plan.listener==rx else {throw invalid}
+        var cursor=RecordGroupCursor()
+        for (a,b) in zip(source.frames,listener.frames) {
+            guard let tx=a.recordArm,let rx=b.recordArm,tx.matches(rx),a.id==b.id,a.segment==b.segment else {throw invalid}
+            try cursor.accept(a.reference,b.reference)
+        }
+    }
     /// Publishes the complete folder or nothing.
-    static func save(_ history:LiveRefHistory,in root:URL)throws->URL {
+    static func save(_ history:LiveRefHistory,listener:LiveRefHistory?=nil,in root:URL)throws->URL {
+        try check(history)
+        if let listener {try check(listener)}
+        try match(history,listener)
+        if let listener,let a=history.frames.first {
+            try RecordStorage.prepare(at:root,bytes:(history.frames.count+listener.frames.count)*a.settings.points*4)
+        }
+        return try saveMember(history,listener:listener,in:root)
+    }
+    private static func saveMember(_ history:LiveRefHistory,listener:LiveRefHistory?,in root:URL)throws->URL {
         guard let first=history.frames.first,let last=history.frames.last,
               history.frames.allSatisfy({$0.hit && $0.settings==first.settings && $0.scales==first.scales &&
                   $0.activeMV==first.activeMV && $0.rearmMV==first.rearmMV && $0.tableSHA256==first.tableSHA256 &&
@@ -132,11 +190,11 @@ enum RecordFile {
             let list=try history.frames.map {frame in
                 guard let timing=frame.timing else {throw invalid}
                 let record=Record(ordinal:frame.ordinal,segment:frame.segment,triggerSample:frame.zero,timing:timing,
-                              header:frame.header,cycle:frame.cycle,event:frame.event,continuedTrigger:frame.continuedTrigger)
+                              header:frame.header,cycle:frame.cycle,event:frame.event,continuedTrigger:frame.continuedTrigger,arm:frame.recordArm)
                 if s.paged {guard try position(s,record)==frame.zero else {throw invalid}}
                 return record
             }
-            let info=Manifest(format:s.paged ? fullSlots:format,created:Date(),sampleRateHz:RecordStorage.sampleRate(s.io.divider),
+            let info=Manifest(format:s.grouped ? groups:s.paged ? fullSlots:format,created:Date(),sampleRateHz:RecordStorage.sampleRate(s.io.divider),
                 layout:RecordStorage.layout(s.io.divider),setup:setup,scales:first.scales,activeMV:first.activeMV,
                 rearmMV:first.rearmMV,tableSHA256:first.tableSHA256,counters:history.stream,
                 sha256:RecordStorage.hex(hash.finalize()),records:list)
@@ -144,6 +202,10 @@ enum RecordFile {
             json.outputFormatting=[.sortedKeys]
             json.dateEncodingStrategy = .iso8601
             try json.encode(info).write(to:part.appendingPathComponent(manifest),options:.withoutOverwriting)
+            if let listener {
+                let peer=try saveMember(listener,listener:nil,in:part)
+                try fs.moveItem(at:peer,to:part.appendingPathComponent(receiver,isDirectory:true))
+            }
             try fs.moveItem(at:part,to:target)
             return target
         } catch {try? fs.removeItem(at:part);throw error}
@@ -151,7 +213,20 @@ enum RecordFile {
 
     /// Checks the digest and every place in the file before use. This never
     /// contacts a card or applies today's calibration to old records.
-    static func open(_ folder:URL)throws->LiveRefHistory {
+    static func open(_ folder:URL)throws->LiveRefHistory {try openGroup(folder).source}
+    static func openGroup(_ folder:URL)throws->(source:LiveRefHistory,listener:LiveRefHistory?) {
+        let tx=try openMember(folder)
+        var rx:LiveRefHistory?
+        if tx.frames.first?.settings.io.bus == .source {
+            let peer=folder.appendingPathComponent(receiver,isDirectory:true)
+            let info=try peer.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
+            guard info.isDirectory==true,info.isSymbolicLink != true else {throw invalid}
+            rx=try openMember(peer)
+        }
+        try match(tx,rx)
+        return (tx,rx)
+    }
+    private static func openMember(_ folder:URL)throws->LiveRefHistory {
         let json=JSONDecoder()
         json.dateDecodingStrategy = .iso8601
         func regular(_ name:String,limit:Int)throws->URL {
@@ -163,8 +238,8 @@ enum RecordFile {
         }
         let info=try json.decode(Manifest.self,from:Data(contentsOf:regular(manifest,limit:32<<20)))
         let settings=try info.setup.settings(),size=settings.points*4
-        guard info.format==(settings.paged ? fullSlots:format),info.scales.count==2,!info.records.isEmpty,
-              info.records.count<=RecordRing.Memory.mib2048.slots(settings.points),
+        guard info.format==(settings.grouped ? groups:settings.paged ? fullSlots:format),info.scales.count==2,!info.records.isEmpty,
+              info.records.count<=(settings.grouped ? RecordGroupPlan.capacity(settings):RecordRing.Memory.mib2048.slots(settings.points)),
               info.sampleRateHz==RecordStorage.sampleRate(settings.io.divider),
               info.layout==RecordStorage.layout(settings.io.divider) else {throw invalid}
         // Keep the verified samples independent of later edits or truncation
@@ -199,6 +274,7 @@ enum RecordFile {
                 rearmMV:info.rearmMV,timing:t,header:record.header,bytes:bytes,
                 cycle:record.cycle,segment:record.segment,tableSHA256:info.tableSHA256)
             frame.event=record.event
+            frame.recordArm=record.arm
             if let number=record.continuedTrigger {
                 guard let totals=info.counters,!settings.paged,RecordRing.supports(settings),
                       record.event==nil,number>0,number<=totals.triggers,
@@ -213,6 +289,8 @@ enum RecordFile {
             return frame
         }
         guard RecordStorage.hex(hash.finalize())==info.sha256 else {throw invalid}
-        return try LiveRefHistory(saved:frames,counters:info.counters)
+        let history=try LiveRefHistory(saved:frames,counters:info.counters)
+        try check(history)
+        return history
     }
 }

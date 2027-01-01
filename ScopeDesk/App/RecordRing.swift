@@ -11,12 +11,13 @@ enum RecordRing {
     /// The same limits as the driver's plan. Anything else keeps the
     /// original path, which arms once per record or pair.
     static func passive(_ s:LiveRefSettings)->Bool {
-        s.batch && s.hold && !s.diagnostic && !s.traverse && !s.incompleteTest && !s.dual && s.holdoff == .off &&
-            s.quarter>0 && s.io.bus==nil && s.io.clockInput==nil &&
+        s.batch && s.hold && !s.diagnostic && !s.traverse && !s.incompleteTest &&
+            (s.grouped || (!s.dual && s.holdoff == .off && s.io.bus==nil)) &&
+            s.quarter>0 && s.io.clockInput==nil &&
             s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot && s.io.bandwidth==20
     }
     static func supports(_ s:LiveRefSettings)->Bool {
-        passive(s) && PXIeRecordRingCapacity(UInt32(clamping:s.points)) != 0 && s.choice != nil
+        !s.grouped && passive(s) && PXIeRecordRingCapacity(UInt32(clamping:s.points)) != 0 && s.choice != nil
     }
 
     /// Onboard memory that the driver divides into record slots.
@@ -212,7 +213,9 @@ enum RecordRing {
 
         init(_ decoder:LiveRefDecoder,ordinal:Int,prior:UInt64,buffer:Buffer = .circular,base:Counters=Counters()) throws {
             let points=UInt32(clamping:decoder.settings.points)
-            guard RecordRing.supports(decoder.settings),ordinal>0,prior<1<<61,
+            let s=decoder.settings
+            guard RecordRing.supports(s) || (s.grouped && s.choice != nil &&
+                    buffer==Buffer(policy:.fill,limit:s.armRecords)),ordinal>0,prior<1<<61,
                   let total=buffer.total(decoder.settings.points) else {throw RecordRing.invalid}
             live=decoder
             self.ordinal=ordinal
@@ -231,6 +234,8 @@ enum RecordRing {
             let s=live.settings,io=s.io
             guard !opened,h.signature==PXIeRecordRingSignature,h.version==PXIeRecordRingProtocol,
                   h.registry==s.id.registryID,h.ticket==ticket,h.points==s.points,h.capacity==capacity,
+                  !s.grouped || (h.group.version==PXIeRecordGroupProtocol && Int(h.group.ordinal)==ordinal &&
+                    h.group.role==(io.bus?.rawValue ?? 0) && h.group.io==io.key && UInt64(h.group.holdoffTicks)==s.comparatorTicks),
                   h.boardSlots==slots,h.boardSpan==span,h.divider==io.divider,
                   h.depthProtocol==(s.paged ? UInt32(PXIeRecordRingDepthProtocol):0),
                   UInt64(h.leadHigh)<<32 | UInt64(h.leadTicks)==UInt64(s.leadTicks),
@@ -278,7 +283,8 @@ enum RecordRing {
             // trigger position or an interrupted post-trigger interval.
             let minimum=sequence==0 && x.trigger==0 ? priorTrailTicks:UInt64(s.trailTicks)
             guard start>0,ref==words[2]&mask,ref>start,ref-start<1<<49,ref-start>=UInt64(s.leadTicks),
-                  lastReference==0 || (start>lastReference && start-lastReference>=minimum) else {throw bad}
+                  lastReference==0 || (start>lastReference && start-lastReference>=minimum),
+                  sequence==0 || !s.grouped || ref-lastReference>=s.comparatorTicks else {throw bad}
             let timing:AnalogTiming
             if s.io.coarse {
                 // A record can wait for its trigger much longer than one
@@ -413,6 +419,7 @@ enum RecordRing {
     /// follow a stop. Its first false requests STOP. Keep reading until
     /// the card has delivered the closed records that survived in DRAM.
     static func drain(_ decoder:Decoder,ring:UnsafeRawPointer,control:UnsafeMutablePointer<PXIeLiveRefControl>,
+                      poll:((UnsafePointer<PXIeRecordRingHeader>,UnsafeMutablePointer<PXIeLiveRefControl>) throws->Void)?=nil,
                       call:@escaping ()throws->[UInt64],
                       receive:([LiveRefFrame],Counters)throws->Bool) throws -> (summary:Summary,counters:Counters,again:Bool) {
         var decoder=decoder
@@ -435,6 +442,7 @@ enum RecordRing {
                     try decoder.open(header.pointee)
                     opened=true
                 }
+                if opened {try poll?(header,control)}
                 var fresh=[LiveRefFrame]()
                 let ready=opened ? Int(PXIeRecordRingProduced(header)):0
                 guard ready>=decoder.packets,ready-decoder.packets<=decoder.capacity else {throw invalid}

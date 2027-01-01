@@ -13,11 +13,15 @@ struct Setup {
     uint32_t io=0;
     // Free position in 1/1000 of the record. Needs quarter 4.
     unsigned permille=0,points=0;
+    bool dual=false;
+    unsigned holdoff=0;
     lr::Choice choice(uint32_t ordinal) const {
         lr::Choice c{ordinal,pxieInputSetpoint(1000,int(level),input,rising,PXIeStampAPI),tiles,false,true,true,false,quarter};
         c.io=io;
         c.divider=divider;
         c.permille=permille;
+        c.dual=dual;
+        c.holdoff=holdoff;
         if (points) assert(multi::selectDepth(c,points));
         return c;
     }
@@ -37,6 +41,9 @@ struct Run {
     uint64_t hostEveryUS=400,nextHost=0,stopAtUS=UINT64_MAX,stallFrom=UINT64_MAX,stallTo=0;
     std::function<void(const PXIeRecordRingReceipt&,const uint8_t*)> log;
     bool beats=true,badAck=false,stopInTail=false;
+    bool closePeer=true,grantFixture=true,supplyREF=true;
+    uint64_t stopAfterArm=UINT64_MAX;
+    unsigned malform=0;
     uint32_t packetStop=UINT32_MAX;
     uint32_t stopAction=0,stopAtRecord=UINT32_MAX;
     uint64_t abortAtUS=UINT64_MAX;
@@ -47,6 +54,8 @@ struct Run {
     uint32_t doneAtStop=UINT32_MAX;
     uint32_t total=PXIeRecordRingRun,policy=PXIeRecordRingCircular,limit=0;
     static constexpr uint64_t registry=456;
+    uint64_t entry=registry;
+    uint32_t peer=7;
     // Fill up to `records`, or up to the onboard capacity.
     void fill(uint32_t records=0) {
         policy=PXIeRecordRingFill;
@@ -61,7 +70,7 @@ struct Run {
 
     explicit Run(Setup s,uint32_t ordinal=1):setup(s),choice(s.choice(ordinal)) {
         multi::Geometry g;
-        assert(choice.passiveInput() && g.make(choice));
+        assert((choice.passiveInput() || choice.groupInput()) && g.make(choice));
         bus.divider=s.divider;
         bus.fullSlot=choice.resident;
         total=g.board.total;
@@ -71,6 +80,10 @@ struct Run {
         bus.trail=g.depth.trail();
         bus.digital=(s.io&3)>=2 && !(s.io&0x1000);
         if (bus.digital) bus.receiver=0x10110u+(s.io&3)-2;
+        bus.role=g.role;
+        if (g.grouped) fill(g.board.total);
+        if (bus.role==1) bus.receiver=0x640148;
+        if (bus.role==2) {bus.receiver=0x10108;bus.digital=true;bus.triggers=false;}
     }
     uint64_t center(const MultiBus::Record &x) const {
         const uint64_t dt=x.reference-x.start;
@@ -145,7 +158,17 @@ struct Run {
         const auto *h=header();
         if (h->signature!=PXIeRecordRingSignature) return;
         if (beats) PXIeRecordRingBeat(counters());
-        if (now>=stopAtUS || bus.done>=stopAtRecord || (stopInTail && bus.state==MultiBus::post)) stop();
+        if (bus.role==1 && closePeer && PXIeRecordGroupStopped(h))
+            PXIeLiveBusClose(control(),choice.ordinal);
+        if (bus.role==2 && PXIeRecordGroupReady(h)) {
+            if (bus.permitFixture && grantFixture)
+                PXIeRecordGroupTestReady(counters(),choice.ordinal+malform);
+            if (supplyREF && (!bus.permitFixture || bus.reg(0x20e20)==2) && !bus.triggers) {
+                bus.nextEdge=bus.tick()+bus.periodTicks();
+                bus.triggers=true;
+            }
+        }
+        if ((bus.firstArm && now-bus.firstArm/1000>=stopAfterArm) || now>=stopAtUS || bus.done>=stopAtRecord || (stopInTail && bus.state==MultiBus::post)) stop();
         if (now>=abortAtUS) PXIeRecordRingOnStop(counters(),PXIeRecordRingAbort);
         if (now>=stallFrom && now<stallTo) return;
         const auto ready=PXIeRecordRingProduced(h);
@@ -162,6 +185,8 @@ struct Run {
         bus.host=[this]() {host();};
         bus.expectedRun=total;
         PXIeRecordRingChoose(counters(),policy,limit);
+        if (choice.groupInput()) PXIeRecordGroupChoose(counters(),bus.permitFixture);
+        if (bus.role==1) PXIeLiveBusGrant(control(),choice.ordinal,peer,bus.nowUS()+malform);
         PXIeRecordRingOnStop(counters(),stopAction);
         MultiBus::Backend waves(bus),stamps(bus);
         waves.failAt=waveFail;
@@ -170,7 +195,7 @@ struct Run {
         multi::Session<MultiBus,MultiBus,MultiBus::Backend,MultiBus::Backend>
             session(&bus,7,bus,&bus.live,*out,waves,stamps,ring(),control());
         // Only a circular run can be shortened from outside.
-        session.run(&cal,nullptr,choice,book,rolling,registry,policy==PXIeRecordRingFill ? uint32_t(PXIeRecordRingRun):total);
+        session.run(&cal,nullptr,choice,book,rolling,entry,policy==PXIeRecordRingFill ? uint32_t(PXIeRecordRingRun):total);
         bus.host=nullptr;
         if (header()->signature!=PXIeRecordRingSignature) explain();
         assert(header()->signature==PXIeRecordRingSignature);
@@ -364,6 +389,7 @@ static void fixture(AnalogCal cal,const char *path) {
     uint64_t v[16]{};
     cal.encode(v,Run::registry);
     write(v);write(cal.image);
+    cal.encode(v,Run::registry+1);write(v);write(cal.image);
     struct Shot {Setup s;unsigned period,records,hostUS;uint64_t prior;bool fills=false;uint32_t limit=0;};
     Setup a,b,c,d,e,f,g,h;
     b.tiles=4;b.quarter=1;b.input=1;b.rising=0;b.divider=16;
@@ -378,6 +404,11 @@ static void fixture(AnalogCal cal,const char *path) {
     full.tiles=4;full.points=1u<<18;
     slow=h;slow.points=1u<<20;slow.permille=1000;
     pin=d;pin.tiles=4;pin.points=1u<<19;
+    Setup pair=full;
+    pair.dual=true;pair.holdoff=2;
+    Setup rx=pair,tx=pair;
+    rx.io=0x53ca0000;tx.io=0x53ac0000;
+    rx.divider=tx.divider=25;
     // Plain, wrapped slots, a prior reference, a pin trigger, records lost
     // on the card behind a slow host, and two software arms. Then the
     // same engine stops by itself: when full, after one, and early.
@@ -386,9 +417,11 @@ static void fixture(AnalogCal cal,const char *path) {
         // Free positions: the end, the start, and between.
         {f,300,70,400,0},{g,2300,24,400,0},{h,130000,24,400,MultiBus::tickOrigin-1000},
         {full,800,0,400,0,true,5},{slow,1000,0,400,0,true,2},
-        {pin,2000,0,400,0,true,3},{full,20,4,100,0}};
+        {pin,2000,0,400,0,true,3},{full,20,4,100,0},{pair,200,0,400,0,true,2},
+        {rx,80000,0,400,0,true,2},{tx,80000,0,400,0,true,2}};
     write(uint64_t(std::size(shots)));
     uint32_t ordinal=7;
+    uint64_t peerReady=0;
     for (const auto &x:shots) {
         Run r(x.s,ordinal);
         lr::Journal book{};
@@ -396,6 +429,12 @@ static void fixture(AnalogCal cal,const char *path) {
         book.lastReference=x.prior;
         if (x.prior) book.lastTrailTicks=1553;
         r.bus.periodUS=x.period;
+        r.bus.periodic=r.bus.role!=0;
+        if (r.bus.role==2) r.entry++;
+        if (r.bus.role==1) {
+            r.peer=ordinal-1;
+            r.bus.ns=peerReady*1000;
+        }
         r.hostEveryUS=x.hostUS;
         if (x.s.points && !x.fills) {r.stallFrom=88200;r.stallTo=336000;}
         if (x.fills) r.fill(x.limit);
@@ -412,9 +451,10 @@ static void fixture(AnalogCal cal,const char *path) {
         const bool committed=multi::commit(book,r.choice,*r.out);
         assert(committed && r.totals().published==r.taken && r.taken);
         uint64_t reply[PXIeRecordRingWords]{};
-        multi::encode(*r.out,Run::registry,r.choice.token(),reply);
+        if (r.bus.role==2) peerReady=r.header()->group.readyUS;
+        multi::encode(*r.out,r.entry,r.choice.token(),reply);
         const uint64_t about[]={x.s.tiles,x.s.quarter,x.s.divider,x.s.level,x.s.input,x.s.rising,x.s.io,
-            ordinal,x.prior,r.taken,r.policy,r.limit,x.s.permille,r.packets,x.s.points};
+            ordinal,x.prior,r.taken,r.policy,r.limit,x.s.permille,r.packets,x.s.points,x.s.dual,x.s.holdoff};
         write(about);write(reply);
         file.write(reinterpret_cast<const char*>(r.ring()),PXIeRecordRingReceiptOffset);
         file.write(reinterpret_cast<const char*>(samples.data()),std::streamsize(samples.size()));
@@ -675,9 +715,131 @@ static void fullSlots(const AnalogCal &cal,bool large) {
     puts("Multi-record: all 12 full-slot depths x 17 rates, overlap, lapped reads, rearm and drain passed");
 }
 
+static void groups(const AnalogCal &cal) {
+    Setup s;
+    s.tiles=4;s.points=262144;
+    unsigned tested=0;
+    for (unsigned role:{0u,1u,2u}) for (bool dual:{true,false}) for (unsigned spacing=0;spacing<=4;++spacing) {
+        if (role && !PXIeSharedClock) continue;
+        if (!dual && (!role || spacing)) continue;
+        s.io=role==1 ? 0x53ac0000u:role==2 ? 0x53ca0000u:0;
+        s.dual=dual;s.holdoff=spacing;s.divider=spacing==2 ? 16:1;
+        Run r(s);
+        lr::Choice decoded{};
+        assert(lr::Journal{}.select(r.choice.token(),false,decoded,r.choice.route(),s.points) && decoded.groupInput());
+        r.bus.permitFixture=role==2 && spacing%2;
+        r.run(cal);r.finished(End::full);
+        const auto &m=r.header()->group;
+        assert(m.version==1 && m.role==role && m.io==s.io && m.armed==1 && m.stopped==1 &&
+               m.count==1+unsigned(dual) && m.count==r.taken && r.bus.arm==1 && !r.totals().gapUS);
+        assert(m.holdoffTicks==(role==2 || !spacing ? 0u:390625u<<(spacing-1)));
+        assert(m.armedUS && m.stoppedUS>=m.armedUS && !r.bus.reg(0x20a10));
+        if (role==1) assert(m.peerOrdinal==7 && m.enabledUS>=m.peerReadyUS && m.armedUS>=m.enabledUS &&
+            m.releasedUS>=m.stoppedUS && m.idleChecks==2 && m.peerClosed==1 && r.bus.txChanges==3);
+        if (role==2) assert(m.ready==1 && m.readyUS>=m.armedUS && m.readyBytes>=64 && !r.bus.txChanges);
+        if (r.bus.permitFixture)
+            assert(m.testChecks==2 && m.testOnUS>=m.readyUS && m.testOffUS>=m.testOnUS &&
+                   r.bus.pinChanges==3 && !r.bus.reg(0x20a34) && r.bus.reg(0x20e20)==1);
+        else assert(!r.bus.pinChanges && !m.testChecks && !m.testOnUS && !m.testOffUS);
+        ++tested;
+    }
+    s.dual=true;
+    s.holdoff=4;
+    s.divider=1;
+    unsigned layouts=0;
+    for (unsigned role:{0u,1u,2u}) {
+        if (role && !PXIeSharedClock) continue;
+        s.io=role==1 ? 0x53ac0000u:role==2 ? 0x53ca0000u:0u;
+        for (unsigned j=18;j<=30;j++) {
+            s.points=j==29 ? unsigned(PXIeRecordMaxPoints):j==30 ? unsigned(PXIeRecordPairPoints):1u<<j;
+            unsigned count=j==28 || j==29 ? 1:2;
+            for (unsigned d=1;d<=2500;++d) if (pxieTriggerDivider(d)) {
+                s.divider=d;
+                auto request=s.choice(1);
+                lr::Choice decoded{};
+                assert(lr::Journal{}.select(request.token(),false,decoded,request.route(),s.points) &&
+                       decoded.groupInput() && decoded.divider==d && decoded.holdoff==4);
+                multi::Geometry g;
+                assert(g.make(decoded) && g.board.total==count && (g.board.slots>=2)==(count==2) &&
+                       g.spacing.code==(role!=2 && count==2 ? 4u:0u) && g.role==role &&
+                       !g.make(decoded,3-count));
+                if (count==1) assert(g.depth.lead()+g.depth.trail()>3125000u);
+                ++layouts;
+            }
+        }
+        s.points=262144;s.divider=1;
+        {
+            // Do not arm onto a stale completion or an arbitrary mode.
+            Run r(s);
+            auto accepts=[&](){return multi::RecordGroup::accepts(r.choice,r.control(),r.counters(),2);};
+            PXIeRecordRingChoose(r.counters(),PXIeRecordRingFill,2);
+            PXIeRecordGroupChoose(r.counters(),false);
+            if (role==1) {
+                assert(!accepts());
+                PXIeLiveBusGrant(r.control(),1,2,3);
+            }
+            assert(accepts());
+            PXIeRecordRingChoose(r.counters(),PXIeRecordRingCircular,0);assert(!accepts());
+            PXIeRecordRingChoose(r.counters(),PXIeRecordRingFill,1);assert(!accepts());
+            PXIeRecordRingChoose(r.counters(),PXIeRecordRingFill,2);assert(accepts());
+            PXIeRecordGroupChoose(r.counters(),true);assert(accepts()==(role==2));
+            PXIeRecordGroupChoose(r.counters(),false);PXIeRecordGroupTestReady(r.counters(),1);assert(!accepts());
+        }
+        {
+            Run r(s);
+            r.stopAtRecord=1;
+            r.bus.periodUS=5000;
+            r.hostEveryUS=100;
+            r.run(cal);r.finished();
+            assert(r.taken==1 && r.header()->group.count==1 && r.header()->group.stopped==1);
+        }
+        {
+            s.divider=2500;
+            Run r(s);
+            r.stopAfterArm=8000;
+            r.run(cal);r.finished();
+            assert(!r.taken && r.header()->group.stopped==1 && !r.header()->group.ready);
+            s.divider=1;
+        }
+        if (role!=2) {
+            Run r(s);
+            r.bus.ignoreHoldoff=true;
+            r.run(cal);r.failed(Reason::spacing);
+            assert(r.taken<=1 && !r.bus.reg(0x20a10));
+        }
+        if (role==1) {
+            Run missed(s);
+            missed.closePeer=false;
+            missed.run(cal);missed.failed(Reason::gate);
+            assert(missed.bus.txChanges==3 && missed.header()->group.idleChecks==2);
+            Run stale(s);
+            stale.malform=100000;
+            stale.run(cal);stale.failed(Reason::routing);
+            assert(!stale.bus.txChanges && !stale.bus.arm);
+        }
+        if (role==2) {
+            Run invalid(s);
+            invalid.bus.permitFixture=true;invalid.malform=1;
+            invalid.run(cal);invalid.failed(Reason::fixture);
+            assert(!invalid.bus.pinChanges);
+            Run quiet(s);
+            quiet.bus.permitFixture=true;quiet.supplyREF=false;
+            quiet.stopAfterArm=1050000;
+            quiet.run(cal);quiet.finished();
+            const auto &m=quiet.header()->group;
+            assert(!quiet.taken && m.testChecks==2 && quiet.bus.pinChanges==3 && m.testOffUS<m.stoppedUS &&
+                   m.testOffUS-m.testOnUS>=PXIeRecordGroupProbeUS && !quiet.bus.reg(0x20a34));
+        }
+    }
+    std::printf("Multi-record: %u group plans, cancellation and admission failures passed\n",layouts);
+    std::printf("Multi-record: %u finite groups, both pulse routes and all holdoffs passed\n",tested);
+}
+
 int main(int argc,char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--compare")) return compare() ? 0:1;
     const auto cal=calibration();
+    groups(cal);
+    if (argc==2 && !std::strcmp(argv[1],"--groups")) return 0;
     if (argc==2 && !std::strcmp(argv[1],"--full")) {fullSlots(cal,true);return 0;}
     if (argc==3 && !std::strcmp(argv[1],"--fixture")) {
         fixture(cal,argv[2]);

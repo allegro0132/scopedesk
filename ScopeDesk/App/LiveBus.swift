@@ -97,7 +97,7 @@ struct LiveBusPlan:Sendable,Equatable {
         if step {lead.io.stepPilot=true}
         let listen=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:setup.points,
             hold:true,batch:true,quarter:setup.quarter,permille:setup.permille,dual:setup.dual,holdoff:setup.holdoff,
-            io:LiveRefIO(bus:.listener,bandMHz:setup.io.bandMHz))
+            io:LiveRefIO(bus:.listener,bandMHz:setup.io.bandMHz,divider:setup.io.divider))
         guard lead.choice != nil,listen.choice != nil else {throw LiveRefFrame.invalid}
         source=lead;listener=listen
     }

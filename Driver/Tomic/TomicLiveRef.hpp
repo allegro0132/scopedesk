@@ -191,6 +191,17 @@ struct Choice {
         PXIeLiveIOPlan route{};
         return !io || (pxieLiveIOSetting(io,key,&route) && !route.event && !route.clockOut && !route.dcSlot);
     }
+    // Full slots may share only PXI_Trig0 on the passively prepared
+    // high-Z front. No pilot, calibration, DC, clock or event output.
+    bool groupInput() const {
+        if (!resident || (!dual && !pxieLiveBusRole(io)) || !valid()) return false;
+        if (!pxieLiveBusRole(io)) return passiveInput();
+        PXIeLiveIOPlan route{};
+        return PXIeSharedClock && ((io>>16)==0x53ac || (io>>16)==0x53ca) &&
+            pxieLiveIOSetting(io,key,&route) && !route.pin && !route.event && !route.clockOut &&
+            !route.dcSlot && (pxieLiveBusRole(io)==PXIeLiveBusListener ?
+                route.source==PXIeFrontBackplane:!route.digital);
+    }
     bool automaticReference() const {
         if (!pxieLiveBusRole(io)) return passiveInput();
         // Only the fixed PXI_Trig0 source and listener are available
@@ -232,10 +243,10 @@ struct Choice {
         PXIeSenseChoice p{};
         PXIeTomicPosition pos{};
         if (resident && (!quarter || !depth().valid() || !hold || !batch || test ||
-            traverse || dual || incomplete || holdoff || clockSource() || pxieLiveBusRole(io) ||
+            traverse || incomplete || clockSource() || (pxieLiveBusRole(io) && ((io>>16)!=0x53ac && (io>>16)!=0x53ca)) ||
             io==PXIeLivePilotRoute || pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
         if (divider!=1 && (!quarter || !depth().valid() || !hold || !batch || test ||
-            traverse || incomplete || clockSource() || pxieLiveBusRole(io) || io==PXIeLivePilotRoute ||
+            traverse || incomplete || clockSource() || (!resident && pxieLiveBusRole(io)) || io==PXIeLivePilotRoute ||
             pxieLiveStepPilot(io) || !presetKey())) return false;
         // A free position belongs to a passive input, on one card or two.
         if (permille && !freePosition()) return false;
@@ -314,7 +325,7 @@ struct Journal {
     bool hasStop() const {
         return pending && ordinal && stopped.fromRef && stopped.matches(stopped.raw,stopped.records);
     }
-    bool select(uint64_t value,bool test,Choice &choice,uint64_t io=0) const {
+    bool select(uint64_t value,bool test,Choice &choice,uint64_t io=0,uint64_t points=0) const {
         const unsigned tagRate=uint32_t(io>>32);
         const bool placed=tagRate>>22==PXIeFreePositionTag>>22;
         if (tagRate && !placed && (tagRate&0xffff0000u)!=PXIeDeepRateTag) return false;
@@ -328,6 +339,11 @@ struct Journal {
         Choice c{uint32_t(value>>16),uint32_t(value&65535u),uint32_t((value>>48)&31u),test,
                  tag==0x54 || tag==0x59 || tag==0x5a, tag==0x59 || tag==0x58 || dual,
                  tag==0x56,position-3,dual,tag==0x5c,holdoff,uint32_t(io)};
+        if (points) {
+            if (points>UINT32_MAX || !pxieRecordLength(uint32_t(points)) || c.tiles!=4) return false;
+            c.resident=true;
+            c.residentGroups=uint32_t(points)/2;
+        }
         if (placed) c.permille=tagRate>>12&1023u;
         if (tagRate) c.divider=tagRate&(placed ? 4095u:65535u);
         if (c.route()!=io || !value || c.token()!=value || !c.valid() || c.ordinal!=ordinal+1 ||

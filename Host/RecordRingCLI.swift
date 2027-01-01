@@ -9,6 +9,9 @@ import Foundation
 /// `fill` the run ends by itself once every requested record has arrived.
 enum RecordRingCLI {
     struct Report:Encodable {
+        let recordsPerGroup,recordsPerArm,holdoffUS:Int
+        let comparatorTicks:UInt64
+        let splitPair:Bool
         let seconds:Double
         let points,divider:Int
         let policy:String
@@ -48,7 +51,7 @@ enum RecordRingCLI {
             }
             args.removeLast()
         }
-        guard (9...14).contains(args.count),args[0]=="live-ref-stream",let seconds=Int(args[8]),
+        guard (9...16).contains(args.count),args[0]=="live-ref-stream",let seconds=Int(args[8]),
               (1...600).contains(seconds) else {throw LiveRefFrame.invalid}
         // Accept the nominal 2 GiB depth too. The report and export
         // always give the number of valid points after guard removal.
@@ -58,8 +61,9 @@ enum RecordRingCLI {
         let id=try LiveRefCLI.pin(args)
         let (settings,_)=try LiveRefCLI.settings(options,id:id,records:true)
         buffer.memory=try RecordRing.Memory(Chassis.scan().fleetEndpoint(id).probe) ?? .mib512
-        guard RecordRing.supports(settings),buffer.total(settings.points) != nil else {throw LiveRefFrame.invalid}
-        let capacity=buffer.capacity(settings.points)
+        let plan=settings.grouped ? try RecordGroupPlan(settings,buffer:buffer):nil
+        guard plan != nil || (RecordRing.supports(settings) && buffer.total(settings.points) != nil) else {throw LiveRefFrame.invalid}
+        let capacity=plan?.capacity ?? buffer.capacity(settings.points)
         var history=LiveRefHistory(capacity:capacity,policy:buffer.policy)
         var counters=RecordRing.Counters(),last:LiveRefFrame?
         var shortest:Double?,longest:Double?,latency=[Int](),dma:Int?,backlog:Int?
@@ -71,7 +75,7 @@ enum RecordRingCLI {
         timer.setEventHandler {stop.request()}
         timer.resume()
         defer {timer.cancel()}
-        try LiveRefRun.stream(settings,buffer:buffer,stop:stop,generation:FleetNative.coordinator.generation) {update in
+        func accept(_ update:RecordRing.Update)throws->Bool {
             let elapsed=ProcessInfo.processInfo.systemUptime-began
             try history.append(update,seconds:elapsed)
             if let totals=history.stream {counters=totals}
@@ -104,6 +108,13 @@ enum RecordRingCLI {
             }
             return !stop.requested
         }
+        if let plan {
+            try RecordGroupRun.run(plan,stop:stop,generation:FleetNative.coordinator.generation) {group in
+                try accept(.records(group.source.frames,group.source.counters))
+            }
+        } else {
+            try LiveRefRun.stream(settings,buffer:buffer,stop:stop,generation:FleetNative.coordinator.generation,receive:accept)
+        }
         let time=ProcessInfo.processInfo.systemUptime-began
         latency.sort()
         func spread(_ values:[Double])->[Double]? {
@@ -112,7 +123,9 @@ enum RecordRingCLI {
         }
         let rate=Double(received)/time
         let saved=try destination.flatMap {history.frames.isEmpty ? nil:try RecordFile.save(history,in:$0).path}
-        return Report(seconds:time,points:settings.points,divider:settings.io.divider,policy:buffer.policy == .fill ? "fill":"circular",capacity:capacity,
+        return Report(recordsPerGroup:settings.segments,recordsPerArm:plan==nil ? 0:settings.armRecords,
+                      holdoffUS:settings.holdoff.us,comparatorTicks:settings.comparatorTicks,splitPair:settings.splitPair,
+                      seconds:time,points:settings.points,divider:settings.io.divider,policy:buffer.policy == .fill ? "fill":"circular",capacity:capacity,
                       retained:history.frames.count,replaced:history.hits-history.frames.count,
                       firstRetainedTrigger:history.frames.first?.id,lastRetainedTrigger:history.frames.last?.id,
                       savedFolder:saved,armedUS:counters.armedUS,gapUS:counters.gapUS,
@@ -126,6 +139,113 @@ enum RecordRingCLI {
                       longestLatencyUS:latency.last,longestDMAUS:dma,largestBacklog:backlog,
                       softwareRearm:software,softwareArms:arms,
                       referenceMV:spread(reference),startMV:spread(start),endMV:spread(end),triggerSample:spread(positions))
+    }
+}
+/// A plain live-bus request never drives a front-panel connector. Only
+/// the explicitly named, single-group fixture can enable a bounded 1 kHz
+/// reference on P3 for the P3 PFI 1 -> 10x -> P2 CH 0 loopback.
+enum RecordGroupCLI {
+    struct Record:Encodable {
+        let id,segment,ordinal:Int
+        let ref,begin,written:UInt64
+        let zero:Double
+        let measuredMV:Double?
+        let beforeMV,afterMV:Double
+        let event:RecordRing.Event
+        init(_ f:LiveRefFrame)throws {
+            guard let e=f.event else {throw RecordRing.invalid}
+            id=f.id;segment=f.segment;ordinal=f.ordinal
+            ref=f.reference;begin=f.header[16]&((1<<61)-1);written=f.header[22]
+            zero=f.zero;measuredMV=f.measuredAtRef;event=e
+            let dt=max(4,400/f.settings.io.divider)
+            func mean(_ at:Int)->Double {
+                let first=min(f.points-16,max(0,at-8))
+                return (first..<first+16).reduce(0.0){$0+f.value($1,input:f.settings.input)}/16
+            }
+            beforeMV=mean(Int(f.zero)-dt)
+            afterMV=mean(Int(f.zero)+dt)
+        }
+    }
+    struct Member:Encodable {
+        let arms:[RecordArm]
+        let records:[Record]
+        let counters:RecordRing.Counters
+        init(_ m:RecordGroupUpdate.Member)throws {
+            arms=m.arms;records=try m.frames.map(Record.init);counters=m.counters
+        }
+    }
+    struct Group:Encodable {
+        let source,listener:Member
+        let complete,partial:Bool
+        let intervalErrorTicks:[Int64]
+    }
+    struct Report:Encodable {
+        let source,listener:FleetBinding
+        let input:String
+        let rising,fixture,splitPair:Bool
+        let points,divider,position,holdoffUS,recordsPerArm,recordsPerGroup:Int
+        let requested,completed,capacity,retained,replaced:Int
+        let stopped:Bool
+        let savedFolder:String?
+        let seconds:Double
+        let groups:[Group]
+    }
+    static func parse(_ args:[String],lead:FleetBinding,peer:FleetBinding)throws->(RecordGroupPlan,Int) {
+        guard (13...19).contains(args.count),["live-bus","live-bus-pfi1-10x"].contains(args[0]),
+              ["0","1","trig"].contains(args[7]) else {throw RecordRing.invalid}
+        var input=["live-ref-fast"]+Array(args[1...3])+Array(args.dropFirst(7))
+        if input[7]==String(2*PXIeDeepGroups) {input[7]=String(LiveRefSettings.largestRecord)}
+        let (s,n)=try LiveRefCLI.settings(input,id:lead,records:true)
+        guard s.paged,let p=LiveRefSettings.position(args[12]),p==s.position else {throw RecordRing.invalid}
+        let bus=try LiveBusPlan(s,listener:peer)
+        let wanted=n*s.segments
+        let buffer:RecordRing.Buffer=wanted<=RecordGroupPlan.capacity(bus.source) ? .init(policy:.fill,limit:wanted):.circular
+        return (try RecordGroupPlan(bus.source,bus:bus,buffer:buffer),n)
+    }
+    static func run(_ args:[String],stop:StreamStop)throws->Report {
+        var args=args,destination:URL?
+        if args.count>=15,args[args.count-2]=="--save" {
+            guard let path=args.last,!path.isEmpty else {throw RecordRing.invalid}
+            destination=URL(fileURLWithPath:path,isDirectory:true)
+            args.removeLast(2)
+        }
+        let a=try LiveRefCLI.pin(args),b=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
+        let (plan,n)=try parse(args,lead:a,peer:b)
+        let fixture=args[0]=="live-bus-pfi1-10x",s=plan.source
+        var tx=LiveRefHistory(capacity:plan.capacity,policy:plan.buffer.policy),rx=tx
+        var list=[Group](),completed=0,prior:(UInt64,UInt64)?
+        let began=ProcessInfo.processInfo.systemUptime
+        let timer=DispatchSource.makeTimerSource(queue:.global(qos:.userInitiated))
+        // A disconnected or misplaced probe must end the test without
+        // a manual interrupt. Normal live-bus waits until hit or SIGINT.
+        if fixture {
+            let seconds=Double(s.leadTicks+s.trailTicks)*6.4e-9
+            timer.schedule(deadline:.now()+Double(plan.calls)*(8+seconds*Double(s.armRecords+1)+Double(s.points)/40e6))
+            timer.setEventHandler {stop.request()}
+        }
+        timer.resume()
+        defer {timer.cancel()}
+        try RecordGroupRun.run(plan,stop:stop,generation:FleetNative.coordinator.generation,fixture:fixture) {u in
+            guard let peer=u.listener else {throw RecordRing.invalid}
+            let elapsed=ProcessInfo.processInfo.systemUptime-began
+            try tx.appendGroup(u.source,partial:u.partial,seconds:elapsed)
+            try rx.appendGroup(peer,partial:u.partial,seconds:elapsed)
+            var errors=[Int64]()
+            for (a,b) in zip(u.source.frames,peer.frames) {
+                if let old=prior {errors.append(Int64(a.reference-old.0)-Int64(b.reference-old.1))}
+                prior=(a.reference,b.reference)
+            }
+            list.append(Group(source:try Member(u.source),listener:try Member(peer),
+                              complete:u.complete,partial:u.partial,intervalErrorTicks:errors))
+            if u.complete {completed+=1}
+            return completed<n && !stop.requested
+        }
+        let time=ProcessInfo.processInfo.systemUptime-began
+        let path=try destination.flatMap {tx.frames.isEmpty ? nil:try RecordFile.save(tx,listener:rx,in:$0).path}
+        return Report(source:a,listener:b,input:s.io.label(s.input),rising:s.rising,fixture:fixture,splitPair:s.splitPair,
+            points:s.points,divider:s.io.divider,position:s.position,holdoffUS:s.holdoff.us,recordsPerArm:s.armRecords,
+            recordsPerGroup:s.segments,requested:n,completed:completed,capacity:plan.capacity,retained:tx.frames.count,
+            replaced:tx.hits-tx.frames.count,stopped:stop.requested,savedFolder:path,seconds:time,groups:list)
     }
 }
 #endif

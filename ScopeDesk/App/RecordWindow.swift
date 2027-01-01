@@ -177,14 +177,20 @@ struct RecordShape:Equatable,Sendable {
 /// Read only the visible portion of History. Serialize expensive reads so
 /// successive pinch events never launch competing scans of a 2 GiB slot.
 actor HistorySampler {
-    private var overview:(id:UUID,tiles:[PXIeRollingTile])?
+    // Two members may share a viewport. Keep each immutable overview
+    // across pans without re-reading up to four GiB for every gesture.
+    private var overviews=[UUID:[PXIeRollingTile]]()
+    private var recent=[UUID]()
 
     private func columns(_ record:any RecordSamples,_ range:Range<Int>,_ width:Int)throws->[PXIeRollingTile] {
         if width<4096 {return try record.summary(range,width:width)}
-        if overview?.id != record.identity {
-            overview=(record.identity,try record.summary(0..<record.points,width:4096))
+        let key=record.identity
+        if overviews[key]==nil {
+            if recent.count==2 {overviews.removeValue(forKey:recent.removeFirst())}
+            overviews[key]=try record.summary(0..<record.points,width:4096)
         }
-        let base=overview!.tiles
+        recent.removeAll {$0==key};recent.append(key)
+        guard let base=overviews[key] else {throw RecordRing.invalid}
         return stride(from:range.lowerBound,to:range.upperBound,by:width).map {first in
             let i=first/4096
             var tile=base[i]
@@ -222,15 +228,24 @@ actor HistorySampler {
         let width=range.count<=4096 ? 1:RecordEnvelope.columnWidth(range.count,columns:4096)
         let first=range.lowerBound/width*width,end=min(points,(range.upperBound+width-1)/width*width)
         let visible=first..<end
-        let tiles:[PXIeRollingTile]
-        if let deep {
+        func render(_ f:LiveRefFrame,_ record:(any RecordSamples)?)throws->[PXIeRollingTile] {
+            guard let record else {return samples(f,visible,width)}
             if width==1 {
                 let start=first/2*2
-                let slice=try deep.frame(first:start,count:(end+1)/2*2-start)
-                tiles=samples(slice,(first-start)..<(end-start),1)
-            } else {tiles=try columns(deep,visible,width)}
-        } else {tiles=samples(frame,visible,width)}
-        let peer=other.map {samples($0,visible,width)}
+                let slice=try record.frame(first:start,count:(end+1)/2*2-start)
+                return samples(slice,(first-start)..<(end-start),1)
+            }
+            return try columns(record,visible,width)
+        }
+        let tiles=try render(frame,deep)
+        let peer=try other.map {other in
+            if deep != nil {
+                guard let member=MemoryRecord(other),frame.id==other.id,frame.segment==other.segment,
+                      let tx=frame.recordArm,let rx=other.recordArm,tx.matches(rx) else {throw RecordRing.invalid}
+                return try render(other,member)
+            }
+            return try render(other,nil)
+        }
         let span=width==1 ? max(1,visible.count-1):visible.count
         let x=(trigger-Double(first))/Double(span)
         let progress=RollingMemory.Progress(bytes:UInt64(points*4),retained:points*4,capacity:points*4,frames:1,

@@ -194,10 +194,10 @@ enum PXIeHost {
         help += "\nPXIeHost live-clock-pair-disconnected <source port ID service> <listener port ID service> <1..64 shared pulses>"
         help += "\nPXIeHost live-clock-test-disconnected <source port ID service> <listener port ID service> source|listener <1..64 internal timing pulses>"
         help += "\nPXIeHost live-phase-test-disconnected <source port ID service> <listener port ID service> center|pilot|home"
-        help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> 4096|16384|65536 <1..1000 arms> pre<percent> [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300]"
+        help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> <points> <1..1000 groups> pre<percent> [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300] [div<N>] [--save <directory>]    Long groups use the passive 20 MHz front. At 268435456 and 536870624 points a pair needs two hardware arms. Select 268435168 for the largest single-arm pair. div and --save are for long groups."
         help += "\nUse live-bus-test-disconnected with both modules disconnected, CH 0 or 1, -40 mV rising or +40 mV falling, up to 64 arms. Use live-bus-dma-disconnected for the same test with a barrier before DMA. All reserve PXI_Trig0 exclusively."
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
-        help += "\nPXIeHost live-ref-stream <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> <points> <1..600 seconds> [pre<percent>] [width] [reject-hf|reject-lf] [div<N>] [circular|fill|fill:<records>] [--save <parent directory>]    FPGA multi-record, 4096, 16384, 65536 or any power of two from 262144 to 268435456 or 536870624 points per channel (536870912 selects the same maximum, excluding 288 guard samples). circular overwrites the oldest record. fill stops at slot capacity or the requested count. Defaults to circular, in memory. --save exports retained records only after stop."
+        help += "\nPXIeHost live-ref-stream <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> <points> <1..600 seconds> [pre<percent>] [width] [holdoff] [pair] [reject-hf|reject-lf] [div<N>] [circular|fill|fill:<records>] [--save <parent directory>]    FPGA multi-record, 4096, 16384, 65536 or any power of two from 262144 to 268435456, 268435168 or 536870624 points per channel (536870912 selects the same maximum, excluding 288 guard samples). circular overwrites the oldest record. fill stops at slot capacity or the requested count. Defaults to circular, in memory. --save exports retained records only after stop."
         help += "\nFront I/O requires pre<percent>. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Without outputs and at 20 MHz, live-ref-fast also takes a final div<N> for 2.5 GS/s divided by N. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready, reference-ready, acquisition-running, acquisition-active or reference-trigger. The last requires CH 0/1, TRIG or pfi0-tdc."
         help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1 [band175|band300]    Full internal offset transition with all cables disconnected. Wide filters require 65536 points and default hysteresis."
@@ -353,7 +353,7 @@ enum PXIeHost {
             try interruptibleStream {try LiveRefRun.testSquare(id,stop:$0,generation:FleetNative.coordinator.generation,panel:false)}
             let scan=try Chassis.scanForDesk()
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
-        case ("live-ref-stream",9...17):
+        case ("live-ref-stream",9...19):
             try emit(interruptibleStream {try RecordRingCLI.run(args,stop:$0)})
         case ("live-ref-fit-disconnected",6...7):
             try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})
@@ -419,8 +419,12 @@ enum PXIeHost {
             try emit(SyncPulseReport.cli(args))
         case ("live-phase-test-disconnected",8):
             try emit(LivePhaseRun.cli(args))
-        case ("live-bus",13...18),("live-bus-test-disconnected",13...18),("live-bus-dma-disconnected",13...18):
-            try emit(interruptibleStream {try LiveBusCLI.run(args,stop:$0)})
+        case ("live-bus",13...21),("live-bus-pfi1-10x",13...21),("live-bus-test-disconnected",13...18),("live-bus-dma-disconnected",13...18):
+            if args[0]=="live-bus-pfi1-10x" || (args[0]=="live-bus" && (Int(args[10]) ?? 0)>65536) {
+                try emit(interruptibleStream {try RecordGroupCLI.run(args,stop:$0)})
+            } else {
+                try emit(interruptibleStream {try LiveBusCLI.run(args,stop:$0)})
+            }
         case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-clock",12),("live-ref-fast",9...18),("live-ref-test-disconnected",9...10),
              ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...15):
             try emit(interruptibleStream {try LiveRefCLI.run(args,stop:$0)})

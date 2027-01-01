@@ -122,16 +122,25 @@ import Foundation
         var at=0
         func take(_ n:Int)->Data {defer {at+=n};return file.subdata(in:at..<at+n)}
         func words(_ n:Int)->[UInt64] {FullAnalogAudit.words(take(n*8),0,n)}
-        let table=try CalibrationReport(card:"A",entry:id.registryID,meta:words(16)) {_,n in words(n/8)}
-        let base=TomicProfile(table,card:"A",registryID:table.registryID)!
-        let profile=base.qualified(TomicFrontPreset(rangeMV:1000,bandMHz:20)!)!
+        let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
+        func calibration(_ id:FleetBinding)throws->TomicProfile {
+            let table=try CalibrationReport(card:"A",entry:id.registryID,meta:words(16)) {_,n in words(n/8)}
+            let base=TomicProfile(table,card:"A",registryID:table.registryID)!
+            return base.qualified(TomicFrontPreset(rangeMV:1000,bandMHz:20)!)!
+        }
+        let first=try calibration(id),second=try calibration(peer)
+        let tx=id
         let shots=try (0..<Int(words(1)[0])).map { _->Shot in
-            let v=words(15)
+            let v=words(17)
+            let bus=LiveRefIO.Bus(rawValue:pxieLiveBusRole(UInt32(v[6])))
+            let id=bus == .listener ? peer:tx,profile=bus == .listener ? second:first
             var s=LiveRefSettings(id:id,input:Int(v[4]),rising:v[5]==1,steps:Int(v[3]),points:v[14]==0 ? Int(v[0])*4096:Int(v[14]),
                                   hold:true,batch:true,quarter:Int(v[1]),permille:Int(v[12]))
             s.io.divider=Int(v[2])
-            if v[6] != 0 {s.io.source = .pfi1}
-            precondition(s.io.key==UInt32(v[6]) && RecordRing.supports(s))
+            s.dual=v[15]==1;s.holdoff=InputHoldoff(rawValue:Int(v[16]))!
+            s.io.bus=bus
+            if v[6] != 0 && bus==nil {s.io.source = .pfi1}
+            precondition(s.io.key==UInt32(v[6]) && (s.grouped || RecordRing.supports(s)))
             let reply=words(Int(PXIeRecordRingWords)),head=take(Int(PXIeRecordRingReceiptOffset))
             let stride=256+(s.paged ? Int(PXIeRecordRingPacketBytes):s.points*4),count=Int(v[9])
             return Shot(decoder:try LiveRefDecoder(s,profile:profile,binding:id.serviceID),ordinal:Int(v[7]),prior:v[8],
@@ -263,7 +272,7 @@ import Foundation
                 p.assumingMemoryBound(to:UInt8.self).pointee ^= index==1 ? 1:64
             }}})}
         }
-        for depth in LiveRefSettings.recordSizes.suffix(12) {
+        for depth in LiveRefSettings.recordSizes.dropFirst(3) {
             let n=(1<<29)/(depth+288)
             precondition(RecordRing.Buffer.full.total(depth)==n && RecordRing.Buffer.circular.capacity(depth)==n)
             precondition(RecordRing.Buffer.circular.total(depth)==(n==1 ? 1:n*2))
@@ -351,10 +360,90 @@ import Foundation
         print("Recovery: stopped during switch, late loss, retained history, first and last overwrite, archive and counter guards passed")
     }
 
+    static func groups(_ shots:[Shot])throws {
+        precondition(shots.count==3)
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        func collect(_ shot:Shot)throws->RecordGroupUpdate.Member {
+            let h=shot.header.withUnsafeBytes {$0.loadUnaligned(as:PXIeRecordRingHeader.self)}
+            let s=shot.decoder.settings,arm=RecordArm(h.group)
+            try arm.verify(s,ordinal:shot.ordinal,count:2,fixture:false)
+            var frames=[LiveRefFrame]()
+            let (_,end,counts,again)=try replay(shot,each:{f,i in
+                var f=f
+                f.segment=i;f.recordArm=arm
+                frames.append(f)
+            })
+            precondition(frames.count==2 && counts.triggers==2 && end.arms==1 && !again)
+            for edit in [{$0.group.role+=1},{$0.group.holdoffTicks+=1},{$0.group.io^=1},{$0.group.ordinal+=1}]
+                        as [(inout PXIeRecordRingHeader)->Void] {
+                rejects {_=try replay(shot,prepare:{$0.header=edit})}
+            }
+            rejects {_=try replay(shot,as:.circular)}
+            return .init(frames:frames,counters:counts,arms:[arm])
+        }
+        let a=try collect(shots[0]),b=try collect(shots[1]),c=try collect(shots[2])
+        for (member,peer) in [(a,nil),(c,Optional(b))] {
+            var u=RecordGroupUpdate(source:member,listener:peer)
+            let source=member.frames[0].settings
+            var setup=source
+            setup.io.bus=nil
+            let link=try peer.map {try LiveBusPlan(setup,listener:$0.frames[0].settings.id)}
+            let plan=try RecordGroupPlan(source,bus:link,buffer:.init(policy:.fill,limit:2))
+            var cursor=RecordGroupCursor()
+            try u.finish(plan,cancelled:false,cursor:&cursor)
+            precondition(u.complete && !u.partial)
+            func history(_ member:RecordGroupUpdate.Member)throws->LiveRefHistory {
+                var run=LiveRefHistory(capacity:2,policy:.fill)
+                try run.appendGroup(member,partial:false,seconds:0.2)
+                precondition(run.hits==2 && run.attempts==1 && run.full)
+                return run
+            }
+            let folder=try RecordFile.save(history(member),listener:peer.map(history),in:root)
+            let file=try RecordFile.openGroup(folder)
+            let verifier=Process()
+            verifier.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+            verifier.arguments=["-B","tools/verify_multi_record.py",folder.path]
+            verifier.standardOutput=FileHandle.nullDevice
+            try verifier.run();verifier.waitUntilExit()
+            precondition(verifier.terminationStatus==0)
+            precondition(file.source.frames.last?.bytes==member.frames[1].bytes && file.source.frames.last?.segment==1 &&
+                         file.listener?.frames.first?.recordArm==peer?.arms.first && file.listener?.frames.last?.bytes==peer?.frames.last?.bytes)
+            for depth in LiveRefSettings.recordSizes.dropFirst(3) {
+                let next=LiveRefSettings(id:setup.id,input:0,rising:true,steps:0,points:depth,hold:true,batch:true,
+                                        quarter:2,dual:true,holdoff:.us5000,io:setup.io)
+                let bus=try peer.map {try LiveBusPlan(next,listener:$0.frames[0].settings.id)}
+                let s=bus?.source ?? next
+                let p=try RecordGroupPlan(s,bus:bus,buffer:.circular)
+                precondition(p.capacity>=2 && p.capacity%2==0 && p.physical.limit==(depth<1<<28 ? 2:1) &&
+                             s.splitPair==(depth>=1<<28) && s.comparatorTicks==(s.splitPair ? 0:781250))
+                rejects {_=try RecordGroupPlan(s,bus:bus,buffer:.single)}
+            }
+            var short=u
+            short.source.frames.removeLast()
+            rejects {try short.finish(plan,cancelled:true,cursor:&cursor)}
+            if peer != nil {
+                rejects {_=try RecordFile.save(history(member),in:root)}
+                try FileManager.default.removeItem(at:folder.appendingPathComponent(RecordFile.receiver))
+                rejects {_=try RecordFile.openGroup(folder)}
+                var delta=RecordGroupCursor()
+                try delta.accept(11,20);try delta.accept(20,30)
+                rejects {try delta.accept(30,42)}
+                var stopped=RecordGroupUpdate(source:member,listener:.init())
+                rejects {try stopped.finish(plan,cancelled:false,cursor:&delta)}
+                try stopped.finish(plan,cancelled:true,cursor:&delta)
+                precondition(stopped.partial && stopped.source.frames.isEmpty && stopped.source.counters.discarded==2 &&
+                             stopped.source.counters.received==0 && stopped.listener?.counters.triggers==0)
+            }
+        }
+        print("Records: local / PXI paired MR replay, whole-group retention, shared timing, missing files and short STOP passed")
+    }
+
     static func main() throws {
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         let all=try load(CommandLine.arguments[1],id)
-        try pages(all.filter {$0.decoder.settings.paged})
+        try groups(all.filter {$0.decoder.settings.grouped})
+        try pages(all.filter {$0.decoder.settings.paged && !$0.decoder.settings.grouped})
         let shots=all.filter {!$0.decoder.settings.paged}
         try recovery(shots[0])
         var records=0,skipped=0,held=0,spans=0,ends=0,filled=0

@@ -3834,12 +3834,13 @@ extension TopazClient {
 
     /// One multi-record request on its own connection. Returns nil without
     /// contacting the card if this driver or module does not offer it.
-    private func liveRecords(_ settings:LiveRefSettings,buffer:RecordRing.Buffer,lease:FleetCoordinator.Lease,stop:StreamStop,
-                             first:inout Bool,base:RecordRing.Counters,
+    func liveRecords(_ settings:LiveRefSettings,buffer:RecordRing.Buffer,lease:FleetCoordinator.Lease,stop:StreamStop,
+                             first:inout Bool,base:RecordRing.Counters,group:RecordGroupExchange?=nil,
                              receive:([LiveRefFrame],RecordRing.Counters)throws->Bool) throws
         -> (summary:RecordRing.Summary,counters:RecordRing.Counters,again:Bool)? {
-        guard let module,module==settings.id,name=="A",lease.operation == .liveReference,
-              lease.devices==[module] else {throw SD200Plan.changed}
+        guard let module,module==settings.id,name=="A",settings.grouped==(group != nil),
+              group?.admits(settings,lease) ?? (lease.operation == .liveReference && lease.devices==[module])
+        else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe
         guard p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol),p["PassiveTriggerProtocol"]==1,
@@ -3883,16 +3884,26 @@ extension TopazClient {
         guard let memory=UnsafeRawPointer(bitPattern:UInt(ring.address)),
               let word=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address)),
               ring.address%64==0,try target(Chassis.scan(),cold:false)==card else {throw SD200Plan.changed}
-        lease.onStop(module) {stop.request()}
+        let cancellation=group?.parent ?? stop
+        lease.onStop(module) {cancellation.request()}
         try stop.attach(word)
         defer {stop.detach()}
-        guard !stop.requested,!lease.cancelled(module) else {throw CancellationError()}
+        guard !stop.requested,!cancellation.requested,!lease.cancelled(module) else {throw CancellationError()}
+        try group?.prepare(settings,ordinal:ordinal+1,control:word)
         if first {try lease.beginTransfer(module);first=false}
-        let end=try RecordRing.drain(decoder,ring:memory,control:word,call:{
+        let end=try RecordRing.drain(decoder,ring:memory,control:word,poll:group.map {g in
+            {h,c in try g.poll(settings,h,c)}
+        },call:{
             try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
                           route:settings.route,recordPoints:settings.paged ? settings.points:nil)
         },receive:receive)
         let after=try Chassis.scan().fleetEndpoint(module).probe
+        if let group {
+            try group.verify(settings,ordinal:ordinal+1,stamp:memory.assumingMemoryBound(to:PXIeRecordRingHeader.self).pointee.group,
+                             end:end.summary)
+            guard after["RecordGroupRole"]==Int(settings.io.bus?.rawValue ?? 0),
+                  after["RecordGroupHoldoff"]==Int(settings.comparatorTicks) else {throw SD200Plan.changed}
+        }
         guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
               !settings.paged || (after["MultiRecordPoints"]==settings.points &&
                   after["MultiRecordSlots"]==decoder.slots && after["MultiRecordRequested"]==decoder.total),

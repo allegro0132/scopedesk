@@ -49,7 +49,7 @@ struct DeskRecordWindowMenu:View {
 struct DeskRecordSlider:View {
     @ObservedObject var rx:DeskLiveReceiver
     var body:some View {
-        let count=rx.history.frames.count,at=rx.recordIndex ?? 0
+        let count=rx.displayHistory.frames.count,at=rx.recordIndex ?? 0
         HStack(spacing:6) {
             Button {rx.selectRecord(at-1)} label:{Image(systemName:"chevron.left")}
                 .disabled(at==0).accessibilityLabel(L("Previous record")).help(L("Previous record"))
@@ -72,7 +72,7 @@ struct DeskTriggerBrowser:View {
     private func go() {
         // The number that the card gave to the trigger, not the place in RAM.
         guard let n=Int(typed.trimmingCharacters(in:.whitespaces)) else {return}
-        let list=rx.history.frames
+        let list=rx.displayHistory.frames
         let at=list.index(of:n) ?? list.firstIndex {$0.label==typed || $0.ordinal==n}
         if let at {rx.selectRecord(at);typed=""}
     }
@@ -87,7 +87,7 @@ struct DeskTriggerBrowser:View {
         compact(Double(b.reference-a.reference)*6.4e-9,"s",digits:6)
     }
     var body:some View {
-        let list=rx.history.frames,at=rx.recordIndex
+        let list=rx.displayHistory.frames,at=rx.recordIndex
         VStack(alignment:.leading,spacing:9) {
             HStack {
                 Text(L("Record {0} / {1}",at.map {String($0+1)} ?? "—",list.count)).fontWeight(.semibold).monospacedDigit()
@@ -128,10 +128,10 @@ struct DeskRecordSelector:View {
     private func step(_ offset:Int,_ icon:String,_ label:String,_ at:Int?)->some View {
         Button {rx.selectRecord((at ?? 0)+offset)} label:{Image(systemName:icon)}
             .accessibilityLabel(label).help(label)
-            .disabled(!rx.canSelectRecord || (offset<0 ? (at ?? 0)==0:at.map {$0>=rx.history.frames.count-1} ?? false))
+            .disabled(!rx.canSelectRecord || (offset<0 ? (at ?? 0)==0:at.map {$0>=rx.displayHistory.frames.count-1} ?? false))
     }
     var body:some View {
-        let count=rx.history.frames.count,at=rx.recordIndex
+        let count=rx.displayHistory.frames.count,at=rx.recordIndex
         HStack(spacing:6) {
             step(-1,"chevron.left",L("Previous record"),at)
             Button {browsing.toggle()} label:{
@@ -272,9 +272,10 @@ struct DeskRecordHistory:View {
     }
 
     private func load(_ request:Request) async {
-        let deep=rx.windowedRecord,shown=rx.presentation
+        let pair=rx.matchedGroup,shown=rx.presentation
+        let deep:(any RecordSamples)?=pair.flatMap {MemoryRecord($0.source)} ?? rx.windowedRecord
         guard request.key != nil,let frame=deep?.arm ?? shown?.source.frame else {wave=nil;return}
-        let other=deep==nil ? shown?.listener?.frame:nil
+        let other=pair?.listener ?? (deep==nil ? shown?.listener?.frame:nil)
         do {
             let view=try await sampler.read(frame,deep:deep,other:other,range:request.range)
             guard !Task.isCancelled else {return}
@@ -339,7 +340,7 @@ struct DeskRecordHistory:View {
                             .buttonStyle(.plain).keyboardShortcut("0",modifiers:.command)
                             .foregroundStyle(viewport.travel>0 || !motion.vertical.isEmpty ? DeskColor.accent:DeskColor.ink)
                         if viewport.travel>0 {Text(verbatim:compact(viewport.zoom)+"×").font(mono(11))}
-                        if rx.history.frames.count>1 {DeskRecordSelector(rx:rx)}
+                        if rx.displayHistory.frames.count>1 {DeskRecordSelector(rx:rx)}
                         Spacer()
                         progress
                         WaveformUnitPicker().labelsHidden().frame(width:95)
@@ -361,7 +362,7 @@ struct DeskRecordHistory:View {
                 DeskDivider(vertical:true)
                 ScrollView {
                     VStack(alignment:.leading,spacing:16) {
-                        if rx.history.frames.count>1 {
+                        if rx.displayHistory.frames.count>1 {
                             Text(L("Multi-record acquisition")).font(.headline)
                             DeskTriggerBrowser(rx:rx)
                             Divider()
