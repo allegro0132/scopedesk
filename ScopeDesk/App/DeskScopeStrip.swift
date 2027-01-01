@@ -81,7 +81,9 @@ struct DeskScopeStrip:View {
     @ViewBuilder private func chip(_ id:FleetBinding,list:Bool=false)->some View {
         let row=console.rows.first {$0.id==id}
         let draft=plan
-        let included=draft.members.contains {$0.id==id}
+        let member=draft.members.first {$0.id==id}
+        let included=member != nil
+        let selectedInput=rolling ? member?.liveInput : scope.receivers[id]?.io.oneChannel?.input
         let stale=row==nil || row?.state == .unavailable || row?.state == .fault
         let reserved=console.reserved.contains(id) ||
             (included && desk.liveActive != nil && desk.liveGroup.ports.contains(id.port))
@@ -92,7 +94,8 @@ struct DeskScopeStrip:View {
             scope.toggle(id,console:console,rolling:rolling)
         })
         if list {
-            Toggle(isOn:binding) {Text(verbatim:id.label+" · 5160 · "+id.bdf+(reserved ? " ●":""))}
+            let channel=selectedInput.map {" · CH \($0)"} ?? ""
+            Toggle(isOn:binding) {Text(verbatim:id.label+" · 5160"+channel+" · "+id.bdf+(reserved ? " ●":""))}
                 .disabled(locked || (!included && !available))
         } else {
             let color:Color=warning ? DeskColor.amber:(included ? DeskColor.ink:DeskColor.muted)
@@ -102,8 +105,8 @@ struct DeskScopeStrip:View {
             let label=HStack(spacing:6) {
                 Text(verbatim:id.label).font(mono(12,.semibold))
                 Text(verbatim:"5160").font(mono(11)).foregroundStyle(DeskColor.muted)
-                if !rolling,let one=scope.receivers[id]?.io.oneChannel {
-                    Text(verbatim:"CH \(one.input)").font(mono(11))
+                if let selectedInput {
+                    Text(verbatim:"CH \(selectedInput)").font(mono(11))
                 }
                 if stale {Text(row==nil ? L("Offline"):L("Unavailable")).font(.caption)}
                 else if row?.state == .cold {Text(L("Cold")).font(.caption)}

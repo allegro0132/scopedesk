@@ -958,6 +958,29 @@ import SwiftUI
         let panel=await console([row]),scope=DeskScopeGroup()
         scope.reconcile(panel)
         precondition(!scope.setStreamInput(2,on:id,console:panel))
+        // A channel chosen before checking a board must become its Live
+        // default. A later software override remains local to this group.
+        scope.toggle(id,console:panel)
+        precondition(panel.selected.members.isEmpty)
+        precondition(scope.setSampling(OneChannel(1),on:id,console:panel))
+        panel.selectAvailable()
+        precondition(panel.selected.members.first?.liveInput==1)
+        precondition(scope.setStreamInput(0,on:id,console:panel))
+        scope.changeStream(id,console:panel,rate:.singleD10,window:64)
+        let remembered=panel.selected
+        precondition(remembered.members[0].liveInput==0 && scope.receivers[id]?.io.oneChannel?.input==1)
+        panel.edit {$0.members=[]}
+        panel.create()
+        panel.toggle(id)
+        precondition(panel.selected.members.first?.liveInput==nil)
+        panel.remove()
+        scope.toggle(id,console:panel,rolling:true)
+        precondition(panel.selected==remembered)
+        panel.toggle(id)
+        precondition(scope.setSampling(nil,on:id,console:panel))
+        panel.toggle(id)
+        precondition(panel.selected.members[0].liveInput==nil && panel.selected.members[0].rate == .mb667)
+        scope.changeStream(id,console:panel,rate:.mb80,window:32)
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
         defer {try? FileManager.default.removeItem(at:root)}

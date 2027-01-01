@@ -212,6 +212,9 @@ final class DeskFleetConsole: ObservableObject {
     @Published var processing=false
     @Published private(set) var presets=[FleetBinding:TomicFrontPreset]()
     @Published private var hardwareBands=[FleetBinding:Int]()
+    // Checkbox edits remove membership, not the group's per-card Live
+    // settings. Never carry a choice across bindings, profiles or groups.
+    private var detachedStreams=[UUID:[FleetBinding:FleetPlan.Member]]()
     @Published var message:String?
     private var stopPending=Set<UUID>()
     private var discovered=false
@@ -384,7 +387,11 @@ final class DeskFleetConsole: ObservableObject {
             let devices=try await task.value
             guard generation==request else {return}
             lastIdle=devices.filter {$0.state != .unavailable && !occupied.contains($0.id)}
-            if devices != rows {rows=devices}
+            if devices != rows {
+                rows=devices
+                let online=Set(devices.map(\.id))
+                detachedStreams=detachedStreams.mapValues {$0.filter {online.contains($0.key)}}
+            }
             let cold=Set(devices.filter {$0.state == .cold}.map(\.id))
             if !presets.keys.allSatisfy(cold.contains) {presets=presets.filter {cold.contains($0.key)}}
             if !hardwareBands.isEmpty {
@@ -468,6 +475,7 @@ final class DeskFleetConsole: ObservableObject {
         #if PXIE_NATIVE_DESK
         stoppedPages[id]=nil
         #endif
+        detachedStreams[id]=nil
         groups.removeAll {$0.id==id}
         groupIssues[id]=nil
         select(groups[0].id)
@@ -477,6 +485,13 @@ final class DeskFleetConsole: ObservableObject {
         guard !inUse(id),let i=groups.firstIndex(where:{$0.id==id}) else {return}
         var draft=groups[i]
         body(&draft)
+        if draft.buffer==nil && draft.timing == .independent && groups[i].timing == .independent && groups[i].buffer==nil {
+            let members=Set(draft.members.map(\.id))
+            for old in groups[i].members where !members.contains(old.id) && rows.contains(where:{$0.id==old.id}) {
+                detachedStreams[id,default:[:]][old.id]=old
+            }
+        }
+        for member in draft.members {detachedStreams[id]?[member.id]=nil}
         if draft.buffer != nil || draft.timing == .sharedStart {
             for i in draft.members.indices {draft.members[i].liveInput=nil}
         }
@@ -522,6 +537,20 @@ final class DeskFleetConsole: ObservableObject {
         groups[i]=draft
         discovered=true
     }
+    private func member(_ id:FleetBinding,for plan:FleetPlan)->FleetPlan.Member {
+        if plan.timing == .independent,plan.buffer==nil,let saved=detachedStreams[plan.id]?[id] {return saved}
+        return .init(id:id)
+    }
+    func rememberStreamInput(_ input:Int?,on id:FleetBinding) {
+        let plan=selected
+        guard !inUse(plan.id),plan.buffer==nil,plan.timing == .independent,
+              !plan.members.contains(where:{$0.id==id}),rows.contains(where:{$0.id==id && $0.supportsSingleLive}),
+              input.map({(0...1).contains($0)}) ?? true else {return}
+        var saved=member(id,for:plan)
+        saved.liveInput=input
+        if input==nil && saved.rate.singleOnly {saved.rate = .mb667}
+        detachedStreams[plan.id,default:[:]][id]=saved
+    }
     func toggle(_ id:FleetBinding) {
         edit { plan in
             if plan.members.contains(where:{$0.id==id}) {plan.members.removeAll {$0.id==id}}
@@ -532,7 +561,7 @@ final class DeskFleetConsole: ObservableObject {
                 if plan.source==old.id {plan.source=id}
             }
             else {
-                plan.members.append(.init(id:id))
+                plan.members.append(member(id,for:plan))
             }
         }
     }
@@ -545,7 +574,7 @@ final class DeskFleetConsole: ObservableObject {
         guard !items.isEmpty else {return}
         edit {plan in
             let current=Dictionary(uniqueKeysWithValues:plan.members.map {($0.id,$0)})
-            plan.members=items.map {current[$0.id] ?? FleetPlan.Member(id:$0.id)}
+            plan.members=items.map {current[$0.id] ?? member($0.id,for:plan)}
         }
     }
     func change(_ id:FleetBinding,rate:RollingRate?=nil,window:Int?=nil) {

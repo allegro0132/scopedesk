@@ -51,6 +51,11 @@ enum LiveWindowBudget {
 
 struct DeskStreamRate:View {
     let state:DeskScopeCapture
+    private func retainedTime(_ seconds:Double)->some View {
+        Label(compact(seconds,"s"),systemImage:"clock.arrow.circlepath")
+            .font(mono(11)).foregroundStyle(DeskColor.muted).help(L("Retained time"))
+            .accessibilityIdentifier("scope.stream.history")
+    }
     var body:some View {
         let plan=state.plan
         if let id=plan.source ?? state.current,let member=plan.members.first(where:{$0.id==id}) {
@@ -66,13 +71,15 @@ struct DeskStreamRate:View {
                 members.allSatisfy {$0.liveInput != nil} && rows.allSatisfy(\.supportsSingleLive)
             let rates=RollingRate.choices(paired:state.shared,version:rows.map(\.version).min(),single:allSingle)
             HStack(spacing:8) {
-                if let memory=state.active ?? state.recording?.memory {
+                if let held=state.stoppedHistory {
+                    // The proposed clock can already differ from the clock
+                    // used by the retained samples.
+                    retainedTime(Double(held.count)/held.rate)
+                } else if let memory=state.active ?? state.recording?.memory {
                     TimelineView(.periodic(from:.now,by:0.5)) {_ in
                         let peers=state.shared ? plan.members.compactMap {state.console.running[plan.id]?.memories[$0.id]}:[]
                         let seconds=Double(memory.retained(with:peers)?.retained ?? 0)/memory.nominalBytesPerSecond
-                        Label(compact(seconds,"s"),systemImage:"clock.arrow.circlepath")
-                            .font(mono(11)).foregroundStyle(DeskColor.muted).help(L("Retained time"))
-                            .accessibilityIdentifier("scope.stream.history")
+                        retainedTime(seconds)
                     }
                 }
                 Menu {

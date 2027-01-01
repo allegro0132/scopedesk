@@ -294,7 +294,13 @@ final class DeskScopeGroup: ObservableObject {
               let row=console.rows.first(where:{$0.id==id}),rx.selectSampling(one,on:row) else {return false}
         // A hardware input selection is also the default for this card's
         // independent software stream. A Live-only change never arms 5 GS/s.
-        if row.supportsSingleLive {setStreamInput(one?.input,on:id,console:console)}
+        if row.supportsSingleLive {
+            if console.selected.members.contains(where:{$0.id==id}) {
+                setStreamInput(one?.input,on:id,console:console)
+            } else {
+                console.rememberStreamInput(one?.input,on:id)
+            }
+        }
         issue=nil
         return true
     }
