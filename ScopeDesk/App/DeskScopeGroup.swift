@@ -215,6 +215,27 @@ final class DeskScopeGroup: ObservableObject {
         if plan.members.count==2,let source=selected(plan) {return [source]}
         return []
     }
+    // A shared listener uses the source geometry. Its independent depth
+    // remains intact, including when the source is changed.
+    func pointReceiver(_ id:FleetBinding,in plan:FleetPlan)->DeskLiveReceiver? {
+        guard plan.buffer==nil,plan.members.contains(where:{$0.id==id}) else {return nil}
+        if mode(plan) == .independent {return receivers[id]}
+        return armers(plan).first
+    }
+    func canSetPoints(_ id:FleetBinding,console:DeskFleetConsole)->Bool {
+        let plan=console.selected
+        guard !locked(console),pointReceiver(id,in:plan)?.id==id else {return false}
+        let owners=console.usage().owners
+        let pins=plan.source==nil ? [id]:plan.members.map(\.id)
+        return pins.allSatisfy {pin in
+            owners[pin]==nil && console.rows.contains {$0.id==pin && $0.adcCheckNotice==nil}
+        }
+    }
+    func setPoints(_ n:Int,on id:FleetBinding,plan:FleetPlan,console:DeskFleetConsole) {
+        guard plan==console.selected,canSetPoints(id,console:console),let rx=receivers[id],
+              rx.pointChoices(console,phase:mode(plan) == .phase).contains(n) else {return}
+        rx.selectPoints(n)
+    }
     func locked(_ console:DeskFleetConsole)->Bool {
         let plan=console.selected
         return softwareEntry != nil || console.inUse(plan.id) || cards(plan).contains {$0.running || $0.openingRecords} ||
@@ -227,6 +248,7 @@ final class DeskScopeGroup: ObservableObject {
         // Background receivers must update Run/Stop and fault indicators.
         // Do not invalidate the toolbar on every DMA completion.
         subscriptions[rx.id]=Publishers.MergeMany([
+            rx.$points.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$stop.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$openingRecords.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$message.dropFirst().map {_ in ()}.eraseToAnyPublisher(),

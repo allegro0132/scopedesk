@@ -4075,6 +4075,7 @@ extension TopazClient {
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe,epoch=p["RollingRound"] ?? 0
         let automatic=p["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(p)
+        guard pxieExtendedTriggerDivider(UInt32(clamping:settings.io.divider))==0 || p["ExtendedTriggerRateProtocol"]==1 else {throw LiveRefFrame.invalid}
         guard settings.io.divider==1 || p[automatic ? "PassiveRateProtocol":"PreparedRateProtocol"]==1,
               !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
               settings.matchesFront(p),!automatic || (core==nil && calibration==nil &&

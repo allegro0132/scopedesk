@@ -865,7 +865,7 @@ static void groups(const AnalogCal &cal) {
                    m.testOffUS-m.testOnUS>=PXIeRecordGroupProbeUS && !quiet.bus.reg(0x20a34));
         }
     }
-    assert(layouts==16u*17u*(PXIeSharedClock ? 17u:5u));
+    assert(layouts==16u*26u*(PXIeSharedClock ? 17u:5u));
     std::printf("Multi-record: %u group plans, cancellation and admission failures passed\n",layouts);
     std::printf("Multi-record: %u finite groups, both pulse routes and all holdoffs passed\n",tested);
 }

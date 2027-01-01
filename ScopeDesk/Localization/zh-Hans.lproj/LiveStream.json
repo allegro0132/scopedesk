@@ -1,4 +1,6 @@
 {
+  "Live RAM limit per card": "每卡 Live 内存上限",
+  "Applied at the next start. Available memory may reduce history.": "下次启动时生效。可回看时长取决于系统可用内存。",
   "Raw · requires 4096 individual samples": "原始波形 · 需要 4096 个独立样点",
   "Raw · no strong in-band sine": "原始波形 · 频带内单音强度不足",
   "Raw · mixed or changing signal": "原始波形 · 信号混杂或不稳定",

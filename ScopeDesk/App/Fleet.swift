@@ -170,6 +170,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var liveRefAvailable=false
     var passiveTrigger=false
     var passiveRate=false
+    var extendedTriggerRates=false
     var recordDepths=false
     var recordGroups=false
     // The trigger can be anywhere in a record, in steps of 0.1%.

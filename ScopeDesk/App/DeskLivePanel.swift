@@ -632,6 +632,15 @@ struct DeskLivePanel:View {
         return activeMemory.map { .rolling($0,board) }
     }
 
+    private var streamRateMenu:AnyView? {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let capture,!capture.hardware,capture.plan.buffer==nil {
+            return AnyView(DeskStreamRate(state:capture))
+        }
+        #endif
+        return nil
+    }
+
     @ViewBuilder private var feedControls:some View {
         if capture != nil {
             groupControls
@@ -680,7 +689,7 @@ struct DeskLivePanel:View {
                 DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",hardwareButton:AnyView(navigation),
                     actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate,liveOwner:desk,
                     analysisMenu:activeMemory.map { memory in AnyView(analysisWindow(memory)) },
-                    link:scopes,hardwareControls:finite ? groupControls:nil)
+                    sampleRateMenu:streamRateMenu,link:scopes,hardwareControls:finite ? groupControls:nil)
             } else {
                 historyWorkspace
             }

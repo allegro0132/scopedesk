@@ -156,6 +156,7 @@ final class DeskFleetConsole: ObservableObject {
             && ids.allSatisfy {id in rows.contains {
                 $0.id==id && $0.liveRefAvailable && $0.supportsLiveBus && $0.state == .ready &&
                 $0.referenceLocked && $0.front==plan.source.io.frontPreset &&
+                (pxieExtendedTriggerDivider(UInt32(clamping:plan.source.io.divider))==0 || $0.extendedTriggerRates) &&
                 (!plan.source.grouped || ($0.recordGroups && $0.recordMemory == .mib2048 &&
                     ($0.passiveRate || plan.source.io.divider==1) && $0.accepts(position:plan.source.position,deep:true))) &&
                 $0.adcCheckNotice==nil && $0.outputNotice==nil

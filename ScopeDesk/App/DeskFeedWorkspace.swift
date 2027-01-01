@@ -14,6 +14,7 @@ struct DeskFeedWorkspace:View {
     @Binding var estimate:Bool
     var liveOwner: DeskModel? = nil
     var analysisMenu:AnyView?=nil
+    var sampleRateMenu:AnyView?=nil
     var link:ScopeLiveLink?=nil
     var hardwareControls:AnyView?=nil
     var waitingControls:AnyView?=nil
@@ -63,7 +64,7 @@ struct DeskFeedWorkspace:View {
         VStack(spacing:0) {
             DeskLiveStage(analysis:analysis,language:language,name:name,navigation:hardwareButton,
                 actions:actions,link:link,receiving:receiving,hold:receiving ? $held:nil,
-                analysisMenu:analysisMenu,controls:AnyView(acquisition),setupAction:setupOnce,
+                analysisMenu:analysisMenu,sampleRateMenu:sampleRateMenu,controls:AnyView(acquisition),setupAction:setupOnce,
                 hardwareControls:hardwareControls,waitingControls:waitingControls)
             .onAppear {
                 #if PXIE_NATIVE_DESK && os(macOS)

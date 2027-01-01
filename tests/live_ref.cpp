@@ -563,7 +563,7 @@ int main(int argc,char **argv) {
             assert(accepted.depth().divider==divisor);
         }
         q.divider=1;
-        for (uint64_t invalid:{0x52460000ull,0x52460001ull,0x52460002ull,0x524609c5ull,0x52470032ull})
+        for (uint64_t invalid:{0x52460000ull,0x52460001ull,0x52460003ull,0x524609c5ull,0x52470032ull})
             assert(!rates.select(q.token(),false,accepted,invalid<<32));
         // A position names itself and the rate in one word, or not at all.
         for (unsigned divisor:{1u,15u,2500u}) for (unsigned at=0;at<1024;++at) {
@@ -580,7 +580,7 @@ int main(int argc,char **argv) {
                 assert(!rates.select(PXIeLiveRefPosition(q.baseToken(),quarter),false,accepted,word));
         }
         place(q,333);
-        for (unsigned bad:{0x58000000u|333u<<12,0x58000000u|333u<<12|2u,0x58400000u|333u<<12|1u,0x59000000u|333u<<12|1u})
+        for (unsigned bad:{0x58000000u|333u<<12,0x58000000u|333u<<12|3u,0x58400000u|333u<<12|1u,0x59000000u|333u<<12|1u})
             assert(!rates.select(q.token(),false,accepted,uint64_t(bad)<<32));
         q.divider=1;
         q.dual=true;
@@ -646,7 +646,7 @@ int main(int argc,char **argv) {
                  &receiver,true,1000,nullptr,3,0,20,true,factor);
             assert(divided.ordinal==1 && !receiver.active);
         }
-        puts("Live REF: all 16 rolling rates, register readback and 65536 samples passed");
+        puts("Live REF: all 25 divided REF rates, register readback and 65536 samples passed");
         // Input 1 puts REF on the wrap of the slot, so every read splits.
         for (unsigned tiles:{1u,4u,16u}) for (unsigned factor:{0u,1u,38u,2500u}) for (unsigned at:{0u,1u,66u,333u,501u,940u,999u,1000u}) {
             lr::Journal free{};

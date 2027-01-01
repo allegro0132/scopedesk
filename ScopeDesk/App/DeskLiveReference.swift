@@ -3,6 +3,50 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct DeskPointPicker:View {
+    @Binding var count:Int
+    let choices:[Int]
+    let dual:Bool
+    private func pointLabel(_ n:Int)->String {
+        let count=n.formatted(.number.grouping(.automatic))
+        if n==LiveRefSettings.largestPair {return count+" · "+L("Largest single-arm pair")}
+        if dual && n>LiveRefSettings.largestPair {return count+" · "+L("Two arms")}
+        return n<=65536 ? count:count+" · "+RecordRing.capacity(n)
+    }
+    var body:some View {
+        Picker(L("Points per input"),selection:$count) {
+            if !choices.contains(count) {
+                Text(verbatim:pointLabel(count)).tag(count).disabled(true)
+            }
+            ForEach(choices,id:\.self) {n in Text(verbatim:pointLabel(n)).tag(n)}
+        }.pickerStyle(.menu)
+    }
+}
+
+struct DeskGroupPoints:View {
+    @ObservedObject var scope:DeskScopeGroup
+    @ObservedObject var console:DeskFleetConsole
+    let id:FleetBinding
+    var body:some View {
+        let plan=console.selected
+        if let rx=scope.pointReceiver(id,in:plan) {
+            HStack(spacing:16) {
+                DeskPointPicker(count:Binding(get:{rx.points},set:{
+                    scope.setPoints($0,on:id,plan:plan,console:console)
+                }),choices:rx.pointChoices(console,phase:scope.mode(plan) == .phase),dual:rx.dual)
+                    .frame(width:370)
+                    .disabled(!scope.canSetPoints(id,console:console))
+                    .accessibilityIdentifier("fleet.trigger.points.\(id.port)")
+                if plan.source != nil {
+                    Text(id==rx.id ? L("Trigger source"):L("Listener")+" · "+rx.id.label)
+                        .foregroundStyle(DeskColor.accent)
+                }
+                Spacer()
+            }
+        }
+    }
+}
+
 /// In the toolbar next to the run buttons. Acquire, Trigger and the canvas
 /// all depend on it.
 struct DeskTriggerModePicker:View {
@@ -100,6 +144,7 @@ struct DeskLiveReferenceButton:View {
               let row=console.rows.first(where:{$0.id==id}),row.liveRefAvailable,
               row.state == .ready,row.front==s.io.frontPreset,row.adcCheckNotice==nil,
               row.accepts(position:s.position,deep:s.paged),
+              pxieExtendedTriggerDivider(UInt32(clamping:s.io.divider))==0 || row.extendedTriggerRates,
               s.io.divider==1 || row.passiveRate else {return false}
         return !s.paged || (row.recordDepths && row.recordMemory == .mib2048 &&
             (groupSelection.grouped ? row.recordGroups:RecordRing.supports(s)))
@@ -152,6 +197,16 @@ struct DeskLiveReferenceButton:View {
     }
     var recordPoints:Int {points}
     var fullSlot:Bool {PXIeRecordRingPaged(UInt32(clamping:points)) != 0}
+    func pointChoices(_ console:DeskFleetConsole,phase:Bool)->[Int] {
+        let row=console.rows.first {$0.id==id}
+        if phase {return LiveRefSettings.sizes}
+        guard row?.recordDepths==true,io.bandwidth==20,!io.drives,io.clockInput==nil else {return LiveRefSettings.sizes}
+        if let peer=listenerID {
+            guard row?.recordGroups==true,console.rows.contains(where:{$0.id==peer && $0.recordGroups})
+            else {return LiveRefSettings.sizes}
+        }
+        return LiveRefSettings.recordSizes.filter {row?.recordGroups==true || $0 != LiveRefSettings.largestPair}
+    }
     func selectPoints(_ count:Int) {
         guard !running,LiveRefSettings.recordSizes.contains(count),
               count<=65536 || (!io.drives && io.clockInput==nil) else {return}
@@ -1972,7 +2027,6 @@ struct DeskLiveRefDetails:View {
         VStack(alignment:.leading,spacing:10) {
                 if let scope {scopeStatus(scope)}
                 triggerSourcePicker
-                if scope != nil {triggerPointMenu}
                 Divider()
                 issue
                 setup.disabled(rx.running || row?.adcCheckNotice != nil)
@@ -2289,22 +2343,24 @@ struct DeskLiveRefDetails:View {
     }
     @ViewBuilder private var triggerRateMenu:some View {
         if let owner {
-            let rates=RollingRate.allCases.filter {
-                (!phaseMode || $0.divisor==1) && pxieTriggerDivider(UInt32($0.divisor)) != 0
-            }
+            let extended=scope != nil && row?.extendedTriggerRates==true &&
+                (rx.listenerID==nil || console.rows.contains {$0.id==rx.listenerID && $0.extendedTriggerRates})
+            let rates=phaseMode ? []:LiveRefSettings.dividers(extended:extended)
             let current=analysis.acquiredIntervalS
             let changed=showsCanvas && current.map {abs($0*2.5e9-Double(rx.io.divider))>0.00001} ?? false
             HStack(spacing:6) {
                 if changed,let current {Text(verbatim:compact(1/current,"S/s")).font(mono())}
                 Menu {
                     Text(L("Sample rate"))
-                    ForEach(rates,id:\.self) {rate in
+                    ForEach(rates,id:\.self) {divider in
                         Button {
-                            if scope != nil {rx.io.divider=rate.divisor}
-                            else {owner.selectTriggerRate(rate);syncRate()}
+                            if scope != nil {rx.io.divider=divider}
+                            else if let rate=RollingRate.allCases.first(where:{$0.divisor==divider}) {
+                                owner.selectTriggerRate(rate);syncRate()
+                            }
                         } label:{
-                            let title=compact(rate.samplesPerSecond,"S/s",digits:5)
-                            if rx.io.divider==rate.divisor {Label(title,systemImage:"checkmark")}
+                            let title=compact(2.5e9/Double(divider),"S/s",digits:5)
+                            if rx.io.divider==divider {Label(title,systemImage:"checkmark")}
                             else {Text(verbatim:title)}
                         }
                     }
@@ -2324,41 +2380,20 @@ struct DeskLiveRefDetails:View {
             }
         }
     }
-    private var pointChoices:[Int] {
-        if phaseMode {return LiveRefSettings.sizes}
-        guard row?.recordDepths==true,rx.io.bandwidth==20,!rx.io.drives,rx.io.clockInput==nil else {return LiveRefSettings.sizes}
-        if let peer=rx.listenerID {
-            guard row?.recordGroups==true,console.rows.contains(where:{$0.id==peer && $0.recordGroups})
-            else {return LiveRefSettings.sizes}
-        }
-        return LiveRefSettings.recordSizes.filter {row?.recordGroups==true || $0 != LiveRefSettings.largestPair}
-    }
-    private func pointLabel(_ n:Int)->String {
-        let count=n.formatted(.number.grouping(.automatic))
-        if n==LiveRefSettings.largestPair {return count+" · "+L("Largest single-arm pair")}
-        if rx.dual && n>LiveRefSettings.largestPair {return count+" · "+L("Two arms")}
-        return n<=65536 ? count:count+" · "+RecordRing.capacity(n)
-    }
     private func pointCount(_ n:Int)->String {
         L("{0} samples",n.formatted(.number.grouping(.automatic)))
     }
-    private var triggerPointMenu:some View {
+    @ViewBuilder private var triggerPointMenu:some View {
         // The window can hide a part of the record. Show its full length.
         let displayedCount = !showsCanvas ? rx.recordPoints:frozen ?
             analysis.frame.metadata.details["onboardSamplesPerInput"].flatMap(Int.init)
             ?? analysis.historyTrace?.span ?? analysis.frame.count:rx.recordShape.points
-        return VStack(alignment:.leading,spacing:5) {
-            Picker(L("Points per input"),selection:Binding(get:{rx.recordPoints},set:{rx.selectPoints($0)})) {
-                if !pointChoices.contains(rx.recordPoints) {
-                    Text(verbatim:pointLabel(rx.recordPoints)).tag(rx.recordPoints).disabled(true)
-                }
-                ForEach(pointChoices,id:\.self) {n in
-                    Text(verbatim:pointLabel(n)).tag(n)
-                }
+        Group {
+            if scope==nil {
+                DeskPointPicker(count:Binding(get:{rx.points},set:{rx.selectPoints($0)}),
+                    choices:rx.pointChoices(console,phase:false),dual:rx.dual)
+                    .disabled(rx.running || !controlsEnabled || row?.adcCheckNotice != nil)
             }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("desk.liveRef.pointMenu")
-            .disabled(rx.running || !controlsEnabled || row?.adcCheckNotice != nil)
             if displayedCount != rx.recordPoints {
                 VStack(spacing:3) {
                     LabeledContent(L("Display"),value:pointCount(displayedCount))
@@ -2699,7 +2734,7 @@ struct DeskLiveRefDetails:View {
             }
     }
     private var recordReady:Bool {
-        canStart && !rx.openingRecords && row?.adcCheckNotice==nil && pointChoices.contains(rx.points) &&
+        canStart && !rx.openingRecords && row?.adcCheckNotice==nil && rx.pointChoices(console,phase:phaseMode).contains(rx.points) &&
             (!rx.fullSlot || (rx.groupSelection.grouped ? row?.recordGroups==true:RecordRing.supports(rx.settings)))
     }
     private var fills:Bool {rx.bufferPolicy == .fill}

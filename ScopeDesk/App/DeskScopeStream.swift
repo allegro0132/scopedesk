@@ -1,6 +1,86 @@
 #if PXIE_NATIVE_DESK && os(macOS)
 import SwiftUI
 
+// A snapshot is taken when arming, never in the DMA loop. Reserve half
+// the reclaimable pages for other clients, and account for DMA/index cost
+// and running groups within the coordinator's existing physical RAM cap.
+enum LiveWindowBudget {
+    static let key="scope.live.windowLimitMiB"
+    static var available:Int {
+        var stats=vm_statistics64()
+        var count=mach_msg_type_number_t(MemoryLayout.size(ofValue:stats)/MemoryLayout<integer_t>.stride)
+        let host=mach_host_self()
+        defer {mach_port_deallocate(mach_task_self_,host)}
+        let result=withUnsafeMutablePointer(to:&stats) { ptr in
+            ptr.withMemoryRebound(to:integer_t.self,capacity:Int(count)) {
+                host_statistics64(host,HOST_VM_INFO64,$0,&count)
+            }
+        }
+        guard result==KERN_SUCCESS else {return min(FleetCoordinator.capacity,256<<20)}
+        return (Int(stats.free_count)+Int(stats.inactive_count))*Int(vm_kernel_page_size)
+    }
+    static func fit(_ plan:FleetPlan,available:Int,remaining:Int,limit:Int)->FleetPlan? {
+        guard plan.buffer==nil,!plan.members.isEmpty else {return plan}
+        let budget=min(remaining,available/2)
+        var result=plan
+        for size in RollingMemory.sizes.reversed() where size<=limit {
+            guard plan.members.allSatisfy({$0.rate.minimumWindowMiB<=size}) else {continue}
+            for i in result.members.indices {result.members[i].windowMiB=size}
+            if result.reservedBytes<=budget {return result}
+        }
+        return nil
+    }
+    static var limit:Int {
+        let saved=UserDefaults.standard.integer(forKey:key)
+        return saved>=16 && RollingMemory.sizes.contains(saved) ? saved:2048
+    }
+}
+
+struct DeskStreamRate:View {
+    let state:DeskScopeCapture
+    var body:some View {
+        let plan=state.plan
+        if let id=plan.source ?? state.current,let member=plan.members.first(where:{$0.id==id}) {
+            let rate=state.scope.suggestedRate(plan,member:id) ?? member.rate
+            let rows=state.console.rows.filter {row in state.shared ? plan.members.contains {$0.id==row.id}:row.id==id}
+            let rates=RollingRate.choices(paired:state.shared,version:rows.map(\.version).min())
+            HStack(spacing:8) {
+                if let memory=state.active ?? state.recording?.memory {
+                    TimelineView(.periodic(from:.now,by:0.5)) {_ in
+                        let peers=state.shared ? plan.members.compactMap {state.console.running[plan.id]?.memories[$0.id]}:[]
+                        let seconds=Double(memory.retained(with:peers)?.retained ?? 0)/memory.rate.bytesPerSecond
+                        Label(compact(seconds,"s"),systemImage:"clock.arrow.circlepath")
+                            .font(mono(11)).foregroundStyle(DeskColor.muted).help(L("Retained time"))
+                            .accessibilityIdentifier("scope.stream.history")
+                    }
+                }
+                Menu {
+                    Text(L("Sample rate"))
+                    ForEach(rates,id:\.self) {choice in
+                        Button {
+                            guard state.plan==plan else {return}
+                            if state.running {state.scope.suggest(choice,for:id,in:plan)}
+                            else {
+                                state.scope.applyRates(state.console)
+                                state.scope.changeStream(id,console:state.console,rate:choice)
+                            }
+                        } label:{
+                            let title=compact(choice.samplesPerSecond,"S/s",digits:5)
+                            if choice==rate {Label(title,systemImage:"checkmark")}
+                            else {Text(verbatim:title)}
+                        }
+                    }
+                } label:{
+                    Text(verbatim:(plan.members.count>1 ? id.label+" · ":"") +
+                        (state.running && rate != member.rate ? L("Next record")+" · ":"") +
+                        compact(rate.samplesPerSecond,"S/s",digits:5)).font(mono())
+                }.menuStyle(.borderlessButton).fixedSize()
+                    .help(L("Sample rate")).accessibilityIdentifier("scope.stream.rate")
+            }
+        }
+    }
+}
+
 /// Acquisition state for the ordinary Live page. A group changes the set
 /// of RAM readers and the inspector, never the choice of scope workspace.
 @MainActor struct DeskScopeCapture {
@@ -77,7 +157,11 @@ import SwiftUI
             return L("Select an analog source and two or more listeners.")
         }
         if !hardware && plan.buffer != nil {return L("Choose a rolling group or switch to hardware trigger.")}
-        if let reason=console.reason(plan) {return reason}
+        var minimum=plan
+        if !hardware && !running {
+            for i in minimum.members.indices {minimum.members[i].windowMiB=minimum.members[i].rate.minimumWindowMiB}
+        }
+        if let reason=console.reason(minimum) {return reason}
         if route == .unavailable {return L("Stop PFI 1 or select a compatible Live group.")}
         return nil
     }
@@ -87,7 +171,15 @@ import SwiftUI
     }
     func start() {
         guard canStart else {return}
-        if !hardware {scope.applyRates(console)}
+        if !hardware {
+            scope.applyRates(console)
+            guard let next=LiveWindowBudget.fit(plan,available:LiveWindowBudget.available,
+                remaining:FleetCoordinator.capacity-console.usage().ramBytes,limit:LiveWindowBudget.limit) else {
+                console.message=L("Reduce the total RAM window for the active groups")
+                return
+            }
+            if next != plan {console.edit {$0=next}}
+        }
         guard canStart else {return}
         switch route {
         case .group:console.start(outputs:desk)
@@ -229,6 +321,7 @@ struct DeskScopeAcquisition:View {
                             let progress=memory.progress
                             HStack {
                                 Text(verbatim:id.label)
+                                Text(verbatim:compact(Double(progress.retained)/memory.rate.bytesPerSecond,"s")).font(mono(11))
                                 ProgressView(value:Double(progress.retained),total:Double(progress.capacity))
                                 Text(verbatim:String(format:"%.1f MB/s",progress.throughput)).font(mono(11))
                                 if !shared && !run.finished.contains(id) {

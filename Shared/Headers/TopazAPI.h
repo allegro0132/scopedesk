@@ -839,7 +839,18 @@ static inline int pxieRecordLength(unsigned points) {
         (points>=2u*PXIeDeepMinGroups && points<PXIeRecordMaxPoints && !(points&(points-1)));
 }
 
-// Closed set shared by Rolling Live and the passive REF path, plus full rate.
+// REF captures to onboard RAM. Its dividers do not extend the set of
+// sustainable rolling DMA rates. Old extensions only accept the base set.
+#ifdef __cplusplus
+static constexpr int pxieExtendedTriggerDivider(unsigned divider) {
+#else
+static inline int pxieExtendedTriggerDivider(unsigned divider) {
+#endif
+    switch (divider) {
+    case 2:case 4:case 5:case 8:case 10:case 100:case 250:case 1000:case 1250:return 1;
+    default:return 0;
+    }
+}
 #ifdef __cplusplus
 static constexpr int pxieTriggerDivider(unsigned divider) {
 #else
@@ -848,6 +859,6 @@ static inline int pxieTriggerDivider(unsigned divider) {
         switch (divider) {
         case 1:case 15:case 16:case 17:case 18:case 19:case 20:case 25:
         case 36:case 37:case 38:case 40:case 50:case 80:case 125:case 500:case 2500:return 1;
-        default:return 0;
+        default:return pxieExtendedTriggerDivider(divider);
         }
 }

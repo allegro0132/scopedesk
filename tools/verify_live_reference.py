@@ -329,7 +329,7 @@ def _width(doc, row, version, level):
 def _divider(doc):
     rate = doc.get("divider", (doc.get("frontIO") or {}).get("divider", 1))
     require(type(rate) is int and rate in (1, 15, 16, 17, 18, 19, 20, 25, 36, 37,
-            38, 40, 50, 80, 125, 500, 2500), "sampling divider")
+            38, 40, 50, 80, 125, 500, 2500, 2, 4, 5, 8, 10, 100, 250, 1000, 1250), "sampling divider")
     return rate
 
 

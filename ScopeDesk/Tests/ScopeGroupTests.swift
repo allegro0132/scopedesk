@@ -44,7 +44,22 @@ import SwiftUI
         let many=await console(list)
         scope.reconcile(many)
         precondition(scope.armers(many.selected).count==4)
+        precondition(LiveRefSettings.dividers(extended:false).count==16)
+        precondition(LiveRefSettings.dividers(extended:true).count==25)
+        let allPlan=many.selected
+        let fit=LiveWindowBudget.fit(allPlan,available:24<<30,remaining:12<<30,limit:2048)!
+        precondition(fit.members.allSatisfy {$0.windowMiB==2048})
+        let capped=LiveWindowBudget.fit(allPlan,available:24<<30,remaining:12<<30,limit:64)!
+        precondition(capped.members.allSatisfy {$0.windowMiB==64})
+        let small=LiveWindowBudget.fit(allPlan,available:2<<30,remaining:12<<30,limit:2048)!
+        precondition(small.reservedBytes<=1<<30 && small.members.allSatisfy {$0.windowMiB<256})
+        precondition(LiveWindowBudget.fit(allPlan,available:0,remaining:12<<30,limit:2048)==nil)
+        scope.setPoints(4096,on:d,plan:allPlan,console:many)
+        precondition(scope.cards(allPlan).allSatisfy {$0.points==($0.id==d ? 4096:16384)})
+        scope.setPoints(16384,on:d,plan:allPlan,console:many)
         scope.toggle(c,console:many)
+        scope.setPoints(65536,on:d,plan:allPlan,console:many)
+        precondition(scope.cards(many.selected).allSatisfy {$0.points==16384})
         scope.toggle(b,console:many)
         scope.select(d,console:many)
         many.change(a,rate:.mb4,window:16)
@@ -60,7 +75,10 @@ import SwiftUI
         precondition(scope.armers(many.selected).map(\.id)==[d])
         precondition(rx.listenerID==a && rx.busPlan?.listener.dual==true && scope.reason(many)==nil)
         for n in LiveRefSettings.recordSizes {
-            rx.selectPoints(n)
+            scope.setPoints(n,on:d,plan:many.selected,console:many)
+            precondition(scope.pointReceiver(a,in:many.selected)===rx)
+            scope.setPoints(4096,on:a,plan:many.selected,console:many)
+            precondition(peer.points==y.points)
             precondition(rx.busPlan?.listener.points==n && scope.reason(many)==nil)
         }
         rx.selectPoints(x.points)
@@ -68,6 +86,9 @@ import SwiftUI
         precondition(scope.mode(many.selected) == .phase && scope.heldSession(many)==nil)
         precondition(scope.reason(many) != nil && !scope.start(many,once:true) && !scope.anyRunning)
         precondition(scope.supportsAlignment(many) && rx.phaseRecordSupported)
+        precondition(rx.pointChoices(many,phase:true)==LiveRefSettings.sizes)
+        scope.setPoints(1<<18,on:d,plan:many.selected,console:many)
+        precondition(rx.points==x.points)
         for n in LiveRefSettings.recordSizes {
             rx.selectPoints(n)
             precondition(rx.phaseRecordSupported == LiveRefSettings.sizes.contains(n))
@@ -185,18 +206,25 @@ import SwiftUI
                         v[2*i]=code;v[2*i+1] = -code
                     }
                 }
-                try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:40000,backlog:lag) {true}
+                // Feed at least one complete display span before parking the
+                // synthetic producer. Large RAM windows need several blocks.
+                let span=DeskFeed.initialSpan(capacityBytes:memory.capacity)*4
+                let frames=memories.isEmpty ? 1:(span+n-1)/n
+                for i in 0..<frames {
+                    try memory.append(data,tail:Data(),at:UInt64(i*n),frames:i+1,highWater:1,
+                                      us:UInt64(40000*(i+1)/frames),backlog:lag) {true}
+                }
                 return memory
             }
             if !memories.isEmpty {
                 precondition(stopped.wait(timeout:.now()+20) == .success,"Software entry had no stop")
             }
             let tracks=try zip(plan.members,blocks).map {member,memory in
-                let rate=member.rate,n=rate.block,lag=RollingBacklog(2304)
+                let rate=member.rate,n=memory.progress.retained,lag=RollingBacklog(2304)
                 let r=RollingReceipt(card:"A",registryID:"0x"+String(member.id.registryID,radix:16),
                     version:TomicFrontPreset.current,round:1,rate:rate,capacityBytes:memory.capacity,
                     retainedBytes:n,acquiredBytes:UInt64(n),firstGroup:0,droppedFromHistory:0,
-                    frames:1,laps:0,peakOutstanding:1,maximumMasterUS:350,startCursor:128,previousStop:0,
+                    frames:n/rate.block,laps:0,peakOutstanding:1,maximumMasterUS:350,startCursor:128,previousStop:0,
                     finalCursor:UInt64(n+8192),stopCursor:UInt64(n+16384),elapsedUS:40000,elapsedHostUS:40200,
                     nominalBytesPerSecond:rate.bytesPerSecond,measuredBytesPerSecond:Double(n)*25,
                     sampleIntervalNS:rate.period*0.5,centers:[32000,33000],restored:true,backlog:lag)
@@ -327,7 +355,7 @@ import SwiftUI
         desk.showingLive=true
         let live=DeskScopeCapture(desk:desk,console:panel,scope:scope,hardware:false,switchTrigger:{})
         let hardware=DeskScopeCapture(desk:desk,console:panel,scope:scope,hardware:true,switchTrigger:{})
-        let first=panel.selected
+        let initial=panel.selected
         // The button dispatches one request. Redraws, reappearing, group
         // discovery and returning to the same recording do not create one.
         scope.requestLive(panel)
@@ -337,6 +365,13 @@ import SwiftUI
         await live.startOnEntry(request)
         try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
         precondition(scope.softwareEntry==nil && counter.value==1 && panel.records.isEmpty && panel.unsaved==0)
+        // The first arm replaces the provisional RAM size with the system budget.
+        let first=panel.selected
+        var expected=initial
+        let size=first.members[0].windowMiB
+        precondition(RollingMemory.sizes.contains(size) && size<=LiveWindowBudget.limit)
+        for i in expected.members.indices {expected.members[i].windowMiB=size}
+        precondition(first==expected)
         guard let frozen=panel.frozen,let scene=live.scene(segment:0) else {fatalError("Missing stopped page")}
         precondition(frozen.clips.count==2 && scene.traces.count==2 && live.recording==nil)
         precondition(scene.traces.allSatisfy {$0.streaming==nil && $0.frozen != nil && $0.clock.samples<=65536})
@@ -633,7 +668,7 @@ import SwiftUI
         precondition(slower.width==8000 && slower.time(0.5)==0)
         camera.pan(5000,full:full,minimum:8000)
         precondition(camera.visible(full,minimum:8000).time(0.5)==5000)
-        precondition(rates.count==17 && count==4896)
+        precondition(rates.count==26 && count==7488)
         print("Cursor: \(count) clocks, exact envelope boundaries, rolling endpoint and zoom after a rate change passed")
     }
 

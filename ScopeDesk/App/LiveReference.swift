@@ -198,6 +198,10 @@ struct LiveRefSettings: Equatable, Sendable {
     }
     static let sizes=[4096,16384,65536]
     static let largestRecord=Int(PXIeRecordMaxPoints)
+    private static let dividedRates=(2...2500).reversed().filter {pxieTriggerDivider(UInt32($0)) != 0}
+    static func dividers(extended:Bool)->[Int] {
+        extended ? dividedRates:dividedRates.filter {pxieExtendedTriggerDivider(UInt32($0))==0}
+    }
     static let largestPair=Int(PXIeRecordPairPoints)
     static let recordSizes=sizes + (18...27).map {1 << $0} + [largestPair,1<<28,largestRecord]
     /// Short captures retain the optimized Live receiver unless a grouped

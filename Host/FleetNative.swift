@@ -63,6 +63,7 @@ extension Chassis {
                 var result=row(.ready,"PXI_Clk10 · 1 Vpp · 20 MHz · DC · 1 MΩ")
                 result.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
                 result.passiveTrigger=p["PassiveTriggerProtocol"]==1
+                result.extendedTriggerRates=p["ExtendedTriggerRateProtocol"]==1
                 result.passiveRate=result.passiveTrigger && p["PassiveRateProtocol"]==1
                 result.freePosition=p["FreePositionProtocol"]==PXIeFreePositionProtocol
                 let memory=RecordRing.Memory(p)
@@ -136,6 +137,7 @@ extension Chassis {
                 result.liveAvailable=live && result.livePhaseStep==0
                 result.manualRound=local
                 result.edgeAvailable=edge
+                result.extendedTriggerRates=p["ExtendedTriggerRateProtocol"]==1
                 result.passiveRate=refFront && p["PreparedRateProtocol"]==1
                 result.liveRefPending=refPending
                 result.liveRefAvailable=refFront && p["LiveRefProtocol"]==PXIeLiveRefVersion && p["FleetProtocol"]==1 &&
