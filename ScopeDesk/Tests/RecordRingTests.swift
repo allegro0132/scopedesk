@@ -762,6 +762,78 @@ enum RecordRingTests {
         print("Quad host: 1430 timing/rotation cases, trigger witnesses, every page and overlap through 2 GiB passed")
     }
 
+    /// The two largest depths have one physical slot. Replay only the
+    /// group boundary here. Slot contents are checked by the DMA sweep.
+    static func quadSplit(_ live:LiveRefDecoder)throws {
+        let setup=live.settings
+        for depth in [1<<28,LiveRefSettings.largestRecord] {
+            for hold in InputHoldoff.allCases {
+                let s=LiveRefSettings(id:setup.id,input:setup.input,rising:true,steps:0,points:depth,
+                                      hold:true,batch:true,quarter:2,dual:true,holdoff:hold,io:setup.io)
+                let plan=try RecordGroupPlan(s,buffer:.circular)
+                precondition(plan.calls==2 && s.armRecords==1 && s.comparatorTicks==0 && plan.capacity==2)
+                func group(_ first:Int,_ arms:Int,_ hits:Int,base:RecordRing.Counters = .init())throws->RecordGroupUpdate {
+                    var u=RecordGroupUpdate()
+                    u.source.counters=base
+                    for i in 0..<arms {
+                        let n=first+i,hit=i<hits,ref=UInt64(n)*500_000_000,at=UInt64(n)*3_200_000
+                        var h=PXIeRecordGroupStamp()
+                        h.ordinal=UInt32(n);h.io=s.io.key;h.armed=h.ordinal;h.stopped=h.ordinal
+                        h.armedUS=at;h.stoppedUS=at+250_000;h.count=hit ? 1:0
+                        let stamp=RecordArm(h)
+                        try stamp.verify(s,ordinal:n,count:hit ? 1:0,fixture:false)
+                        u.source.arms.append(stamp)
+                        u.source.counters.arms+=1
+                        guard hit else {continue}
+                        let t=AnalogTiming(start:ref-UInt64(s.leadTicks),reference:ref,fine:(ref<<12)|0x16e,
+                                           bounds:70...170,divisor:1,triggered:true)!
+                        var header=[UInt64](repeating:0,count:PXIeLiveRefWords)
+                        header[14]=ref-500_000_000;header[15]=ref
+                        u.source.counters.triggers+=1;u.source.counters.received+=1
+                        let event=RecordRing.Event(number:u.source.counters.triggers,missed:0,run:0,record:0,
+                                armedUS:at,observedUS:at+240_000,readUS:at+260_000,publishedUS:at+3_000_000,
+                                dmaUS:2_740_000,transfers:depth==1<<28 ? 2186:4371,backlog:0)
+                        let frame=LiveRefFrame(settings:s,ordinal:n,scales:live.scales,activeMV:0,rearmMV:0,
+                                timing:t,header:header,bytes:Data(),segment:i,event:event,recordArm:stamp)
+                        u.source.frames.append(frame)
+                    }
+                    return u
+                }
+                var cursor=RecordGroupCursor(),initial=try group(11,2,2)
+                try initial.finish(plan,cancelled:false,cursor:&cursor)
+                var ring=LiveRefHistory(capacity:2)
+                try ring.appendGroup(initial.source,partial:false,seconds:7)
+                precondition(ring.frames.map(\.ordinal)==[11,12])
+                for arms in 1...2 {
+                    // STOP between arms, or after the next ARM but before
+                    // its trigger. Only one unmatched record is discarded.
+                    var stop=try group(13,arms,1,base:initial.source.counters)
+                    var incomplete=stop
+                    rejects {try incomplete.finish(plan,cancelled:false,cursor:&cursor)}
+                    try stop.finish(plan,cancelled:true,cursor:&cursor)
+                    var kept=ring
+                    try kept.appendGroup(stop.source,partial:stop.partial,seconds:14)
+                    precondition(stop.partial && !stop.complete && kept.partials==1 && kept.discarded==1)
+                    precondition(kept.frames.map(\.ordinal)==[11,12] && kept.hits==2 && kept.stream?.triggers==3)
+                    // A subsequent request on this binding has a fresh
+                    // session counter and the next hardware ordinal.
+                    var again=try group(13+arms,2,2)
+                    try again.finish(plan,cancelled:false,cursor:&cursor)
+                    var fill=LiveRefHistory(capacity:2,policy:.fill)
+                    try fill.appendGroup(again.source,partial:false,seconds:7)
+                    precondition(fill.full && fill.frames.map(\.ordinal)==[13+arms,14+arms] && fill.discarded==0)
+                }
+                var last=try group(13,2,2,base:initial.source.counters)
+                try last.finish(plan,cancelled:true,cursor:&cursor)
+                try ring.appendGroup(last.source,partial:last.partial,seconds:14)
+                precondition(ring.frames.map(\.ordinal)==[13,14] && ring.hits==4 && ring.discarded==0)
+                var invalid=try group(13,2,1)
+                invalid.source.counters.received=0;invalid.source.counters.triggers=0
+                rejects {try invalid.finish(plan,cancelled:true,cursor:&cursor)}
+            }
+        }
+    }
+
     static func quad(_ all:[Shot])throws {
         precondition(all.count==12)
         let band=all[0].decoder.settings.io.bandwidth
@@ -775,6 +847,10 @@ enum RecordRingTests {
                 try unarmed(shots.first {$0.decoder.settings.io.oneChannel?.input==ch && $0.decoder.settings.dual==dual}!)
             }
         }
+        for channel in 0...1 {
+            try quadSplit(shots.first {$0.decoder.settings.io.oneChannel?.input==channel}!.decoder)
+        }
+        print("Quad split pairs: both single-slot depths, both inputs, all holdoffs, STOP, overwrite and fresh arm passed")
         print("Quad refusal: no ARM, no payload, full restore proof and stale-field rejection passed")
         rejects {_=try replay(shots[0],reference:true)}
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
