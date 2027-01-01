@@ -169,19 +169,29 @@ final class RecordGroupExchange:@unchecked Sendable {
 /// or explicitly discarded. Each ARM uses the same MR selector, decoder
 /// and STOP handoff as an unshared capture, including at maximum depth.
 enum RecordGroupRun {
+    /// Bench-only. Every physical arm has a separate pin release check.
+    /// Limit repetitions here too, independently of the CLI receive closure.
+    static func permitLoopback(_ plan:RecordGroupPlan,groups:Int)throws {
+        let a=plan.source
+        guard (1...4).contains(groups),let b=plan.bus?.listener,a.id.port==2,b.id.port==3,
+              a.input==0,a.io.source == .local,a.io.reject == .off,a.steps==60,
+              a.hysteresis == .automatic,a.io.bandwidth==20,a.correction==nil,
+              groups==1 || a.points<=1<<27,
+              a.armRecords==1 || a.leadTicks+a.trailTicks<100_000_000 else {throw RecordRing.invalid}
+        let records=groups*plan.segments
+        if records<=RecordGroupPlan.capacity(a) {
+            guard plan.buffer.policy == .fill,plan.capacity==records else {throw RecordRing.invalid}
+        } else {
+            guard plan.buffer.policy == .circular else {throw RecordRing.invalid}
+        }
+    }
+
     static func run(_ plan:RecordGroupPlan,stop:StreamStop,generation:UUID,
-                    fixture:Bool=false,progress:(@Sendable (FleetBinding,RecordRing.Progress?) -> Void)?=nil,
+                    loopbackGroups:Int=0,progress:(@Sendable (FleetBinding,RecordRing.Progress?) -> Void)?=nil,
                     receive:(RecordGroupUpdate)throws->Bool)throws {
         try SD200Plan.checkedHost()
-        if fixture {
-            let a=plan.source
-            guard let b=plan.bus?.listener,a.id.port==2,b.id.port==3,
-                  a.input==0,a.io.source == .local,a.io.reject == .off,a.steps==60,
-                  a.hysteresis == .automatic,a.io.bandwidth==20,a.correction==nil,
-                  plan.buffer.policy == .fill,plan.capacity==plan.segments,
-                  a.armRecords==1 || a.leadTicks+a.trailTicks<100_000_000
-            else {throw RecordRing.invalid}
-        }
+        let fixture=loopbackGroups != 0
+        if fixture {try permitLoopback(plan,groups:loopbackGroups)}
         let owner=FleetNative.coordinator
         let operation:FleetCoordinator.Operation=plan.bus.map {.sharedReference($0.source.id,$0.listener.id)} ?? .liveReference
         let lease=try owner.begin(operation,on:plan.bus==nil ? plan.source.id:nil,
@@ -202,7 +212,9 @@ enum RecordGroupRun {
         }
         var totals=[FleetBinding:RecordRing.Counters](),lastClose=[FleetBinding:UInt64]()
         var cursor=RecordGroupCursor(),first=true
-        while !stop.requested {
+        var groupsStarted=0
+        while !stop.requested && (!fixture || groupsStarted<loopbackGroups) {
+            groupsStarted+=1
             var update=RecordGroupUpdate()
             update.source.counters=totals[plan.source.id] ?? .init()
             if let bus=plan.bus {update.listener = .init(counters:totals[bus.listener.id] ?? .init())}

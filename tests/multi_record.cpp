@@ -574,8 +574,8 @@ static void fullSlots(const AnalogCal &cal,bool large) {
         assert(!multi::selectDepth(c,n));
     c.tiles=16;
     assert(!multi::selectDepth(c,1u<<18));
-    for (unsigned bits=18;bits<=29;++bits) {
-        s.points=bits==29 ? uint32_t(PXIeRecordMaxPoints):1u<<bits;
+    for (unsigned bits=18;bits<=30;++bits) {
+        s.points=bits==29 ? uint32_t(PXIeRecordMaxPoints):bits==30 ? uint32_t(PXIeRecordPairPoints):1u<<bits;
         const unsigned span=s.points*4+1152;
         const unsigned n=(2ull<<30)/span;
         assert(PXIeRecordRingSlots(s.points)==n && !PXIeRecordRingSlotsOf(s.points,512));
@@ -718,7 +718,7 @@ static void fullSlots(const AnalogCal &cal,bool large) {
         assert(rapid.taken==3 && multi::commit(book,rapid.choice,*rapid.out) && book.ordinal==2);
         puts("Multi-record: 2 GiB rearm, prefill STOP, 536.87 s at 1 MS/s and return to full speed passed");
     }
-    puts("Multi-record: all 12 full-slot depths x 17 rates, overlap, lapped reads, rearm and drain passed");
+    puts("Multi-record: all 13 full-slot depths x 17 rates, overlap, lapped reads, rearm and drain passed");
 }
 
 static void groups(const AnalogCal &cal) {
@@ -758,23 +758,33 @@ static void groups(const AnalogCal &cal) {
     for (unsigned role:{0u,1u,2u}) {
         if (role && !PXIeSharedClock) continue;
         s.io=role==1 ? 0x53ac0000u:role==2 ? 0x53ca0000u:0u;
-        for (unsigned j=18;j<=30;j++) {
-            s.points=j==29 ? unsigned(PXIeRecordMaxPoints):j==30 ? unsigned(PXIeRecordPairPoints):1u<<j;
-            unsigned count=j==28 || j==29 ? 1:2;
-            for (unsigned d=1;d<=2500;++d) if (pxieTriggerDivider(d)) {
-                s.divider=d;
-                auto request=s.choice(1);
-                lr::Choice decoded{};
-                assert(lr::Journal{}.select(request.token(),false,decoded,request.route(),s.points) &&
-                       decoded.groupInput() && decoded.divider==d && decoded.holdoff==4);
-                multi::Geometry g;
-                assert(g.make(decoded) && g.board.total==count && (g.board.slots>=2)==(count==2) &&
-                       g.spacing.code==(role!=2 && count==2 ? 4u:0u) && g.role==role &&
-                       !g.make(decoded,3-count));
-                if (count==1) assert(g.depth.lead()+g.depth.trail()>3125000u);
-                ++layouts;
+        const unsigned depths[]={4096,16384,65536,1u<<18,1u<<19,1u<<20,1u<<21,1u<<22,1u<<23,
+                                 1u<<24,1u<<25,1u<<26,1u<<27,PXIeRecordPairPoints,1u<<28,PXIeRecordMaxPoints};
+        for (const auto points:depths) {
+            s.points=points>65536 ? points:0;
+            s.tiles=s.points ? 4:points/4096;
+            // Five pairs and, on the shared routes, a single edge.
+            for (unsigned mode=0;mode<(role ? 6u:5u);++mode) {
+                s.dual=mode!=5;
+                s.holdoff=s.dual ? mode:0u;
+                const bool split=s.dual && points>PXIeRecordPairPoints;
+                const unsigned count=s.dual && !split ? 2:1;
+                for (unsigned d=1;d<=2500;++d) if (pxieTriggerDivider(d)) {
+                    s.divider=d;
+                    auto request=s.choice(1);
+                    lr::Choice decoded{};
+                    assert(lr::Journal{}.select(request.token(),false,decoded,request.route(),s.points,true) &&
+                           decoded.groupInput() && decoded.divider==d && decoded.holdoff==s.holdoff);
+                    multi::Geometry g;
+                    assert(g.make(decoded) && g.points==points && g.board.total==count && g.board.slots>=count &&
+                           g.spacing.code==(role!=2 && count==2 ? s.holdoff:0u) && g.role==role &&
+                           !g.make(decoded,3-count));
+                    if (split) assert(g.board.slots==1 && g.depth.lead()+g.depth.trail()>3125000u);
+                    ++layouts;
+                }
             }
         }
+        s.dual=true;s.holdoff=4;
         s.points=262144;s.divider=1;
         {
             // Do not arm onto a stale completion or an arbitrary mode.
@@ -842,6 +852,7 @@ static void groups(const AnalogCal &cal) {
                    m.testOffUS-m.testOnUS>=PXIeRecordGroupProbeUS && !quiet.bus.reg(0x20a34));
         }
     }
+    assert(layouts==16u*17u*(PXIeSharedClock ? 17u:5u));
     std::printf("Multi-record: %u group plans, cancellation and admission failures passed\n",layouts);
     std::printf("Multi-record: %u finite groups, both pulse routes and all holdoffs passed\n",tested);
 }

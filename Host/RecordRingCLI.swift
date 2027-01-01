@@ -145,7 +145,7 @@ enum RecordRingCLI {
     }
 }
 /// A plain live-bus request never drives a front-panel connector. Only
-/// the explicitly named, single-group fixture can enable a bounded 1 kHz
+/// the explicitly named, bounded fixture can enable a bounded 1 kHz
 /// reference on P3 for the P3 PFI 1 -> 10x -> P2 CH 0 loopback.
 enum RecordGroupCLI {
     struct Record:Encodable {
@@ -227,12 +227,12 @@ enum RecordGroupCLI {
         // a manual interrupt. Normal live-bus waits until hit or SIGINT.
         if fixture {
             let seconds=Double(s.leadTicks+s.trailTicks)*6.4e-9
-            timer.schedule(deadline:.now()+Double(plan.calls)*(8+seconds*Double(s.armRecords+1)+Double(s.points)/40e6))
+            timer.schedule(deadline:.now()+Double(plan.calls*n)*(8+seconds*Double(s.armRecords+1)+Double(s.points)/40e6))
             timer.setEventHandler {stop.request()}
         }
         timer.resume()
         defer {timer.cancel()}
-        try RecordGroupRun.run(plan,stop:stop,generation:FleetNative.coordinator.generation,fixture:fixture) {u in
+        try RecordGroupRun.run(plan,stop:stop,generation:FleetNative.coordinator.generation,loopbackGroups:fixture ? n:0) {u in
             guard let peer=u.listener else {throw RecordRing.invalid}
             let elapsed=ProcessInfo.processInfo.systemUptime-began
             try tx.appendGroup(u.source,partial:u.partial,seconds:elapsed)

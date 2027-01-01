@@ -992,6 +992,35 @@ extension FleetDesktopTests {
         }
         print("Live physical clock control · 28 receipts, 448 word corruptions, single refinement, role, quiet restore and freshness gates passed")
     }
+    static func diagnosticLoopbackLimits()throws {
+        let p2=FleetBinding(switchID:77,controller:78,port:2,registryID:456,serviceID:273,bdf:"35:0:0")
+        let p3=FleetBinding(switchID:77,controller:78,port:3,registryID:457,serviceID:274,bdf:"36:0:0")
+        func test(_ n:Int,_ groups:Int,input:Int=0,steps:Int=60,reverse:Bool=false,
+                  divider:Int=1,override:RecordRing.Buffer?=nil)throws {
+            var setup=LiveRefSettings(id:reverse ? p3:p2,input:input,rising:true,steps:steps,
+                                      points:n,hold:true,batch:true,quarter:2,dual:true,holdoff:.us5000)
+            setup.compactGroup = !setup.paged
+            setup.io.divider=divider
+            let bus=try LiveBusPlan(setup,listener:reverse ? p2:p3)
+            let count=max(1,groups)*2
+            let normal=RecordGroupPlan.capacity(bus.source)>=count ?
+                RecordRing.Buffer(policy:.fill,limit:count):.circular
+            let request=try RecordGroupPlan(bus.source,bus:bus,buffer:override ?? normal)
+            try RecordGroupRun.permitLoopback(request,groups:groups)
+        }
+        for depth in LiveRefSettings.recordSizes {
+            try test(depth,1)
+            if depth<=1<<27 {try test(depth,4)}
+            else {requireFailure {try test(depth,2)}}
+        }
+        for n in [-1,0,5] {requireFailure {try test(4096,n)}}
+        requireFailure {try test(65536,1,input:1)}
+        requireFailure {try test(65536,1,steps:59)}
+        requireFailure {try test(65536,1,reverse:true)}
+        requireFailure {try test(1<<21,1,divider:2500)}
+        requireFailure {try test(65536,1,override:.circular)}
+        requireFailure {try test(65536,2,override:.init(policy:.fill,limit:2))}
+    }
     static func desktopPairLaunch(_ leader:FleetBinding) async throws {
         let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
         let cmd=["desk-live-bus","9","0x1c8","273","10","0x1c9","274","1","falling","40","4096","normal"]
@@ -1054,6 +1083,12 @@ extension FleetDesktopTests {
             let desk=DeskLiveReceiver(leader)
             desk.reflectFront(current[0])
             try DeskBusStartup.apply(pair,to:desk,console:ready)
+            precondition(desk.listenerChoices(current)==[peer] && desk.listenerChoices(cards).isEmpty)
+            var mixed=current
+            mixed[1].passiveRate=false
+            precondition(desk.listenerChoices(mixed).isEmpty)
+            let other=try RecordGroupPlan(pair.source,bus:pair,buffer:.init(policy:.fill,limit:2))
+            requireFailure {try RecordGroupRun.permitLoopback(other,groups:1)}
             precondition(desk.points==n && desk.recordPosition==333 && desk.groupSelection.grouped &&
                          desk.pairHoldoff == .us5000 && desk.dual && desk.io.divider==25 &&
                          desk.bufferCapacity>=2 && desk.bufferCapacity%2==0 && desk.busPlan==pair)
@@ -1073,7 +1108,8 @@ extension FleetDesktopTests {
                 }
             }
         }
-        print("Shared trigger launch, 16 depths, finite arm count, holdoff, mixed drivers and in-flight status passed")
+        try diagnosticLoopbackLimits()
+        print("Shared trigger launch, 16 depths, finite arm count, holdoff, loopback limits, mixed drivers and in-flight status passed")
         print("Desktop shared Normal launch: pinned pair, fresh discovery, stale identities and option refusals passed")
     }
     static func sharedBus(_ leader:FleetBinding)throws {
