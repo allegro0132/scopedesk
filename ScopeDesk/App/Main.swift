@@ -61,7 +61,7 @@ struct ScopeDeskApp: App {
         model.devices.automatic = UserDefaults.standard.object(forKey: DeskModel.autoConnectKey) as? Bool ?? true
         if !model.devices.automatic { model.devices.observation = DeskObservation(.paused) }
         #if PXIE_NATIVE_DESK
-        model.beginDeviceWorkspace(live:true)
+        model.beginNativeWorkspace(arguments:Array(CommandLine.arguments.dropFirst()))
         #else
         model.beginDeviceWorkspace(live:false)
         #endif

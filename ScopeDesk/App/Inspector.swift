@@ -10,13 +10,14 @@ struct DeskInspector: View {
     // The trigger preview has its own axes. Until the analysis canvas
     // is visible its DeskModel may still contain a demo or an older trace.
     var previewSummary:AnyView?=nil
+    var live:ScopePresentation?=nil
     @AppStorage(TriggerScale.Unit.key) private var triggerUnit = TriggerScale.Unit.millivolts
 
     var body: some View {
         VStack(spacing: 0) {
             if desk.devices.displaying {
                 DeskConnectionSummary(desk:desk)
-            } else if desk.plot == .logic {
+            } else if desk.plot == .logic && previewSummary==nil {
                 HStack(spacing:4) {
                     Button(L("Bus")) {desk.busAcquisition=false}
                         .buttonStyle(Chip(color:DeskColor.accent,active:!desk.busAcquisition))
@@ -41,10 +42,10 @@ struct DeskInspector: View {
                 VStack(alignment: .leading, spacing: 17) {
                     if desk.devices.displaying {
                         DeskConnectionControls(desk:desk).disabled(desk.locked)
-                    } else if desk.plot == .logic && !desk.busAcquisition {
+                    } else if desk.plot == .logic && !desk.busAcquisition && previewSummary==nil {
                         DeskLogicControls(desk:desk,allowExamples:feedControls==nil)
                     } else {
-                    switch desk.plot == .logic ? 0:desk.inspector {
+                    switch desk.plot == .logic && previewSummary==nil ? 0:desk.inspector {
                     case 0:
                         if let feedControls {
                             feedControls
@@ -54,11 +55,12 @@ struct DeskInspector: View {
                         } else {sources}
                     case 1:
                         if let hardwareControls {hardwareControls}
-                        else {triggers}
+                        else if previewSummary==nil || canPreselect {triggers}
+                        else {previewSummary}
                     case 2:
                         if let previewSummary {previewSummary}
                         else {DeskAnalysisControls(desk: desk)}
-                    default: sharing
+                    default:sharing
                     }
                     }
                 }.id(desk.plot == .logic ? (desk.busAcquisition ? "busAcquire":"bus"):String(desk.inspector)+(desk.inspector == 2 ? desk.plot.rawValue:""))
@@ -442,6 +444,30 @@ struct DeskInspector: View {
         .help(details).accessibilityElement(children:.ignore).accessibilityLabel(Text(verbatim:details))
     }
 
+    private var sourcePicker:some View {
+        Picker(L("Trigger source"),selection:Binding(get:{desk.triggerChannel},set:desk.selectTriggerInput)) {
+            ForEach(desk.frame.channels,id:\.self) {name in
+                Text(desk.inputLabel(name,detailed:true)).tag(name)
+            }
+        }
+    }
+
+    private var canPreselect:Bool {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        return live?.link.rolling==true && live?.link.input != nil
+        #else
+        return false
+        #endif
+    }
+    private var inputScale:TriggerScale? {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let live,!live.ready,let key=live.link.input {
+            let draft=live.link.scope.software[key]
+            return TriggerScale(calibration:nil,estimated:draft?.millivolts==true,probeFactor:live.factor(key))
+        }
+        #endif
+        return desk.triggerScale
+    }
     @ViewBuilder private var triggers: some View {
         Group {
             VStack(alignment:.leading,spacing:12) {
@@ -455,14 +481,19 @@ struct DeskInspector: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).controlSize(.regular)
-                .disabled(desk.capture.mode == .roll)
+                .disabled(desk.capture.mode == .roll || previewSummary != nil)
                 .help(L("Set trigger and vertical scale once. Keep the time axis unchanged. Live rate changes apply on the next start."))
-                triggerSummary
-                Picker(L("Trigger source"), selection: Binding(get:{desk.triggerChannel},set:desk.selectTriggerInput)) {
-                    ForEach(desk.frame.channels, id: \.self) { name in
-                        Text(desk.inputLabel(name,detailed:true)).tag(name)
+                if previewSummary==nil {triggerSummary}
+                else {Toggle(L("Enable software trigger"),isOn:$desk.armed)}
+                #if PXIE_NATIVE_DESK && os(macOS)
+                if let live,let selected=live.link.input {
+                    Picker(L("Trigger source"),selection:Binding(get:{selected},set:{live.link.select($0,desk)})) {
+                        ForEach(live.inputs) {item in Text(verbatim:item.name).tag(item)}
                     }
-                }
+                } else {sourcePicker}
+                #else
+                sourcePicker
+                #endif
                 Picker(L("Mode"), selection: $desk.trigger.mode) {
                     Text(L("Rising edge")).tag(TriggerSearch.Mode.rising)
                     Text(L("Falling edge")).tag(TriggerSearch.Mode.falling)
@@ -470,19 +501,19 @@ struct DeskInspector: View {
                     Text(L("Negative pulse")).tag(TriggerSearch.Mode.negativePulse)
                 }
                 HStack(spacing:4) {
-                    if let scale = desk.triggerScale {
+                    if let scale = inputScale {
                         let unit = scale.resolved(triggerUnit)
                         number(L("Level"), converted($desk.trigger.level, scale.conversion(unit)), unit.rawValue)
                     } else {
                         number(L("Level"), $desk.trigger.level, desk.frame.unit)
                     }
-                    if desk.page.metrics[desk.triggerChannel] != nil {
+                    if previewSummary==nil,desk.page.metrics[desk.triggerChannel] != nil {
                         Button("50%") {
                             desk.centerTriggerLevel()
                         }
                     }
                 }
-                if let scale = desk.triggerScale {
+                if let scale = inputScale {
                     let unit = scale.resolved(triggerUnit)
                     number(L("Hysteresis"), converted($desk.trigger.hysteresis, scale.conversion(unit, width: true)), unit.rawValue)
                 } else {
@@ -493,7 +524,7 @@ struct DeskInspector: View {
                     Spacer()
                     Button(String(format: "%.1f%%", desk.bufferTriggerPosition * 100)) {
                         desk.setTriggerPosition(0.5)
-                        desk.search(keepingView:desk.frame.metadata.format=="live")
+                        if previewSummary==nil {desk.search(keepingView:desk.frame.metadata.format=="live")}
                     }.help(L("Center the trigger and clear delay"))
                 }
                 Slider(value:Binding(get:{desk.bufferTriggerPosition},set:{ value in
@@ -504,7 +535,7 @@ struct DeskInspector: View {
                 }),in:0...1) { editing in
                     if !editing {
                         if desk.retainedSamples>0 {desk.finishTriggerPosition()}
-                        else {desk.search(keepingView:desk.frame.metadata.format=="live")}
+                        else if previewSummary==nil {desk.search(keepingView:desk.frame.metadata.format=="live")}
                     }
                 }.accessibilityLabel(L("Trigger position"))
                 .onDisappear {desk.finishTriggerPosition(cancel:true)}
@@ -519,11 +550,11 @@ struct DeskInspector: View {
                 integer(L("Length"), $desk.trigger.length)
                 integer(L("Pre-trigger"), $desk.trigger.pretrigger)
                 integer(L("Delay"), $desk.trigger.delay)
-                HStack {
+                if previewSummary==nil {HStack {
                     Button(L("Find triggers")) { desk.plot = .time; desk.armed = desk.capture.mode != .roll; desk.search() }.controlSize(.regular)
                     Button(L("Full waveform")) { desk.armed = false; desk.clearTrigger() }
                         .disabled(!desk.armed && desk.matches.isEmpty)
-                }
+                }}
                 if desk.panTrigger != nil {
                     Button(L("Follow latest samples")) {desk.followLatest()}
                 } else if let hit = desk.match {
@@ -546,7 +577,7 @@ struct DeskInspector: View {
             }
         }.disabled(desk.locked)
         DeskDivider()
-        DeskSection(L("Dual cursors"), "arrow.left.and.right") {
+        if previewSummary==nil {DeskSection(L("Dual cursors"), "arrow.left.and.right") {
             Toggle(L("Show cursors A / B"), isOn: Binding(get: { desk.cursors }, set: { _ in desk.toggleCursor() }))
             if desk.cursors {
                 Stepper("A   " + desk.xValue(desk.a), value: $desk.a, in: ClosedRange(desk.timeBounds))
@@ -556,11 +587,11 @@ struct DeskInspector: View {
                     Button(L("Reset cursors")) { desk.placeCursors() }
                 }
             }
-        }
+        }}
     }
 
     @ViewBuilder private var sharing: some View {
-        DeskSection(L("Share with agents"), "point.3.connected.trianglepath.dotted") {
+        if previewSummary==nil {DeskSection(L("Share with agents"), "point.3.connected.trianglepath.dotted") {
             Text(desk.shared ? L("Local snapshot available") : L("Unpublished"))
                 .font(.headline).foregroundStyle(desk.shared ? DeskColor.accent : DeskColor.muted)
             LabeledContent(L("Current range"), value: L(desk.gate.rawValue) + L(" · {0} samples", desk.gateRange.count))
@@ -573,7 +604,7 @@ struct DeskInspector: View {
                 .disabled(desk.locked || desk.request.source == .device)
             DeskHint(L("Updates at most every 0.5 s. The last frame is published when the run stops, then sharing turns off. Includes averaging or Roll, excludes math and view cropping. The snapshot remains until replaced or withdrawn."))
         }
-        DeskDivider()
+        DeskDivider()}
         DeskSection("MCP · stdio", "terminal") {
             DeskHint(L("Add the launch configuration to your client and use scope_open to read the latest snapshot. No network port is required."))
             Text("{\"source\":\"shared\"}").font(mono(11)).textSelection(.enabled)

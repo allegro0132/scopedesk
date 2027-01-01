@@ -75,11 +75,15 @@ struct Lane {
     let index: PeakIndex
     let color: Color
     let center: Double
-    let division: Double
+    var division: Double
     var position: Double
-    let height: Double
+    var height: Double
     let divisions: Int
     let shift: Double
+    #if PXIE_NATIVE_DESK && os(macOS)
+    var physical:ScopeInput?
+    #endif
+    var remote=false
 
     func y(_ value: Double) -> Double {
         let scale = max(division * Double(divisions), 1e-280)
@@ -120,6 +124,13 @@ struct Lane {
         return boxes
     }
 
+    static func automaticDivision(span:Double,divisions:Int,fallback:Double=2) -> Double {
+        let desired=(span>0 ? span:fallback)*1.20/Double(divisions)
+        let base=pow(10.0,floor(log10(max(1e-280,desired))))
+        let step=[1.0,1.25,1.5,2,2.5,3,4,5,6,8,10].first {$0*base>=desired} ?? 10
+        return base*step
+    }
+
     @MainActor static func make(_ desk: DeskModel) -> [Lane] {
         let names = desk.visible
         let rows = desk.stacked ? max(1, names.count) : 1
@@ -148,12 +159,10 @@ struct Lane {
             let center = desk.stacked ? (high + low) * 0.5 : sharedCenter
             let span = desk.stacked ? high - low : sharedSpan
             let fallback = desk.frame.unit == "V" ? 0.02 : 2.0
-            let desired = (span > 0 ? span : fallback) * 1.20 / Double(divisions)
+            let division=automaticDivision(span:span,divisions:divisions,fallback:fallback)
             let style = desk.vertical[name] ?? .init()
-            let base = pow(10.0, floor(log10(max(1e-280, desired))))
-            let step = [1.0, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].first { $0 * base >= desired } ?? 10
             return Lane(name: name, index: index, color: DeskColor.trace(name), center: desk.stacked ? style.center ?? center : center,
-                        division: (style.baseDivision ?? base * step) / style.gain,
+                        division: (style.baseDivision ?? division) / style.gain,
                         position: (Double(desk.stacked ? k : 0) + 0.5) / Double(rows),
                         height: 1 / Double(rows), divisions: divisions, shift: desk.stacked ? 0:style.shift)
         }
@@ -251,6 +260,11 @@ extension DeskModel {
     }
 
     func xValue(_ index: Int) -> String {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let saved=liveGrid,saved.page==page.id,!armed {
+            return saved.axis.display.label(saved.axis.time(index))
+        }
+        #endif
         if let window=historyTrace,frame.metadata.format=="live",let interval=frame.intervalS {
             let width=Double(window.span)/Double(frame.count)
             if armed {
@@ -337,6 +351,36 @@ struct TimePlot: View {
     @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     @ObservedObject var desk: DeskModel
     var hardware: HardwareTriggerAxes? = nil
+    #if PXIE_NATIVE_DESK && os(macOS)
+    var group:ScopePresentation?
+    #endif
+    private func pick(_ lane:Lane) {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let group,let key=lane.physical {group.link.select(key,desk);return}
+        #endif
+        desk.selectInput(lane.name)
+    }
+    private func title(_ lane:Lane)->String {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let key=lane.physical {return key.short}
+        #endif
+        return desk.channelTitle(lane.name)
+    }
+    private func reading(_ lane:Lane,_ i:Int?)->String {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let group,let key=lane.physical,let s=group.scale(key,desk) {
+            guard let i else {return s.text(lane.division,preference,width:true)+"/div"}
+            if lane.remote {
+                guard let grid=group.peers.grid,let sample=group.peers.lines[key]?.read(grid.time(i)) else {return "—"}
+                let lo=s.text(sample.low,preference)
+                return sample.low==sample.high ? lo:lo+"…"+s.text(sample.high,preference)
+            }
+            return s.text(lane.index.samples[i],preference)
+        }
+        #endif
+        guard !lane.remote else {return "—"}
+        return i.map {desk.amplitude(lane.index.samples[$0],lane.name)} ?? desk.divisionLabel(lane)
+    }
     @State private var hover: Double?
     @State private var dragStart: ScopeViewport?
     @State private var cursorA: Bool?
@@ -361,14 +405,14 @@ struct TimePlot: View {
             case .second(let tap):
                 let point=tap.location
                 switch dragTarget(point,grid,lanes,view) {
-                case .channel(let lane): desk.selectInput(lane.name)
+                case .channel(let lane): pick(lane)
                 case .waveform where grid.rect.contains(point):
                     if desk.cursors {
                         let sample=view.index(at:(grid.fraction(point)-desk.displayOffset)/desk.pendingTimeScale)
                         if abs(sample-desk.a)<=abs(sample-desk.b) {desk.a=sample} else {desk.b=sample}
                     } else if desk.stacked,let lane=lanes.first(where:{
                         abs(grid.y($0.position)-point.y) <= grid.height*$0.height/2
-                    }) {desk.selectInput(lane.name)}
+                    }) {pick(lane)}
                 default:break
                 }
             }
@@ -434,6 +478,17 @@ struct TimePlot: View {
     }
 
     private func move(_ lane:Lane,by dy:CGFloat,in grid:PlotGeometry) {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let group,let key=lane.physical {
+            if desk.stacked {
+                let i=Int(floor((lane.position+dy/grid.height)/lane.height))
+                group.link.move(key,to:min(group.link.shown.count-1,max(0,i)))
+            } else {
+                group.link.scope.layout.offset[key]=max(-0.48,min(0.48,lane.shift*0.5-dy/grid.height))
+            }
+            return
+        }
+        #endif
         if desk.stacked {
             let names=desk.visible
             guard let current=names.firstIndex(of:lane.name) else {return}
@@ -502,7 +557,12 @@ struct TimePlot: View {
     }
 
     var body: some View {
-        let lanes = Lane.make(desk)
+        let native=Lane.make(desk)
+        #if PXIE_NATIVE_DESK && os(macOS)
+        let lanes=group?.lanes(native,desk:desk) ?? native
+        #else
+        let lanes=native
+        #endif
         let view = desk.viewport
         let shift=desk.displayOffset,scale=desk.pendingTimeScale
         let selected = hover.flatMap { point -> Int? in
@@ -616,10 +676,10 @@ struct TimePlot: View {
                     case .waveform:
                         if !desk.cursors,desk.stacked,abs(value.translation.width)<3,abs(value.translation.height)<3,
                            let lane=lanes.first(where:{abs(grid.y($0.position)-value.location.y) <= grid.height*$0.height/2}) {
-                            desk.selectInput(lane.name)
+                            pick(lane)
                         }
                     case .channel(let lane):
-                        if abs(value.translation.height)<3 {desk.selectInput(lane.name)}
+                        if abs(value.translation.height)<3 {pick(lane)}
                     default:break
                     }
                     dragStart = nil; cursorA = nil; axisDrag=nil
@@ -656,7 +716,7 @@ struct TimePlot: View {
             #else
             readout(selected, lanes)
             #endif
-            Overview(desk: desk, lanes: lanes).frame(height: 38).padding(.horizontal, 15).padding(.bottom, 12)
+            Overview(desk: desk, lanes: native).frame(height: 38).padding(.horizontal, 15).padding(.bottom, 12)
         }
     }
 
@@ -711,13 +771,14 @@ struct TimePlot: View {
                 // The fixed plot gutter fits only the two lane identifiers.
                 let stream = ScopeFrame.streamPairDivisor(for:[lane.name]) != nil ||
                     ScopeFrame.streamMeanSpec(for:[lane.name]) != nil
-                let title=desk.channelTitle(lane.name)
-                let axisName = stream ? String(title.prefix(6)):title
+                let title=title(lane)
+                let axisName = stream && title.count>7 ? String(title.prefix(7)):title
                 g.label(axisName, g.left - 8, small ? middle : middle - 8, &context, anchor: .trailing,
                         color: lane.color, size: lane.name.count >= 7 ? 10 : 11, weight: .bold)
                 if !small {
                     let offset = lane.center
-                    let caption = desk.adcScale(lane.name)?.axisText(offset,preference) ?? compact(offset,desk.page.unit(lane.name),digits:3)
+                    let caption = lane.remote ? reading(lane,nil) :
+                        desk.adcScale(lane.name)?.axisText(offset,preference) ?? compact(offset,desk.page.unit(lane.name),digits:3)
                     let label=context.resolve(Text(verbatim:caption).font(mono(9)).foregroundColor(DeskColor.muted))
                     let width=label.measure(in:CGSize(width:CGFloat.greatestFiniteMagnitude,height:20)).width
                     var axisContext=context
@@ -731,6 +792,14 @@ struct TimePlot: View {
                 axis.addLine(to: CGPoint(x: g.x(1), y: baseline))
                 context.stroke(axis, with: .color(lane.color.opacity(0.21)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
             }
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if lane.remote {
+                if let group,let key=lane.physical,let window=group.peers.grid?.display {
+                    group.peers.lines[key]?.draw(&context,g,lane,window:window)
+                }
+                continue
+            }
+            #endif
             let path = lane.path(range,waveformRect,visible:g.rect)
             var trace = context
             let clip = CGRect(x: g.left, y: g.y(lane.position - lane.height / 2),
@@ -912,6 +981,18 @@ struct TimePlot: View {
         if let selected {
             g.rule(x(selected), color: DeskColor.ink.opacity(0.65), &context, dashed: true)
             for lane in lanes {
+                #if PXIE_NATIVE_DESK && os(macOS)
+                if lane.remote {
+                    if let group,let key=lane.physical,let grid=group.peers.grid,
+                       let value=group.peers.lines[key]?.read(grid.time(selected)),value.first==value.last {
+                        let v=lane.y(value.low)
+                        if abs(v-lane.position)<=lane.height/2 {
+                            context.fill(Path(ellipseIn:CGRect(x:x(selected)-3,y:g.y(v)-3,width:6,height:6)),with:.color(lane.color))
+                        }
+                    }
+                    continue
+                }
+                #endif
                 let v = lane.y(lane.index.samples[selected])
                 if abs(v - lane.position) > lane.height / 2 { continue }
                 context.fill(Path(ellipseIn: CGRect(x: x(selected) - 3, y: g.y(v) - 3, width: 6, height: 6)),
@@ -938,7 +1019,7 @@ struct TimePlot: View {
                     }.foregroundStyle(DeskColor.trace(desk.primary))
                 } else {
                     ForEach(readings, id: \.name) { lane in
-                        Text(desk.channelTitle(lane.name) + " " + desk.amplitude(lane.index.samples[i],lane.name))
+                        Text(title(lane) + " " + reading(lane,i))
                             .foregroundStyle(lane.color)
                     }
                 }
@@ -970,7 +1051,7 @@ struct TimePlot: View {
                     .help(L("Nominal 400 ps · {0} points per input. Sample order and timebase are unverified.",desk.viewport.range.count))
                 }
                 ForEach(readings, id: \.name) { lane in
-                    Text(desk.channelTitle(lane.name) + " " + desk.divisionLabel(lane))
+                    Text(title(lane) + " " + reading(lane,nil))
                         .foregroundStyle(lane.color)
                 }
             }

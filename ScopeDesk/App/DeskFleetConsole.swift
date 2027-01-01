@@ -10,6 +10,10 @@ protocol FleetPreview: AnyObject, Sendable {
     var fractions:[FleetBinding:Double] {get}
     func acquire() throws -> FleetArchive
     func stop(_ member:FleetBinding?)
+    func resize(_ member:FleetBinding,size:Int) throws
+}
+extension FleetPreview {
+    func resize(_ member:FleetBinding,size:Int) throws {throw RollingMemory.invalid}
 }
 #if PXIE_NATIVE_DESK
 extension FleetRun:FleetPreview {
@@ -504,7 +508,8 @@ final class DeskFleetConsole: ObservableObject {
                 running[plan.id]=run
                 starting[plan.id]=nil
                 let result=try await Task.detached(priority:.userInitiated) {try run.acquire()}.value
-                guard result.plan==plan else {throw SD200Plan.changed}
+                guard result.plan==run.plan,result.plan.sameAcquisition(as:plan) else {throw SD200Plan.changed}
+                publishGeometry(result.plan)
                 let item=retain(result)
                 if selected.id==plan.id && shown==nil {shown=item.id}
                 if !run.failures.isEmpty {
@@ -514,6 +519,19 @@ final class DeskFleetConsole: ObservableObject {
         }
     }
     #endif
+    private func publishGeometry(_ updated:FleetPlan) {
+        guard let i=groups.firstIndex(where:{$0.id==updated.id}),groups[i] != updated,
+              updated.sameAcquisition(as:groups[i]) else {return}
+        groups[i]=updated
+    }
+    func resize(_ memory:RollingMemory,on member:FleetBinding,size:Int) async throws {
+        let plan=selected
+        guard let run=running[plan.id],run.plan==plan,plan.buffer==nil,
+              run.memories[member]===memory,!run.finished.contains(member) else {throw RollingMemory.invalid}
+        let target=plan.source ?? member
+        try await Task.detached(priority:.userInitiated) {try run.resize(target,size:size)}.value
+        if running[plan.id]===run {publishGeometry(run.plan)}
+    }
     func stop(_ id:UUID) {
         if starting[id] != nil {stopPending.insert(id)}
         running[id]?.stop(nil)

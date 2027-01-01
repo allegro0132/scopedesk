@@ -111,7 +111,7 @@ enum DeskFeed: Sendable {
     /// A Stream clip uses the existing acquisition. Read small, individually
     /// checked chunks so DMA can advance between copies. If the writer laps
     /// us, fail the whole request rather than mixing samples from two laps.
-    func capture(samples:Int,historyPosition:Double=1) throws -> Clip {
+    func capture(samples:Int,historyPosition:Double=1,port:Int?=nil,shared:[RollingMemory]=[]) throws -> Clip {
         guard (0...1).contains(historyPosition),(2...Waveform.maxSamples).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
         let count=UInt64(samples/2)
         let memory:RollingMemory,peer:RollingMemory?,card:String,range:Range<UInt64>
@@ -120,15 +120,9 @@ enum DeskFeed: Sendable {
             memory=buffer
             peer=buffer.companion
             card=name
-            let a=buffer.progress
-            let shared:RollingMemory.Progress
-            if let peer {
-                guard let common=a.intersection(peer.progress) else {throw RollingMemory.invalid}
-                shared=common
-            } else {shared=a}
-            guard shared.groups.count>=Int(count) else {throw RollingMemory.invalid}
-            let room=shared.groups.count-Int(count)
-            let start=shared.groups.lowerBound+UInt64((Double(room)*historyPosition).rounded())
+            guard let common=buffer.retained(with:shared),common.groups.count>=Int(count) else {throw RollingMemory.invalid}
+            let room=common.groups.count-Int(count)
+            let start=common.groups.lowerBound+UInt64((Double(room)*historyPosition).rounded())
             range=start..<(start+count)
         case let .saved(recording,offset):
             memory=recording.memory
@@ -149,7 +143,8 @@ enum DeskFeed: Sendable {
             cursor=end
         }
         let snapshot=try Self.decode(blocks,card:peer==nil ? card:"AB",first:range.lowerBound,
-            divisor:memory.rate.divisor,paired:true,scales:nil,estimate:false,position:range.upperBound,live:true)
+            divisor:memory.rate.divisor,paired:true,scales:nil,estimate:false,position:range.upperBound,live:true,
+            physicalPorts:peer==nil ? port.map {[$0]}:nil)
         return Clip(snapshot.frame)
     }
 
@@ -448,7 +443,7 @@ enum DeskFeed: Sendable {
 
     // Keep every lock acquisition at the existing 16K-group limit. Old
     // absolute indices are rejected if the producer laps us between chunks.
-    private static func copy(_ memory: RollingMemory, _ range: Range<UInt64>) -> (Data, RollingMemory.Preview?)? {
+    static func copy(_ memory: RollingMemory, _ range: Range<UInt64>) -> (Data, RollingMemory.Preview?)? {
         if range.count <= 16384 { return memory.analysisCopy(range) }
         var result = Data(capacity: range.count * 8)
         var preview: RollingMemory.Preview?
@@ -463,13 +458,10 @@ enum DeskFeed: Sendable {
         return (result, preview)
     }
 
-    static func setupSignal(_ memory: RollingMemory, index: Int, scale: CenteredLevels.Scale?,limit:Int?=nil) throws -> [Double]? {
+    static func setupSignal(_ memory: RollingMemory, index: Int, scale: CenteredLevels.Scale?,limit:Int?=nil,
+                            shared:[RollingMemory]=[]) throws -> [Double]? {
         guard (0..<4).contains(index), let source = index < 2 ? memory : memory.companion else { return nil }
-        var p=memory.progress
-        if let peer=memory.companion {
-            guard let common=p.intersection(peer.progress) else {return nil}
-            p=common
-        }
+        guard let p=memory.retained(with:shared) else {return nil}
         let available = (limit.map {p.latest(samples:$0)} ?? p).groups
         // Observe up to 16 ms, bounded to one million samples per input.
         let count = min(available.count, 500_000, Int(ceil(source.rate.samplesPerSecond * 0.008)))
@@ -553,7 +545,8 @@ enum DeskFeed: Sendable {
         return origin + UInt64((hit.first + samples) / 2)
     }
 
-    func snapshot(samples:Int,estimate:Bool,after last:UInt64?,trigger:LiveTrigger? = nil) throws -> Snapshot? {
+    func snapshot(samples:Int,estimate:Bool,after last:UInt64?,trigger:LiveTrigger? = nil,port:Int?=nil,
+                  shared:[RollingMemory]=[]) throws -> Snapshot? {
         guard (2...262144).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
         switch self {
         case let .playback(file,offset):
@@ -565,16 +558,12 @@ enum DeskFeed: Sendable {
                             scales:clip.scales)
         case let .saved(recording,offset):
             guard last==nil else {return nil}
-            let frame=try recording.frame(start:max(0,min(recording.groups-samples/2,offset-samples/4)),count:samples/2,estimate:estimate && recording.allowsEstimate)
+            let frame=try recording.frame(start:max(0,min(recording.groups-samples/2,offset-samples/4)),count:samples/2,estimate:estimate && recording.allowsEstimate,port:port)
             let scales=(recording.scale?.scales ?? []) + (recording.companion?.scale?.scales ?? [])
             return Snapshot(frame:frame,canEstimate:recording.allowsEstimate,position:UInt64(offset),
                             scales:recording.allowsEstimate ? scales:nil)
         case let .rolling(memory,card):
-            var progress=memory.progress
-            if let peer=memory.companion {
-                guard let common=progress.intersection(peer.progress) else {return nil}
-                progress=common
-            }
+            guard let progress=memory.retained(with:shared) else {return nil}
             let end=progress.groups.upperBound
             let samples=min(samples,progress.capacity/4)
             guard end != last,progress.retained>=samples*4 else {return nil}
@@ -619,7 +608,8 @@ enum DeskFeed: Sendable {
             }
             var snapshot = try Self.decode(blocks,card:blocks.count==2 ? "AB":card,first:first,
                                    divisor:memory.rate.divisor,paired:true,scales:scales,
-                                   estimate:estimate,position:end,live:true,skipSample:skipSample)
+                                   estimate:estimate,position:end,live:true,skipSample:skipSample,
+                                   physicalPorts:blocks.count==1 ? port.map {[$0]}:nil)
             snapshot.alignedTrigger = aligned
             snapshot.alignedHits = alignedHits
             return snapshot
@@ -638,7 +628,7 @@ enum DeskFeed: Sendable {
 
     static func decode(_ blocks:[Data],card:String,first:UInt64,divisor:Int,paired:Bool,
                                scales:[CenteredLevels.Scale]?,estimate:Bool,position:UInt64,live:Bool,archive:Bool=false,
-                               skipSample:Bool=false) throws -> Snapshot {
+                               skipSample:Bool=false,physicalPorts:[Int]?=nil) throws -> Snapshot {
         let joint=blocks.count==2
         let labels=joint ? ScopeFrame.jointStreamLabels(divisor) :
             paired ? ScopeFrame.streamPairLabels(divisor):ScopeFrame.laneNames
@@ -667,6 +657,12 @@ enum DeskFeed: Sendable {
         var details=["card":card,"encoding":"signed10","timingMode":"nominal","preview":"true",
                      "divisor":String(divisor),"timebaseVerified":"false","physicalChannelsVerified":"false",
                      "firstGroupSinceArm":String(first),"voltageVerified":"false","calibrated":"false"]
+        let displayed=physicalPorts?.map {"P"+String($0)}.joined(separator:"+") ?? card
+        if let physicalPorts {
+            details["physicalPorts"]=physicalPorts.map(String.init).joined(separator:",")
+            if physicalPorts.count==1 {details["physicalPort"]=String(physicalPorts[0])}
+            details["card"]=displayed
+        }
         if archive {details["preview"]="false"}
         if paired {ScopeFrame.describeStreamPairs(divisor,in:&details)}
         if joint {
@@ -677,8 +673,25 @@ enum DeskFeed: Sendable {
         if scaled {details["levelEstimate"]="fixedOffsetTable"}
         let start=Int(first)*(paired ? 2:1)+offset
         let frame=try ScopeFrame(channels:labels,values:values,unit:scaled ? ScopeFrame.estimatedMV:"code",
-            startS:Double(start)*dt,intervalS:dt,source:"PXIe-5160 · "+card+(live ? " · Live":" · Stream"),
+            startS:Double(start)*dt,intervalS:dt,source:"PXIe-5160 · "+displayed+(live ? " · Live":" · Stream"),
             first:start,metadata:.init(format:live ? "live":"stream",origin:archive ? "archive":"SD200",totalSamples:start+count,details:details))
         return Snapshot(frame:frame,canEstimate:canEstimate,position:position,scales:canEstimate ? scales:nil)
+    }
+}
+
+extension RollingMemory {
+    /// The fastest writer can be a block ahead. A shared group must
+    /// choose a common interval before trigger search, history or copying.
+    func retained(with shared:[RollingMemory])->Progress? {
+        var p=progress
+        if let companion {
+            guard let common=p.intersection(companion.progress) else {return nil}
+            p=common
+        }
+        for memory in shared where memory !== self {
+            guard memory.rate==rate,let common=p.intersection(memory.progress) else {return nil}
+            p=common
+        }
+        return p
     }
 }

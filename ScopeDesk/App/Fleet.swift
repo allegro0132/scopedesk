@@ -307,6 +307,13 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
     var timing: Timing = .independent
     var source: FleetBinding?
     var buffer:Buffer?
+    func sameAcquisition(as other:FleetPlan)->Bool {
+        if self==other {return true}
+        guard buffer==nil,other.buffer==nil,members.count==other.members.count else {return false}
+        var copy=self
+        for i in members.indices {copy.members[i].windowMiB=other.members[i].windowMiB}
+        return copy==other
+    }
     var reservedBytes:Int {
         if let buffer {return buffer.bytes*members.count}
         return members.reduce(0) {$0+$1.reservedBytes}
@@ -380,6 +387,9 @@ final class FleetCoordinator: @unchecked Sendable {
         private let lock = NSLock()
         private var stopped = Set<FleetBinding>()
         private var attempted = Set<FleetBinding>()
+        private var edited:FleetPlan?
+        var windowPlan:FleetPlan? {lock.withLock {edited}}
+        fileprivate func resized(_ draft:FleetPlan) {lock.withLock {edited=draft}}
         private var callbacks = [FleetBinding: @Sendable () -> Void]()
         init(_ operation: Operation, _ devices: [FleetBinding], bytes: Int, trigger: UInt64?) {
             self.operation = operation
@@ -422,6 +432,9 @@ final class FleetCoordinator: @unchecked Sendable {
 
     private let lock = NSLock()
     private var leases = [UUID: Lease]()
+    private var resizing=Set<UUID>()
+    private var allocation=[UUID:Int]()
+    private var allocated:Int {leases.values.reduce(0) {$0+(allocation[$1.id] ?? $1.bytes)}}
     private var released = [UUID:Set<FleetBinding>]()
     private var faults = [FleetBinding:String]()
     // Registry IDs are unique for the life of this process. A late scan
@@ -545,7 +558,7 @@ final class FleetCoordinator: @unchecked Sendable {
                         old.registryID == new.registryID || old.serviceID == new.serviceID || old.bdf == new.bdf }
                 }) else {throw ScopeError("A selected module is busy")}
             }
-            guard bytes <= limit - leases.values.reduce(0, {$0 + $1.bytes}) else {
+            guard bytes <= limit-allocated else {
                 throw ScopeError("Reduce the total RAM window for the active groups")
             }
             for id in requested {
@@ -580,6 +593,44 @@ final class FleetCoordinator: @unchecked Sendable {
             return lease
         }
     }
+    /// Change host RAM only, after acquisition has started. Keep the
+    /// larger reservation until every allocation and every ring has
+    /// committed. Never hold the coordinator during allocation or a copy.
+    func resize(_ lease:Lease,member:FleetBinding,rings:[FleetBinding:RollingMemory],size:Int) throws {
+        guard case .capture(let initial)=lease.operation,initial.buffer==nil else {throw RollingMemory.invalid}
+        let prior=lease.windowPlan ?? initial
+        let shared=prior.timing == .sharedStart
+        guard !shared || member==prior.source,let target=prior.members.first(where:{$0.id==member}),
+              target.rate.windowSizes.contains(size),target.windowMiB != size else {throw RollingMemory.invalid}
+        var draft=prior
+        for i in draft.members.indices where shared || draft.members[i].id==member {draft.members[i].windowMiB=size}
+        try draft.validate()
+        let ids=shared ? lease.devices:[member]
+        let boards=try ids.map {id -> RollingMemory in
+            guard let ring=rings[id],ring.companion==nil,ring.rate==target.rate,
+                  ring.progress.retained>0,ring.capacity==target.windowMiB<<20,!ring.stopRequested else {throw RollingMemory.invalid}
+            return ring
+        }
+        try lock.withLock {
+            guard leases[lease.id]===lease,!resizing.contains(lease.id),(lease.windowPlan ?? initial)==prior,
+                  ids.allSatisfy({!lease.cancelled($0) && released[lease.id]?.contains($0) != true}) else {
+                throw RollingMemory.invalid
+            }
+            guard draft.reservedBytes-prior.reservedBytes<=limit-allocated else {
+                throw ScopeError("Reduce the total RAM window for the active groups")
+            }
+            resizing.insert(lease.id)
+            allocation[lease.id]=max(prior.reservedBytes,draft.reservedBytes)
+        }
+        defer {
+            lock.withLock {
+                resizing.remove(lease.id)
+                if leases[lease.id]===lease {allocation[lease.id]=(lease.windowPlan ?? initial).reservedBytes}
+            }
+        }
+        try RollingMemory.resize(boards,capacityMiB:size) {lease.resized(draft)}
+    }
+
     // An independent member can be stopped, inspected and reset while
     // its peers continue acquiring. A synchronized run releases as a unit.
     func releaseMember(_ id:FleetBinding, of lease:Lease, failure:String?=nil) {
@@ -597,6 +648,8 @@ final class FleetCoordinator: @unchecked Sendable {
                 released[lease.id]?.contains(id) != true {faults[id] = message}
             released.removeValue(forKey:lease.id)
             leases.removeValue(forKey:lease.id)
+            allocation.removeValue(forKey:lease.id)
+            resizing.remove(lease.id)
         }
         lease.detach()
     }

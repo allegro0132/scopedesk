@@ -780,24 +780,12 @@ extension DeskModel {
         #if PXIE_NATIVE_DESK && os(macOS)
         let autoStart=override==nil && !force && !revalidate && previous.state == .idle
         if fleetPreferred,let cards=result.status?.cards {
-            openGroupStream()
+            // Use the same one-shot handoff as the trigger switch. The
+            // workspace can cancel it while discovery or setup is pending.
+            let fresh=autoStart && !fleet.busy && fleet.groups.count==1 &&
+                fleet.selected.members.isEmpty && fleet.selected.buffer==nil
             if cards.map(\.port)==[2,3] {liveCard="AB"}
-            guard showingLive,groupStream,autoStart,!fleet.busy,fleet.groups.count==1,
-                  fleet.selected.members.isEmpty,fleet.selected.buffer==nil else {return}
-            await fleet.refresh(force:true)
-            let members=fleet.selected.members
-            guard !Task.isCancelled,showingLive,groupStream,!hardwareCanvas,!fleet.busy,devices.observation==result,
-                  members.count==cards.count, fleet.rows.count==cards.count,
-                  cards.allSatisfy({ card in members.contains {
-                      $0.id.registryID==card.registryID && $0.id.serviceID==card.serviceID
-                  }}) else {return}
-            if cards.allSatisfy({SD200Target.supportsPassive($0.probe)}) {
-                await fleet.initializeLive()
-            }
-            guard !Task.isCancelled,showingLive,groupStream,!hardwareCanvas,!fleet.busy,devices.observation==result,
-                  fleet.selected.members==members,fleet.selected.buffer==nil,
-                  fleet.reason(fleet.selected)==nil else {return}
-            fleet.start()
+            openGroupStream(automatic:fresh)
             return
         }
         #endif
@@ -814,8 +802,21 @@ extension DeskModel {
         #endif
     }
 
+    #if PXIE_NATIVE_DESK && os(macOS)
+    // Decide once before discovery and before SwiftUI mounts any view.
+    // Reopening a window never replays a launch or creates an extra arm.
+    func beginNativeWorkspace(arguments:[String]) {
+        let trigger=arguments.first=="desk-trigger" || arguments.first=="desk-live-bus"
+        beginDeviceWorkspace(live:!trigger)
+        if trigger {enterHardwareCanvas()}
+    }
+    #endif
+
     private var canShowStartupLive:Bool {
-        devices.displaying && !devices.bufferMode && devices.automatic && request.source == .device && serial == 1 &&
+        #if PXIE_NATIVE_DESK && os(macOS)
+        guard !hardwareCanvas,!showingFleet else {return false}
+        #endif
+        return devices.displaying && !devices.bufferMode && devices.automatic && request.source == .device && serial == 1 &&
         playback==nil && !showingLive && liveRecording == nil && !showingPairLibrary && !showingStreamMemory && !showingClock
     }
 
@@ -939,8 +940,8 @@ extension DeskModel {
         guard !locked else {return}
         #if PXIE_NATIVE_DESK && os(macOS)
         if fleetPreferred && devices.observation.status?.cards.map(\.port) != [2,3] {
-            presentFleet()
-            if showingFleet {fleet.showMode(buffer:true)}
+            // Buffer is the manual hardware mode of this same instrument.
+            enterHardwareCanvas()
             return
         }
         #endif
@@ -978,6 +979,20 @@ extension DeskModel {
             }
         }
     }
+
+    #if PXIE_NATIVE_DESK && os(macOS)
+    /// Keep the main scope and its current trigger mode under the sheet.
+    /// The paired front-panel editor still uses the original hardware page.
+    func openLiveSettings() {
+        guard !locked,!fleet.usingHardware,!scopeGroup.anyRunning else {return}
+        if fleetPreferred && devices.observation.status?.cards.map(\.port) != [2,3] {
+            scopeGroup.configuring=true
+        } else {
+            hardwareCanvas=false
+            openHardwareSettings()
+        }
+    }
+    #endif
 
     func openHardwareSettings() {
         guard !locked else {return}

@@ -438,10 +438,18 @@ final class RollingMemory: @unchecked Sendable {
     deinit {free(tiles)}
 
     func resize(capacityMiB:Int) throws {
-        guard rate.windowSizes.contains(capacityMiB) else {throw Self.invalid}
-        let old=capacity,n=capacityMiB<<20
+        try Self.resize([self,companion].compactMap {$0},capacityMiB:capacityMiB)
+    }
+
+    /// A shared start can have more than one listener. Allocate before
+    /// locking, then publish one geometry for every ring or none. Callers
+    /// must pass the fixed lease order. The commit only publishes a value.
+    static func resize(_ boards:[RollingMemory],capacityMiB:Int,commit:()->Void={}) throws {
+        guard let first=boards.first,first.rate.windowSizes.contains(capacityMiB),
+              Set(boards.map(ObjectIdentifier.init)).count==boards.count,
+              boards.allSatisfy({$0.rate==first.rate}) else {throw Self.invalid}
+        let old=first.capacity,n=capacityMiB<<20
         if old==n {return}
-        let boards=[self,companion].compactMap {$0}
         let extra=max(0,n-old),indexSize=n/Self.tile*MemoryLayout<PXIeRollingTile>.stride
         if extra>0 {try StreamMemory.require(boards.count*(extra+indexSize))}
         let added=try boards.map {_ in try (0..<(extra/Bank.size)).map {_ in try Bank()}}
@@ -455,8 +463,8 @@ final class RollingMemory: @unchecked Sendable {
             guard let storage=malloc(indexSize) else {throw Self.invalid}
             indexes.append(storage.bindMemory(to:PXIeRollingTile.self,capacity:n/Self.tile))
         }
-        // Always acquire A before B. Commit both or neither; stop and seal
-        // must observe identical geometry even between paired DMA offers.
+        // Stop and seal must observe identical geometry even between
+        // individual DMA offers. No mapping or DMA descriptor is resized.
         for board in boards {board.lock.lock()}
         defer {for board in boards.reversed() {board.lock.unlock()}}
         guard boards.allSatisfy({$0.limit==old && !$0.failed && !$0.stopRequested && !$0.closing &&
@@ -487,6 +495,7 @@ final class RollingMemory: @unchecked Sendable {
             board.limit=n
             board.floor=start
         }
+        commit()
     }
 
     func finalProgress() -> Progress {

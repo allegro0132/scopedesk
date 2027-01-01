@@ -8,18 +8,17 @@ import UniformTypeIdentifiers
 struct DeskTriggerModePicker:View {
     @Environment(\.toolbarWidth) private var width
     let hardware:Bool
-    var rolling=false
     let switchMode:()->Void
     var body:some View {
         let dense=width<1350
         Picker(L("Trigger"),selection:Binding(get:{hardware},set:{next in
             if next != hardware {switchMode()}
         })) {
-            Text(rolling ? L("Rolling memory"):dense ? L("SW trigger"):L("Software trigger")).tag(false)
+            Text(dense ? L("SW trigger"):L("Software trigger")).tag(false)
             Text(dense ? L("HW trigger"):L("Hardware trigger")).tag(true)
         }
         .pickerStyle(.segmented).labelsHidden().fixedSize()
-        .help((rolling ? L("Rolling memory"):L("Software trigger"))+" / "+L("Hardware trigger"))
+        .help(L("Software trigger")+" / "+L("Hardware trigger"))
         .accessibilityIdentifier("desk.trigger.mode")
     }
 }
@@ -222,10 +221,9 @@ struct DeskLiveReferenceButton:View {
     var bufferFull:Bool {!running && !single && history.full}
     @Published private(set) var hysteresis:InputHysteresis = .automatic
     @Published private(set) var widthNotice:String?
-    @Published var zoom=1
     @Published var timeAxis:LiveBusTiming.Axis = .local
     var timingShift:Double? {presentation?.timing?.offset(timeAxis)}
-    @Published var span=1000
+    @Published var span=0 // 0 follows the main plot’s automatic scaling.
     @Published var history=LiveRefHistory() {didSet {scheduleDisplay()}}
     /// The selected record, or nil for the latest one. The selected one stays
     /// available after the buffer has overwritten its slot.
@@ -403,7 +401,7 @@ struct DeskLiveReferenceButton:View {
         let train=enabled && usePrevious
         let prior=train ? displayHistory.training(for:frame):[]
         let pair=busHistory,peerCal=listenerCalibration
-        let groupMember=matchedGroup != nil
+        let group=matchedGroup,groupMember=matchedGroup != nil
         Task {
             let work=Task.detached(priority:.userInitiated) {
                 try LiveRefPresentation(frame,enabled:enabled,calibration:checked,prior:prior,
@@ -415,7 +413,11 @@ struct DeskLiveReferenceButton:View {
                    let target=showing,target.settings.id==frame.settings.id,
                    (target.id==frame.id && target.reference==frame.reference) ||
                    (running && position==nil && target.ordinal>=frame.ordinal) {
-                    presentation=ready
+                    // The analysis reader can lag rearm. Keep the other
+                    // member of this exact sealed arm, never the newest one.
+                    var checkedPair=ready
+                    checkedPair.group=group
+                    presentation=checkedPair
                 }
             } catch {
                 if epoch==presentationEpoch {message=error.scopeDescription}
@@ -1121,6 +1123,7 @@ struct DeskLiveReference:View {
     @ObservedObject var console:DeskFleetConsole
     @ObservedObject private var group:DeskScopeGroup
     @State private var exiting=false
+    @State private var editingLocked=false
     var language:DeskLanguage?
 
     init(desk:DeskModel,console:DeskFleetConsole,language:DeskLanguage?=nil) {
@@ -1133,9 +1136,16 @@ struct DeskLiveReference:View {
         !desk.squareStopping && (desk.squareSource==nil || (console.squareModule != nil && desk.squareActive))
     }
 
-    private var strip:some View {
-        DeskScopeStrip(desk:desk,console:console,scope:group)
+    private var direct:Bool {!desk.hardwareCanvas && (desk.liveActive != nil || desk.liveRecording != nil)}
+    private var finite:Bool {desk.hardwareCanvas && console.selected.members.count>2 && group.mode(console.selected) == .shared}
+    private var transport:DeskScopeCapture {
+        .init(desk:desk,console:console,scope:group,hardware:desk.hardwareCanvas,switchTrigger:{
+            guard !exiting,desk.continuous==nil else {return}
+            desk.showSoftwareTriggerOnReturn=desk.hardwareCanvas
+            exiting=true
+        })
     }
+
     private var moduleActions:some View {
         HStack(spacing:8) {
             Spacer()
@@ -1147,9 +1157,14 @@ struct DeskLiveReference:View {
     }
     var body:some View {
         VStack(spacing:0) {
-            DeskRecoveryBar(desk:desk)
-            if console.selected.members.count>2 && group.mode(console.selected) == .shared {
-                DeskScopeStream(desk:desk,console:console,scope:group,hardware:true)
+            if !direct {DeskRecoveryBar(desk:desk)}
+            if direct {
+                // PFI handoff and direct point captures already own their
+                // transport. Keep the group and lock it to the captured pins.
+                DeskLivePanel(desk:desk,language:language)
+            } else if !desk.hardwareCanvas || finite || group.selected(console.selected)==nil {
+                DeskLivePanel(desk:desk,language:language,capture:transport)
+                    .id(transport.identity)
             } else if let rx=group.selected(console.selected) {
                 DeskLiveRefDetails(rx:rx,console:console,
                     owner:desk,language:language,
@@ -1160,31 +1175,31 @@ struct DeskLiveReference:View {
                     softwareTrigger:{
                         desk.showSoftwareTriggerOnReturn=true
                         exiting=true
-                    }).id(rx.id)
-            } else {
-                HStack {
-                    DeskNavigation(desk:desk,hardware:{desk.hardwareCanvas=false;desk.openHardwareSettings()},
-                        live:{exiting=true},navigationLocked:console.usingHardware)
-                    moduleActions
-                    Button {Task {_=await group.discover(console,desk:desk,force:true)}} label:{Image(systemName:"arrow.clockwise")}
-                        .help(L("Rescan")).disabled(console.scanning)
-                    DeskTriggerModePicker(hardware:true,rolling:desk.groupStream || desk.fleetPreferred) {
-                        desk.showSoftwareTriggerOnReturn=true
-                        exiting=true
-                    }
-                }.padding(.horizontal).frame(height:60)
-                strip
-                Text(group.issue ?? console.notice ?? L("Select one or more modules."))
-                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    }).id(transport.identity)
             }
+            // A single footer spans the graph, measurements and inspector.
+            // It stays in place across analysis tabs and trigger changes.
+            DeskScopeStrip(desk:desk,console:console,scope:group,rolling:!desk.hardwareCanvas,
+                changeMode:{next in
+                    group.choose(next,console:console,rolling:!desk.hardwareCanvas)
+                    if !desk.hardwareCanvas && next == .phase {transport.switchTrigger()}
+                },editingLocked:direct || editingLocked || desk.continuous != nil)
         }
+        .onPreferenceChange(DeskScopeEditing.self) {editingLocked=$0}
         .foregroundStyle(DeskColor.ink).background(DeskColor.background)
         .tint(DeskColor.accent).preferredColorScheme(.dark)
         .disabled(exiting || group.resolvingLaunch)
         .task(id:exiting) {
             guard exiting else {return}
-            // Release trigger leases before rolling Live reopens the same cards.
-            // Keep the per-card trigger history across the switch.
+            // Keep the same plan and transfer control only after STOP has
+            // published the final recording and released the hardware.
+            group.cancelLive()
+            let wasHardware=desk.hardwareCanvas
+            let plan=console.selected.id
+            if console.inUse(plan) {console.stop(plan)}
+            while console.inUse(plan) {
+                do {try await Task.sleep(nanoseconds:30_000_000)} catch {return}
+            }
             let binding=desk.devices.observation.binding
             receivers.values.forEach {$0.halt()}
             while receivers.values.contains(where:{$0.running}) || console.referenceCount>0 {
@@ -1201,11 +1216,21 @@ struct DeskLiveReference:View {
             // Refresh before Live snapshots its target, not on the next idle
             // poll. An active PFI lease performs its own scan during handoff.
             if desk.squareLease==nil {await desk.refreshDevices(force:true)}
-            guard !Task.isCancelled,desk.hardwareCanvas else {return}
-            desk.resumeLiveAfterTrigger(binding:binding)
+            guard !Task.isCancelled else {return}
+            exiting=false
+            guard console.selected.id==plan,wasHardware==desk.hardwareCanvas else {return}
+            if wasHardware {desk.resumeLiveAfterTrigger(binding:binding)}
+            else {desk.enterHardwareCanvas()}
         }
-        .onAppear {reconcile()}
+        .onAppear {
+            transport.configure()
+            group.prepareProbes(console.selected,from:desk.devices.liveConnections)
+        }
+        .task(id:group.softwareEntry?.id) {
+            if let entry=group.softwareEntry {await transport.startOnEntry(entry)}
+        }
         .task {
+            guard desk.hardwareCanvas else {return}
             let request=DeskBusStartup.take(),plan=request?.plan
             let complete=await group.discover(console,desk:desk,force:true,launch:plan != nil)
             guard !Task.isCancelled,!exiting,let plan else {return}
@@ -1230,7 +1255,7 @@ struct DeskLiveReference:View {
             // refresh never adopts a new service into an existing draft.
             while !Task.isCancelled {
                 do {try await Task.sleep(nanoseconds:2_000_000_000)} catch {return}
-                if !exiting,!console.usingHardware,!group.anyRunning,!group.configuring {
+                if !exiting,desk.liveActive==nil,group.softwareEntry==nil,!console.usingHardware,!group.anyRunning,!group.configuring {
                     _=await group.discover(console,desk:desk)
                 }
             }
@@ -1248,9 +1273,12 @@ struct DeskLiveReference:View {
             else {reconcile()}
         }
         .onChange(of:console.rows) {_ in reconcile()}
-        .onChange(of:console.selected) {_ in reconcile()}
+        .onChange(of:console.selected) {plan in
+            transport.configure()
+            group.prepareProbes(plan,from:desk.devices.liveConnections)
+        }
+        .onChange(of:desk.hardwareCanvas) {_ in transport.configure()}
         .onChange(of:console.usingHardware) {busy in if !busy {desk.scheduleInventory()} }
-        .onDisappear {group.stopAll()}
     }
 }
 
@@ -1514,12 +1542,7 @@ struct DeskLiveRefDetails:View {
     @State private var showClip=false
     @State private var copying=false
     private var canvasReady:Bool {analysis.serial>1}
-    private let inspectRequested:Bool
-    private var needsAnalysis:Bool {
-        scope==nil || (rx.busHistory==nil && (inspectRequested || rx.replayingRecords))
-    }
-    private var groupCanvas:Bool {scope != nil && (!needsAnalysis || !canvasReady)}
-    private var showsCanvas:Bool {canvasReady && rx.busHistory==nil && !groupCanvas}
+    private var showsCanvas:Bool {canvasReady}
 
     init(rx:DeskLiveReceiver,console:DeskFleetConsole,
          owner:DeskModel?=nil,language:DeskLanguage?=nil,modules:AnyView?=nil,
@@ -1534,14 +1557,17 @@ struct DeskLiveRefDetails:View {
         self.sourceCards=sourceCards ?? [rx]
         self.selectCard=selectCard
         self.scope=scope
-        self.inspectRequested=scope?.inspecting ?? false
         self.controlsEnabled=controlsEnabled
         self.softwareTrigger=softwareTrigger
     }
     @State private var hardwarePane:DeskLiveReceiver.Pane?
     @State private var confirmingAlignment=false
     @State private var exactRequest:LiveRefSettings?
-    @State private var pairCursor=LiveRefCursor()
+    @State private var pairedScene:ScopeScene?
+    private var reader:FleetBinding? {scope?.analysisInput(console.selected)?.card}
+    private var wantsListener:Bool {reader != nil && reader==rx.listenerID}
+    private var shared:Bool {scope != nil && scope?.mode(console.selected) != .independent}
+    private var followListener:Bool {shared && wantsListener && rx.groupListener != nil}
     @State private var confirmingSelfCal=false
     @State private var confirmingBalance=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
@@ -1573,21 +1599,12 @@ struct DeskLiveRefDetails:View {
     }
     private var toolbarActions:some View {
         HStack(spacing:10) {
-            if let scope,!rx.replayingRecords,rx.busHistory==nil,
-               scope.inspecting || rx.archive != nil || rx.showing?.hit==true {
-                Button {scope.inspecting.toggle()} label:{
-                    Label(scope.inspecting ? L("All channels"):L("Analyze {0}",rx.id.label),
-                          systemImage:scope.inspecting ? "waveform.path":"chart.xyaxis.line")
-                        .labelStyle(ToolbarLabelStyle())
-                }.help(scope.inspecting ? L("All channels"):L("Analyze {0}",rx.id.label))
-                    .accessibilityIdentifier("scope.analysis")
-            }
             if owner != nil {recordMenu}
             Button {rx.showsHistory=true} label:{
                 Label(L("History"),systemImage:"waveform").labelStyle(ToolbarLabelStyle())
             }.help(L("Show the whole record")).accessibilityIdentifier("desk.liveRef.history")
             if let softwareTrigger {
-                DeskTriggerModePicker(hardware:true,rolling:owner?.groupStream==true || (owner?.fleetPreferred==true && owner?.liveRecording==nil)) {
+                DeskTriggerModePicker(hardware:true) {
                     owner?.triggerPlot=analysis.plot
                     owner?.triggerTab=analysis.inspector
                     softwareTrigger()
@@ -1683,7 +1700,7 @@ struct DeskLiveRefDetails:View {
 
     @ViewBuilder private var navigation:some View {
         if let owner {
-            DeskNavigation(desk:owner,hardware:{owner.hardwareCanvas=false;owner.openHardwareSettings()},
+            DeskNavigation(desk:owner,hardware:{owner.openLiveSettings()},
                 live:{rx.showsHistory=false;showClip=false;analysis.showAcquisition()},navigationLocked:console.usingHardware || !controlsEnabled,
                 hardwareOptions:AnyView(hardwareMenu))
         }
@@ -1726,7 +1743,7 @@ struct DeskLiveRefDetails:View {
         if showWindow || rx.history.frames.count>1 {
             HStack(spacing:9) {
                 DeskDivider(vertical:true).frame(height:13)
-                if let pair=rx.matchedGroup {
+                if scope==nil || rx.replayingRecords,let pair=rx.matchedGroup {
                     Picker(L("Analysis module"),selection:$rx.showListener) {
                         Text(verbatim:pair.source.settings.id.label).tag(false)
                         Text(verbatim:pair.listener.settings.id.label).tag(true)
@@ -1764,6 +1781,7 @@ struct DeskLiveRefDetails:View {
         .onAppear {
             if let plot=owner?.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
             analysis.inspector=owner?.triggerTab ?? 1
+            if scope != nil,!rx.replayingRecords {rx.showListener=followListener}
             rx.showsHistory=false
             let receiver=rx
             analysis.showTriggerWindow={[weak receiver] in receiver?.window.start=nil}
@@ -1779,103 +1797,47 @@ struct DeskLiveRefDetails:View {
         .onChange(of:rateAvailable) {_ in syncRate()}
         .onChange(of:owner?.liveRate) {_ in syncRate()}
         .onChange(of:rx.fullSlot) {_ in syncRate()}
+        .preference(key:DeskScopeEditing.self,value:copying || showClip || rx.showsHistory)
+        .onChange(of:analysis.plot) {owner?.triggerPlot=$0}
+        .onChange(of:analysis.inspector) {owner?.triggerTab=$0}
+        .onChange(of:followListener) {if scope != nil,!rx.replayingRecords {rx.showListener=$0}}
+        .onChange(of:rx.timeAxis) {_ in
+            if shared,rx.windowed || displayed==rx.presentation?.revision {pairedScene=matchingScene()}
+        }
         .onChange(of:rx.windowed) {_ in frozen=canvasReady}
         .onChange(of:rx.window) {_ in if rx.windowed {analysis.returnToDeep()}}
-        .task(id:[rx.windowed,needsAnalysis]) {
-            // A group overview already reads the resident slot. Decode a
-            // second inspection window only when analysis is requested.
-            if needsAnalysis {await followFrames()}
-        }
+        .task(id:rx.windowed) {await followFrames()}
         .task(id:analysis.key) {
             if analysis.serial>1 && analysis.current==nil {await analysis.refreshForView()}
         }
     }
 
+    private func matchingScene()->ScopeScene? {
+        guard shared,let scope else {return nil}
+        return scope.scene(console.selected,presented:!rx.windowed)
+    }
+    private var liveLink:ScopeLiveLink? {
+        guard let scope,!rx.replayingRecords else {return nil}
+        return ScopeLiveLink(scope:scope,console:console,rolling:false,running:scope.busy(console.selected),
+            held:rx.held,spanMV:rx.busHistory != nil && rx.span>0 ? Double(rx.span):nil,
+            scene:{shared ? pairedScene:scope.scene(console.selected)})
+    }
     private var canvasPage:some View {
-        let workspace=DeskWorkspace(desk:analysis,language:language)
-        return VStack(spacing:0) {
-            GeometryReader {size in
-                Group {
-                    if !groupCanvas && (canvasReady || owner?.liveRecording != nil) {
-                        workspace.toolbar(dense:size.size.width<1350,feedActions:AnyView(toolbarActions),
-                            feedName:"Live",hardwareButton:AnyView(navigation))
-                    } else {
-                        HStack {
-                            navigation
-                            Spacer()
-                            if let scope {groupSummary(scope);Spacer()}
-                            toolbarActions.fixedSize()
-                        }.padding(.horizontal).frame(height:60)
-                    }
-                }.environment(\.toolbarWidth,size.size.width)
-            }.frame(height:60)
-            if let owner,let scope {
-                DeskScopeStrip(desk:owner,console:console,scope:scope)
-            }
-            DeskDivider()
-            HStack(spacing:0) {
-                if let scope,groupCanvas {
-                    groupPlot(scope)
-                } else if showsCanvas {
-                    workspace.signalWorkspace(receiving:rx.running && !frozen && !rx.held,hardwareAxes:hardwareAxes,
-                                              hold:hold,analysisMenu:AnyView(canvasMenus),
-                                              sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil,
-                                              progress:recordProgress)
-                } else {
-                    // Without the canvas, its second row is missing, too.
-                    VStack(spacing:8) {
-                        HStack(spacing:9) {
-                            recordSelector
-                            Spacer()
-                            recordProgress
-                            if rateAvailable {triggerRateMenu}
-                        }.frame(height:25).padding(.horizontal,17)
-                        scopes
-                    }.padding(.vertical,8)
-                }
-                DeskDivider(vertical:true)
-                DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition.disabled(!controlsEnabled)),
-                              hardwareControls:AnyView(triggerSettings.disabled(!controlsEnabled)),
-                              previewSummary:showsCanvas ? nil:AnyView(previewSummary))
-                    .frame(width:322).background(DeskColor.panel)
-            }
-        }
+        DeskLiveStage(analysis:analysis,language:language,navigation:AnyView(navigation),
+            actions:AnyView(toolbarActions),link:liveLink,
+            receiving:rx.running && !frozen && !rx.held,hardwareAxes:hardwareAxes,hold:hold,
+            analysisMenu:AnyView(canvasMenus),sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil,
+            progress:recordProgress,controls:AnyView(acquisition.disabled(!controlsEnabled)),
+            hardwareControls:AnyView(triggerSettings.disabled(!controlsEnabled)),
+            waitingControls:AnyView(previewSummary))
     }
 
-    private func groupSummary(_ scope:DeskScopeGroup)->some View {
-        let group=console.selected
-        let active=scope.busy(group)
-        let warning = !active && (scope.issue != nil || scope.reason(console) != nil)
-        return HStack(spacing:7) {
-            Circle().fill(warning ? DeskColor.amber:active ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
-            Text(warning ? L("Check settings"):rx.status).lineLimit(1)
-            if rx.history.hits>0 {
-                Text(L("{0} triggers",rx.history.hits)).foregroundStyle(DeskColor.muted)
-            }
-        }.font(.system(size:12,weight:.medium)).monospacedDigit()
-            .accessibilityIdentifier("scope.status")
-    }
-
-    private func groupPlot(_ scope:DeskScopeGroup)->some View {
-        let plan=console.selected
-        return VStack(spacing:0) {
-            DeskScopePlot(scope:scope,members:plan.members.map(\.id),
-                scene:{scope.scene(console.selected)},running:scope.busy(plan))
-                .id(ScopePlotID(id:plan.id,source:plan.source,mode:scope.mode(plan)))
-            DeskDivider()
-            HStack(spacing:10) {
-                recordSelector
-                if let progress=recordProgress {progress}
-                Spacer()
-                if rateAvailable {triggerRateMenu}
-                Text(verbatim:compact(rx.recordSeconds,"s")).font(mono(11)).foregroundStyle(DeskColor.muted)
-            }.padding(.horizontal,16).frame(height:36)
-        }
-    }
-    private struct ScopePlotID:Hashable {
-        let id:UUID
-        let source:FleetBinding?
-        let mode:DeskScopeGroup.Mode
+    private func accepts(_ frame:LiveRefFrame)->Bool {
+        guard scope != nil,!rx.replayingRecords else {return true}
+        guard frame.settings.id==reader else {return false}
+        if !shared {return frame.settings.io.bus==nil && rx.busHistory==nil && rx.groupListener==nil}
+        return frame.settings.io.bus==(wantsListener ? .listener:.source) &&
+               (rx.busHistory != nil || rx.groupListener != nil)
     }
     private var previewSummary:some View {
         DeskSection(L("Display"), "waveform") {
@@ -1886,7 +1848,7 @@ struct DeskLiveRefDetails:View {
                 DeskHint(rx.recordProgress?.stage.caption ??
                          (rx.running ? L("Waiting for a hardware edge"):L("No trigger records yet")))
             }
-            LabeledContent(L("Vertical span"),value:"\(rx.span) mV · "+LiveRefScope.divisionLabel(rx.span))
+            LabeledContent(L("Vertical span"),value:rx.span>0 ? "\(rx.span) mV":L("Auto"))
         }
     }
 
@@ -1894,7 +1856,7 @@ struct DeskLiveRefDetails:View {
     // cancels the frame already being analyzed or queues an unbounded backlog.
     @MainActor private func followFrames() async {
         do {
-            if !canvasReady,!rx.windowed,rx.preview==nil,let recording=owner?.liveRecording,!recording.replay,recording.groups>0 {
+            if scope==nil,!canvasReady,!rx.windowed,rx.preview==nil,let recording=owner?.liveRecording,!recording.replay,recording.groups>0 {
                 let source=DeskFeed.saved(recording,recording.groups-1)
                 analysis.prepareHistory(source,wiring:owner?.devices.liveConnections)
                 frozen=try await analysis.updateFeed(source,samples:min(65536,recording.groups*2),estimate:true,after:nil) != nil
@@ -1907,10 +1869,11 @@ struct DeskLiveRefDetails:View {
             // pan and the overview ask for a view, and this loads it.
             if rx.windowed {
                 var loaded=false
-                if let record=rx.windowedRecord {
+                if let record=rx.windowedRecord,accepts(record.arm) {
+                    let scene=matchingScene()
                     do {
                         loaded=try await analysis.refreshDeep(record,window:rx.window,corrected:rx.compensateADC)
-                        if loaded {frozen=false;displayed=nil}
+                        if loaded {pairedScene=scene;frozen=false;displayed=nil}
                     } catch is CancellationError {return}
                     catch {rx.message=error.scopeDescription}
                 }
@@ -1918,13 +1881,16 @@ struct DeskLiveRefDetails:View {
                 continue
             }
             let window=rx.window
-            if let item=rx.presentation,item.revision != displayed || shown != window,rx.busHistory==nil {
+            if let item=rx.presentation,item.revision != displayed || shown != window,
+               let view=wantsListener && rx.busHistory != nil ? item.listener:item.source,accepts(view.frame) {
+                let scene=matchingScene()
                 do {
-                    let clip=try await Task.detached(priority:.userInitiated) {try DeskFeed.Clip(reference:item.source,window:window)}.value
+                    let clip=try await Task.detached(priority:.userInitiated) {try DeskFeed.Clip(reference:view,window:window)}.value
                     try Task.checkCancellation()
                     let source=DeskFeed.clip(clip)
                     if !prepared {analysis.prepareHistory(source);prepared=true}
                     if try await analysis.updateFeed(source,samples:clip.frame.count,estimate:true,after:nil) != nil {
+                        pairedScene=scene
                         displayed=item.revision
                         shown=window
                         frozen=false
@@ -2148,41 +2114,6 @@ struct DeskLiveRefDetails:View {
                     .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
             }
             Divider()
-        }
-    }
-    @ViewBuilder private var scopes:some View {
-        if let info=rx.busHistory,rx.preview != nil || rx.running || info.source.attempts>0 {
-            HStack(spacing:8) {
-                Text(verbatim:info.plan.source.id.label+" → PXI_Trig0 → "+info.plan.listener.id.label)
-                    .font(mono(12,.semibold)).foregroundStyle(DeskColor.accent)
-                if info.comparisons>0 {
-                    Text(L("Max interval error {0} ns",String(format:"%.1f",Double(info.maximumError)*6.4)))
-                        .help(L("{0} consecutive reference intervals checked",info.comparisons))
-                }
-                Spacer()
-                if let ref=rx.presentation?.timing?.reference {
-                    Text(L("Last common point · {0} ps",String(format:"%+.1f",ref.residualPS)))
-                        .foregroundStyle(DeskColor.accent)
-                } else if let clock=info.clock {
-                    Text(L("Internal timing · {0} ps",String(format:"%+.2f",clock.residualPS)))
-                        .help(L("Backplane only. Analog input and probe delays are not measured."))
-                        .foregroundStyle(DeskColor.accent)
-                } else {Text(L("Sample phase unverified")).foregroundStyle(DeskColor.amber)}
-            }.font(.caption).lineLimit(1)
-            let canLink=rx.timingShift != nil
-            LiveRefScope(display:rx.preview,setup:info.plan.source,zoom:rx.zoom,span:rx.span,waiting:rx.running,
-                         shared:$pairCursor,peer:canLink ? info.plan.listener.id:nil)
-                .frame(maxWidth:.infinity,maxHeight:.infinity)
-            LiveRefScope(display:rx.presentation?.listener,setup:info.plan.listener,zoom:rx.zoom,span:rx.span,waiting:rx.running,
-                         offsetPS:rx.timingShift,mode:rx.timeAxis,
-                         leader:LiveRefAxis(info.plan.source,frame:rx.preview?.frame,zoom:rx.zoom),
-                         shared:$pairCursor,peer:canLink ? info.plan.source.id:nil)
-                .frame(maxWidth:.infinity,maxHeight:.infinity)
-        } else {
-            LiveRefScope(display:rx.preview,setup:rx.settings,
-                         zoom:rx.zoom,span:rx.span,waiting:rx.running,
-                         progress:rx.recordProgress)
-                .frame(maxWidth:.infinity,maxHeight:.infinity)
         }
     }
     private var triggerStatus:some View {
@@ -2829,13 +2760,27 @@ struct DeskLiveRefDetails:View {
     }
     private var display:some View {
         VStack(alignment:.leading,spacing:8) {
-            if rx.busHistory != nil {
-            Picker(L("Time zoom"),selection:$rx.zoom) {
-                ForEach([1,4,16,64,256],id:\.self) {n in Text(verbatim:"\(n)×").tag(n)}
-            }
-            Picker(L("Vertical span"),selection:$rx.span) {
-                ForEach([1000,500,250,100,50,20],id:\.self) {n in Text(verbatim:"\(n) mV").tag(n)}
-            }
+            if rx.busHistory != nil,scope != nil {
+                LabeledContent(L("Time zoom")) {
+                    Menu {
+                        ForEach([1,4,16,64,256],id:\.self) {n in
+                            Button("\(n)×") {
+                                var view=analysis.horizontalView
+                                let count=max(2,view.bounds.count/n)
+                                let center=analysis.liveReferenceGuide.map {Int($0.edge.rounded())}
+                                    ?? view.index(at:0.5)
+                                view.set(first:center-count/2,count:count)
+                                analysis.moveHorizontal(view,panning:false)
+                            }
+                        }
+                    } label:{
+                        Text(verbatim:String(format:"%.3g×",analysis.horizontalView.zoom))
+                    }.disabled(!canvasReady)
+                }
+                Picker(L("Vertical span"),selection:$rx.span) {
+                    Text(L("Auto")).tag(0)
+                    ForEach([1000,500,250,100,50,20],id:\.self) {n in Text(verbatim:"\(n) mV").tag(n)}
+                }
             }
             if let shared=rx.busHistory {
                 Picker(L("Receiver time axis"),selection:$rx.timeAxis) {
@@ -3020,172 +2965,9 @@ struct DeskLiveRefDetails:View {
     }
 }
 
-/// Preserve narrow extrema when a display column covers many samples.
-/// Horizontal coordinates use the actual TDC fraction, never a software edge search.
-struct LiveRefScope:View {
-    let display:LiveRefDisplay?
-    private var frame:LiveRefFrame? {display?.frame}
-    let setup:LiveRefSettings
-    let zoom,span:Int
+enum LiveRefScope {
     static func divisionLabel(_ span:Int)->String {
         String(format:span%4==0 ? "%.1f mV/div":"%.2f mV/div",Double(span)/8)
-    }
-    let waiting:Bool
-    var progress:RecordRing.Progress?=nil
-    private var emptyText:String {
-        if let stage=progress?.stage,stage != .waiting {return stage.caption}
-        return waiting ? L("Waiting for a hardware edge"):L("No trigger records yet")
-    }
-    var offsetPS:Double?=nil
-    var mode:LiveBusTiming.Axis = .local
-    var leader:LiveRefAxis?=nil
-    var shared:Binding<LiveRefCursor>?=nil
-    var peer:FleetBinding?=nil
-    @State private var local=LiveRefCursor()
-    private var pointer:Binding<LiveRefCursor> {shared ?? $local}
-    private var cursor:Double? {pointer.wrappedValue.position(on:source.id,pairedWith:peer)}
-    private func hover(_ x:Double?) {
-        var p=pointer.wrappedValue
-        p.hover(on:source.id,peer:peer,at:x)
-        if p != pointer.wrappedValue {pointer.wrappedValue=p}
-    }
-    private var source:LiveRefSettings {frame?.settings ?? setup}
-    private var axis:LiveRefAxis {LiveRefAxis(setup,frame:frame,zoom:zoom,offsetPS:offsetPS,leader:leader)}
-    private var width:Double {axis.width}
-    private var center:Double {span==1000 || source.io.source != .local ? 0:source.levelMV}
-
-    var body:some View {
-        VStack(spacing:8) {
-            HStack(spacing:14) {
-                if let bus=source.io.bus {
-                    Text(verbatim:source.id.label+" · "+(bus == .listener ? "PXI_Trig0":source.io.label(source.input)))
-                        .font(mono(11,.semibold))
-                }
-                ForEach(0..<2,id:\.self) {input in
-                    Text(verbatim:"CH \(input)").font(mono(12,.semibold)).foregroundStyle(DeskColor.trace("A\(input)"))
-                }
-                if let frame,let display,let cursor,let i=axis.visibleSample(cursor,count:frame.points) {
-                    let levels=display.tracks.map {$0.value(i).map {String(format:"%+.2f",$0)} ?? "—"}
-                    Text(verbatim:axis.cursorLabel(i)+"   "+levels.joined(separator:"  /  ")+" mV")
-                        .font(mono(11))
-                } else if frame != nil,cursor != nil {
-                    Text(L("Outside this record")).font(mono(11)).foregroundStyle(DeskColor.muted)
-                } else if let frame {
-                    Text(verbatim:"REF \(frame.reference)").font(mono(11)).foregroundStyle(DeskColor.muted)
-                }
-                Spacer()
-                if let offsetPS {
-                    let dt=String(format:"%+.3f",offsetPS/1000)
-                    Text(mode == .relative ? L("Relative · {0} ns",dt):
-                        mode == .backplane ? L("Backplane · {0} ns",dt):L("Common point · {0} ns",dt))
-                        .foregroundStyle(DeskColor.accent).font(mono(10))
-                } else if frame != nil && mode != .local {
-                    Text(L("Local time only")).foregroundStyle(DeskColor.amber).font(mono(10))
-                }
-                if let q=source.io.clockInput {
-                    Text(verbatim:String(format:"CLK IN  %.6g GS/s",Double(q.rate)/1e9)).font(mono(11))
-                }
-                Text(verbatim:String(format:"%.2f %@/div   ",axis.division,axis.scale.unit)+Self.divisionLabel(span))
-                    .font(mono(11)).foregroundStyle(DeskColor.muted)
-            }.lineLimit(1)
-            GeometryReader {bounds in
-                Canvas {context,size in draw(&context,size)}
-                    .contentShape(Rectangle())
-                    .onContinuousHover {phase in
-                        if case let .active(p)=phase,bounds.size.width>64 {
-                            hover((p.x-52)/(bounds.size.width-64))
-                        } else {hover(nil)}
-                    }
-                    .onDisappear {hover(nil)}
-            }
-            .background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
-            .overlay(RoundedRectangle(cornerRadius:9).stroke(DeskColor.line))
-        }
-    }
-
-    private func draw(_ context:inout GraphicsContext,_ size:CGSize) {
-        let w=size.width-64,h=size.height-50
-        guard w>40,h>40 else {return}
-        context.translateBy(x:52,y:19)
-        func line(_ a:CGPoint,_ b:CGPoint,_ color:Color,_ dash:[CGFloat]=[]) {
-            var path=Path()
-            path.move(to:a);path.addLine(to:b)
-            context.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:1,dash:dash))
-        }
-        func text(_ label:String,_ point:CGPoint,_ anchor:UnitPoint = .center) {
-            context.draw(Text(verbatim:label).font(mono(10)).foregroundColor(DeskColor.muted),at:point,anchor:anchor)
-        }
-        func y(_ value:Double) -> Double {h*(0.5-(value-center)/Double(span))}
-        for i in 0...8 {
-            let row=h*Double(i)/8
-            line(CGPoint(x:0,y:row),CGPoint(x:w,y:row),DeskColor.line)
-            if i%2==0 {
-                let value=center+Double(4-i)*Double(span)/8
-                text(SenseChoice.text(mv:value),CGPoint(x:-6,y:row),.trailing)
-            }
-        }
-        let reference=axis.marker*w
-        func extent(_ label:String)->Double {
-            context.resolve(Text(verbatim:label).font(mono(10))).measure(in:size).width
-        }
-        let zero=extent(axis.zeroLabel)/2+8
-        for i in 0...10 {
-            let column=w*Double(i)/10
-            line(CGPoint(x:column,y:0),CGPoint(x:column,y:h),DeskColor.line)
-            guard i%2==0 else {continue}
-            let label=axis.label(Double(i)/10)
-            // The trigger can be anywhere. Its label has priority.
-            let long=extent(label),left=i==0 ? 0:i==10 ? column-long:column-long/2
-            if left>reference+zero || left+long<reference-zero {
-                text(label,CGPoint(x:column,y:h+15),i==0 ? .leading:i==10 ? .trailing:.center)
-            }
-        }
-        text(axis.zeroLabel,CGPoint(x:reference,y:h+15))
-        if source.io.localComparator {
-            let trip=y(frame?.estimatedTripMV ?? source.levelMV)
-            line(CGPoint(x:0,y:trip),CGPoint(x:w,y:trip),DeskColor.trace("A\(source.input)").opacity(0.68),[5,5])
-        }
-        line(CGPoint(x:reference,y:0),CGPoint(x:reference,y:h),DeskColor.amber.opacity(0.72),[3,4])
-        var marker=Path()
-        marker.move(to:CGPoint(x:reference-5,y:-8));marker.addLine(to:CGPoint(x:reference+5,y:-8))
-        marker.addLine(to:CGPoint(x:reference,y:0));marker.closeSubpath()
-        context.fill(marker,with:.color(DeskColor.amber))
-        guard let display else {
-            context.draw(Text(emptyText).font(.headline).foregroundColor(DeskColor.muted),
-                         at:CGPoint(x:w/2,y:h*0.29))
-            return
-        }
-        context.clip(to:Path(CGRect(x:0,y:0,width:w,height:h)))
-        let left=axis.left
-        let pixels=max(2,Int(w))
-        for input in [1-source.input,source.input] {
-            let values=display.tracks[input].mv
-            var path=Path()
-            func point(_ i:Int) {
-                let p=CGPoint(x:(Double(i)-left)*w/width,y:y(values[i]))
-                if path.isEmpty {path.move(to:p)} else {path.addLine(to:p)}
-            }
-            if width<=Double(2*pixels) {
-                let first=max(values.startIndex,Int(floor(left))),last=min(values.endIndex-1,Int(ceil(left+width)))
-                guard first<=last else {continue}
-                for i in first...last {point(i)}
-            } else {
-                for x in 0..<pixels {
-                    let i=max(values.startIndex,Int(ceil(left+width*Double(x)/Double(pixels))))
-                    let end=min(values.endIndex,Int(ceil(left+width*Double(x+1)/Double(pixels))))
-                    guard i<end else {continue}
-                    var low=i,high=i
-                    for j in (i+1)..<end {
-                        if values[j]<values[low] {low=j}
-                        if values[j]>values[high] {high=j}
-                    }
-                    point(min(low,high))
-                    if low != high {point(max(low,high))}
-                }
-            }
-            context.stroke(path,with:.color(DeskColor.trace("A\(input)")),lineWidth:1.15)
-        }
-        if let cursor {line(CGPoint(x:cursor*w,y:0),CGPoint(x:cursor*w,y:h),.white.opacity(0.6))}
     }
 }
 #endif

@@ -66,9 +66,109 @@ final class DeskScopeGroup: ObservableObject {
         if let saved=shared[plan.id],saved.pair==pair {saved.shape.apply(rx)}
     }
 
-    @Published var inspecting=false
+    // Picking a waveform is a display operation. In shared modes, the
+    // member driving PXI_Trig0 changes only in the source control.
+    @Published private var analysisInputs=[UUID:ScopeInput]()
+    func analysisInput(_ plan:FleetPlan)->ScopeInput? {
+        if let saved=analysisInputs[plan.id],plan.members.contains(where:{$0.id==saved.card}) {
+            return saved
+        }
+        return focus(plan).map {ScopeInput(card:$0,channel:0)}
+    }
+    func inspect(_ input:ScopeInput,console:DeskFleetConsole) {
+        let plan=console.selected
+        guard plan.members.contains(where:{$0.id==input.card}),(0...1).contains(input.channel) else {return}
+        if mode(plan) == .independent {select(input.card,console:console)}
+        if analysisInputs[plan.id] != input {analysisInputs[plan.id]=input}
+        if layout.hidden.contains(input) {layout.hidden.remove(input)}
+    }
+    func selectFocus(_ id:FleetBinding,console:DeskFleetConsole) {
+        let plan=console.selected
+        select(id,console:console)
+        if focus(console.selected)==id {
+            inspect(.init(card:id,channel:analysisInput(plan)?.channel ?? 0),console:console)
+        }
+    }
+    // Only an explicit transition to software Live issues this request.
+    // Inventory scans, view reconstruction and library navigation do not.
+    struct Entry:Identifiable,Equatable {
+        let id=UUID()
+        let plan:FleetPlan
+    }
+    @Published private(set) var softwareEntry:Entry?
+    func requestLive(_ console:DeskFleetConsole) {
+        guard softwareEntry==nil,!console.inUse(console.selected.id),
+              console.selected.buffer==nil,!anyRunning else {return}
+        softwareEntry=Entry(plan:console.selected)
+    }
+    func cancelLive() {if softwareEntry != nil {softwareEntry=nil}}
+    // Auto Setup can look beyond the preview, but never changes a
+    // running acquisition or the plan attached to a retained recording.
+    private struct RateDraft {
+        let plan:FleetPlan
+        var rates=[FleetBinding:RollingRate]()
+    }
+    private var nextRates=[UUID:RateDraft]()
+    func suggest(_ rate:RollingRate,for id:FleetBinding,in plan:FleetPlan) {
+        guard plan.buffer==nil,plan.members.contains(where:{$0.id==id}),
+              plan.source==nil || rate.pairSelector != nil else {return}
+        var draft=nextRates[plan.id] ?? RateDraft(plan:plan)
+        if draft.plan != plan {draft=RateDraft(plan:plan)}
+        draft.rates[plan.source ?? id]=rate
+        nextRates[plan.id]=draft
+        objectWillChange.send()
+    }
+    func suggestedRate(_ plan:FleetPlan,member:FleetBinding)->RollingRate? {
+        guard let draft=nextRates[plan.id],draft.plan==plan else {return nil}
+        return draft.rates[plan.source ?? member]
+    }
+    func applyRates(_ console:DeskFleetConsole) {
+        let plan=console.selected
+        guard !locked(console),let draft=nextRates.removeValue(forKey:plan.id),draft.plan==plan else {return}
+        console.edit {next in
+            for i in next.members.indices {
+                guard let r=draft.rates[next.source ?? next.members[i].id] else {continue}
+                next.members[i].rate=r
+                next.members[i].windowMiB=max(r.minimumWindowMiB,next.members[i].windowMiB)
+            }
+        }
+    }
     @Published var configuring=false
     @Published var layout=ScopeLayout()
+    var transfer:ScopeTransfer?
+    // A draft belongs to a physical input on the current driver binding.
+    // It carries no sample buffers and cannot arm a hardware source.
+    struct SoftwareSetup:Equatable {
+        var settings=TriggerSearch(hysteresis:2,pretrigger:500,length:2000)
+        var armed=false
+        var millivolts=false
+        func adjusted(_ scale:TriggerScale?)->TriggerSearch? {
+            let estimated=scale?.estimated==true
+            guard millivolts != estimated else {return settings}
+            guard let c=scale?.calibration,c.mvPerCode>0 else {return nil}
+            var draft=settings
+            if estimated {
+                draft.level=settings.level*c.mvPerCode+c.zeroMV
+                draft.hysteresis=settings.hysteresis*c.mvPerCode
+            } else {
+                draft.level=(settings.level-c.zeroMV)/c.mvPerCode
+                draft.hysteresis=settings.hysteresis/c.mvPerCode
+            }
+            return draft
+        }
+    }
+    var software=[ScopeInput:SoftwareSetup]()
+    // Only coordinates survive changing the reader. Never retain a closed
+    // recording or restore a position into a different capture.
+    var bufferPosition:(id:UUID,segment:Int,page:Int)?
+    var rollingPosition:(id:UUID,secondsBehind:Double)?
+    private var initializedProbes=Set<ScopeInput>()
+    func prepareProbes(_ plan:FleetPlan,from wiring:DeskConnections) {
+        for key in ScopeInput.list(plan.members.map(\.id)) where initializedProbes.insert(key).inserted {
+            guard let role=DeskLiveGroup.roles[key.card.port] else {continue}
+            if wiring[role,key.channel] {layout.probe10.insert(key)}
+        }
+    }
     @Published var issue:String?
     @Published private(set) var resolvingLaunch=false
 
@@ -112,7 +212,7 @@ final class DeskScopeGroup: ObservableObject {
     }
     func locked(_ console:DeskFleetConsole)->Bool {
         let plan=console.selected
-        return console.inUse(plan.id) || cards(plan).contains {$0.running || $0.openingRecords} ||
+        return softwareEntry != nil || console.inUse(plan.id) || cards(plan).contains {$0.running || $0.openingRecords} ||
             plan.members.contains {console.operations[$0.id] != nil}
     }
     func busy(_ plan:FleetPlan)->Bool {cards(plan).contains(where:\.running)}
@@ -143,8 +243,13 @@ final class DeskScopeGroup: ObservableObject {
             rx.archive==nil && rx.history.frames.isEmpty {
             receivers[id]=nil;subscriptions[id]=nil
         }
+        software=software.filter {ids.contains($0.key.card)}
         let groupIDs=Set(console.groups.map(\.id))
+        nextRates=nextRates.filter {console.groups.contains($0.value.plan)}
         active=active.filter {groupIDs.contains($0.key)}
+        analysisInputs=analysisInputs.filter {groupID,input in
+            console.groups.contains { $0.id==groupID && $0.members.contains {$0.id==input.card} }
+        }
         independent=independent.filter {groupIDs.contains($0.key)}
         phasePair=phasePair.filter {groupIDs.contains($0.key)}
         let plan=console.selected
@@ -168,6 +273,7 @@ final class DeskScopeGroup: ObservableObject {
             if wasPhase {phasePair[plan.id]=console.selected.ordered.map(\.id)}
         }
         active[plan.id]=id
+        analysisInputs[plan.id]=nil
         issue=nil
         reconcile(console)
     }
@@ -178,6 +284,7 @@ final class DeskScopeGroup: ObservableObject {
         guard !locked(console),plan.buffer==nil,plan.members.contains(where:{$0.id==id}),
               plan.source==nil || plan.source==id else {return}
         select(id,console:console)
+        nextRates[plan.id]=nil
         console.change(id,rate:rate,window:window)
     }
     func choose(_ next:Mode,console:DeskFleetConsole,rolling:Bool=false) {
@@ -202,7 +309,6 @@ final class DeskScopeGroup: ObservableObject {
         }
         phasePair[plan.id]=next == .phase ? console.selected.ordered.map(\.id):nil
         issue=nil
-        inspecting=false
         reconcile(console)
     }
     private func restoreRates(_ plan:inout FleetPlan) {
@@ -227,7 +333,6 @@ final class DeskScopeGroup: ObservableObject {
             console.edit {$0.buffer = .init(segments:max(2,$0.buffer?.segments ?? 2),analog:true)}
         }
         phasePair[plan.id]=nil
-        inspecting=false
         issue=nil
         reconcile(console)
     }
@@ -336,7 +441,6 @@ final class DeskScopeGroup: ObservableObject {
     func leavePhase(_ console:DeskFleetConsole) {
         phasePair[console.selected.id]=nil
         issue=nil
-        inspecting=false
     }
     func stop(_ plan:FleetPlan) {cards(plan).forEach {$0.halt()}}
     func stopAll() {receivers.values.forEach {$0.halt()}}

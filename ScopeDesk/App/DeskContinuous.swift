@@ -15,11 +15,21 @@ final class DeskContinuous: @unchecked Sendable {
         let unit:String
         let columns:[String]
         let phaseVerified:Bool
+        // Transport roles A/B do not identify an arbitrary chassis slot.
+        var physicalPorts:[Int]?
+        var displayCards:[String] {physicalPorts?.map {"P"+String($0)} ?? cards}
+        static func valid(_ ports:[Int]?,for cards:[String])->Bool {
+            guard let ports else {return true}
+            return ports.count==cards.count && Set(ports).count==ports.count &&
+                ports.allSatisfy {(0...255).contains($0) && $0 != 4} &&
+                (ports.count==1 || ports==[2,3])
+        }
     }
     let url:URL
     let memory:RollingMemory
     let cards:[String]
     let peer:RollingMemory?
+    let physicalPorts:[Int]?
     let first:UInt64
     let limit:UInt64?
     private let lock=NSLock()
@@ -28,21 +38,28 @@ final class DeskContinuous: @unchecked Sendable {
     var groups:UInt64 {lock.withLock {written}}
     var finishing:Bool {lock.withLock {end != nil}}
 
-    private static func upper(_ memory:RollingMemory)->UInt64 {
+    private static func upper(_ memory:RollingMemory,_ peer:RollingMemory?)->UInt64 {
         let a=memory.progress.groups.upperBound
-        guard let b=memory.companion else {return a}
+        guard let b=peer else {return a}
         return min(a,b.progress.groups.upperBound)
     }
 
-    init(memory:RollingMemory,card:String,url:URL,seconds:Double=0,samples:Int?=nil) throws {
-        guard ["A","B"].contains(card),memory.companion==nil || card=="A",
+    init(memory:RollingMemory,card:String,url:URL,seconds:Double=0,samples:Int?=nil,
+         sharedPeer:RollingMemory?=nil,physicalPorts:[Int]?=nil) throws {
+        let peer=sharedPeer ?? memory.companion
+        let cards=peer==nil ? [card]:["A","B"]
+        guard ["A","B"].contains(card),peer==nil || card=="A",
+              Index.valid(physicalPorts,for:cards),
+              sharedPeer==nil || (memory.companion==nil && sharedPeer !== memory && physicalPorts==[2,3] &&
+                  sharedPeer?.companion==nil && sharedPeer?.rate==memory.rate && sharedPeer?.capacity==memory.capacity),
               seconds.isFinite,(0...86400).contains(seconds),url.isFileURL,
               url.pathExtension.lowercased()=="scope" else {throw RollingMemory.invalid}
         self.memory=memory
-        self.peer=memory.companion
-        self.cards=memory.companion==nil ? [card]:["A","B"]
+        self.peer=peer
+        self.cards=cards
+        self.physicalPorts=physicalPorts
         self.url=url
-        let start=Self.upper(memory)
+        let start=Self.upper(memory,peer)
         first=start
         if let samples {
             // Each group contains two samples per input. Never round a point request.
@@ -54,12 +71,13 @@ final class DeskContinuous: @unchecked Sendable {
     }
 
     func finish() {
-        let boundary=Self.upper(memory)
+        let boundary=Self.upper(memory,peer)
         lock.withLock {if end==nil {end=boundary}}
     }
 
     init(recording:SD200LiveRecording,url:URL) {
         self.url=url
+        physicalPorts=nil
         memory=recording.memory
         peer=recording.companion?.memory
         cards=recording.companion==nil ? [recording.receipt.card]:["A","B"]
@@ -101,7 +119,7 @@ final class DeskContinuous: @unchecked Sendable {
             var pending=rings.map {_ in Data()}
             while true {
                 try Task.checkCancellation()
-                let available=Self.upper(memory)
+                let available=Self.upper(memory,peer)
                 let stop=lock.withLock {end}
                 let target=min(limit ?? UInt64.max,stop ?? UInt64.max)
                 if cursor>=target {break}
@@ -164,7 +182,8 @@ final class DeskContinuous: @unchecked Sendable {
             guard count>0 else {throw ScopeError(L("No complete samples were recorded. Check available disk space and the Live window."))}
             let index=Index(format:"SDSCOPE2",cards:cards,firstGroup:first,groups:count,
                 rate:memory.rate,nominalSamplesPerSecond:memory.rate.samplesPerSecond,complete:complete,
-                unit:"code",columns:cards.count==2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor):ScopeFrame.streamPairLabels(memory.rate.divisor),phaseVerified:false)
+                unit:"code",columns:cards.count==2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor):ScopeFrame.streamPairLabels(memory.rate.divisor),phaseVerified:false,
+                physicalPorts:physicalPorts)
             var header=Self.magic
             header.append(try JSONEncoder().encode(index))
             guard header.count<=Self.headerSize-32 else {throw RollingMemory.invalid}
@@ -211,6 +230,7 @@ final class DeskContinuousFile:Sendable {
         let info=try JSONDecoder().decode(DeskContinuous.Index.self,from:data.dropFirst(8).dropLast(32))
         let columns=info.cards.count==2 ? ScopeFrame.jointStreamLabels(info.rate.divisor):ScopeFrame.streamPairLabels(info.rate.divisor)
         guard info.format=="SDSCOPE2",[["A"],["B"],["A","B"]].contains(info.cards),
+              DeskContinuous.Index.valid(info.physicalPorts,for:info.cards),
               info.groups>0,info.groups<UInt64(Int.max/32),info.firstGroup<UInt64(Int.max/32),
               info.unit=="code",!info.phaseVerified,info.nominalSamplesPerSecond==info.rate.samplesPerSecond,
               info.columns==columns,try input.seekToEnd()==DeskContinuous.length(info.groups,info.cards.count)
@@ -259,7 +279,8 @@ final class DeskContinuousFile:Sendable {
             }
         }
         return try DeskFeed.decode(blocks,card:index.cards.joined(),first:index.firstGroup+UInt64(start),
-            divisor:index.rate.divisor,paired:true,scales:nil,estimate:false,position:UInt64(start),live:true,archive:true)
+            divisor:index.rate.divisor,paired:true,scales:nil,estimate:false,position:UInt64(start),live:true,archive:true,
+            physicalPorts:index.physicalPorts)
     }
 
     func export(to output:URL,numpy:Bool)throws {

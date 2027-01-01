@@ -1,6 +1,6 @@
-#if PXIE_NATIVE_DESK && os(macOS)
 import SwiftUI
 
+#if PXIE_NATIVE_DESK && os(macOS)
 extension ScopeInput {
     var color:Color {
         if card.port==2 || card.port==3 {
@@ -9,413 +9,438 @@ extension ScopeInput {
         let hue=(0.071+Double(card.port)*0.61803399+Double(channel)*0.42).truncatingRemainder(dividingBy:1)
         return Color(hue:hue,saturation:0.55,brightness:1)
     }
+    var short:String {card.label+"·CH"+String(channel)}
 }
 
-struct DeskScopePlot:View {
-    @ObservedObject var scope:DeskScopeGroup
-    let members:[FleetBinding]
+/// A focus change never transfers a hardware lease. The analysis model
+/// owns one native sample grid. Peers use physical time, even when one
+/// module has thousands of times more points than the other.
+@MainActor struct ScopeLiveLink {
+    let scope:DeskScopeGroup
+    let console:DeskFleetConsole
+    let rolling:Bool
+    let running:Bool
+    var held=false
+    var spanMV:Double?=nil
     let scene:()->ScopeScene?
-    var running=false
-    var rolling=false
-    var extra:AnyView?
-    @State private var sampler=ScopeSampler()
-    @State private var snapshot=Snapshot()
-    @State private var error:String?
-    @State private var cursor:Double?
-    @State private var pinnedTime:Double?
-    @State private var drag:ScopeCamera?
-    @State private var adjusting:ScopeInput?
-    private static let left=93.0,right=12.0
-    private let top=10.0,bottom=29.0
+    var plan:FleetPlan {console.selected}
+    var input:ScopeInput? {scope.analysisInput(plan)}
+    var inputs:[ScopeInput] {ScopeInput.list(plan.members.map(\.id))}
+    var focus:FleetBinding? {input?.card}
+    var rollingGroup:[RollingMemory] {
+        guard rolling,plan.timing == .sharedStart,let run=console.running[plan.id] else {return []}
+        return plan.ordered.compactMap {run.memories[$0.id]}
+    }
+    var layout:ScopeLayout {scope.layout}
+    var shown:[ScopeInput] {layout.shown(inputs)}
 
-    private struct Snapshot {
-        var full=ScopeSpan(lower:-1,upper:1)
-        var window=ScopeSpan(lower:-1,upper:1)
-        var minimum=1.0
-        var lines=[ScopeInput:ScopeLine]()
-        var timing=""
-        var warning=false
-        var stamps=[ScopeTrace.Stamp]()
+    func select(_ key:ScopeInput,_ desk:DeskModel) {
+        if desk.serial>1,key.card==focus,desk.frame.channels.indices.contains(key.channel) {
+            desk.selectInput(desk.frame.channels[key.channel])
+        }
+        if key.card != focus,desk.serial>1,let saved=desk.liveGrid,saved.page==desk.page.id {
+            scope.transfer=ScopeTransfer(from:desk,grid:saved.axis,plan:plan,to:key,rolling:rolling)
+        }
+        scope.inspect(key,console:console)
     }
-    private struct Work:Equatable {
-        let members:[FleetBinding]
-        let camera:ScopeCamera
-        let running:Bool
+    func toggle(_ key:ScopeInput,_ desk:DeskModel) {
+        scope.layout.toggle(key,among:inputs)
+        if let input,!shown.contains(input),let first=shown.first {select(first,desk)}
     }
-    private var inputs:[ScopeInput] {ScopeInput.list(members)}
-    private var shown:[ScopeInput] {scope.layout.shown(inputs)}
-    private var window:ScopeSpan {snapshot.window}
-    private var point:Double? {pinnedTime ?? cursor.map(window.time)}
-    private var marker:Double? {
-        guard let time=point,time>=window.lower,time<=window.upper else {return nil}
-        return window.position(time)
+    func move(_ key:ScopeInput,to n:Int) {
+        var order=shown
+        guard let i=order.firstIndex(of:key),order.indices.contains(n),i != n else {return}
+        order.remove(at:i)
+        order.insert(key,at:n)
+        scope.layout.order=order
     }
-    private var anchor:Double {
-        if let marker {return marker}
-        return rolling ? 1:min(1,max(0,window.position(0)))
+    func restoreSoftware(_ desk:DeskModel) {
+        guard rolling,let input else {return}
+        let saved=scope.software[input]
+        if desk.serial==1 {
+            guard !running,console.displayedRecording==nil else {return}
+            let setup=saved ?? .init()
+            desk.trigger=setup.settings
+            desk.armed=setup.armed
+        } else if let saved,desk.frame.channels.count==2 {
+            desk.selectTriggerInput(desk.frame.channels[input.channel])
+            if let adjusted=saved.adjusted(desk.triggerScale) {
+                desk.trigger=adjusted
+                desk.armed=saved.armed
+                if saved.armed {desk.search(keepingView:true)}
+            } else {desk.armed=false}
+        }
     }
+    func rememberSoftware(_ desk:DeskModel) {
+        guard rolling,let input,!desk.hasDDC,desk.pcmBus==nil else {return}
+        let key:ScopeInput
+        let mv:Bool
+        if desk.serial>1 {
+            guard let i=desk.frame.channels.firstIndex(of:desk.triggerChannel),i<2 else {return}
+            key=ScopeInput(card:input.card,channel:i)
+            mv=desk.frame.unit==ScopeFrame.estimatedMV
+        } else {
+            guard !running,console.displayedRecording==nil else {return}
+            key=input;mv=scope.software[input]?.millivolts ?? false
+        }
+        scope.software[key] = .init(settings:desk.trigger,armed:desk.armed,millivolts:mv)
+    }
+    func applySelection(_ desk:DeskModel,force:Bool=false) {
+        guard let input else {return}
+        desk.livePort=input.card.port
+        if desk.stacked==layout.overlay {desk.stacked = !layout.overlay}
+        guard desk.serial>1,desk.frame.channels.count==2,!desk.hasDDC,desk.pcmBus==nil else {return}
+        desk.liveProbes((0...1).map {layout.probe10.contains(.init(card:input.card,channel:$0)) ? 10:1})
+        if force {
+            let name=desk.frame.channels[input.channel]
+            if desk.primary != name {desk.selectInput(name)}
+        }
+    }
+    var waiting:String {
+        if inputs.isEmpty {return L("Select one or more modules.")}
+        if rolling {return running ? L("Waiting for data"):L("Stopped")}
+        return running ? L("Waiting for a hardware edge"):L("No trigger records yet")
+    }
+}
 
-    private func zoom(_ factor:Double,at x:Double) {
-        scope.layout.camera.zoom(factor,full:snapshot.full,anchor:x,minimum:snapshot.minimum)
-    }
-    private func position(_ x:CGFloat,_ width:CGFloat)->Double {
-        (x-Self.left)/max(1,width-Self.left-Self.right)
-    }
-    private func move(_ amount:Double) {
-        scope.layout.camera.pan(amount*window.width,full:snapshot.full,minimum:snapshot.minimum)
-    }
-    private func probe(_ key:ScopeInput)->Double {
-        scope.layout.probe10.contains(key) && snapshot.lines[key]?.millivolts != false ? 10:1
-    }
-    private func gain(_ key:ScopeInput)->Double {scope.layout.gain[key] ?? 1}
-    private func value(_ v:Double,key:ScopeInput)->String {
-        let useMV=snapshot.lines[key]?.millivolts != false
-        return useMV ? compact(v*probe(key)*0.001,"V",digits:4):String(format:"%.0f",v)+" "+L("code")
-    }
+/// The domain for both the original TimePlot and every extra trace.
+/// Display decimation changes the spacing of the primary page, never the
+/// sampling interval of any other input. Peer data stays out of DeskPage.
+struct ScopeGrid:Equatable,Sendable {
+    var firstNS:Double
+    var stepNS:Double
+    var display:ScopeSpan
+    func time(_ i:Int)->Double {firstNS+Double(i)*stepNS}
 
-    private func channel(_ key:ScopeInput)->some View {
-        let on=shown.contains(key)
-        return HStack(spacing:1) {
-            Button {
-                scope.layout.toggle(key,among:inputs)
-            } label:{
-                HStack(spacing:5) {
-                    Image(systemName:on ? "checkmark.square.fill":"square")
-                    Text(verbatim:key.name).font(mono(11,.semibold))
-                }.padding(.horizontal,members.count>2 ? 3:6).frame(height:26).contentShape(Rectangle())
-            }.disabled(on && shown.count==1).help(L("Show or hide {0}",key.name))
-                .accessibilityIdentifier("scope.trace.\(key.card.port).\(key.channel)")
-                .accessibilityValue(on ? L("Visible"):L("Hidden"))
-            Button {adjusting=key} label:{
-                Image(systemName:"chevron.down").font(.system(size:9,weight:.bold))
-                    .frame(width:20,height:26).contentShape(Rectangle())
-            }.help(L("Channel settings")).accessibilityLabel(key.name+" · "+L("Channel settings"))
-        }.buttonStyle(.plain).foregroundStyle(on ? key.color:DeskColor.muted)
-            .background(on ? key.color.opacity(0.10):DeskColor.raised,in:RoundedRectangle(cornerRadius:6))
-            .contextMenu {actions(key)}
+    @MainActor init?(_ desk:DeskModel,trace:ScopeTrace,shared:Bool) {
+        guard desk.serial>1,let dt=desk.frame.intervalS,dt>0,dt.isFinite else {return nil}
+        let step=dt*1e9
+        var first=desk.frame.startS.map {$0*1e9} ?? 0
+        if let (_,progress)=trace.streaming {
+            // Shared pulses have a common group index. In independent
+            // mode the only comparable origin is each card's own tail.
+            if shared || desk.frame.metadata.details["retainedGroups"] != nil {
+                let width=desk.frame.metadata.details["liveStride"].flatMap(Int.init) ?? 1
+                let start=desk.frame.metadata.details["firstGroupSinceArm"].flatMap(UInt64.init)
+                let base=Double(start.map {$0*2} ?? UInt64(desk.frame.first)*UInt64(width))
+                let sampled=(desk.frame.startS ?? 0)*1e9/trace.clock.stepNS
+                let exact=abs(sampled-base)<2 ? sampled.rounded():base
+                first=(exact-Double(progress.groups.upperBound*2-1))*trace.clock.stepNS
+            } else if let window=desk.historyTrace {
+                first = -Double(window.behind+window.span-1)*trace.clock.stepNS
+            } else {
+                first = -Double(desk.frame.count-1)*step
+            }
+        } else {
+            if let guide=desk.liveReferenceGuide {first = -guide.edge*step}
+            first+=trace.clock.shiftPS/1000
+        }
+        let n=Double(max(1,desk.viewport.range.count-1))
+        let leading=Double(desk.viewport.range.lowerBound)-n*desk.displayOffset/desk.pendingTimeScale
+        let lo=first+leading*step,hi=lo+n*step/desk.pendingTimeScale
+        guard lo.isFinite,hi.isFinite,hi>lo else {return nil}
+        firstNS=first;stepNS=step;display = .init(lower:lo,upper:hi)
     }
-    @ViewBuilder private func actions(_ key:ScopeInput)->some View {
-        Button(L("Solo {0}",key.name)) {scope.layout.solo(key,among:inputs)}
-        Button(L("Show all channels")) {scope.layout.hidden.subtract(inputs)}
-        Button(L("Reset vertical scale")) {scope.layout.gain[key]=nil;scope.layout.offset[key]=nil}
+}
+
+/// Transfer a zoom and cursors as physical times, never as sample
+/// indices. Switching the analysis input neither moves the reference
+/// nor resamples either record. Clamp to the reader's actual bounds.
+struct ScopeTransfer {
+    let plan:FleetPlan
+    let target:ScopeInput
+    let rolling:Bool
+    let window:ScopeSpan
+    let cursors:(Double,Double)?
+    let gate:DeskGate
+
+    @MainActor init(from desk:DeskModel,grid:ScopeGrid,plan:FleetPlan,to target:ScopeInput,rolling:Bool) {
+        self.plan=plan;self.target=target;self.rolling=rolling
+        window=grid.display
+        cursors=desk.cursors ? (grid.time(desk.a),grid.time(desk.b)):nil
+        gate=desk.gate
     }
-    private func settings(_ key:ScopeInput)->some View {
-        let line=snapshot.lines[key]
-        return VStack(alignment:.leading,spacing:12) {
-            HStack {
-                Text(verbatim:key.name).font(mono(14,.semibold)).foregroundStyle(key.color)
-                Spacer()
-                if let line {
-                    Text(verbatim:line.lanes).font(mono(11)).foregroundStyle(DeskColor.muted)
+    @MainActor func apply(_ desk:DeskModel,grid:ScopeGrid) {
+        var view=desk.horizontalView
+        let width=Double(desk.historyTrace?.span ?? desk.frame.count)/Double(max(1,desk.frame.count))
+        func index(_ ns:Double)->Double {(ns-grid.firstNS)/grid.stepNS}
+        let lower=index(window.lower),upper=index(window.upper)
+        if lower.isFinite,upper.isFinite,lower<Double(desk.frame.count),upper>=0 {
+            let origin=desk.historyTrace==nil ? 0:view.range.lowerBound
+            let first=Double(origin)+lower*width
+            let count=max(2,(upper-lower+1)*width)
+            if let start=Int(exactly:first.rounded()),let n=Int(exactly:count.rounded()) {
+                view.set(first:start,count:n)
+                if view != desk.horizontalView {desk.moveHorizontal(view,panning:false)}
+            }
+        }
+        if let (left,right)=cursors {
+            func local(_ ns:Double)->Int {
+                let value=index(ns).rounded()
+                return Int(max(0,min(Double(desk.frame.count-1),value)))
+            }
+            desk.a=local(left);desk.b=local(right)
+            desk.cursors=true
+        }
+        desk.gate=gate
+    }
+}
+
+struct ScopePeers {
+    var grid:ScopeGrid?
+    var lines=[ScopeInput:ScopeLine]()
+    var timing=""
+    var warning=false
+    var stats=[ScopeInput:TraceMetrics]()
+    var frame:UUID?
+    var stamps=[ScopeTrace.Stamp]()
+    var window:ScopeSpan?
+}
+
+/// Composition for the standard toolbar, TimePlot and measurements table.
+/// A side trace is never treated as an array indexed on the primary card.
+@MainActor struct ScopePresentation {
+    let link:ScopeLiveLink
+    let peers:ScopePeers
+    let ready:Bool
+    var inputs:[ScopeInput] {link.inputs}
+    func localName(_ key:ScopeInput,_ desk:DeskModel)->String? {
+        guard ready,key.card==link.focus,desk.frame.channels.indices.contains(key.channel) else {return nil}
+        return desk.frame.channels[key.channel]
+    }
+    func name(_ key:ScopeInput,_ desk:DeskModel)->String {localName(key,desk) ?? key.short}
+    func key(_ name:String,_ desk:DeskModel)->ScopeInput? {
+        inputs.first {self.name($0,desk)==name}
+    }
+    func scale(_ key:ScopeInput,_ desk:DeskModel)->TriggerScale? {
+        if let name=localName(key,desk) {
+            if var s=desk.adcScale(name) {s.probeFactor=factor(key);return s}
+            if desk.frame.unit==ScopeFrame.estimatedMV {
+                return .init(calibration:nil,estimated:true,probeFactor:factor(key))
+            }
+            if desk.frame.unit != "code" {return nil}
+        }
+        let mv=peers.lines[key]?.millivolts ?? true
+        return .init(calibration:nil,estimated:mv,probeFactor:factor(key))
+    }
+    func factor(_ key:ScopeInput)->Double {link.layout.probe10.contains(key) ? 10:1}
+
+    func lanes(_ native:[Lane],desk:DeskModel)->[Lane] {
+        let visible=link.shown
+        var extra=native.filter {!desk.frame.channels.contains($0.name)}
+        let n=visible.count+extra.count
+        let rows=desk.stacked ? max(1,n):1
+        let divisions=rows==1 ? 8:rows==2 ? 4:2
+        var result=[Lane]()
+        for (i,key) in visible.enumerated() {
+            let local=localName(key,desk)
+            let own=native.first {$0.name==local}
+            let line=peers.lines[key]
+            // A missing peer gets a labelled, empty row. Never duplicate
+            // an available card to fill a slot which did not trigger.
+            let name=local ?? key.short
+            let center,division:Double
+            if let span=link.spanMV {
+                center=0;division=span/Double(divisions)
+            } else if let own {
+                center=own.center;division=own.division*Double(own.divisions)/Double(divisions)
+            } else if let limits=line?.limits {
+                center=desk.stacked ? (limits.lowerBound+limits.upperBound)*0.5:0
+                let span=desk.stacked ? limits.upperBound-limits.lowerBound:
+                    2*max(abs(limits.lowerBound),abs(limits.upperBound))
+                let count=native.first?.divisions ?? divisions
+                division=Lane.automaticDivision(span:span,divisions:count)*Double(count)/Double(divisions)
+            } else {center=0;division=1000/Double(divisions)}
+            let gain=link.layout.gain[key] ?? 1
+            let offset=link.layout.offset[key] ?? 0
+            // index is dereferenced only for local lanes, never for peers.
+            let channel=local.flatMap {desk.page.index($0)}
+            guard let index=own?.index ?? (local==nil ? native.first?.index:channel) else {continue}
+            var lane=Lane(name:name,index:index,color:key.color,center:center,division:division/gain,
+                position:(Double(desk.stacked ? i:0)+0.5)/Double(rows),height:1/Double(rows),divisions:divisions,
+                shift:(own?.shift ?? 0)+2*offset)
+            lane.physical=key
+            if local==nil {lane.remote=true}
+            result.append(lane)
+        }
+        if !desk.stacked {
+            // Overlay equal input units on the same vertical scale unless
+            // explicitly adjusted. Probe factors are a readout convention.
+            let peak=result.compactMap {lane -> Double? in
+                guard let key=lane.physical else {return nil}
+                return lane.division*(link.layout.gain[key] ?? 1)*(desk.vertical[lane.name]?.gain ?? 1)
+            }.max() ?? 1
+            for i in result.indices {
+                if let key=result[i].physical,desk.vertical[result[i].name]?.baseDivision==nil {
+                    result[i].division=peak/(link.layout.gain[key] ?? 1)/(desk.vertical[result[i].name]?.gain ?? 1)
                 }
             }
-            Picker(L("Vertical gain"),selection:Binding(get:{gain(key)},set:{scope.layout.gain[key]=$0})) {
-                ForEach([0.25,0.5,1,2,4,8,16,32],id:\.self) {n in
-                    Text(verbatim:String(format:"%g×",n)).tag(n)
-                }
+        }
+        for i in extra.indices {
+            extra[i].position=(Double(desk.stacked ? i+visible.count:0)+0.5)/Double(rows)
+            extra[i].height=1/Double(rows)
+        }
+        return result+extra
+    }
+}
+
+extension ScopeLine {
+    var limits:ClosedRange<Double>? {
+        guard let head=bands.first else {return nil}
+        var lo=head.low,hi=head.high
+        for bin in bands {lo=min(lo,bin.low);hi=max(hi,bin.high)}
+        return lo...hi
+    }
+
+    /// Physical times for each endpoint, including the partial last tile.
+    /// Never connect across a data gap.
+    func draw(_ ctx:inout GraphicsContext,_ grid:PlotGeometry,_ lane:Lane,window:ScopeSpan) {
+        var trace=ctx
+        let clip=CGRect(x:grid.left,y:grid.y(lane.position-lane.height/2),
+                        width:grid.width,height:grid.height*lane.height)
+        trace.clip(to:Path(clip))
+        var shape=Path(),bars=Path(),prior:ScopeBand?
+        for band in bands {
+            let x=grid.x(window.position(clock.time(band.first)))
+            let top=grid.y(lane.y(band.high)),bottom=grid.y(lane.y(band.low))
+            if let p=prior,p.first != p.last || band.first != band.last,
+               let step=band.bridge(from:p) {
+                let last=grid.x(window.position(clock.time(p.last)))
+                shape.move(to:CGPoint(x:last,y:grid.y(lane.y(step.start))))
+                shape.addLine(to:CGPoint(x:x,y:grid.y(lane.y(step.end))))
+            }
+            if band.first==band.last {
+                let dot=CGPoint(x:x,y:top)
+                if let p=prior,p.first==p.last,p.last+1==band.first {shape.addLine(to:dot)}
+                else {shape.move(to:dot)}
+                if bands.count<=64 {bars.addEllipse(in:CGRect(x:x-1.6,y:top-1.6,width:3.2,height:3.2))}
+            } else {
+                let right=grid.x(window.position(clock.time(band.last+1)))
+                bars.addRect(CGRect(x:x,y:top,width:max(1,right-x),height:max(1.25,bottom-top)))
+            }
+            prior=band
+        }
+        trace.fill(bars,with:.color(lane.color.opacity(0.88)))
+        trace.stroke(shape,with:.color(lane.color),lineWidth:1.25)
+    }
+}
+#else
+struct ScopeLiveLink {}
+struct ScopePresentation {}
+struct DeskScopeCapture {}
+#endif
+
+#if PXIE_NATIVE_DESK && os(macOS)
+/// The original eye, input and probe controls address physical inputs.
+struct DeskPhysicalChannels:View {
+    let group:ScopePresentation
+    @ObservedObject var desk:DeskModel
+    @State private var adjusting:ScopeInput?
+    private var link:ScopeLiveLink {group.link}
+    private var layout:ScopeLayout {link.layout}
+    private var members:[ScopeInput] {group.inputs}
+
+    private func probe(_ key:ScopeInput) {
+        if layout.probe10.contains(key) {link.scope.layout.probe10.remove(key)}
+        else {link.scope.layout.probe10.insert(key)}
+    }
+    @ViewBuilder private func commands(_ key:ScopeInput)->some View {
+        Button(L("Solo {0}",key.name)) {
+            link.scope.layout.solo(key,among:members)
+            link.select(key,desk)
+        }
+        Button(L("Show all channels")) {link.scope.layout.hidden.subtract(members)}
+        Button(L("Channel settings")) {adjusting=key}
+        Button(L("Reset vertical scale")) {
+            link.scope.layout.gain[key]=nil;link.scope.layout.offset[key]=nil
+            if let local=group.localName(key,desk) {desk.resetVertical(local)}
+        }
+    }
+    private func channel(_ key:ScopeInput,compact:Bool=false)->some View {
+        let on=link.shown.contains(key),selected=link.input==key
+        return HStack(spacing:compact ? 2:4) {
+            Button {link.toggle(key,desk)} label:{
+                Image(systemName:on ? "eye":"eye.slash").font(.system(size:11)).frame(width:17,height:25)
+            }.disabled(on && link.shown.count==1)
+                .help(L("Show or hide {0}",key.name)).accessibilityIdentifier("scope.trace.\(key.card.port).\(key.channel)")
+                .accessibilityValue(on ? L("Visible"):L("Hidden"))
+            Button {link.select(key,desk)} label:{Text(verbatim:key.short).font(mono(compact ? 10:11,.bold))}
+                .accessibilityAddTraits(selected ? .isSelected:[])
+                .accessibilityIdentifier("scope.input.\(key.card.port).\(key.channel)")
+                .help(L("Analyze {0}",key.name))
+            if !compact {Button {probe(key)} label:{
+                Text(verbatim:layout.probe10.contains(key) ? "10×":"1×").font(mono(10,.semibold)).frame(width:22,height:25)
+            }.help(L("Display only. Trigger levels refer to the BNC input."))
+                .accessibilityIdentifier("scope.probe.\(key.card.port).\(key.channel)")
+            }
+            Button {adjusting=key} label:{
+                if compact,layout.probe10.contains(key) {Text(verbatim:"10×").font(mono(9,.bold))}
+                else {Image(systemName:"chevron.down").font(.system(size:8,weight:.bold)).frame(width:10,height:24)}
+            }
+                .accessibilityLabel(key.name+" · "+L("Channel settings"))
+        }.buttonStyle(.plain)
+            .foregroundStyle(selected ? DeskColor.background:key.color).opacity(on ? 1:0.5)
+            .padding(.horizontal,compact ? 3:6).frame(height:26)
+            .background(key.color.opacity(selected ? 1:0.08),in:RoundedRectangle(cornerRadius:5))
+            .contextMenu {commands(key)}
+    }
+    private func settings(_ key:ScopeInput)->some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Text(verbatim:key.name).font(mono(13,.bold)).foregroundStyle(key.color)
+                Spacer()
+                if let line=group.peers.lines[key] {Text(compact(1e9/line.clock.stepNS,"S/s"))}
+            }
+            Picker(L("Vertical gain"),selection:Binding(get:{link.layout.gain[key] ?? 1},set:{link.scope.layout.gain[key]=$0})) {
+                ForEach([0.25,0.5,1,2,4,8,16,32],id:\.self) {n in Text(verbatim:String(format:"%g×",n)).tag(n)}
             }
             HStack {
                 Text(L("Position"))
-                Slider(value:Binding(get:{scope.layout.offset[key] ?? 0},set:{scope.layout.offset[key]=$0}),in:-0.48...0.48)
+                Slider(value:Binding(get:{link.layout.offset[key] ?? 0},set:{link.scope.layout.offset[key]=$0}),in:-0.48...0.48)
             }
-            if line?.millivolts != false {
-                Picker(L("Probe"),selection:Binding(get:{scope.layout.probe10.contains(key)},set:{
-                    if $0 {scope.layout.probe10.insert(key)} else {scope.layout.probe10.remove(key)}
-                })) {
-                    Text(verbatim:"1×").tag(false)
-                    Text(verbatim:"10×").tag(true)
-                }.pickerStyle(.segmented)
-                Text(L("Display only. Trigger levels refer to the BNC input."))
-                    .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
-            }
-            if let line {
-                Text(verbatim:compact(1e9/line.clock.stepNS,"S/s")+"  ·  "+sampleCountText(line.clock.samples))
-                    .font(mono(11))
-            }
+            Picker(L("Probe"),selection:Binding(get:{link.layout.probe10.contains(key)},set:{
+                if $0 != link.layout.probe10.contains(key) {probe(key)}
+            })) {
+                Text(verbatim:"1×").tag(false)
+                Text(verbatim:"10×").tag(true)
+            }.pickerStyle(.segmented)
+            Text(L("Display only. Trigger levels refer to the BNC input."))
+                .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
             Divider()
-            actions(key)
-        }.frame(width:244,alignment:.leading).padding(15)
+            commands(key)
+        }.frame(width:238).padding(14)
     }
-
-    private var tools:some View {
-        HStack(spacing:12) {
-            scopeChoiceRow(L("All channels"),id:"scope.traces.all") {
-                HStack(spacing:members.count>2 ? 4:6) {ForEach(inputs) {key in channel(key)}}
-            } choices:{
-                Button(L("Show all channels")) {scope.layout.hidden.subtract(inputs)}
-                Divider()
-                ForEach(inputs) {key in
-                    let on=shown.contains(key)
-                    Toggle(isOn:Binding(get:{on},set:{
-                        if $0 != on {scope.layout.toggle(key,among:inputs)}
-                    })) {Text(verbatim:key.name)}
-                        .disabled(on && shown.count==1)
+    private func inputs(_ compact:Bool)->some View {
+        HStack(spacing:compact ? 4:6) {
+                ForEach(members) {key in channel(key,compact:compact)}
+                if group.ready,desk.page.math != nil {
+                    Button("M") {desk.select("M")}.foregroundStyle(DeskColor.trace("M"))
+                        .contextMenu {Button(L("Show or hide {0}","M")) {desk.toggle("M")}}
                 }
-            }.frame(height:28)
-            extra
-            Picker(L("Channel layout"),selection:$scope.layout.overlay) {
-                Image(systemName:"rectangle.split.1x2").tag(false).accessibilityLabel(L("Stacked"))
-                Image(systemName:"square.on.square").tag(true).accessibilityLabel(L("Overlay"))
-            }.labelsHidden().pickerStyle(.segmented).fixedSize()
-                .help(L("Stacked or overlaid channels")).accessibilityIdentifier("scope.overlay")
-            HStack(spacing:8) {
-                Button {zoom(0.5,at:anchor)} label:{Image(systemName:"minus.magnifyingglass")}
-                    .disabled(window.width>=snapshot.full.width).help(L("Zoom out"))
-                Button {scope.layout.camera=ScopeCamera()} label:{Image(systemName:"arrow.left.and.right.square")}
-                    .help(L("Fit all records")).accessibilityIdentifier("scope.fit")
-                Button {zoom(2,at:anchor)} label:{Image(systemName:"plus.magnifyingglass")}
-                    .disabled(window.width<=snapshot.minimum).help(L("Zoom in"))
-            }.buttonStyle(.plain).font(.system(size:14,weight:.medium))
-        }.padding(.horizontal,15).frame(height:43)
-        .popover(item:$adjusting) {key in settings(key)}
+        }.fixedSize()
     }
-
-    private var legend:some View {
-        HStack(spacing:9) {
-            if let error {
-                Image(systemName:"exclamationmark.triangle")
-                Text(verbatim:error).lineLimit(1).help(error)
-            } else {
-                Text(verbatim:snapshot.timing).lineLimit(1)
-                    .foregroundStyle(snapshot.warning ? DeskColor.amber:DeskColor.muted)
-            }
-            Spacer(minLength:0)
-            if let point {
-                Image(systemName:pinnedTime != nil ? "pin.fill":"scope")
-                Text(verbatim:compact(point*1e-9,"s",digits:max(6,window.timeDigits+1))).font(mono(11,.semibold))
-            }
-            Text(verbatim:compact(window.width*1e-10,"s",digits:4)+"/div")
-                .font(mono(11)).foregroundStyle(DeskColor.ink)
-        }.font(.caption).foregroundStyle(error==nil ? DeskColor.accent:DeskColor.amber)
-            .padding(.horizontal,15).frame(height:28)
-    }
-
-    private var hovered:some View {
-        ScrollView(.horizontal,showsIndicators:false) {
-            HStack(spacing:18) {
-                ForEach(shown) {key in
-                    let line=snapshot.lines[key]
-                    HStack(spacing:5) {
-                        Text(verbatim:key.name)
-                        if let point,let band=line?.read(point) {
-                            Text(verbatim:value(band.low,key:key)+(band.low==band.high ? "":" … "+value(band.high,key:key)))
-                        } else if point != nil {
-                            Text(verbatim:"—")
-                        } else if let line {
-                            Text(verbatim:compact(1e9/line.clock.stepNS,"S/s"))
-                                .foregroundStyle(DeskColor.muted)
-                            if line.corrected {Image(systemName:"checkmark.seal").help(L("Interleaved ADC correction"))}
-                        } else {
-                            Text(verbatim:"—")
-                        }
-                    }.foregroundStyle(key.color)
-                }
-            }.font(mono(11)).padding(.horizontal,15).frame(height:30)
-        }.frame(height:30)
-    }
-
-    private func hover(_ x:Double?) {
-        guard pinnedTime==nil else {return}
-        cursor=x.flatMap {(0...1).contains($0) ? $0:nil}
-    }
-    private func trackpad(_ event:NSEvent,_ point:CGPoint,_ size:CGSize)->Bool {
-        let x=position(point.x,size.width)
-        switch event.type {
-        case .smartMagnify:
-            if scope.layout.camera.selected != nil {scope.layout.camera=ScopeCamera()}
-            else {zoom(4,at:x)}
-        case .magnify:zoom(max(0.1,1+event.magnification),at:x)
-        case .scrollWheel:
-            if abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY) {
-                move(-event.scrollingDeltaX/size.width)
-            } else {zoom(exp2(event.scrollingDeltaY/(event.hasPreciseScrollingDeltas ? 110:8)),at:x)}
-        default:return false
-        }
-        return true
-    }
-
-    private var graph:some View {
-        GeometryReader {geometry in
-            let width=geometry.size.width
-            Canvas {context,size in render(&context,size)}
-                .background(DeskColor.well)
-                .overlay(PlotTrackpad(history:trackpad))
-                .contentShape(Rectangle())
-                .onContinuousHover {phase in
-                    switch phase {
-                    case .active(let p):hover(position(p.x,width))
-                    case .ended:hover(nil)
-                    }
-                }
-                .onTapGesture(count:2) {scope.layout.camera=ScopeCamera()}
-                .onTapGesture {point in
-                    if pinnedTime != nil {pinnedTime=nil;hover(nil)}
-                    else {
-                        hover(position(point.x,width))
-                        pinnedTime=cursor.map(window.time)
-                        cursor=nil
-                    }
-                }
-                .gesture(DragGesture(minimumDistance:3).onChanged {g in
-                    var base=drag ?? scope.layout.camera
-                    if drag==nil {drag=base}
-                    base.pan(-g.translation.width/max(1,width-Self.left-Self.right)*window.width,full:snapshot.full,minimum:snapshot.minimum)
-                    scope.layout.camera=base
-                }.onEnded {_ in drag=nil})
-        }.accessibilityLabel(L("Group waveforms")).accessibilityIdentifier("scope.timeline")
-    }
-
     var body:some View {
-        VStack(spacing:0) {
-            tools
-            legend
-            graph
-            hovered
-        }
-        .task(id:Work(members:members,camera:scope.layout.camera,running:running)) {await refresh()}
+        ViewThatFits(in:.horizontal) {
+            inputs(false)
+            inputs(true)
+            scopeChoiceRow(L("All channels"),id:"scope.traces.all") {
+                inputs(true)
+            } choices:{allChoices}
+        }.frame(maxWidth:.infinity,alignment:.leading).frame(height:28)
+            .popover(item:$adjusting) {key in settings(key)}
     }
-    @MainActor private func refresh()async {
-        while !Task.isCancelled {
-            do {
-                if let request=scene(),!request.traces.isEmpty {
-                    let full=request.full,view=scope.layout.camera.visible(full,minimum:request.minimum)
-                    let ids=request.traces.map(\.stamp)
-                    if snapshot.stamps != ids || snapshot.window != view || snapshot.timing != request.timing || snapshot.warning != request.warning || error != nil {
-                        let data=try await sampler.read(request,window:view)
-                        try Task.checkCancellation()
-                        snapshot=Snapshot(full:full,window:view,minimum:request.minimum,lines:data,
-                            timing:request.timing,warning:request.warning,stamps:ids)
-                        error=nil
-                    }
-                }
-            } catch is CancellationError {return}
-            catch let fault {
-                // RollingMemory deliberately gives DMA priority over a read.
-                // Leave the last complete snapshot in place until a fresh
-                // intersection can be copied from every card.
-                if !rolling || !running {error=fault.scopeDescription}
-            }
-            do {try await Task.sleep(nanoseconds:running ? 42_000_000:140_000_000)} catch {return}
-        }
-    }
-
-    private func render(_ context:inout GraphicsContext,_ size:CGSize) {
-        let overlay=scope.layout.overlay,visible=shown,n=overlay ? 1:max(1,visible.count)
-        let w=size.width-Self.left-Self.right,h=size.height-top-bottom
-        guard w>10,h>10 else {return}
-        let height=h/Double(n)
-        func x(_ ns:Double)->Double {Self.left+w*window.position(ns)}
-        func label(_ s:String,_ point:CGPoint,_ color:Color,_ anchor:UnitPoint = .leading,
-                   bold:Bool=false) {
-            let text=Text(verbatim:s).font(mono(11,bold ? .semibold:.regular)).foregroundColor(color)
-            context.draw(text,at:point,anchor:anchor)
-        }
-        let zero=x(0),end=top+h
-        var grid=Path(),bold=Path()
-        for i in 0...10 {
-            let a=Self.left+w*Double(i)/10
-            grid.move(to:.init(x:a,y:top));grid.addLine(to:.init(x:a,y:end))
-            if i%(window.timeDigits>6 || w<575 ? 5:2)==0 {
-                let s=window.label(window.time(Double(i)/10))
-                label(s,.init(x:a,y:end+14),DeskColor.muted,i==0 ? .leading:i==10 ? .trailing:.center)
-            }
-        }
-        for row in 0...n {
-            let y=top+height*Double(row)
-            bold.move(to:.init(x:Self.left,y:y));bold.addLine(to:.init(x:Self.left+w,y:y))
-            if row<n {
-                let divs=overlay ? 8:4
-                for i in 1..<divs {
-                    let yy=y+height*Double(i)/Double(divs)
-                    grid.move(to:.init(x:Self.left,y:yy));grid.addLine(to:.init(x:Self.left+w,y:yy))
+    @ViewBuilder private var allChoices:some View {
+            Button(L("Show all channels")) {link.scope.layout.hidden.subtract(members)}
+            Divider()
+            ForEach(members) {key in
+                Menu(key.name) {
+                    Button(L("Analyze {0}",key.name)) {link.select(key,desk)}
+                    Toggle(L("Visible"),isOn:Binding(get:{link.shown.contains(key)},set:{
+                        if $0 != link.shown.contains(key) {link.toggle(key,desk)}
+                    }))
+                    commands(key)
                 }
             }
-        }
-        context.stroke(grid,with:.color(DeskColor.line),lineWidth:0.7)
-        context.stroke(bold,with:.color(DeskColor.muted.opacity(0.32)),lineWidth:0.8)
-        let empty=visible.allSatisfy {snapshot.lines[$0]==nil}
-        // Distribute the overlay legend over the available height. In a
-        // crowded chassis, collapse the scale line before skipping names.
-        let labelHeight=overlay ? min(41,h/Double(max(1,visible.count))):height
-        let labelStride=max(1,Int(ceil(14/labelHeight)))
-        let scaleFits=labelHeight>=34
-        for (i,key) in visible.enumerated() {
-            let y=top+height*Double(overlay ? 0:i)
-            let mid=y+height/2-height*(scope.layout.offset[key] ?? 0)
-            let full=Double(snapshot.lines[key]?.millivolts==false ? 1024:1000)/gain(key)
-            let per=full/Double(overlay ? 8:4)
-            let color=key.color
-            let at=top+(Double(i)+0.5)*labelHeight
-            if i%labelStride==0 {
-                label(key.name,.init(x:12,y:at-(scaleFits ? 8:0)),color,bold:true)
-                if scaleFits {label(value(per,key:key)+"/div",.init(x:12,y:at+9),DeskColor.muted)}
-            }
-            guard let line=snapshot.lines[key] else {
-                if !empty && !overlay && height>25 {
-                    label(rolling ? L("Waiting for data"):running ? L("Waiting for a hardware edge"):L("No trigger records yet"),
-                          .init(x:Self.left+w/2,y:y+height/2),DeskColor.muted,.center)
-                }
-                continue
-            }
-            var part=context
-            part.clip(to:Path(CGRect(x:Self.left,y:y,width:w,height:height)))
-            var path=Path()
-            let single=line.points,clock=line.clock
-            var width=1.0,connections=Path()
-            var last:(Int,Double,Double)?
-            var first=true
-            for band in line.bands {
-                let a=x(clock.time(band.first)),py=mid-height*band.high/full
-                if single {
-                    if first {path.move(to:.init(x:a,y:py));first=false}
-                    else {path.addLine(to:.init(x:a,y:py))}
-                } else {
-                    let b=x(clock.time(band.last+1))
-                    width=max(width,b-a+0.1)
-                    let bottom=mid-height*band.low/full
-                    path.move(to:.init(x:(a+b)/2,y:py))
-                    path.addLine(to:.init(x:(a+b)/2,y:max(py+1.1,bottom)))
-                    if let prior=last,prior.0+1==band.first {
-                        if prior.2<py {
-                            connections.move(to:.init(x:a,y:prior.2));connections.addLine(to:.init(x:a,y:py))
-                        } else if prior.1>bottom {
-                            connections.move(to:.init(x:a,y:prior.1));connections.addLine(to:.init(x:a,y:bottom))
-                        }
-                    }
-                    last=(band.last,py,bottom)
-                }
-            }
-            part.stroke(path,with:.color(color.opacity(0.94)),lineWidth:single ? 1.3:width)
-            if !single {part.stroke(connections,with:.color(color.opacity(0.9)),lineWidth:1)}
-            var marker=Path()
-            marker.move(to:.init(x:Self.left-6,y:mid-4))
-            marker.addLine(to:.init(x:Self.left,y:mid))
-            marker.addLine(to:.init(x:Self.left-6,y:mid+4));marker.closeSubpath()
-            context.fill(marker,with:.color(color))
-        }
-        if !rolling,(Self.left...Self.left+w).contains(zero) {
-            var line=Path()
-            line.move(to:.init(x:zero,y:top));line.addLine(to:.init(x:zero,y:end))
-            context.stroke(line,with:.color(DeskColor.amber.opacity(0.8)),style:.init(lineWidth:1,dash:[4,4]))
-            var flag=Path()
-            flag.move(to:.init(x:zero-5,y:top-7));flag.addLine(to:.init(x:zero+5,y:top-7))
-            flag.addLine(to:.init(x:zero,y:top));flag.closeSubpath()
-            context.fill(flag,with:.color(DeskColor.amber))
-        }
-        if empty {
-            let title=rolling ? (running ? L("Waiting for data"):L("Start to fill the rolling window")) :
-                (running ? L("Waiting for a hardware edge"):L("No trigger records yet"))
-            let pos=CGPoint(x:Self.left+w/2,y:top+h/2)
-            let box=CGRect(x:pos.x-122,y:pos.y-18,width:244,height:36)
-            context.fill(Path(roundedRect:box,cornerRadius:8),with:.color(DeskColor.panel))
-            label(title,pos,DeskColor.ink,.center,bold:true)
-        }
-        if let cursor=marker {
-            var line=Path()
-            let pos=Self.left+w*cursor
-            line.move(to:.init(x:pos,y:top));line.addLine(to:.init(x:pos,y:end))
-            context.stroke(line,with:.color(DeskColor.ink.opacity(0.8)),lineWidth:1)
-        }
     }
 }
 #endif

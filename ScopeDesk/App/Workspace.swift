@@ -81,6 +81,8 @@ private struct DeskPlotTabs:View {
             HStack(spacing:3) {choices(selected,8)}.labelStyle(.titleOnly).fixedSize()
             HStack(spacing:1) {choices(selected,5)}.labelStyle(.titleOnly).fixedSize()
             HStack(spacing:1) {choices(selected,2)}.labelStyle(.titleOnly).fixedSize()
+            favorites(selected,[.time,.spectrum,.xy,.histogram,.logic])
+            favorites(selected,[.time,.spectrum])
             Menu {
                 choices(selected,4)
             } label:{
@@ -91,8 +93,18 @@ private struct DeskPlotTabs:View {
         .id(selected)
     }
 
-    private func choices(_ selected:DeskPlot,_ inset:CGFloat)->some View {
-        ForEach(DeskPlot.allCases,id:\.self) {plot in
+    private func favorites(_ selected:DeskPlot,_ shortcuts:[DeskPlot])->some View {
+        let shown=shortcuts.contains(selected) ? shortcuts:shortcuts+[selected]
+        return HStack(spacing:2) {
+            choices(selected,6,plots:shown).labelStyle(.titleOnly)
+            Menu {choices(selected,4)} label:{
+                Image(systemName:"ellipsis.circle").frame(width:22,height:23)
+            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel(L("Analyze")).help(L("Analyze"))
+        }.fixedSize()
+    }
+    private func choices(_ selected:DeskPlot,_ inset:CGFloat,plots:[DeskPlot]=DeskPlot.allCases)->some View {
+        ForEach(plots,id:\.self) {plot in
             Button {desk.selectPlot(plot)} label:{
                 Label(plot.label,systemImage:plot.icon)
             }
@@ -108,10 +120,8 @@ private struct DeskPlotTabs:View {
 struct DeskWorkspace: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
-    #if PXIE_NATIVE_DESK && os(macOS)
-    @State private var openTriggerOnLaunch=CommandLine.arguments.dropFirst().elementsEqual(["desk-trigger"]) ||
-        CommandLine.arguments.dropFirst().first=="desk-live-bus"
-    #endif
+    var live:ScopePresentation?=nil
+    var waiting=false
 
     private var instrument:some View {
         Group {
@@ -136,10 +146,8 @@ struct DeskWorkspace: View {
                 DeskFleetPanel(desk:desk,console:desk.fleet)
             } else {
                 #if PXIE_NATIVE_DESK
-                if desk.hardwareCanvas {
+                if desk.inGroupWorkspace {
                     DeskLiveReference(desk:desk,console:desk.fleet,language:language)
-                } else if desk.groupStream,desk.showingLive,desk.liveActive==nil,desk.playback==nil {
-                    DeskScopeStream(desk:desk,console:desk.fleet,scope:desk.scopeGroup)
                 } else {instrument}
                 #else
                 instrument
@@ -159,11 +167,8 @@ struct DeskWorkspace: View {
         .preferredColorScheme(.dark)
         #if PXIE_NATIVE_DESK && os(macOS)
         .background(DeskScopeOptions(desk:desk,scope:desk.scopeGroup))
-        .onAppear {
-            if openTriggerOnLaunch {
-                openTriggerOnLaunch=false
-                desk.enterHardwareCanvas()
-            }
+        .onChange(of:desk.inGroupWorkspace) {active in
+            if !active {desk.scopeGroup.cancelLive();desk.scopeGroup.stopAll()}
         }
         #endif
         .task(id: desk.key) { await desk.refreshForView() }
@@ -192,6 +197,8 @@ struct DeskWorkspace: View {
         }
         .onDisappear {
             #if PXIE_NATIVE_DESK && os(macOS)
+            desk.scopeGroup.cancelLive()
+            desk.scopeGroup.stopAll()
             desk.fleet.stopAll()
             #endif
             #if PXIE_NATIVE_DESK
@@ -365,7 +372,8 @@ struct DeskWorkspace: View {
                     Button(L("Export All Symbols and Errors as CSV…")) { desk.export(.symbols) }
                 }
             } label: { Label(L("Export"), systemImage: "square.and.arrow.up") }
-                .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
+                .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked || waiting)
+                .accessibilityIdentifier("desk.export")
             DeskDivider(vertical: true).frame(height: 21)
             if let feedActions {feedActions.fixedSize(horizontal:true,vertical:false)}
             else if desk.corrected != nil {
@@ -572,7 +580,8 @@ struct DeskWorkspace: View {
     }
 
     @ViewBuilder private var channelBar: some View {
-        if desk.plot == .logic {
+        if waiting {analogBar}
+        else if desk.plot == .logic {
             HStack(spacing: 14) {
                 Button { desk.busAcquisition=false } label: {
                     Label(desk.logic.bus.title, systemImage: "waveform.path")
@@ -621,8 +630,7 @@ struct DeskWorkspace: View {
         }.fixedSize()
     }
 
-    private var analogBar: some View {
-        HStack(spacing: 10) {
+    private var channelSelection:some View {
             ViewThatFits(in: .horizontal) {
                 channelButtons.id(desk.primary)
                 HStack {
@@ -639,19 +647,35 @@ struct DeskWorkspace: View {
                     }.fixedSize()
                 }
             }
-            Spacer(minLength: 0)
+    }
+    private var analogBar:some View {
+        HStack(spacing:9) {
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if let live {DeskPhysicalChannels(group:live,desk:desk)}
+            else {channelSelection}
+            #else
+            channelSelection
+            #endif
+            Spacer(minLength:0)
             if desk.plot == .time {
-                Button { desk.autoScale() } label: {
+                Button {desk.autoScale()} label: {
                     ViewThatFits(in: .horizontal) {
                         Label(L("AutoScale"), systemImage: "scope").fixedSize()
                         Image(systemName: "scope")
                     }
                 }.foregroundStyle(DeskColor.accent).help(L("Set timebase, vertical scale and trigger level from the primary channel"))
-                    .keyboardShortcut("u")
-                Button { desk.stacked.toggle() } label: {
+                    .keyboardShortcut("u").disabled(waiting)
+                Button {
+                    desk.stacked.toggle()
+                    #if PXIE_NATIVE_DESK && os(macOS)
+                    live?.link.scope.layout.overlay = !desk.stacked
+                    #endif
+                } label: {
                     Label(desk.stacked ? L("Stack") : L("Overlay"), systemImage: desk.stacked ? "square.stack.3d.up" : "square.on.square")
                 }.buttonStyle(.plain).help(L("Switch between stacked and overlaid traces"))
+                    .accessibilityIdentifier("scope.overlay")
                 DeskDivider(vertical: true).frame(height: 16)
+                Group {
                 if desk.canShowDeepTrigger {
                     Button {desk.showDeepTrigger()} label:{Image(systemName:"smallcircle.fill.circle")}
                         .help(L("Trigger point")).accessibilityLabel(L("Trigger point"))
@@ -669,6 +693,9 @@ struct DeskWorkspace: View {
                 Button { desk.zoomTime(2) } label: { Image(systemName: "plus.magnifyingglass") }
                     .disabled(desk.horizontalView.range.count==1)
                 Button { desk.resetTime() } label: { Image(systemName: "arrow.counterclockwise") }.help(L("Reset horizontal view")).keyboardShortcut("0")
+                }.disabled(waiting)
+            } else if waiting {
+                Text(desk.plot.label)
             } else {
                 Text(desk.plot.label + "  /  " + desk.inputLabel(desk.primary)).foregroundStyle(DeskColor.trace(desk.primary))
                 Text("·  " + sampleCountText(desk.gateRange.count)).foregroundStyle(DeskColor.muted)
@@ -709,21 +736,75 @@ struct DeskWorkspace: View {
         }.foregroundStyle(DeskColor.muted).font(.system(size: 11.5)).padding(.horizontal, 18).frame(height: 32)
     }
 
+    private var standby:some View {
+        Canvas {ctx,size in
+            let g=PlotGeometry(size)
+            g.grid(&ctx)
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if let live {
+                let keys=live.link.shown
+                let rows=max(1,desk.stacked ? keys.count:1)
+                if let span=live.peers.window {
+                    for i in 0...5 {
+                        let x=Double(i)/5
+                        g.label(span.label(span.time(x)),g.x(x),g.y(1)+14,&ctx,
+                            anchor:i==0 ? .leading:i==5 ? .trailing:.center)
+                    }
+                }
+                for (i,key) in keys.enumerated() {
+                    let pos=(Double(i)+0.5)/Double(keys.count)
+                    if g.height/Double(keys.count)>=11 || i%2==0 {
+                        g.label(key.short,g.left-5,g.y(pos),&ctx,anchor:.trailing,color:key.color,size:10,weight:.bold)
+                    }
+                    if let line=live.peers.lines[key],let span=live.peers.window,let limits=line.limits {
+                        let scale=max(1,max(abs(limits.lowerBound),abs(limits.upperBound)))*2.4
+                        let lane=Lane(name:key.short,index:PeakIndex([limits.lowerBound,limits.upperBound]),color:key.color,
+                            center:0,division:scale,position:desk.stacked ? pos:0.5,height:1/Double(rows),divisions:1,shift:0)
+                        line.draw(&ctx,g,lane,window:span)
+                    }
+                }
+                if !live.peers.lines.isEmpty {return}
+                g.label(live.link.waiting,g.x(0.5),g.y(0.5),&ctx,color:DeskColor.muted,size:13)
+            }
+            #endif
+        }.accessibilityIdentifier("scope.timeline")
+    }
+
     func signalWorkspace(receiving:Bool=false,hardwareAxes:HardwareTriggerAxes?=nil,hold:Binding<Bool>?=nil,analysisMenu:AnyView?=nil,sampleRateMenu:AnyView?=nil,progress:AnyView?=nil) -> some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                sourceInfo(receiving:receiving,analysisMenu:analysisMenu,hardwareTrigger:hardwareAxes != nil)
-                    .layoutPriority(progress == nil ? 0:1)
+                if waiting {
+                    Circle().fill(receiving ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
+                    #if PXIE_NATIVE_DESK && os(macOS)
+                    Text(live?.link.waiting ?? L("Waiting for samples…")).lineLimit(1)
+                        .accessibilityIdentifier("scope.status")
+                    #else
+                    Text(L("Waiting for samples…"))
+                    #endif
+                    analysisMenu
+                } else {
+                    sourceInfo(receiving:receiving,analysisMenu:analysisMenu,hardwareTrigger:hardwareAxes != nil)
+                        .layoutPriority(progress == nil ? 0:1)
+                }
+                #if PXIE_NATIVE_DESK && os(macOS)
+                if let live,live.inputs.count>2,!live.peers.timing.isEmpty,progress==nil {
+                    let message=live.peers.timing
+                    ViewThatFits(in:.horizontal) {
+                        Text(verbatim:message).font(.caption).fixedSize()
+                        Image(systemName:"clock")
+                    }.help(message).foregroundStyle(live.peers.warning ? DeskColor.amber:DeskColor.muted)
+                        .accessibilityLabel(message).accessibilityIdentifier("scope.timing.reference")
+                }
+                #endif
                 if let progress {progress.frame(maxWidth:.infinity,alignment:.trailing)}
                 else {Spacer(minLength: 8)}
                 if desk.pcmBus != nil, desk.frame.channels.contains(desk.primary) {
                     wordMenu
                 }
                 if desk.hasDDC { inputMenu }
-                if analysisMenu != nil {
-                    if let sampleRateMenu {sampleRateMenu} else {sampleRateInfo.lineLimit(1)}
-                }
-                historyMenu(hold:hold)
+                if let sampleRateMenu {sampleRateMenu}
+                else if analysisMenu != nil && !waiting {sampleRateInfo.lineLimit(1)}
+                if !waiting {historyMenu(hold:hold)}
             }.frame(height: 25)
             if desk.plot == .time, let selected=desk.corrected {
                 DeskCorrectedBar(desk:desk,selection:selected)
@@ -736,22 +817,32 @@ struct DeskWorkspace: View {
                 channelBar
                 DeskDivider()
                 ZStack {
-                    switch desk.plot {
-                    case .time: TimePlot(desk: desk, hardware: hardwareAxes)
-                    case .logic: LogicPlot(desk: desk)
-                    default: AnalysisPlot(desk: desk)
+                    if waiting {standby}
+                    else {
+                        switch desk.plot {
+                        case .time:
+                            #if PXIE_NATIVE_DESK && os(macOS)
+                            TimePlot(desk:desk,hardware:hardwareAxes,group:live)
+                                .accessibilityIdentifier("scope.timeline")
+                            #else
+                            TimePlot(desk:desk,hardware:hardwareAxes)
+                            #endif
+                        case .logic: LogicPlot(desk:desk)
+                        default: AnalysisPlot(desk:desk)
+                        }
                     }
                 }.background(PlotTrackpad(desk: desk))
             }
             .background(DeskColor.well)
             .clipShape(RoundedRectangle(cornerRadius: 9))
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
-            if desk.plot == .logic { LogicEvents(desk: desk) }
+            if waiting {MeasurementsTable(desk:desk,live:live,waiting:true)}
+            else if desk.plot == .logic { LogicEvents(desk: desk) }
             else if desk.plot == .audio { AudioTable(desk: desk) }
             else if desk.plot.radio { RadioTable(desk: desk) }
             else if desk.plot.signal { SignalReadouts(desk: desk) }
             else if desk.plot.meter { MeterTable(desk: desk) }
-            else { MeasurementsTable(desk: desk) }
+            else {MeasurementsTable(desk:desk,live:live)}
         }.padding(.horizontal, 17).padding(.vertical, 14)
     }
 }
@@ -798,6 +889,35 @@ private struct MeasurementRangeControl: View {
 private struct MeasurementsTable: View {
     @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     @ObservedObject var desk: DeskModel
+    var live:ScopePresentation?=nil
+    var waiting=false
+    private struct Entry:Identifiable {
+        let id:String
+        let name:String
+        let color:Color
+        let scale:TriggerScale?
+        let stats:TraceMetrics?
+        let choose:()->Void
+    }
+    private var records:[Entry] {
+        var names=waiting ? []:desk.channels
+        var rows=[Entry]()
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let live,desk.plot == .time || waiting {
+            for key in live.inputs {
+                let name=live.localName(key,desk)
+                let m=name.flatMap {desk.stats[$0]} ?? live.peers.stats[key]
+                rows.append(.init(id:key.short,name:key.short,color:key.color,scale:live.scale(key,desk),
+                                  stats:m,choose:{live.link.select(key,desk)}))
+            }
+            names.removeAll {desk.frame.channels.contains($0)}
+        }
+        #endif
+        return rows+names.map {n in
+            Entry(id:n,name:desk.channelTitle(n),color:DeskColor.trace(n),scale:desk.adcScale(n),
+                  stats:desk.stats[n],choose:{desk.selectInput(n)})
+        }
+    }
     var body: some View {
         let replay=desk.plot == .time && (desk.liveReferenceGuide != nil || desk.replayedSD200 != nil || desk.frame.metadata.format=="live" ||
             desk.frame.metadata.details["firDisplay"] != nil)
@@ -805,8 +925,10 @@ private struct MeasurementsTable: View {
             HStack(spacing: 10) {
                 Image(systemName: "ruler").foregroundStyle(DeskColor.muted)
                 Text(L("Measurements")).font(.headline)
-                Text(sampleCountText(desk.gateRange.count*(desk.page.moments.values.first?.stride ?? 1))).font(mono(11)).foregroundStyle(DeskColor.muted)
-                if desk.plot == .time,DeskCycleMean.accepts(desk.frame) {
+                if !waiting {
+                    Text(sampleCountText(desk.gateRange.count*(desk.page.moments.values.first?.stride ?? 1))).font(mono(11)).foregroundStyle(DeskColor.muted)
+                }
+                if !waiting,desk.plot == .time,DeskCycleMean.accepts(desk.frame) {
                     DeskCycleButton(frame:desk.frame,hz:desk.corrected?.report.nominalHz ?? desk.phaseReplay?.archive.nominalHz ?? 100e6)
                         .disabled(desk.locked)
                 }
@@ -815,8 +937,10 @@ private struct MeasurementsTable: View {
                 MeasurementRangeControl(
                     selection:Binding(get:{desk.gate},set:desk.setGate),
                     detail:desk.liveReferenceGuide != nil && desk.frame.metadata.details["onboardFirstSample"] != nil)
+                    .disabled(waiting)
             }.frame(height: 26)
-            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+            let rows=records
+            let grid=Grid(horizontalSpacing: 6, verticalSpacing: 6) {
                 GridRow {
                     ForEach(Array([L("Channel"), L("Min"), L("Max"), L("Pk-pk"), L("Mean"), L("RMS"), L("Frequency"), L("Duty cycle")].enumerated()), id: \.offset) { column, title in
                         Text(title).foregroundStyle(DeskColor.muted).font(.system(size: 11))
@@ -824,16 +948,16 @@ private struct MeasurementsTable: View {
                     }
                 }
                 DeskDivider()
-                ForEach(desk.channels, id: \.self) { name in
-                    let m = desk.stats[name]
-                    let scale = desk.adcScale(name)
+                ForEach(rows) {row in
+                    let m=row.stats
+                    let scale=row.scale
                     let selected = scale?.resolved(preference) ?? preference
-                    let unit = scale == nil ? desk.page.unit(name) : selected.rawValue
+                    let unit = scale == nil ? desk.page.unit(row.id) : selected.rawValue
                     let conversion = scale?.conversion(selected) ?? TriggerScale.Conversion(gain:1,offset:0)
                     let timed = desk.frame.intervalS != nil
                     GridRow {
-                        Button { desk.selectInput(name) } label: {
-                            Text(desk.channelTitle(name)).foregroundStyle(DeskColor.trace(name)).font(mono(12, .semibold))
+                        Button(action:row.choose) {
+                            Text(row.name).foregroundStyle(row.color).font(mono(12, .semibold))
                         }.buttonStyle(.plain).gridColumnAlignment(.leading)
                         cell(m.map { conversion.display($0.minimum) }, unit)
                         cell(m.map { conversion.display($0.maximum) }, unit)
@@ -855,6 +979,8 @@ private struct MeasurementsTable: View {
                 }
             }
             .lineLimit(1).minimumScaleFactor(0.72)
+            if rows.count>4 {ScrollView {grid.padding(.trailing,8)}.frame(height:114)}
+            else {grid}
         }.padding(.horizontal, 15).padding(.vertical, 11)
         .background(DeskColor.panel, in: RoundedRectangle(cornerRadius: 9))
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))

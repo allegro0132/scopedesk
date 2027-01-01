@@ -53,7 +53,7 @@ enum BusMock {
         let scales=(0...1).map {
             CenteredLevels.Scale(input:$0,columns:[2*$0,2*$0+1],offsetDAC:0x8000,mvPerCode:1,zeroMV:0)
         }
-        let f=LiveRefFrame(settings:s,ordinal:i,scales:scales,activeMV:40,rearmMV:65,timing:timing,
+        let f=LiveRefFrame(settings:s,ordinal:i,scales:scales,activeMV:40,rearmMV:s.rising ? 15:65,timing:timing,
                 header:h,bytes:hit ? (seq==1 ? trace(s,source ? 0.2:0.85):Data(count:s.points*4)):Data(),cycle:cycle,
                 tableSHA256:String(repeating:source ? "a":"b",count:64))
         var stamp=PXIeLiveBusStamp()

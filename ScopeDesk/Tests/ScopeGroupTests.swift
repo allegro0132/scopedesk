@@ -120,6 +120,9 @@ import SwiftUI
         try await geometry(list)
         await streamSelection(list)
         try await recordingSelection()
+        try await softwareEntries()
+        try ramAndWriter()
+        try await rollingBands(a)
         cursorBoundaries(a)
         if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_GROUP_RECEIPTS"] {
             try await groupReceipts(fixture)
@@ -158,16 +161,17 @@ import SwiftUI
     /// identities but exactly the same plan name and byte count on every run.
     private final class Burst:FleetPreview {
         let plan:FleetPlan
-        let memories=[FleetBinding:RollingMemory]()
+        let memories:[FleetBinding:RollingMemory]
+        let stopped=DispatchSemaphore(value:0)
         let failures=[FleetBinding:String]()
         let fractions=[FleetBinding:Double]()
         let finished=Set<FleetBinding>()
-        init(_ plan:FleetPlan) {self.plan=plan}
-        func stop(_ member:FleetBinding?) {}
+        init(_ plan:FleetPlan,memories:[FleetBinding:RollingMemory]=[:]) {self.plan=plan;self.memories=memories}
+        func stop(_ member:FleetBinding?) {stopped.signal()}
         func acquire()throws->FleetArchive {
-            let tracks=try plan.members.map { member in
+            let blocks=try plan.members.map {member -> RollingMemory in
                 let rate=member.rate,n=rate.block,lag=RollingBacklog(2304)
-                let memory=try RollingMemory(rate:rate,capacityMiB:member.windowMiB)
+                let memory=try memories[member.id] ?? RollingMemory(rate:rate,capacityMiB:member.windowMiB)
                 var data=Data(count:n)
                 data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
                     let v=raw.bindMemory(to:Int16.self)
@@ -177,6 +181,13 @@ import SwiftUI
                     }
                 }
                 try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:40000,backlog:lag) {true}
+                return memory
+            }
+            if !memories.isEmpty {
+                precondition(stopped.wait(timeout:.now()+20) == .success,"Software entry had no stop")
+            }
+            let tracks=try zip(plan.members,blocks).map {member,memory in
+                let rate=member.rate,n=rate.block,lag=RollingBacklog(2304)
                 let r=RollingReceipt(card:"A",registryID:"0x"+String(member.id.registryID,radix:16),
                     version:TomicFrontPreset.current,round:1,rate:rate,capacityBytes:memory.capacity,
                     retainedBytes:n,acquiredBytes:UInt64(n),firstGroup:0,droppedFromHistory:0,
@@ -204,6 +215,210 @@ import SwiftUI
         }
         return panel
     }
+    private static func softwareEntries()async throws {
+        let devices=rows([2,3]),counter=Counter(),desk=DeskModel()
+        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in _=counter.next();return Burst(plan)})
+        await panel.refresh()
+        let scope=desk.scopeGroup
+        scope.reconcile(panel)
+        desk.groupStream=true
+        desk.showingLive=true
+        let live=DeskScopeCapture(desk:desk,console:panel,scope:scope,hardware:false,switchTrigger:{})
+        let hardware=DeskScopeCapture(desk:desk,console:panel,scope:scope,hardware:true,switchTrigger:{})
+        let first=panel.selected
+        // The button dispatches one request. Redraws, reappearing, group
+        // discovery and returning to the same recording do not create one.
+        scope.requestLive(panel)
+        let request=scope.softwareEntry!
+        scope.requestLive(panel)
+        precondition(scope.softwareEntry==request && live.running)
+        await live.startOnEntry(request)
+        try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+        precondition(scope.softwareEntry==nil && counter.value==1 && panel.records.count==1)
+        live.stop()
+        live.configure()
+        await panel.refresh()
+        await live.startOnEntry(request)
+        precondition(!live.running && counter.value==1)
+        scope.requestLive(panel)
+        let canceled=scope.softwareEntry!
+        live.stop()
+        await live.startOnEntry(canceled)
+        precondition(!live.running && counter.value==1)
+        desk.hardwareCanvas=true
+        scope.requestLive(panel)
+        await hardware.startOnEntry(scope.softwareEntry!)
+        hardware.configure()
+        precondition(!panel.busy && !scope.anyRunning && panel.selected==first && counter.value==1)
+        desk.hardwareCanvas=false
+        scope.requestLive(panel)
+        let old=scope.softwareEntry!
+        panel.change(devices[1].id,rate:.mb4)
+        await live.startOnEntry(old)
+        precondition(!live.running && counter.value==1 && panel.selected != first)
+        scope.requestLive(panel)
+        await live.startOnEntry(scope.softwareEntry!)
+        try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+        precondition(panel.records.count==2 && counter.value==2 && panel.unsaved==2 && !live.running)
+        let oldPlan=panel.selected
+        scope.suggest(.mb200,for:devices[0].id,in:oldPlan)
+        precondition(panel.selected==oldPlan && scope.suggestedRate(oldPlan,member:devices[0].id) == .mb200)
+        scope.applyRates(panel)
+        precondition(panel.selected.members.map(\.rate)==[.mb200,.mb4])
+        scope.choose(.shared,console:panel,rolling:true)
+        scope.suggest(.mb20,for:devices[1].id,in:panel.selected)
+        scope.applyRates(panel)
+        precondition(panel.selected.members.map(\.rate)==[.mb20,.mb20])
+        scope.suggest(.mb80,for:devices[1].id,in:panel.selected)
+        scope.changeStream(panel.selected.source!,console:panel,rate:.mb4)
+        scope.applyRates(panel)
+        precondition(panel.selected.members.map(\.rate)==[.mb4,.mb4])
+        print("Software entry starts once. Stop, redraw, rescan, changed plans and hardware entry stay idle.")
+    }
+    private static func ramAndWriter()throws {
+        let devices=rows([2,3,7]),ids=devices.map(\.id)
+        let a=ids[0],b=ids[1],c=ids[2]
+        let plan=FleetPlan(id:UUID(),name:"Three",members:ids.map { .init(id:$0,rate:.mb80,windowMiB:16) },
+                           timing:.sharedStart,source:b)
+        let rings=try Dictionary(uniqueKeysWithValues:ids.map {($0,try RollingMemory(rate:.mb80,capacityMiB:16))})
+        var maxPlan=plan
+        for i in maxPlan.members.indices {maxPlan.members[i].windowMiB=32}
+        let manager=FleetCoordinator(limit:maxPlan.reservedBytes)
+        let claim=try manager.begin(.capture(plan),inventory:devices)
+        func rejected(_ work:()throws->Void) {
+            do {try work();preconditionFailure("Invalid RAM request was accepted")} catch {}
+        }
+        rejected {try manager.resize(claim,member:b,rings:rings,size:32)}
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        defer {try? FileManager.default.removeItem(at:dir)}
+        let url=dir.appendingPathComponent("paired.scope")
+        let singleURL=dir.appendingPathComponent("single.scope")
+        let writer=try DeskContinuous(memory:rings[a]!,card:"A",url:url,sharedPeer:rings[b]!,physicalPorts:[2,3])
+        let solo=try DeskContinuous(memory:rings[c]!,card:"A",url:singleURL,physicalPorts:[7])
+        rejected {_=try DeskContinuous(memory:rings[a]!,card:"A",url:url,sharedPeer:rings[a]!,physicalPorts:[2,3])}
+        rejected {_=try DeskContinuous(memory:rings[b]!,card:"A",url:url,sharedPeer:rings[a]!,physicalPorts:[3,2])}
+        let other=try RollingMemory(rate:.mb4,capacityMiB:16)
+        rejected {_=try DeskContinuous(memory:rings[a]!,card:"A",url:url,sharedPeer:other,physicalPorts:[2,3])}
+        let samples=16384
+        for id in ids {
+            let k=Int16(id.port)<<6
+            let words=Array(repeating:[k,-k],count:samples).flatMap {$0}
+            try rings[id]!.append(words.withUnsafeBytes {Data($0)},tail:Data(),at:0,frames:1,highWater:1,us:10) {true}
+        }
+        rejected {try manager.resize(claim,member:a,rings:rings,size:32)}
+        rejected {try manager.resize(claim,member:b,rings:rings,size:64)}
+        precondition(claim.windowPlan==nil && rings.values.allSatisfy {$0.capacity==16<<20})
+        try manager.resize(claim,member:b,rings:rings,size:32)
+        precondition(claim.windowPlan==maxPlan && maxPlan.sameAcquisition(as:plan))
+        precondition(rings.values.allSatisfy {$0.capacity==32<<20 && $0.progress.retained==samples*4})
+        writer.finish();solo.finish()
+        let info=try writer.run(),single=try solo.run()
+        precondition(info.complete && info.physicalPorts==[2,3] && info.groups==UInt64(samples/2))
+        precondition(single.displayCards==["P7"] && !single.phaseVerified)
+        for (file,ports,expected) in [(url,"2,3",[2.0,-2.0,3.0,-3.0]),(singleURL,"7",[7.0,-7.0])] {
+            let data=try DeskContinuousFile(file)
+            let page=try data.snapshot(offset:10,samples:128).frame
+            precondition(page.metadata.details["physicalPorts"]==ports && page.channels.count==expected.count)
+            for (channel,k) in zip(page.channels,expected) {
+                precondition(page.values[channel]==Array(repeating:k,count:128))
+            }
+        }
+        // P2 is now a block ahead. The focused frame, trigger input
+        // and clip must all exclude the extra data in shared mode.
+        let fast=rings[a]!,peers=Array(rings.values)
+        let ahead=Data(count:samples*4)
+        try fast.append(ahead,tail:Data(),at:UInt64(samples*4),frames:2,highWater:1,us:20) {true}
+        let feed=DeskFeed.rolling(fast,"B")
+        let common=try feed.snapshot(samples:128,estimate:false,after:nil,port:2,shared:peers)!
+        let independent=try feed.snapshot(samples:128,estimate:false,after:nil,port:2)!
+        let clip=try feed.capture(samples:128,port:2,shared:peers)
+        let signal=try DeskFeed.setupSignal(fast,index:0,scale:nil,shared:peers)
+        precondition(common.position==UInt64(samples/2) && independent.position==UInt64(samples))
+        precondition(common.frame.metadata.details["physicalPort"]=="2" && clip.frame.values==common.frame.values)
+        precondition(signal?.count==samples && signal?.last==2 && common.frame.values != independent.frame.values)
+        let extra=try feed.snapshot(samples:128,estimate:false,after:common.position,port:2,shared:peers)
+        precondition(extra==nil)
+        rejected {_=try feed.capture(samples:samples*2,port:2,shared:peers)}
+        try manager.resize(claim,member:b,rings:rings,size:16)
+        manager.finish(claim)
+        rejected {try manager.resize(claim,member:b,rings:rings,size:32)}
+        var local=plan
+        local.source=nil;local.timing = .independent
+        let individual=try manager.begin(.capture(local),inventory:devices)
+        try manager.resize(individual,member:c,rings:rings,size:32)
+        precondition(individual.windowPlan?.members.map(\.windowMiB)==[16,16,32])
+        precondition(ids.map {rings[$0]!.capacity>>20}==[16,16,32])
+        try manager.resize(individual,member:c,rings:rings,size:16)
+        manager.finish(individual)
+        let stopping=try manager.begin(.capture(plan),inventory:devices)
+        rings[c]!.requestStop()
+        rejected {try manager.resize(stopping,member:b,rings:rings,size:32)}
+        precondition(stopping.windowPlan==nil && rings.values.allSatisfy {$0.capacity==16<<20})
+        manager.finish(stopping)
+        print("Fleet RAM resize: three rings, independent, stop, reservation, attribution and shared/single .scope read-back")
+    }
+
+    private static func rollingBands(_ id:FleetBinding)async throws {
+        let member=FleetPlan.Member(id:id,rate:.mb80,windowMiB:2)
+        let memory=try RollingMemory(rate:member.rate,capacityMiB:member.windowMiB)
+        let n=memory.capacity/4,advance=32768
+        var words=[Int16](repeating:0,count:2*n)
+        for i in 0..<n {
+            let ramp=Int16(i%8192/16-256)
+            words[2*i]=ramp<<6
+            words[2*i+1] = -ramp<<6
+        }
+        words[2*n-2]=511<<6
+        words[0] = -512<<6
+        words[2*advance-1] = -511<<6
+        let raw=words.withUnsafeBytes {Data($0)}
+        try memory.append(raw,tail:Data(),at:0,frames:1,highWater:1,us:1) {true}
+        let stale=ScopeTrace.stream(member,memory,memory.progress)
+        let replacement=try RollingMemory(rate:member.rate,capacityMiB:member.windowMiB)
+        try replacement.append(raw,tail:Data(),at:0,frames:1,highWater:1,us:1) {true}
+        precondition(stale.stamp != ScopeTrace.stream(member,replacement,replacement.progress).stamp)
+        try memory.append(raw.prefix(advance*4),tail:Data(),at:UInt64(raw.count),frames:2,highWater:1,us:2) {true}
+        let sampler=ScopeSampler(),trace=ScopeTrace.stream(member,memory,memory.progress)
+        let scene=ScopeScene(traces:[trace],timing:"test")
+        precondition(trace.clock.samples==n)
+        for count in [64,127,4095,4096,4097,8193,65537,262146,n] {
+            let window=ScopeSpan(lower:trace.clock.time(n-count+1),upper:0)
+            let result=try await sampler.read(scene,window:window)
+            precondition(result.count==2)
+            for channel in 0...1 {
+                let key=ScopeInput(card:id,channel:channel)
+                guard let line=result[key] else {fatalError("Missing rolling input")}
+                precondition(line.points==(count<=4096))
+                precondition(!line.bands.isEmpty && line.bands.count<=4096)
+                if count==65537 {precondition(line.bands.count>3800)}
+                var next=n-count
+                for band in line.bands {
+                    precondition(band.first==next && band.last<n)
+                    var lo=512,hi = -513
+                    for j in band.first...band.last {
+                        let value=Int(words[2*((j+advance)%n)+channel]>>6)
+                        lo=min(lo,value);hi=max(hi,value)
+                    }
+                    precondition(band.low==Double(lo) && band.high==Double(hi))
+                    next=band.last+1
+                }
+                precondition(next==n && line.read(0)?.last==n-1)
+            }
+        }
+        let prior=ScopeBand(first:0,last:15,low:2,high:4)
+        let step=ScopeBand(first:16,last:31,low:7,high:10).bridge(from:prior)
+        precondition(step?.start==4 && step?.end==7)
+        precondition(ScopeBand(first:17,last:31,low:7,high:10).bridge(from:prior)==nil)
+        precondition(ScopeBand(first:16,last:31,low:3,high:10).bridge(from:prior)==nil)
+        do {
+            let old=ScopeScene(traces:[stale],timing:"test")
+            _=try await sampler.read(old,window:.init(lower:stale.clock.time(0),upper:stale.clock.time(2048)))
+            fatalError("Reused a range evicted by wrap")
+        } catch {}
+        print("Rolling peers: 9 windows, odd ends, wrap, pulse extrema, step boundaries, gaps and stale reads")
+    }
+
     private static func recordingSelection()async throws {
         let panel=try await recordedPanel()
         let a=panel.records[0],b=panel.records[1]
@@ -214,6 +429,15 @@ import SwiftUI
         precondition(panel.recordingSummary.contains(String(format:"%.1f MiB",Double(total)/1048576)))
         panel.shown=a.id
         precondition(panel.displayedRecording?.id==a.id)
+        let owner=DeskModel(),scope=owner.scopeGroup
+        scope.reconcile(panel)
+        let source=DeskScopeCapture(desk:owner,console:panel,scope:scope,hardware:false,switchTrigger:{})
+        source.rememberHistory(0.375)
+        scope.inspect(.init(card:panel.selected.members[1].id,channel:0),console:panel)
+        precondition(abs(source.historySelection-0.375)<1e-10)
+        panel.shown=b.id
+        precondition(source.historySelection==1)
+        panel.shown=a.id
         let member=panel.selected.members[0].id
         panel.toggle(member)
         precondition(panel.displayedRecording==nil && panel.unsaved==2)
@@ -466,8 +690,30 @@ import SwiftUI
         let stream=ScopeTrace.stream(m,memory,memory.progress)
         let last=ScopeScene(traces:[stream],timing:"")
         precondition(last.full.upper==0 && last.full.width==Double(16383)*1e9/m.rate.samplesPerSecond)
+        // Equal geometry and file identity do not make two segments
+        // interchangeable. Reuse one sampler through both transitions.
+        let groupID=UUID()
+        for segment in [0,1,0] {
+            let coarse=Int16(segment*93+17)<<6
+            let words=[coarse,coarse,-coarse,-coarse,coarse,coarse,-coarse,-coarse]
+            let reference=ScopeTrace(card:a,clock:.init(samples:4,stepNS:0.4,zero:2),
+                lanes:ScopeFrame.pairNames,revision:groupID,finite:words.withUnsafeBytes {Data($0)},segmentIndex:segment)
+            let testScene=ScopeScene(traces:[reference],timing:"")
+            let picked=try await sampler.read(testScene,window:testScene.full)
+            precondition(picked[key]?.read(0)?.low==Double(coarse>>6))
+        }
         let tail=try await sampler.read(last,window:.init(lower:-4000,upper:0))
         precondition(tail[key]?.read(0)?.high==Double(16383%511))
+        let gate=ScopeSpan(lower:stream.clock.time(16255),upper:stream.clock.time(16383))
+        let stats=try await sampler.metrics(last,gate:gate)
+        let mean=(16255..<16383).reduce(0.0) {$0+Double($1%511)}/128
+        precondition(stats[key]?.count==128 && stats[key]?.mean==mean)
+        precondition(stats[.init(card:a,channel:1)]?.mean == -mean)
+        let onePoint=ScopeSpan(lower:stream.clock.time(1),upper:stream.clock.time(2))
+        let small=try await sampler.metrics(last,gate:onePoint)
+        precondition(stream.clock.samples(in:onePoint)==1..<2 && small.isEmpty)
+        let large=try await sampler.metrics(deepScene,gate:deepScene.full)
+        precondition(large.isEmpty)
         precondition(tail[key]?.read(-stream.clock.stepNS)?.high==Double(16382%511))
         scope.choose(.shared,console:group)
         let pending=scope.scene(group.selected)
@@ -520,7 +766,176 @@ import SwiftUI
         var value:Int {lock.withLock {count}}
         func next()->Int {lock.withLock {count+=1;return count}}
     }
+    // Mount the real application root with a single non-AB slot and
+    // with the usual two slots. The only source is this injected reader.
+    private static func startup(_ folder:URL,ports:[Int])async throws {
+        let list=rows(ports),counter=Counter(),pair=ports.count==2
+        let prefix=pair ? "scope-dual":"scope-auto"
+        let chassis=Chassis([FleetDesktopTests.F.bridge()]+list.map {row in
+            FleetDesktopTests.device(row.id.port,service:row.id.serviceID)
+        })
+        let status=try DeskDiscovery.decode(chassis)
+        let reader=DeskDiscovery(inventory:{status},stamp:{[]},check:{fatalError()},connect:{fatalError()})
+        let panel=DeskFleetConsole(inventory:{_ in list},prepare:{plan in
+            let memories=try Dictionary(uniqueKeysWithValues:plan.members.map {member in
+                (member.id,try RollingMemory(rate:member.rate,capacityMiB:member.windowMiB))
+            })
+            _=counter.next()
+            return Burst(plan,memories:memories)
+        })
+        // The hardware launch must be idle even when discovery finishes
+        // before the first window can appear. No SwiftUI onAppear required.
+        let idlePanel=DeskFleetConsole(inventory:{_ in list},prepare:{_ in
+            fatalError("Hardware launch must not start a stream")
+        })
+        let idle=DeskModel(discovery:reader,fleet:idlePanel)
+        idle.beginNativeWorkspace(arguments:["desk-trigger"])
+        precondition(idle.hardwareCanvas && !idle.devices.followStartup && idle.inGroupWorkspace)
+        await idle.refreshDevices()
+        _=await idle.scopeGroup.discover(idlePanel,desk:idle,force:true)
+        await idle.refreshDevices(force:true)
+        precondition(idle.hardwareCanvas && !idle.showingLive && !idle.scopeGroup.anyRunning)
+        precondition(idle.scopeGroup.softwareEntry==nil && !idlePanel.usingHardware)
+        precondition(idlePanel.selected.members.map { $0.id.port }==ports)
+        let model=DeskModel(discovery:reader,fleet:panel)
+        model.beginNativeWorkspace(arguments:[])
+        await model.refreshDevices(force:false)
+        precondition(model.showingLive && model.groupStream && !model.hardwareCanvas && model.scopeGroup.softwareEntry != nil)
+        let bounds=NSRect(x:0,y:0,width:1130,height:735)
+        let display=DeskWorkspace(desk:model,language:DeskLanguage()).frame(width:bounds.width,height:bounds.height)
+        let host=NSHostingView(rootView:display)
+        let window=NSWindow(contentRect:bounds,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false;window.appearance=NSAppearance(named:.darkAqua)
+        host.frame=bounds;window.contentView=host
+        defer {window.contentView=nil;window.close()}
+        func modelAtPlot(_ view:NSView)->DeskModel? {
+            if let point=view as? PlotTrackpad.Receiver {return point.desk}
+            for child in view.subviews {if let result=modelAtPlot(child) {return result}}
+            return nil
+        }
+        func pickTrigger(_ segment:Int) {
+            func controls(_ view:NSView)->[NSSegmentedControl] {
+                (view as? NSSegmentedControl).map {[$0]} ?? view.subviews.flatMap(controls)
+            }
+            host.layoutSubtreeIfNeeded()
+            let row=controls(host).filter {$0.segmentCount==2 && $0.convert($0.bounds,to:host).maxY<=60}
+            guard row.count==1,let mode=row.first,mode.window===window,mode.isEnabled,
+                  mode.selectedSegment==1-segment,let target=mode.target,let action=mode.action else {
+                fatalError("Expected one active trigger switch in the toolbar")
+            }
+            mode.selectedSegment=segment
+            precondition(mode.sendAction(action,to:target))
+        }
+        func checkPort() {
+            precondition(modelAtPlot(host)?.frame.metadata.details["physicalPort"]==String(ports[0]))
+            precondition(modelAtPlot(host)?.frame.source=="PXIe-5160 · P\(ports[0]) · Live")
+        }
+        host.layoutSubtreeIfNeeded()
+        try await FleetDesktopTests.awaitState {
+            counter.value==1 && modelAtPlot(host)?.livePort==ports[0] && (modelAtPlot(host)?.serial ?? 0)>1
+        }
+        precondition(model.scopeGroup.softwareEntry==nil && panel.usingHardware && !model.scopeGroup.anyRunning)
+        precondition(panel.selected.members.map { $0.id.port }==ports)
+        checkPort()
+        try await Task.sleep(nanoseconds:250_000_000)
+        try FleetDesktopTests.save(host,prefix+"-running",folder)
+        let capture=DeskScopeCapture(desk:model,console:panel,scope:model.scopeGroup,hardware:false,switchTrigger:{})
+        if pair {
+            // Switch while both rings are running. The handler must wait
+            // for STOP and publish the completed group before changing tabs.
+            pickTrigger(1)
+        } else {
+            capture.stop()
+            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning && panel.records.count==1}
+            await model.refreshDevices(force:true)
+            try await FleetDesktopTests.awaitState {modelAtPlot(host)?.frame.metadata.details["retainedGroups"] != nil}
+            checkPort()
+            precondition(counter.value==1 && !capture.running)
+            model.openBuffer()
+        }
+        try await FleetDesktopTests.awaitState {model.hardwareCanvas && modelAtPlot(host)?.serial==1}
+        precondition(!model.scopeGroup.anyRunning && !panel.usingHardware && counter.value==1)
+        precondition(model.inGroupWorkspace && !model.showingFleet && panel.unsaved==1)
+        guard case .live(let first)=panel.records.first?.capture else {fatalError("Lost prior RAM recording")}
+        precondition(first.tracks.map { $0.id.port }==ports)
+        try FleetDesktopTests.save(host,prefix+"-hardware",folder)
+        pickTrigger(0)
+        try await FleetDesktopTests.awaitState {counter.value==2 && panel.usingHardware && !model.hardwareCanvas}
+        capture.stop()
+        try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning && panel.records.count==2}
+        precondition(counter.value==2 && panel.unsaved==2 && !capture.running)
+        print("Root startup:",ports,"auto-run, hardware idle, software resumes once, both runs retained")
+    }
+
+    private final class CapturedGroup:FleetPreview {
+        let plan:FleetPlan
+        let tracks:[FleetBuffer.Track]
+        let memories=[FleetBinding:RollingMemory]()
+        let finished=Set<FleetBinding>()
+        let failures=[FleetBinding:String]()
+        let fractions=[FleetBinding:Double]()
+        init(_ plan:FleetPlan,_ tracks:[FleetBuffer.Track]) {self.plan=plan;self.tracks=tracks}
+        func stop(_ member:FleetBinding?) {}
+        func acquire()throws->FleetArchive {try .buffer(FleetBuffer(plan:plan,tracks:tracks))}
+    }
+    private static func groupedBuffer(_ url:URL,folder:URL)async throws {
+        let viewer=DeskModel(),scope=viewer.scopeGroup
+        let value=try await Task.detached {try FleetArchive.open(url)}.value
+        guard case .buffer(let data)=value else {fatalError("Expected a shared analog recording")}
+        let inventory=data.tracks.map {track -> FleetDevice in
+            var row=device(track.id)
+            row.front=track.witness.front.front.preset
+            return row
+        }
+        let panel=DeskFleetConsole(inventory:{_ in inventory},prepare:{CapturedGroup($0,data.tracks)})
+        await panel.refresh()
+        panel.edit {$0=data.plan}
+        let plan=panel.selected
+        precondition(plan.members.count>=3 && plan.buffer?.segments==2)
+        precondition(panel.reason(plan)==nil,panel.reason(plan) ?? "Invalid group")
+        panel.start()
+        try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+        scope.reconcile(panel)
+        guard let item=panel.displayedRecording else {fatalError(panel.notice ?? "Missing capture")}
+        scope.bufferPosition=(item.id,1,2)
+        viewer.groupStream=true
+        viewer.hardwareCanvas=true
+        viewer.triggerTab=1
+        let bounds=NSRect(x:0,y:0,width:1130,height:735)
+        let display=DeskLiveReference(desk:viewer,console:panel).frame(width:bounds.width,height:bounds.height)
+            .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink).background(DeskColor.background)
+        let host=NSHostingView(rootView:display)
+        let window=NSWindow(contentRect:bounds,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false;window.appearance=NSAppearance(named:.darkAqua)
+        host.frame=bounds;window.contentView=host
+        defer {window.contentView=nil;window.close()}
+        func readers(_ view:NSView)->[DeskModel] {
+            if let m=(view as? PlotTrackpad.Receiver)?.desk {return [m]}
+            return view.subviews.flatMap(readers)
+        }
+        host.layoutSubtreeIfNeeded()
+        for (n,member) in plan.ordered.enumerated() {
+            if n>0 {scope.inspect(.init(card:member.id,channel:n%2),console:panel)}
+            try await FleetDesktopTests.awaitState {
+                let views=readers(host)
+                return views.count==1 && views[0].serial>1 && views[0].livePort==member.id.port &&
+                    views[0].liveGrid?.page==views[0].page.id
+            }
+            let model=readers(host)[0]
+            let expected=try data.frame(member.id,segment:1,page:2)
+            precondition(model.frame.metadata.record==2 && model.frame.first==expected.first)
+            precondition(model.frame.values==expected.values && panel.selected.source==plan.source)
+            if n==1 {try FleetDesktopTests.save(host,"scope-group-segment",folder)}
+        }
+        print("Three-module shared buffer: segment 2, page 2, native samples and one axis across every reader")
+    }
+
     static func render(_ folder:URL)async throws {
+        try await startup(folder,ports:[7])
+        try await startup(folder,ports:[2,3])
+        if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_THREE_BUFFER"] {
+            try await groupedBuffer(URL(fileURLWithPath:fixture).standardizedFileURL,folder:folder)
+        }
         for (name,ports) in [("scope-pair",[2,3]),("scope-independent",[2,3]),("scope-phase",[2,3]),
                              ("scope-solo",[9]),("scope-stream",[2,3,7]),("scope-joint",[2,3,7]),
                              ("scope-recordings",[2,3]),("scope-many",[0,1,2,3,5,6,7,8,9])] {
@@ -550,9 +965,7 @@ import SwiftUI
                     rx.history=try RecordWindowTests.run(rx.settings,1...2,capacity:8)
                 }
             }
-            let content:AnyView
-            if !desk.hardwareCanvas {content=AnyView(DeskScopeStream(desk:desk,console:panel,scope:scope))}
-            else {content=AnyView(DeskLiveReference(desk:desk,console:panel))}
+            let content=AnyView(DeskLiveReference(desk:desk,console:panel))
             let bounds=NSRect(x:0,y:0,width:1130,height:735)
             let display=content.frame(width:bounds.width,height:bounds.height)
                 .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink)
@@ -571,10 +984,48 @@ import SwiftUI
             }
             let plots=receivers(host)
             guard plots.count==1,let plot=plots.first else {fatalError("Expected one group time axis for \(name)")}
+            guard let analysis=plot.desk,plot.history==nil else {fatalError("Separate group chart for \(name)")}
+            if ["scope-pair","scope-solo","scope-independent","scope-recordings"].contains(name) {
+                try await FleetDesktopTests.awaitState {analysis.serial>1 || scope.selected(panel.selected)?.message != nil}
+                precondition(analysis.serial>1 && analysis.livePort==scope.analysisInput(panel.selected)?.card.port,
+                             "The regular analysis workspace did not receive \(name)")
+                precondition(DeskPlot.allCases.allSatisfy(analysis.canSelectPlot))
+                if name=="scope-recordings" {
+                    precondition(analysis.frame.metadata.details["physicalPort"]==analysis.livePort.map(String.init))
+                }
+                if name != "scope-recordings" {precondition(analysis.liveReferenceGuide != nil)}
+            } else {
+                precondition(analysis.serial==1,"Idle group must not receive a simulated record")
+            }
             let graph=plot.convert(plot.bounds,to:host)
+            let top=host.isFlipped ? graph.minY:bounds.height-graph.maxY
+            let bottom=host.isFlipped ? bounds.height-graph.maxY:graph.minY
+            precondition(top<171 && bottom>=168,"Footer above chart for \(name) \(graph)")
             precondition(graph.minX >= -1 && graph.maxX<=bounds.width && graph.width>620 && graph.height>280,
                          "Group canvas clipped \(name) \(graph)")
             try FleetDesktopTests.save(host,name,folder)
+            if name=="scope-stream" {
+                let key=scope.analysisInput(panel.selected)!
+                analysis.trigger.mode = .negativePulse
+                analysis.trigger.level=7
+                analysis.trigger.hysteresis=2.5
+                analysis.armed=true
+                try await FleetDesktopTests.awaitState {scope.software[key]?.armed==true}
+                let saved=scope.software[key]!
+                let plan=panel.selected
+                desk.hardwareCanvas=true
+                try await FleetDesktopTests.awaitState {receivers(host).first?.desk !== analysis}
+                try await Task.sleep(nanoseconds:150_000_000)
+                try FleetDesktopTests.save(host,"scope-switch-hardware",folder)
+                precondition(!scope.anyRunning && !panel.usingHardware && panel.selected==plan)
+                desk.hardwareCanvas=false
+                try await FleetDesktopTests.awaitState {receivers(host).first?.desk?.armed==true}
+                guard let restored=receivers(host).first?.desk else {fatalError("Lost software scope")}
+                precondition(restored.trigger==saved.settings && restored.inspector==1 && panel.selected==plan)
+                restored.inspector=0
+                try await Task.sleep(nanoseconds:180_000_000)
+                try FleetDesktopTests.save(host,"scope-switch-software",folder)
+            }
             if name=="scope-many" {
                 let inputs=ScopeInput.list(panel.selected.members.map(\.id))
                 precondition(inputs.count==18 && scope.layout.shown(inputs)==inputs)
@@ -590,6 +1041,42 @@ import SwiftUI
                 precondition(ScopeInput.list(panel.selected.members.map(\.id))==inputs)
             }
             if name=="scope-pair" {
+                let plan=panel.selected
+                let listener=ScopeInput(card:plan.ordered[1].id,channel:1)
+                let link=ScopeLiveLink(scope:scope,console:panel,rolling:false,running:false,
+                                        scene:{scope.scene(panel.selected,presented:true)})
+                analysis.zoomTime(2)
+                analysis.cursors=true;analysis.a=5500;analysis.b=9100
+                try await FleetDesktopTests.awaitState {
+                    guard let (page,axis)=analysis.liveGrid,page==analysis.page.id else {return false}
+                    return abs(axis.display.width-Double(analysis.viewport.range.count-1)*axis.stepNS)<0.001
+                }
+                let before=analysis.liveGrid!.axis
+                let left=before.time(analysis.a),right=before.time(analysis.b)
+                link.select(listener,analysis)
+                try await FleetDesktopTests.awaitState {
+                    guard let model=receivers(host).first?.desk,model.serial>1 else {return false}
+                    return model.livePort==listener.card.port && model.primary==model.frame.channels[1]
+                }
+                guard let rx=scope.selected(panel.selected),let focused=receivers(host).first?.desk,
+                      let expected=rx.presentation?.listener else {fatalError("Lost listener")}
+                precondition(panel.selected==plan && rx.id==plan.source && rx.listenerID==listener.card)
+                let desired=try DeskFeed.Clip(reference:expected,window:rx.window)
+                precondition(focused.frame.values==desired.frame.values)
+                try await FleetDesktopTests.awaitState {focused.liveGrid?.page==focused.page.id && focused.cursors}
+                let after=focused.liveGrid!.axis
+                precondition(abs(after.display.lower-before.display.lower)<=after.stepNS &&
+                    abs(after.display.upper-before.display.upper)<=after.stepNS)
+                precondition(abs(after.time(focused.a)-left)<=after.stepNS && abs(after.time(focused.b)-right)<=after.stepNS)
+                try await Task.sleep(nanoseconds:120_000_000)
+                try FleetDesktopTests.save(host,"scope-listener",folder)
+                focused.selectPlot(.spectrum)
+                try await FleetDesktopTests.awaitState {focused.current?.spectrum != nil}
+                try FleetDesktopTests.save(host,"scope-listener-fft",folder)
+                focused.selectPlot(.time)
+                focused.inspector=1
+                scope.inspect(.init(card:plan.ordered[0].id,channel:0),console:panel)
+                try await FleetDesktopTests.awaitState {receivers(host).first?.desk?.livePort==plan.source?.port}
                 scope.layout.overlay=true
                 scope.layout.solo(.init(card:panel.rows[0].id,channel:0),among:ScopeInput.list(panel.rows.map(\.id)))
                 scope.layout.toggle(.init(card:panel.rows[1].id,channel:1),among:ScopeInput.list(panel.rows.map(\.id)))

@@ -482,7 +482,11 @@ final class FleetLegacyAccess:@unchecked Sendable {
 /// single fan-out scheduler for a shared trigger. The UI only reads private
 /// RAM through RollingMemory. No asynchronous callback owns DMA mappings.
 final class FleetRun: @unchecked Sendable {
-    let plan:FleetPlan
+    private let initial:FleetPlan
+    var plan:FleetPlan {claim.windowPlan ?? initial}
+    func resize(_ member:FleetBinding,size:Int) throws {
+        try FleetNative.coordinator.resize(claim,member:member,rings:memories,size:size)
+    }
     let memories:[FleetBinding:RollingMemory]
     private let claim:FleetCoordinator.Lease
     private let lock=NSLock()
@@ -512,7 +516,7 @@ final class FleetRun: @unchecked Sendable {
         }
         claim=lease
         memories=rings
-        self.plan=plan
+        initial=plan
     }
     deinit {
         // Stop can arrive while the UI is still allocating the rings.

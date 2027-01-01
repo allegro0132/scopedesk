@@ -79,13 +79,15 @@ struct ScopeCamera:Equatable,Sendable {
 
 struct ScopeLayout:Equatable,Sendable {
     var hidden=Set<ScopeInput>()
+    var order=[ScopeInput]()
     var overlay=false
     var gain=[ScopeInput:Double]()
     var probe10=Set<ScopeInput>()
     var offset=[ScopeInput:Double]()
     var camera=ScopeCamera()
     func shown(_ all:[ScopeInput])->[ScopeInput] {
-        let subset=all.filter {!hidden.contains($0)}
+        let ordered=order.filter {all.contains($0)}+all.filter {!order.contains($0)}
+        let subset=ordered.filter {!hidden.contains($0)}
         return subset.isEmpty ? Array(all.prefix(1)):subset
     }
     mutating func toggle(_ input:ScopeInput,among all:[ScopeInput]) {
@@ -105,6 +107,15 @@ struct ScopeLayout:Equatable,Sendable {
 struct ScopeBand:Sendable {
     let first,last:Int
     let low,high:Double
+
+    // When a step falls between adjacent columns, neither column contains
+    // its slope. Only the interval between the facing limits is certain.
+    func bridge(from prior:ScopeBand)->(start:Double,end:Double)? {
+        guard prior.last+1==first else {return nil}
+        if prior.high<low {return (prior.high,low)}
+        if prior.low>high {return (prior.low,high)}
+        return nil
+    }
 }
 struct ScopeLine:Sendable {
     let input:ScopeInput
@@ -144,6 +155,7 @@ struct ScopeTrace:Sendable {
     var revision:UUID?
     var streaming:(RollingMemory,RollingMemory.Progress)?
     var finite:Data?
+    var segmentIndex:Int?
 
     struct Stamp:Equatable,Sendable {
         let card:FleetBinding
@@ -152,11 +164,13 @@ struct ScopeTrace:Sendable {
         let ref:UInt64?
         let key,view:UUID?
         let corrected:Bool
+        let memory:ObjectIdentifier?
         let bytes:UInt64?
     }
     var stamp:Stamp {
-        .init(card:card,clock:clock,ordinal:frame?.ordinal,record:frame?.id,
-              ref:frame?.reference,key:deep?.identity,view:revision,corrected:corrected,bytes:streaming?.1.bytes)
+        .init(card:card,clock:clock,ordinal:frame?.ordinal,record:frame?.id ?? segmentIndex,
+              ref:frame?.reference,key:deep?.identity,view:revision,corrected:corrected,
+              memory:streaming.map {ObjectIdentifier($0.0)},bytes:streaming?.1.bytes)
     }
 
     static func capture(_ s:LiveRefSettings,frame:LiveRefFrame?,view:LiveRefDisplay?=nil,
@@ -183,7 +197,7 @@ struct ScopeTrace:Sendable {
         let zero=Double(t.events[index].origin.before)*2,body=t.retained[index]
         guard body.count==FullAnalogRecord.groups*8 else {return nil}
         return .init(card:t.id,clock:.init(samples:body.count/4,stepNS:0.4,zero:zero),lanes:ScopeFrame.pairNames,
-                     revision:key,finite:body)
+                     revision:key,finite:body,segmentIndex:index)
     }
 }
 struct ScopeScene:Sendable {
@@ -289,23 +303,44 @@ actor ScopeSampler {
     private func rolling(_ trace:ScopeTrace,_ memory:RollingMemory,_ p:RollingMemory.Progress,
                          _ range:Range<Int>)throws->[ScopeLine] {
         let q=RollingMemory.tile/4,n=p.retained/4
-        let view:RollingMemory.View?
-        if let length=RollingDetail.sizes.first(where:{$0>=range.count && $0<=n}) {
-            let start=p.groups.lowerBound*2+UInt64(min(range.lowerBound,n-length))
-            view=memory.detailView(.init(samples:length),shared:p,at:start)
-        } else {
-            let first=range.lowerBound/q,end=min(n/q,(range.upperBound+q-1)/q)
-            view=memory.view(columns:2048,latestGroups:(end-first)*q/2,shared:p,skipTiles:n/q-end)
-        }
-        guard let view,!view.columns.isEmpty else {throw RollingMemory.invalid}
-        let base=Int(view.firstSample-p.groups.lowerBound*2)
-        let block=view.detail==nil ? q:1
-        let count=Int(view.endSample-view.firstSample)/block
-        let size=view.columns.count
         let key="0x"+String(trace.card.registryID,radix:16)
+        guard !range.isEmpty,range.lowerBound>=0,range.upperBound<=n,!memory.previewBacklogged else {
+            throw RollingMemory.invalid
+        }
+        // A normal 65,536-point window spans only 128 hardware tiles.
+        // Build up to 4,096 columns from the actual samples. Include the
+        // two neighbors requested by visible(), but no extra edge tile.
+        if range.count<=262144+2 {
+            let first=p.groups.lowerBound*2+UInt64(range.lowerBound)
+            let end=first+UInt64(range.count)
+            guard let (data,preview)=DeskFeed.copy(memory,(first/2)..<((end+1)/2)) else {
+                throw RollingMemory.invalid
+            }
+            try Task.checkCancellation()
+            let width=(range.count+4095)/4096
+            let full=range.count/width,tail=range.count%width
+            var bins=[PXIeRollingTile](repeating:.init(),count:full+(tail==0 ? 0:1))
+            data.withUnsafeBytes {raw in
+                let start=raw.baseAddress!.assumingMemoryBound(to:Int16.self)+2*Int(first%2)
+                PXIeRollingEnvelopeWidth(start,&bins,UInt32(full),UInt32(width))
+                if tail>0 {
+                    PXIeRollingEnvelopeWidth(start+2*full*width,&bins[full],1,UInt32(tail))
+                }
+            }
+            let scales=preview?.registryID==key ? preview?.scales:nil
+            return fromTiles(bins,trace:trace,scales:scales) {i in
+                let a=range.lowerBound+i*width
+                return (a,min(range.upperBound,a+width)-1)
+            }
+        }
+        let first=range.lowerBound/q,end=min(n/q,(range.upperBound+q-1)/q)
+        guard let view=memory.view(columns:2048,latestGroups:(end-first)*q/2,shared:p,skipTiles:n/q-end),
+              !view.columns.isEmpty else {throw RollingMemory.invalid}
+        let base=Int(view.firstSample-p.groups.lowerBound*2)
+        let count=Int(view.endSample-view.firstSample)/q,size=view.columns.count
         let scales=view.preview?.registryID==key ? view.preview?.scales:nil
         return fromTiles(view.columns,trace:trace,scales:scales) {i in
-            (base+i*count/size*block,base+(i+1)*count/size*block-1)
+            (base+i*count/size*q,base+(i+1)*count/size*q-1)
         }
     }
 
@@ -344,7 +379,7 @@ actor ScopeSampler {
 
 #if PXIE_NATIVE_DESK && os(macOS)
 extension DeskScopeGroup {
-    func scene(_ plan:FleetPlan)->ScopeScene {
+    func scene(_ plan:FleetPlan,presented:Bool=false)->ScopeScene {
         let all=cards(plan),shared=mode(plan) != .independent
         let comparison=all.count>1 ? L("Local triggers · independent records"):L("Hardware REF")
         var scene=ScopeScene(traces:[],timing:comparison)
@@ -352,7 +387,7 @@ extension DeskScopeGroup {
             let a:LiveRefFrame?,b:LiveRefFrame?
             let timing:LiveBusTiming?
             var primary:LiveRefDisplay?,peer:LiveRefDisplay?
-            if let pair=tx.matchedGroup,pair.source.settings.id==bus.source.id,pair.listener.settings.id==bus.listener.id {
+            if let pair=presented ? tx.presentation?.group:tx.matchedGroup,pair.source.settings.id==bus.source.id,pair.listener.settings.id==bus.listener.id {
                 a=pair.source;b=pair.listener
                 timing=LiveBusTiming(pair.source,pair.listener,baseline:tx.groupOrigin,calibration:nil,clock:nil)
             } else if let view=tx.presentation,let second=view.listener,view.source.frame.settings.id==bus.source.id,
@@ -393,6 +428,95 @@ extension DeskScopeGroup {
             }
         }
         return scene
+    }
+}
+#endif
+
+#if PXIE_NATIVE_DESK && os(macOS)
+extension ScopeClock {
+    /// Exact half-open boundaries. A point on an event boundary belongs
+    /// to the interval on its right, also at the end of a 536M record.
+    func samples(in window:ScopeSpan)->Range<Int>? {
+        guard window.lower.isFinite,window.upper.isFinite,window.width>0 else {return nil}
+        func lowerBound(_ target:Double)->Int {
+            var lo=0,hi=samples
+            while lo<hi {
+                let mid=(lo+hi)/2
+                if time(mid)<target {lo=mid+1} else {hi=mid}
+            }
+            return lo
+        }
+        let a=lowerBound(window.lower),b=lowerBound(window.upper)
+        return a<b ? a..<b:nil
+    }
+}
+
+extension ScopeSampler {
+    /// Measurements use native consecutive samples and never rendered
+    /// extrema. Very large gates can be analyzed by selecting the member,
+    /// which uses the original streamed moment reductions.
+    func metrics(_ scene:ScopeScene,gate:ScopeSpan)throws->[ScopeInput:TraceMetrics] {
+        var values=[ScopeInput:TraceMetrics]()
+        for trace in scene.traces {
+            try Task.checkCancellation()
+            guard let range=trace.clock.samples(in:gate),range.count<=262144 else {continue}
+            let samples:[[Double]]
+            if let (memory,p)=trace.streaming {
+                guard !memory.previewBacklogged else {continue}
+                let first=p.groups.lowerBound*2+UInt64(range.lowerBound)
+                let last=first+UInt64(range.count)
+                var cursor=first/2
+                var rows=[[Double](),[Double]()]
+                while cursor<(last+1)/2 {
+                    try Task.checkCancellation()
+                    let end=min(cursor+16384,(last+1)/2)
+                    guard let (raw,preview)=memory.analysisCopy(cursor..<end) else {break}
+                    let key="0x"+String(trace.card.registryID,radix:16)
+                    let scales=preview?.registryID==key ? preview?.scales:nil
+                    raw.withUnsafeBytes {buf in
+                        for i in 0...1 {
+                            let gain=scales?[i].mvPerCode ?? 1,bias=scales?[i].zeroMV ?? 0
+                            for j in max(cursor*2,first)..<min(end*2,last) {
+                                let word=buf.loadUnaligned(fromByteOffset:Int(j-cursor*2)*4+i*2,as:Int16.self)
+                                rows[i].append(Double(Int16(littleEndian:word)>>6)*gain+bias)
+                            }
+                        }
+                    }
+                    cursor=end
+                }
+                guard rows[0].count==range.count else {continue}
+                samples=rows
+            } else if let data=trace.finite {
+                samples=data.withUnsafeBytes {raw in
+                    (0...1).map {ch in
+                        range.map {i -> Double in
+                            let off=(i/2*4+i%2+ch*2)*2
+                            return Double(Int16(littleEndian:raw.loadUnaligned(fromByteOffset:off,as:Int16.self))>>6)
+                        }
+                    }
+                }
+            } else if let frame=trace.frame,frame.hit {
+                let view:LiveRefDisplay,base:Int
+                if let deep=trace.deep {
+                    let margin=trace.corrected && range.count<=DeepBufferView.detailLimit ? 80:0
+                    base=max(0,range.lowerBound-margin) & ~1
+                    let end=min(deep.points,range.upperBound+margin+1) & ~1
+                    guard end-base<=RecordStorage.detail else {continue}
+                    let cut=try deep.frame(first:base,count:end-base)
+                    view=try LiveRefDisplay(cut,enabled:margin>0,calibration:trace.calibration)
+                } else {
+                    base=0
+                    view=try trace.display ?? LiveRefDisplay(frame,enabled:trace.corrected,calibration:trace.calibration)
+                }
+                let slice=(range.lowerBound-base)..<(range.upperBound-base)
+                guard slice.clamped(to:view.common)==slice else {continue}
+                samples=view.tracks.map {Array($0.mv[slice])}
+            } else {continue}
+            for (i,x) in samples.enumerated() where x.count>=2 {
+                values[ScopeInput(card:trace.card,channel:i)]=try ScopeDSP.measure(x[...],intervalS:trace.clock.stepNS*1e-9)
+            }
+        }
+        return values
     }
 }
 #endif

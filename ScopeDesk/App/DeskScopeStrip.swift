@@ -20,7 +20,14 @@ func scopeChoiceRow<Controls:View,Choices:View>(_ title:String,id:String,
     }.frame(maxWidth:.infinity,alignment:.leading)
 }
 
-/// The group editor stays in the acquisition toolbar. Only maintenance,
+/// A transient copy or navigation owns the current selection. Reading
+/// the preference does not give child views control over another run.
+struct DeskScopeEditing:PreferenceKey {
+    static let defaultValue=false
+    static func reduce(value:inout Bool,nextValue:()->Bool) {value=value || nextValue()}
+}
+
+/// The group bar is anchored below the complete Live workspace. Only maintenance,
 /// profile import/export and the recording library need more room.
 struct DeskScopeStrip:View {
     @ObservedObject var desk:DeskModel
@@ -41,7 +48,7 @@ struct DeskScopeStrip:View {
     private func configure(_ work:()->Void) {
         guard !locked else {return}
         work()
-        scope.inspecting=false;scope.issue=nil
+        scope.issue=nil
         scope.reconcile(console)
     }
 
@@ -137,11 +144,11 @@ struct DeskScopeStrip:View {
                 Text(mode == .independent ? L("Adjust"):L("Source module"))
                     .font(.caption).foregroundStyle(DeskColor.muted)
                 Picker(mode == .independent ? L("Adjust"):L("Source module"),selection:Binding(get:{chosen},set:{
-                    scope.select($0,console:console)
+                    scope.selectFocus($0,console:console)
                 })) {
                     ForEach(plan.members) {member in Text(verbatim:member.id.label).tag(member.id)}
                 }.labelsHidden().frame(width:76)
-                    .disabled(locked && mode != .independent)
+                    .disabled(editingLocked || (locked && mode != .independent))
                     .accessibilityIdentifier("scope.focus")
             }
         } else if plan.members.count==1 {
@@ -173,7 +180,9 @@ struct DeskScopeStrip:View {
                 .accessibilityValue(console.records.isEmpty ? "":console.recordingSummary)
                 .disabled(editingLocked || scope.anyRunning || console.referenceCount>0)
                 .accessibilityIdentifier("scope.devices")
-            }.padding(.horizontal,16).frame(height:46).background(DeskColor.panel)
+            }.padding(.horizontal,16).frame(height:44).background(DeskColor.panel)
+                .accessibilityElement(children:.contain)
+                .accessibilityIdentifier("scope.group.bar")
         }
     }
 }
@@ -262,39 +271,6 @@ struct DeskScopeCardStatus:View {
 #endif
 
 #if PXIE_NATIVE_DESK && os(macOS)
-/// The software edge inspector still operates on the two-port rolling
-/// format. It edits the same exact pins as the hardware and RAM views.
-struct DeskScopeSoftwareStrip:View {
-    @ObservedObject var desk:DeskModel
-    @ObservedObject var console:DeskFleetConsole
-    @ObservedObject var scope:DeskScopeGroup
-    let blocked:Bool
-
-    private func sync() {
-        guard !blocked,desk.softwareScope,!desk.hardwareCanvas else {return}
-        scope.reconcile(console)
-        if scope.mode(console.selected) != .independent || console.selected.buffer != nil {
-            desk.enterHardwareCanvas()
-        } else {desk.syncSoftwareSelection()}
-    }
-    var body:some View {
-        HStack(spacing:8) {
-            DeskScopeStrip(desk:desk,console:console,scope:scope,changeMode:{mode in
-                guard !blocked else {return}
-                scope.choose(mode,console:console)
-                if mode != .independent {desk.enterHardwareCanvas()}
-            },editingLocked:blocked)
-            Button(L("Rolling memory")) {desk.openGroupStream()}
-                .disabled(blocked).padding(.trailing,14)
-                .accessibilityIdentifier("scope.software.rolling")
-        }
-        .onAppear {sync()}
-        .onChange(of:console.selected) {_ in sync()}
-        .onChange(of:console.rows) {_ in sync()}
-        .onChange(of:blocked) {_ in sync()}
-    }
-}
-
 struct DeskScopeOptions:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var scope:DeskScopeGroup

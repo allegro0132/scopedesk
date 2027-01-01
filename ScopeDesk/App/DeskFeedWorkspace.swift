@@ -5,7 +5,7 @@ import SwiftUI
 struct DeskFeedWorkspace:View {
     @ObservedObject var analysis:DeskModel
     @ObservedObject var language:DeskLanguage
-    let source:DeskFeed
+    let source:DeskFeed?
     let name:String
     var hardwareButton:AnyView?=nil
     let actions:AnyView
@@ -14,16 +14,24 @@ struct DeskFeedWorkspace:View {
     @Binding var estimate:Bool
     var liveOwner: DeskModel? = nil
     var analysisMenu:AnyView?=nil
+    var link:ScopeLiveLink?=nil
+    var hardwareControls:AnyView?=nil
+    var waitingControls:AnyView?=nil
     @State private var setupTask: Task<Void,Never>?
     @State private var samples=8192
     @State private var failure:String?
     @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
 
-    private var query:DeskFeedReader.Query { reader.query }
-    private var reader:DeskFeedReader {
-        DeskFeedReader(source:source,samples:samples,estimate:estimate,held:held)
+    private var query:DeskFeedReader.Query? {reader?.query}
+    private var reader:DeskFeedReader? {
+        guard let source else {return nil}
+        var reader=DeskFeedReader(source:source,samples:samples,estimate:estimate,held:held)
+        #if PXIE_NATIVE_DESK && os(macOS)
+        reader.shared=link?.rollingGroup ?? []
+        #endif
+        return reader
     }
-    private var fixed:Bool {reader.fixed}
+    private var fixed:Bool {reader?.fixed ?? true}
     private var receiving:Bool {
         if fixed {return false}
         return !held && analysis.pcmBus==nil
@@ -38,7 +46,7 @@ struct DeskFeedWorkspace:View {
     private var acquisition:some View {
         VStack(alignment:.leading,spacing:14) {
             controls
-            if !isStream && source.liveInitialSpan == nil {
+            if let source,!isStream && source.liveInitialSpan == nil {
                 Picker(L("Samples per input"),selection:$samples) {
                     ForEach(DeskFeed.pageSizes,id:\.self) {Text(String($0)).tag($0)}
                 }.disabled(held)
@@ -52,52 +60,32 @@ struct DeskFeedWorkspace:View {
     }
 
     var body:some View {
-        let workspace=DeskWorkspace(desk:analysis,language:language)
         VStack(spacing:0) {
-            if analysis.serial>1 {
-                GeometryReader { size in
-                    workspace.toolbar(dense:size.size.width<1350,feedActions:actions,feedName:name,hardwareButton:hardwareButton)
-                        .environment(\.toolbarWidth,size.size.width)
-                }.frame(height:60)
-                DeskDivider()
-                HStack(spacing:0) {
-                    workspace.signalWorkspace(receiving:receiving,hold:receiving ? $held:nil,analysisMenu:analysisMenu)
-                    DeskDivider(vertical:true)
-                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce)
-                        .onAppear {
-                            #if PXIE_NATIVE_DESK && os(macOS)
-                            if let owner=liveOwner,owner.showSoftwareTriggerOnReturn {
-                                owner.showSoftwareTriggerOnReturn=false
-                                if let plot=owner.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
-                                owner.triggerPlot=nil
-                                analysis.inspector=owner.triggerTab ?? 1
-                                owner.triggerTab=nil
-                            }
-                            #endif
-                        }
-                        .frame(width:322).background(DeskColor.panel)
+            DeskLiveStage(analysis:analysis,language:language,name:name,navigation:hardwareButton,
+                actions:actions,link:link,receiving:receiving,hold:receiving ? $held:nil,
+                analysisMenu:analysisMenu,controls:AnyView(acquisition),setupAction:setupOnce,
+                hardwareControls:hardwareControls,waitingControls:waitingControls)
+            .onAppear {
+                #if PXIE_NATIVE_DESK && os(macOS)
+                if let owner=liveOwner {
+                    if let plot=owner.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
+                    analysis.inspector=owner.triggerTab ?? (link?.rolling==false || owner.showSoftwareTriggerOnReturn ? 1:0)
+                    owner.showSoftwareTriggerOnReturn=false
                 }
-            } else {
-                HStack {
-                    PulseMark().frame(width:32,height:24)
-                    hardwareButton
-                    if hardwareButton == nil {Text(name).font(.headline)}
-                    Spacer()
-                    actions
-                }.padding(.horizontal,18).frame(height:60).background(DeskColor.panel)
-                DeskDivider()
-                HStack(spacing:0) {
-                    ProgressView(L("Waiting for samples…")).frame(maxWidth:.infinity,maxHeight:.infinity)
-                    DeskDivider(vertical:true)
-                    ScrollView {acquisition.padding(17)}.frame(width:322).background(DeskColor.panel)
-                }
+                #endif
             }
             if let warning=failure ?? analysis.analysisError {
                 Text(warning).font(.callout).foregroundStyle(DeskColor.amber).lineLimit(2).padding(6)
             }
         }
         .task(id:query) {
-            await reader.follow(analysis,wiring:fixed ? nil:liveOwner?.devices.liveConnections) {failure=$0}
+            guard let reader else {return}
+            #if PXIE_NATIVE_DESK && os(macOS)
+            // The reader task can precede the nested plot's onAppear.
+            // Bind the first snapshot, including its title and export metadata.
+            analysis.livePort=link?.focus?.port
+            #endif
+            await reader.follow(analysis,wiring:fixed || link != nil ? nil:liveOwner?.devices.liveConnections) {failure=$0}
         }
         .onChange(of:query) { _ in setupTask?.cancel() }
         .onDisappear { setupTask?.cancel() }
@@ -112,6 +100,21 @@ struct DeskFeedWorkspace:View {
     private func setupOnce() {
         setupTask?.cancel()
         setupTask = Task { @MainActor in
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if let link,link.rolling,!held,case .rolling(let memory,_)=source,let id=link.focus {
+                let plan=link.plan
+                guard let run=link.console.running[plan.id],run.memories[id]===memory else {return}
+                let ids=plan.source==nil ? [id]:plan.members.map(\.id)
+                let versions=link.console.rows.filter {ids.contains($0.id)}.map(\.version)
+                guard versions.count==ids.count else {return}
+                let choices=RollingRate.choices(paired:plan.source != nil,version:versions.min())
+                guard let result=await analysis.setupOnce(memory:memory,rates:choices,shared:link.rollingGroup),!Task.isCancelled,
+                      let rate=result.nextRate,link.console.running[plan.id]===run,
+                      link.plan==plan,link.focus==id else {return}
+                link.scope.suggest(rate,for:id,in:plan)
+                return
+            }
+            #endif
             guard case .rolling(let memory,_) = source, !held, let owner = liveOwner,
                   owner.liveActive === memory else {
                 await analysis.setupOnce()
@@ -297,7 +300,7 @@ struct DeskContinuousWorkspace:View {
         let width=max(1,analysis.frame.count/2)
         return VStack(alignment:.leading,spacing:12) {
             Text(file.url.lastPathComponent).lineLimit(2)
-            Text(file.index.cards.joined(separator:" + ")+" · "+compact(rate,"S/s"))
+            Text(file.index.displayCards.joined(separator:" + ")+" · "+compact(rate,"S/s"))
             Text(compact(Double(min(offset,max(0,total-width)))*2/rate,"s",digits:8)+" / "+compact(Double(total)*2/rate,"s"))
                 .monospacedDigit()
             Slider(value:Binding(get:{Double(offset)},set:{offset=Int($0)}),in:0...Double(max(1,total-1)))
@@ -331,4 +334,151 @@ struct DeskContinuousWorkspace:View {
                 }
             }
     }
+}
+
+/// One Live workspace for software edges, hardware REF, and recorded
+/// samples. Only the reader, acquisition controls and run actions vary.
+struct DeskLiveStage:View {
+    @ObservedObject var analysis:DeskModel
+    @ObservedObject var language:DeskLanguage
+    var name="Live"
+    var navigation:AnyView?
+    let actions:AnyView
+    var link:ScopeLiveLink?
+    var receiving=false
+    var hardwareAxes:HardwareTriggerAxes?
+    var hold:Binding<Bool>?
+    var analysisMenu:AnyView?
+    var sampleRateMenu:AnyView?
+    var progress:AnyView?
+    let controls:AnyView
+    var setupAction:(()->Void)?
+    var hardwareControls:AnyView?
+    var waitingControls:AnyView?
+    #if PXIE_NATIVE_DESK && os(macOS)
+    @State private var sampler=ScopeSampler()
+    @State private var peers=ScopePeers()
+    #endif
+    private var ready:Bool {analysis.serial>1}
+    private var projection:ScopePresentation? {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let link,!analysis.hasDDC,analysis.pcmBus==nil {
+            let aligned=peers.frame==analysis.page.id || link.plan.timing != .sharedStart
+            return ScopePresentation(link:link,peers:aligned ? peers:ScopePeers(),ready:ready)
+        }
+        #endif
+        return nil
+    }
+    private var waitingHint:AnyView? {
+        if ready {return nil}
+        return waitingControls ?? AnyView(DeskHint(L("Waiting for samples…")))
+    }
+    var body:some View {
+        let workspace=DeskWorkspace(desk:analysis,language:language,live:projection,waiting:!ready)
+        VStack(spacing:0) {
+            GeometryReader {size in
+                workspace.toolbar(dense:size.size.width<1350,feedActions:actions,feedName:name,hardwareButton:navigation)
+                    .environment(\.toolbarWidth,size.size.width)
+            }.frame(height:60)
+            DeskDivider()
+            HStack(spacing:0) {
+                workspace.signalWorkspace(receiving:receiving,hardwareAxes:hardwareAxes,hold:hold,
+                    analysisMenu:analysisMenu,sampleRateMenu:sampleRateMenu,progress:progress)
+                DeskDivider(vertical:true)
+                DeskInspector(desk:analysis,language:language,feedControls:controls,setupAction:setupAction,
+                    hardwareControls:hardwareControls,previewSummary:waitingHint,live:projection)
+                    .frame(width:322).background(DeskColor.panel)
+            }
+        }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        .onAppear {updateInput()}
+        .onChange(of:ready) {_ in updateInput()}
+        .onChange(of:link?.input) {_ in updateInput()}
+        .onChange(of:analysis.liveProbeFactors.isEmpty) {empty in
+            if empty && ready {link?.applySelection(analysis)}
+        }
+        .onChange(of:analysis.trigger) {_ in link?.rememberSoftware(analysis)}
+        .onChange(of:analysis.armed) {_ in link?.rememberSoftware(analysis)}
+        .onChange(of:link?.layout.probe10) {_ in link?.applySelection(analysis)}
+        .onChange(of:link?.layout.overlay) {_ in link?.applySelection(analysis)}
+        .onChange(of:analysis.primary) {value in
+            guard let link,ready,let id=link.focus,!analysis.hasDDC,analysis.pcmBus==nil,
+                  let i=analysis.frame.channels.firstIndex(of:value),i<2 else {return}
+            link.scope.inspect(.init(card:id,channel:i),console:link.console)
+        }
+        .task(id:Work(held:link?.held ?? false,ready:ready,member:link?.focus,plot:analysis.plot)) {
+            if let link {await project(link)}
+        }
+        #endif
+    }
+
+    #if PXIE_NATIVE_DESK && os(macOS)
+    private func updateInput() {
+        link?.applySelection(analysis,force:true)
+        link?.restoreSoftware(analysis)
+    }
+    private struct Work:Equatable {
+        let held,ready:Bool
+        let member:FleetBinding?
+        let plot:DeskPlot
+    }
+    /// One bounded peer job per redraw. A pending writer or overwritten
+    /// ring slice can skip a redraw, never hold a hardware or input lease.
+    private func project(_ link:ScopeLiveLink) async {
+        var gate:ScopeSpan?
+        var heldScene:ScopeScene?
+        while !Task.isCancelled {
+            do {
+                if let scene=heldScene ?? link.scene(),let source=scene.traces.first(where:{$0.card==link.focus}) {
+                    if link.held {heldScene=scene}
+                    let primary=analysis.page.id
+                    let grid=ready ? ScopeGrid(analysis,trace:source,shared:link.plan.timing == .sharedStart):nil
+                    if let grid,let transfer=link.scope.transfer {
+                        link.scope.transfer=nil
+                        if transfer.target==link.input,transfer.plan==link.plan,transfer.rolling==link.rolling {
+                            transfer.apply(analysis,grid:grid)
+                            continue
+                        }
+                    }
+                    let available=scene.traces.filter {$0.streaming != nil || $0.frame != nil || $0.finite != nil || $0.deep != nil}
+                    let window=grid?.display ?? (available.isEmpty ? scene.full:
+                        ScopeScene(traces:available,timing:scene.timing).full)
+                    let range=analysis.gateRange
+                    let search=grid.map {ScopeSpan(lower:$0.time(range.lowerBound),upper:$0.time(range.upperBound))}
+                    let stamps=scene.traces.map(\.stamp)
+                    if peers.stamps != stamps || peers.grid != grid || peers.timing != scene.timing ||
+                        peers.frame != primary || gate != search {
+                        var others=scene
+                        others.traces.removeAll {$0.card==link.focus}
+                        let samples=try await sampler.read(others,window:window)
+                        var stats=[ScopeInput:TraceMetrics]()
+                        if let search,analysis.plot == .time {
+                            stats=try await sampler.metrics(others,gate:search)
+                        }
+                        try Task.checkCancellation()
+                        if primary==analysis.page.id {
+                            analysis.liveGrid=grid.map {(primary,$0)}
+                            peers=ScopePeers(grid:grid,lines:samples,timing:scene.timing,warning:scene.warning,
+                                stats:stats,frame:primary,stamps:stamps,window:window)
+                            gate=search
+                        }
+                    }
+                } else if peers.frame != nil || analysis.liveGrid != nil {
+                    // The selected member has no current, common record.
+                    // Never combine a stale peer with a new local frame.
+                    peers=ScopePeers()
+                    analysis.liveGrid=nil
+                    heldScene=nil
+                    gate=nil
+                }
+            } catch is CancellationError {return}
+            catch {
+                if !link.running,peers.timing != error.scopeDescription {
+                    peers=ScopePeers(timing:error.scopeDescription,warning:true)
+                }
+            }
+            do {try await Task.sleep(nanoseconds:link.running ? 24_000_000:55_000_000)} catch {return}
+        }
+    }
+    #endif
 }

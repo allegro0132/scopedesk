@@ -1,37 +1,121 @@
 #if PXIE_NATIVE_DESK && os(macOS)
 import SwiftUI
 
-/// Rolling capture and the multi-listener finite route reuse the same
-/// selected plan, channel presentation and time viewport as hardware Live.
-struct DeskScopeStream:View {
-    @ObservedObject var desk:DeskModel
-    @ObservedObject var console:DeskFleetConsole
-    @ObservedObject var scope:DeskScopeGroup
-    var hardware=false
-    @State private var segment=0
-    @State private var switching=false
-
-    private var plan:FleetPlan {console.selected}
-    private var running:Bool {console.inUse(plan.id)}
-    private var busy:Bool {console.usingHardware || desk.locked || desk.readingTables ||
-        desk.devicesSleeping || desk.replacingDriver || console.scanning || switching}
-    private var shared:Bool {plan.timing == .sharedStart}
-    private var capture:DeskFleetConsole.Item? {console.displayedRecording}
-    private var session:Session {
-        .init(id:plan.id,active:console.running[plan.id].map(ObjectIdentifier.init),saved:capture?.id,
-              members:plan.members.map(\.id),source:plan.source,segment:segment)
+/// Acquisition state for the ordinary Live page. A group changes the set
+/// of RAM readers and the inspector, never the choice of scope workspace.
+@MainActor struct DeskScopeCapture {
+    let desk:DeskModel
+    let console:DeskFleetConsole
+    let scope:DeskScopeGroup
+    let hardware:Bool
+    let switchTrigger:()->Void
+    var plan:FleetPlan {console.selected}
+    // The focused analysis page must not cross a pin, data source, or
+    // trigger role. The selected channel can change in place.
+    struct Identity:Hashable {
+        let group:UUID
+        let hardware:Bool
+        let pins:[FleetBinding]
+        let source,reader:FleetBinding?
+        let run:ObjectIdentifier?
+        let recording:UUID?
     }
-    private struct Session:Hashable {
-        let id:UUID
-        let active:ObjectIdentifier?
-        let saved:UUID?
-        let members:[FleetBinding]
-        let source:FleetBinding?
-        let segment:Int
+    var identity:Identity {
+        .init(group:plan.id,hardware:hardware,pins:plan.members.map(\.id),source:plan.source,
+              reader:current,run:console.running[plan.id].map(ObjectIdentifier.init),recording:hardware && plan.members.count<=2 ? nil:capture?.id)
     }
-
-    private func scene()->ScopeScene? {
-        let plan=console.selected
+    var running:Bool {console.inUse(plan.id) || (!hardware && scope.softwareEntry?.plan.id==plan.id)}
+    var shared:Bool {plan.timing == .sharedStart}
+    var current:FleetBinding? {scope.analysisInput(plan)?.card}
+    var capture:DeskFleetConsole.Item? {console.displayedRecording}
+    var active:RollingMemory? {current.flatMap {console.running[plan.id]?.memories[$0]}}
+    var recording:SD200LiveRecording? {
+        guard let item=capture,case .live(let data)=item.capture else {return nil}
+        return data.tracks.first {$0.id==current}?.recording
+    }
+    var historySelection:Double {
+        guard let saved=scope.rollingPosition,capture?.id==saved.id,let recording,recording.groups>1 else {return 1}
+        let duration=Double(recording.groups-1)*2/recording.memory.rate.samplesPerSecond
+        return max(0,min(1,1-saved.secondsBehind/duration))
+    }
+    func rememberHistory(_ value:Double) {
+        guard (0...1).contains(value),let key=capture?.id,let recording,recording.groups>1 else {return}
+        scope.rollingPosition=(key,(1-value)*Double(recording.groups-1)*2/recording.memory.rate.samplesPerSecond)
+    }
+    var rate:RollingRate {plan.members.first {$0.id==current}?.rate ?? .mb80}
+    var role:String {shared && current != plan.source ? "B":"A"}
+    var blocked:String? {
+        if plan.members.isEmpty {return L("Select one or more modules.")}
+        if hardware && (plan.buffer?.analog != true || !shared || plan.members.count<3) {
+            return L("Select an analog source and two or more listeners.")
+        }
+        if !hardware && plan.buffer != nil {return L("Choose a rolling group or switch to hardware trigger.")}
+        if desk.squareSource != nil && (hardware || desk.directCommand(plan)==nil) {
+            return L("Turn off PFI 1 or include its output card.")
+        }
+        return console.reason(plan)
+    }
+    var canStart:Bool {
+        !running && blocked==nil && !desk.locked && !desk.readingTables && !desk.devicesSleeping &&
+            !desk.replacingDriver && !scope.anyRunning && !desk.squareStopping && desk.continuous==nil
+    }
+    func start() {
+        guard canStart else {return}
+        if !hardware {scope.applyRates(console)}
+        guard canStart else {return}
+        if desk.squareSource != nil {
+            // Only the original, exactly matched transport owns this lease.
+            guard desk.useDirectPlan(plan) else {desk.error=SD200Plan.changed.scopeDescription;return}
+            desk.startLive()
+        } else {console.start()}
+    }
+    func stop() {
+        scope.cancelLive()
+        desk.continuous?.finish()
+        console.stop(plan.id)
+    }
+    /// Consume once, after the previous owner has released its cards. A
+    /// cancellation or a replaced binding cannot turn into a delayed start.
+    func startOnEntry(_ entry:DeskScopeGroup.Entry) async {
+        guard scope.softwareEntry==entry else {return}
+        defer {if scope.softwareEntry==entry {scope.cancelLive()}}
+        guard !hardware,!desk.hardwareCanvas,desk.showingLive,desk.groupStream,desk.playback==nil,
+              desk.liveActive==nil,desk.liveRecording==nil,plan==entry.plan,!scope.configuring else {return}
+        let inventory=desk.devices.observation
+        var expected=entry.plan
+        if expected.members.isEmpty {
+            guard let cards=inventory.status?.cards,!cards.isEmpty,
+                  await scope.discover(console,desk:desk,force:true),
+                  !Task.isCancelled,scope.softwareEntry==entry,plan.id==entry.plan.id,
+                  plan.members.count==cards.count,cards.allSatisfy({card in
+                      plan.members.contains {$0.id.port==card.port && $0.id.registryID==card.registryID &&
+                          $0.id.serviceID==card.serviceID}
+                  }) else {return}
+            expected=plan
+        }
+        let pins=expected.members.map(\.id)
+        if console.rows.contains(where:{pins.contains($0.id) && $0.state == .cold}) {
+            guard let cards=inventory.status?.cards,scope.softwareEntry==entry,!Task.isCancelled,
+                  pins.allSatisfy({pin in cards.contains {
+                      $0.port==pin.port && $0.registryID==pin.registryID && $0.serviceID==pin.serviceID &&
+                      SD200Target.supportsPassive($0.probe)
+                  }}) else {return}
+            await console.initializeLive()
+        }
+        guard !Task.isCancelled,scope.softwareEntry==entry,plan==expected,desk.devices.observation==inventory,
+              !desk.hardwareCanvas,desk.showingLive,desk.groupStream,desk.playback==nil,
+              !desk.showingFleet,!scope.configuring,!console.inUse(plan.id),plan.buffer==nil else {return}
+        scope.cancelLive()
+        if canStart {start()}
+    }
+    func configure() {
+        scope.reconcile(console)
+        guard !running else {return}
+        if hardware,plan.members.count>2,shared,plan.buffer?.analog != true {
+            console.edit {$0.buffer = .init(segments:2,analog:true)}
+        }
+    }
+    func scene(segment:Int)->ScopeScene? {
         if let item=capture,case .buffer(let data)=item.capture {
             let traces=data.tracks.compactMap {ScopeTrace.segment($0,segment,key:item.id)}
             return ScopeScene(traces:traces,timing:L("Shared event · sample phase unverified"))
@@ -41,13 +125,13 @@ struct DeskScopeStream:View {
         else if let item=capture,case .live(let data)=item.capture {
             memories=Dictionary(uniqueKeysWithValues:data.tracks.map {($0.id,$0.recording.memory)})
         } else {memories=[:]}
+        func blank(_ member:FleetPlan.Member)->ScopeTrace {
+            let n=hardware ? FullAnalogRecord.groups*2:member.windowMiB<<18
+            let step=hardware ? 0.4:1e9/member.rate.samplesPerSecond
+            return .init(card:member.id,clock:.init(samples:n,stepNS:step,zero:Double(hardware ? n/2:n-1),latest:!hardware),lanes:[])
+        }
         if memories.isEmpty {
-            let blanks=plan.members.map {member -> ScopeTrace in
-                let n=hardware ? FullAnalogRecord.groups*2:member.windowMiB<<18
-                let step=hardware ? 0.4:1e9/member.rate.samplesPerSecond
-                return .init(card:member.id,clock:.init(samples:n,stepNS:step,zero:Double(hardware ? n/2:n-1),latest:!hardware),lanes:[])
-            }
-            return .init(traces:blanks,timing:hardware ? L("Hardware REF"):L("Rolling memory"))
+            return .init(traces:plan.members.map(blank),timing:hardware ? L("Hardware REF"):L("Rolling memory"))
         }
         let progress=memories.mapValues(\.progress)
         var common:RollingMemory.Progress?
@@ -61,7 +145,9 @@ struct DeskScopeStream:View {
             }
         }
         let traces=plan.members.compactMap {member -> ScopeTrace? in
-            guard let memory=memories[member.id],let p=common ?? progress[member.id],p.retained>0 else {return nil}
+            guard let memory=memories[member.id],let p=common ?? progress[member.id],p.retained>0 else {
+                return shared ? nil:blank(member)
+            }
             return .stream(member,memory,p)
         }
         guard !shared || traces.count==plan.members.count else {return nil}
@@ -69,146 +155,47 @@ struct DeskScopeStream:View {
             plan.members.count>1 ? L("Independent · newest sample per module"):L("Rolling memory")
         return ScopeScene(traces:traces,timing:text)
     }
+}
 
-    private func configure() {
-        scope.reconcile(console)
-        guard !running else {return}
-        if hardware,plan.members.count>2,shared,plan.buffer?.analog != true {
-            console.edit {$0.buffer = .init(segments:2,analog:true)}
-        }
-    }
-    private var blocked:String? {
-        if hardware && (plan.buffer?.analog != true || !shared || plan.members.count<3) {
-            return L("Select an analog source and two or more listeners.")
-        }
-        if !hardware && plan.buffer != nil {return L("Choose a rolling group or switch to hardware trigger.")}
-        return console.reason(plan)
-    }
-    private func switchTrigger() {
-        guard !switching else {return}
-        if running {console.stop(plan.id)}
-        switching=true
-    }
-
+/// Controls embedded in the Acquire or Trigger tab of DeskInspector.
+struct DeskScopeAcquisition:View {
+    let captureState:DeskScopeCapture
+    @Binding var segment:Int
+    @Binding var page:Int
+    private var console:DeskFleetConsole {captureState.console}
+    private var scope:DeskScopeGroup {captureState.scope}
+    private var plan:FleetPlan {captureState.plan}
+    private var running:Bool {captureState.running}
+    private var shared:Bool {captureState.shared}
+    private var hardware:Bool {captureState.hardware}
+    private var capture:DeskFleetConsole.Item? {captureState.capture}
     var body:some View {
-        VStack(spacing:0) {
-            if !hardware {DeskRecoveryBar(desk:desk)}
-            toolbar
-            DeskScopeStrip(desk:desk,console:console,scope:scope,rolling:!hardware,changeMode:{mode in
-                scope.choose(mode,console:console,rolling:!hardware)
-                if !hardware,mode == .phase {switchTrigger()}
-            })
-            DeskDivider()
-            HStack(spacing:0) {
-                DeskScopePlot(scope:scope,members:plan.members.map(\.id),scene:scene,
-                              running:running,rolling:!hardware).id(session)
-                DeskDivider(vertical:true)
-                sidebar.frame(width:322).background(DeskColor.panel)
+        VStack(alignment:.leading,spacing:12) {
+            if !running,let last=console.records.last {
+                recordings(last)
+                Divider()
             }
-        }
-        .onAppear {configure()}
-        .onChange(of:console.rows) {_ in configure()}
-        .onChange(of:plan) {_ in segment=0;configure()}
-        .onChange(of:capture?.id) {_ in segment=0}
-        .task {
-            guard !hardware else {return}
-            while !Task.isCancelled {
-                if !desk.devicesSleeping,!desk.replacingDriver,!running,!scope.configuring {
-                    if await scope.discover(console,desk:desk) {configure()}
-                }
-                do {try await Task.sleep(nanoseconds:2_000_000_000)} catch {return}
+            if let notice=console.notice ?? console.groupIssues[plan.id] ?? captureState.blocked {
+                Text(verbatim:notice).font(.callout).foregroundStyle(DeskColor.amber)
+                    .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
             }
-        }
-        .task(id:switching) {
-            guard switching else {return}
-            while running || console.scanning {
-                do {try await Task.sleep(nanoseconds:30_000_000)} catch {return}
-            }
-            guard !Task.isCancelled else {return}
-            switching=false
-            if hardware {desk.openGroupStream()}
-            else {desk.enterHardwareCanvas()}
-        }
-    }
-
-    private var toolbar:some View {
-        HStack(spacing:14) {
-            DeskNavigation(desk:desk,hardware:{
-                if desk.devices.observation.status?.cards.map(\.port)==[2,3] {
-                    desk.hardwareCanvas=false;desk.openHardwareSettings()
-                } else {scope.configuring=true}
-            },live:{},navigationLocked:busy)
-            Spacer()
-            if !hardware,desk.canUseSoftwareScope(plan) {
-                Button {desk.openSoftwareScope(plan)} label:{
-                    Label(L("Software trigger"),systemImage:"waveform.path")
-                }.disabled(busy).help(L("Software trigger and analysis for the selected inputs"))
-                    .accessibilityIdentifier("scope.software")
-            }
-            Picker(L("Acquisition"),selection:Binding(get:{hardware},set:{if $0 != hardware {switchTrigger()}})) {
-                Text(L("Rolling memory")).tag(false)
-                Text(L("Hardware trigger")).tag(true)
-            }.labelsHidden().pickerStyle(.segmented).fixedSize().accessibilityIdentifier("scope.acquisition")
-                .disabled(switching || (console.usingHardware && !running))
-            if running {
-                Button {console.stop(plan.id)} label:{Label(L("Stop group"),systemImage:"stop.fill")}
-                    .keyboardShortcut(.space,modifiers:[]).buttonStyle(.borderedProminent)
-                    .tint(.red).accessibilityIdentifier("scope.stream.stop")
+            if hardware {joint}
+            else if plan.buffer != nil {
+                Button(L("Use rolling memory")) {console.edit {$0.buffer=nil}}.disabled(running)
             } else {
-                Button {if blocked==nil {console.start()}} label:{
-                    Label(hardware ? L("Single"):L("Start"),systemImage:"play.fill")
-                }.keyboardShortcut(.space,modifiers:[]).buttonStyle(.borderedProminent)
-                    .disabled(blocked != nil || desk.locked || desk.readingTables || desk.devicesSleeping ||
-                              desk.replacingDriver || switching || scope.anyRunning || desk.squareSource != nil)
-                    .accessibilityIdentifier("scope.stream.start")
+                if plan.members.count>1 {
+                    Text(shared ? L("PXI_Clk10 · One source, all listeners armed before the pulse. Phase needs a common signal."):
+                        L("Independent rates. Each trace ends at its own newest sample."))
+                        .foregroundStyle(DeskColor.muted).font(.caption).fixedSize(horizontal:false,vertical:true)
+                }
+                ForEach(plan.ordered) {member in streamMember(member).id(member.id)}
             }
-        }.padding(.horizontal,16).frame(height:60)
+            ForEach(console.plans.filter {$0.id != plan.id}) {other in
+                Button(L("Stop {0}",other.name)) {console.stop(other.id)}
+            }
+        }
     }
 
-    private var sidebar:some View {
-        ScrollViewReader {proxy in
-            memberList.onChange(of:scope.focus(plan)) {id in
-                if !hardware,let id {proxy.scrollTo(id)}
-            }
-        }
-    }
-    private var memberList:some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:15) {
-                HStack {
-                    Image(systemName:hardware ? "waveform.path.ecg":"memorychip").foregroundStyle(DeskColor.accent)
-                    Text(hardware ? L("Shared trigger"):L("Rolling memory")).font(.headline)
-                    Spacer()
-                    if running {ProgressView().controlSize(.small)}
-                }
-                if !running,let last=console.records.last {
-                    recordings(last)
-                    Divider()
-                }
-                if let notice=console.notice ?? blocked {
-                    Text(verbatim:notice).font(.callout).foregroundStyle(DeskColor.amber)
-                        .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
-                }
-                if hardware {
-                    joint
-                } else {
-                    if plan.buffer != nil {
-                        Button(L("Use rolling memory")) {console.edit {$0.buffer=nil}}.disabled(running)
-                    } else {
-                        Text(shared ? L("PXI_Clk10 · One source, all listeners armed before the pulse. Phase needs a common signal."):
-                            L("Independent rates. Each trace ends at its own newest sample."))
-                            .foregroundStyle(DeskColor.muted).font(.callout).fixedSize(horizontal:false,vertical:true)
-                        if shared {Text(L("Use Hardware trigger for a shared analog edge.")).font(.caption)}
-                        ForEach(plan.ordered) {member in streamMember(member).id(member.id)}
-                    }
-                }
-                if let other=console.plans.first(where:{$0.id != plan.id}) {
-                    Divider()
-                    Button(L("Stop {0}",other.name)) {console.stop(other.id)}
-                }
-            }.frame(maxWidth:.infinity,alignment:.leading).padding(17)
-        }
-    }
     private func recordings(_ last:DeskFleetConsole.Item)->some View {
         let current=capture
         return VStack(alignment:.leading,spacing:6) {
@@ -259,7 +246,9 @@ struct DeskScopeStream:View {
                     if let text=run.failures[id] {Text(verbatim:text).foregroundStyle(DeskColor.amber)}
                 }
             }
-            Picker(L("Sample rate"),selection:Binding(get:{member.rate},set:{scope.changeStream(id,console:console,rate:$0)})) {
+            Picker(L("Sample rate"),selection:Binding(get:{
+                running ? member.rate:scope.suggestedRate(plan,member:id) ?? member.rate
+            },set:{scope.changeStream(id,console:console,rate:$0)})) {
                 ForEach(choices,id:\.self) {r in Text(verbatim:compact(r.samplesPerSecond,"S/s",digits:5)).tag(r)}
             }.disabled(running || (shared && plan.source != id))
             Picker(L("RAM window"),selection:Binding(get:{member.windowMiB},set:{scope.changeStream(id,console:console,window:$0)})) {
@@ -305,6 +294,7 @@ struct DeskScopeStream:View {
                 Text(verbatim:"2.5 GS/s/ch  ·  "+sampleCountText(FullAnalogRecord.groups*2)).font(mono(11))
             }.disabled(running)
             if capture != nil {
+                Stepper(L("Page")+"  \(page) / \(FullAnalogFile.pages)",value:$page,in:1...FullAnalogFile.pages)
                 Picker(L("Segment"),selection:$segment) {
                     ForEach(0..<spec.segments,id:\.self) {index in Text(verbatim:String(index+1)).tag(index)}
                 }

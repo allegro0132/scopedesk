@@ -305,6 +305,7 @@ struct LiveBusHistory:Sendable {
 /// Both fits belong to exactly one received event. Replacing this value
 /// replaces all four traces in a single render, including during replay.
 struct LiveRefPresentation:Sendable {
+    var group:(source:LiveRefFrame,listener:LiveRefFrame)?
     let revision=UUID()
     let source:LiveRefDisplay
     let listener:LiveRefDisplay?

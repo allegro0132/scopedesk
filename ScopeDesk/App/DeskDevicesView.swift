@@ -1330,7 +1330,7 @@ struct DeskBufferBar: View {
                         desk.prepareBufferEdge(t,start:true,confirmedDisconnected:test)
                     }.buttonStyle(.borderedProminent).controlSize(.large)
                 } else if t.liveRound(card:timeout.card) != nil {
-                    Button("Live",action:desk.presentLive).buttonStyle(.borderedProminent).controlSize(.large)
+                    Button("Live",action:{desk.presentLive(automatic:true)}).buttonStyle(.borderedProminent).controlSize(.large)
                 }
             } else {
                 let menu=SD200Operations.buffer(SD200SingleStreams(t,preferred:desk.sdSeconds).actions,preferred:devices.preferred)

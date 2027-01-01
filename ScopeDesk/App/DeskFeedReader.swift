@@ -6,6 +6,7 @@ struct DeskFeedReader {
     let source:DeskFeed
     let samples:Int
     let estimate,held:Bool
+    var shared:[RollingMemory]=[]
 
     struct Query:Equatable {
         let identity:ObjectIdentifier
@@ -60,7 +61,7 @@ struct DeskFeedReader {
                 let changed=trigger != previousTrigger || channel != previousChannel
                 if analysis.historyView != nil || (liveReady && analysis.fullHistoryAnalysis) {position=nil}
                 else if let next=try await analysis.updateFeed(source,samples:analysis.followingSamples(initialSpan),
-                                                         estimate:request.estimate,after:changed ? nil:position) {
+                                                         estimate:request.estimate,after:changed ? nil:position,shared:shared) {
                     guard !Task.isCancelled else {return}
                     failure(nil)
                     position=next.position
@@ -73,7 +74,7 @@ struct DeskFeedReader {
                     if analysis.analysisSamples==nil,analysis.serial>1 {
                         analysis.setAnalysisWindow(min(65536,memory.capacity/4),memory:memory)
                     }
-                    await analysis.refreshHistory(memory)
+                    await analysis.refreshHistory(memory,shared:shared)
                 }
             } catch {
                 guard !Task.isCancelled else {return}

@@ -316,8 +316,8 @@ final class SD200LiveRecording:Sendable {
     var cards:String {companion==nil ? receipt.card:"AB"}
     static let pageGroups=262144
 
-    func frame(start:Int,count:Int=pageGroups,estimate:Bool=false) throws -> ScopeFrame {
-        let a=try boardFrame(start:start,count:count,estimate:estimate)
+    func frame(start:Int,count:Int=pageGroups,estimate:Bool=false,port:Int?=nil) throws -> ScopeFrame {
+        let a=try boardFrame(start:start,count:count,estimate:estimate,port:companion==nil ? port:nil)
         guard let companion else {return a}
         try receipt.validatePair(companion.receipt)
         let b=try companion.boardFrame(start:start,count:count,estimate:estimate)
@@ -341,7 +341,7 @@ final class SD200LiveRecording:Sendable {
                               source:"PXIe-5160 · A + B · Live",first:a.first,metadata:info)
     }
 
-    private func boardFrame(start:Int,count:Int,estimate:Bool) throws -> ScopeFrame {
+    private func boardFrame(start:Int,count:Int,estimate:Bool,port:Int?=nil) throws -> ScopeFrame {
         guard (0..<groups).contains(start),(1...Self.pageGroups).contains(count),
               !estimate || scale != nil else {throw RollingMemory.invalid}
         let first=receipt.firstGroup+UInt64(start),n=min(count,groups-start)
@@ -350,6 +350,11 @@ final class SD200LiveRecording:Sendable {
         var details=["card":receipt.card,"encoding":"signed10","timingMode":"nominal",
                      "firstGroupSinceArm":String(first),"liveRound":String(receipt.round),
                      "retainedGroups":String(groups),"probeVersion":String(receipt.version)]
+        let label=port.map {"P"+String($0)} ?? receipt.card
+        if let port {
+            details["card"]=label
+            details["physicalPort"]=String(port)
+        }
         ScopeFrame.describeStreamPairs(rate.divisor,in:&details)
         if let scale {
             details["tableSHA256"]=scale.tableSHA256
@@ -370,7 +375,7 @@ final class SD200LiveRecording:Sendable {
         }
         let dt=Double(rate.period)*0.5e-9
         return try ScopeFrame(channels:labels,values:values,unit:estimate ? ScopeFrame.estimatedMV:"code",
-            startS:Double(start*2)*dt,intervalS:dt,source:"PXIe-5160 · \(receipt.card) · Live",
+            startS:Double(start*2)*dt,intervalS:dt,source:"PXIe-5160 · \(label) · Live",
             first:2*start,metadata:.init(format:"live",origin:replay ? "archive":"SD200",totalSamples:2*groups,details:details))
     }
 

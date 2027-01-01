@@ -1,10 +1,10 @@
 {
+  "Enable software trigger": "启用软件触发",
   "Adjust": "设置卡",
   "Source module": "源卡",
   "Align the internal clocks before starting phase sync.": "请先在时钟设置中对齐两卡的内部时钟。",
   "Check settings": "请检查设置",
   "Waiting for data": "等待数据",
-  "Start to fill the rolling window": "点击启动，开始滚动采集",
   "Phase sync needs two clock-capable modules initialized with cables disconnected. Use Devices and recordings to prepare them.": "相位同步需要两张支持时钟对齐的卡。请先断开外线，在“设备与记录”中分别完成断线初始化。",
   "Devices…": "设备…",
   "All channels": "全部通道",

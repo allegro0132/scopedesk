@@ -6,7 +6,7 @@ The [iPad mini app](ScopeDesk/iPad/README.md) opens recordings and examples for 
 
 ScopeDesk connects an Apple Silicon Mac directly to PXIe-5160 digitizers through a PXIe-8379. The signed macOS app includes the DriverKit extension. Device setup, acquisition, DMA transfers, analysis and playback all run on the Mac.
 
-In the [Live toolbar](ScopeDesk/Manual/en/Docs/Acquisition.md#one-module-or-an-acquisition-group), a single module forms a group automatically. With multiple modules, check the ports and choose **Independent**, **Shared trigger** or **Phase sync**. The traces share a time axis and cursor. In rolling mode **Shared start** sends one pulse and displays the interval retained by every member. Each new group defaults to 20 MS/s and 32 MiB per module.
+In the [group bar at the bottom of Live](ScopeDesk/Manual/en/Docs/Acquisition.md#one-module-or-an-acquisition-group), a single module forms a group automatically. With multiple modules, check the ports and choose **Independent**, **Shared trigger** or **Phase sync**. The scope plots all selected channels on one time axis. Entering **Software trigger** starts rolling acquisition automatically. **Hardware trigger** waits for **Single** or **Continuous**. In rolling mode **Shared start** sends one pulse and displays the interval retained by every member. Each new group defaults to 20 MS/s and 32 MiB per module.
 
 In **Live → Hardware trigger**, choose **Points per input** and the [multi-record policy](docs/multi-record.md). With the grouped Multi-Record driver, **Circular Buffer**, **Stop When Full** and **Single** work at all 16 lengths from 4,096 to 536,870,624 points per input. Two automatically prepared modules at 1 Vpp, DC, 1 MΩ and 20 MHz can share a hardware trigger over PXI_Trig0. Choose one edge or a pair, with optional 2.5, 5, 10 or 20 ms holdoff. Both modules must report `liveRecordGroups` and lock to PXI_Clk10.
 
@@ -65,7 +65,7 @@ Choose **Live** for a rolling waveform or **Buffer** for a fixed sample count or
 
 With the pointer over a plot, swipe horizontally with three fingers to switch analysis views without interrupting acquisition or recording. Option–Left and Option–Right also work. On Time and Bus plots, pinch to zoom and slide two fingers horizontally to pan the enlarged trace. Double-tap with two fingers to zoom at the pointer or restore the full span. Swipe and Smart Zoom depend on macOS trackpad settings.
 
-Live analyzes the latest 8,192 samples per input by default. Choose between 1,024 and 32,768 samples in **Acquire**. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save .scope** retains the complete stopped window.
+Live analyzes the latest 65,536 samples per input by default. Use **Analysis window** above the plot to choose between 4,096 samples and the capacity per input. In shared-start mode, the frame covers only samples still available on all modules. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval.
 
 ### Record in Live
 
@@ -77,7 +77,7 @@ Open **Record Live** to choose a recording type. **Stop recording** closes the r
 | Timed recording | New samples from the next acknowledged block for the chosen duration. The final block is trimmed to the nearest two-sample group. |
 | Continuous recording | New samples until you stop recording. The file can span many turns of the rolling window. |
 
-Choose a new `.scope` filename. ScopeDesk writes one recording for all inputs and publishes it when recording stops. Double-click it in Finder, choose **Open**, or select **Open last recording**. Use the slider to seek or **Play** to advance through analysis pages. Playback checks each block as it is read. It does not load the entire recording into memory.
+Choose a new `.scope` filename. For a shared start with exactly P2 and P3, the file contains all four inputs. For independent sampling or any other group, it contains both inputs on the analysis module selected when recording started. To save all modules, stop Live and save the group as a `.pxgroup` package in **Devices and recordings**. ScopeDesk publishes the file when recording stops. Double-click it in Finder, choose **Open**, or select **Open last recording**. Use the slider to seek or **Play** to advance through analysis pages. Playback checks each block as it is read. It does not load the entire recording into memory.
 
 **Export recording** writes the full recording as NPY or CSV. The NPY array has one row per sample time, with two signed 16-bit ADC codes per card, A before B. CSV includes a nominal time column. **Export** in the analysis toolbar saves just the selected range. Selection NPY uses double precision to preserve scaled values. Older single-frame `.scope` snapshots remain readable.
 

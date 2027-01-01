@@ -66,7 +66,11 @@ final class DeskModel: ObservableObject {
 
     @Published var devices = DeskDevices()
     #if os(macOS)
-    let fleet=DeskFleetConsole()
+    private(set) var fleet=DeskFleetConsole()
+    convenience init(discovery:DeskDiscovery,fleet:DeskFleetConsole) {
+        self.init(discovery:discovery)
+        self.fleet=fleet
+    }
     @Published var showingFleet=false
     var fleetPreferred:Bool {
         guard let status=devices.observation.status,!status.cards.isEmpty else {return false}
@@ -760,7 +764,7 @@ final class DeskModel: ObservableObject {
         return DispatchTime.now().uptimeNanoseconds<fastPanUntil ? 8_000_000:80_000_000
     }
 
-    func refreshHistory(_ memory:RollingMemory) async {
+    func refreshHistory(_ memory:RollingMemory,shared:[RollingMemory]=[]) async {
         guard !locked,triggerPreview==nil else {return}
         guard inputs.isEmpty,frame.metadata.format=="live" else {
             if retainedSamples>0 {resetHistory()}
@@ -786,11 +790,7 @@ final class DeskModel: ObservableObject {
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
             let result=try await Task.detached(priority:.userInitiated) { () throws -> HistoryUpdate? in
-                var p=memory.progress
-                if let peer=memory.companion {
-                    guard let common=p.intersection(peer.progress) else {return nil}
-                    p=common
-                }
+                guard var p=memory.retained(with:shared) else {return nil}
                 let retained=p
                 if let analysisLimit {p=p.latest(samples:analysisLimit)}
                 let available=p.retained/4,end=p.bytes/4
@@ -1138,6 +1138,12 @@ final class DeskModel: ObservableObject {
     // Lane pairs and rate divisors are archive identifiers. Use the same
     // card/input numbering as the front panel for selection and triggering.
     func inputLabel(_ name:String, detailed:Bool=false, source:ScopeFrame?=nil) -> String {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if source==nil,let port=livePort,let i=frame.channels.firstIndex(of:name),
+           !hasDDC,pcmBus==nil,frame.channels.count==2 {
+            return detailed ? "P\(port) · CH \(i)":"P\(port)·CH\(i)"
+        }
+        #endif
         let input:String
         if source==nil,liveReferenceGuide != nil,let index=ScopeFrame.pairNames.firstIndex(of:name) {
             input="CH"+String(index)
@@ -1438,7 +1444,8 @@ final class DeskModel: ObservableObject {
 
     /// Run once on a frozen copy. Never stop or re-arm a hardware session.
     @discardableResult
-    func setupOnce(memory: RollingMemory? = nil, rates: [RollingRate] = []) async -> SetupResult? {
+    func setupOnce(memory: RollingMemory? = nil, rates: [RollingRate] = [],
+                   shared:[RollingMemory]=[]) async -> SetupResult? {
         guard !locked, capture.mode != .roll else { return nil }
         let input = frame, id = page.id, preferred = triggerChannel
         let live = inputs.isEmpty ? memory : nil
@@ -1457,7 +1464,7 @@ final class DeskModel: ObservableObject {
                     let reduced=input.metadata.details["liveStride"] != nil
                     if !reduced,let plan = ScopeAutoSetup.measure(signal,resolution:resolution) { return (name,plan) }
                     if let live {
-                        guard let copy = try DeskFeed.setupSignal(live,index:i,scale:scale,limit:limit) else {
+                        guard let copy = try DeskFeed.setupSignal(live,index:i,scale:scale,limit:limit,shared:shared) else {
                             throw ScopeError(L("Live history changed during setup. Try again."))
                         }
                         if (reduced || copy.count > signal.count), let plan=ScopeAutoSetup.measure(copy,resolution:resolution) {
@@ -2560,6 +2567,11 @@ final class DeskModel: ObservableObject {
             guard squareLease==nil,squareBinding==nil || squareBinding==binding else {return false}
             return liveCard=="AB" ? memory.companion != nil : name==liveCard
         }
+        #if os(macOS)
+        // A fleet run owns its driver clients. It has no standalone PFI
+        // handoff while receiving. A direct Live ring routes it above.
+        guard !fleet.usingHardware else {return false}
+        #endif
         guard squareSources.isEmpty,squareLease==nil else {return false}
         return name==selected || (showingLive ? liveCard=="AB":!devices.bufferMode)
     }
@@ -2590,6 +2602,7 @@ final class DeskModel: ObservableObject {
               let expected=hardware,devices.observation.trusted==expected,
               squareBinding==devices.observation.binding,liveTarget?.canDrivePFI(name)==true else {return}
         #if os(macOS)
+        guard !fleet.usingHardware else {return}
         let module=squareModule(name,expected:expected)
         let generation=FleetNative.coordinator.generation
         fleet.squareModule=module
@@ -2672,54 +2685,56 @@ final class DeskModel: ObservableObject {
 
     @Published var showingLive=false
     @Published var hardwareCanvas=false
+    var livePort:Int?
     #if PXIE_NATIVE_DESK && os(macOS)
     let scopeGroup=DeskScopeGroup()
     @Published var groupStream=false
-    @Published private(set) var softwareScope=false
-    func openGroupStream() {
+    var inGroupWorkspace:Bool {
+        !showingFleet && (hardwareCanvas || (groupStream && showingLive && playback==nil && liveRecording?.replay != true))
+    }
+    // Labels on the analysis model refer to the selected physical input.
+    // The raw archive names remain untouched.
+    var liveGrid:(page:UUID,axis:ScopeGrid)?
+    func liveProbes(_ factors:[Int]) {
+        guard factors.count==2,frame.channels.count==2,liveProbeFactors != factors else {return}
+        liveProbeFactors=factors
+    }
+    func openGroupStream(automatic:Bool=false) {
         guard !locked,!readingTables,!scopeGroup.anyRunning,playback==nil,liveActive==nil else {return}
         devices.followStartup=false
         devices.bufferMode=false
         showingFleet=false
         hardwareCanvas=false
-        softwareScope=false
         groupStream=true
         showingLive=true
         if !fleet.inUse(fleet.selected.id),fleet.selected.buffer != nil {
             fleet.edit {$0.buffer=nil}
         }
         scopeGroup.leavePhase(fleet)
+        if automatic {scopeGroup.requestLive(fleet)}
     }
-    func canUseSoftwareScope(_ plan:FleetPlan)->Bool {
-        let group=DeskLiveGroup(ports:Set(plan.members.map(\.id.port)))
-        guard plan.timing == .independent,plan.buffer==nil,
-              group.command != nil,let cards=devices.observation.status?.cards,
-              cards.map(\.port)==[2,3],liveTarget != nil else {return false}
-        return plan.members.allSatisfy {member in
-            cards.contains {$0.port==member.id.port && $0.registryID==member.id.registryID && $0.serviceID==member.id.serviceID}
-        }
+    // The original point-capture, output handoff and paired archive
+    // commands have a fixed transport. Do not infer a slot from scan order,
+    // or silently issue a shared pulse for independent inputs.
+    func directCommand(_ plan:FleetPlan)->String? {
+        let pins=plan.members.map(\.id)
+        guard plan.buffer==nil,plan.members.count==1 ||
+              (plan.members.count==2 && plan.source?.port==2 && plan.timing == .sharedStart),
+              let cards=devices.observation.status?.cards,cards.map(\.port)==[2,3],liveTarget != nil,
+              pins.allSatisfy({pin in cards.contains {
+                $0.port==pin.port && $0.registryID==pin.registryID && $0.serviceID==pin.serviceID
+              }}) else {return nil}
+        return DeskLiveGroup(ports:Set(pins.map(\.port))).command
     }
-    func openSoftwareScope(_ plan:FleetPlan) {
-        guard plan==fleet.selected,!fleet.usingHardware,!locked,!readingTables,
-              canUseSoftwareScope(plan),squareSource==nil else {return}
-        selectLiveGroup(.init(ports:Set(plan.members.map(\.id.port))))
-        softwareScope=true
-        groupStream=false
-        hardwareCanvas=false
-        showingLive=true
-        showSoftwareTriggerOnReturn=true
-        triggerTab=1
-    }
-    var softwareSelectionValid:Bool {
-        guard softwareScope else {return true}
-        let plan=fleet.selected
-        return canUseSoftwareScope(plan) && Set(plan.members.map(\.id.port))==liveGroup.ports
-    }
-    func syncSoftwareSelection() {
-        guard softwareScope,!hardwareCanvas,!locked,!readingTables else {return}
-        let plan=fleet.selected
-        let ports=canUseSoftwareScope(plan) ? Set(plan.members.map(\.id.port)):[]
-        if ports != liveGroup.ports {selectLiveGroup(.init(ports:ports))}
+    @discardableResult func useDirectPlan(_ plan:FleetPlan)->Bool {
+        guard !locked,!readingTables,!fleet.usingHardware,plan==fleet.selected,
+              let role=directCommand(plan),let first=plan.ordered.first,
+              squareCompatible(role),liveTarget?.liveAvailable(card:role,rate:first.rate)==true
+        else {return false}
+        liveCard=role
+        liveRate=first.rate
+        liveCapacity=first.windowMiB
+        return true
     }
     var showSoftwareTriggerOnReturn=false
     // Reserve the same trailing space so changing acquisition modes does
@@ -2731,12 +2746,12 @@ final class DeskModel: ObservableObject {
     // Keep the open inspector tab when changing the trigger mode.
     var triggerTab:Int?
     func resumeLiveAfterTrigger(binding:DeskBinding?) {
-        if groupStream || softwareScope || (fleetPreferred && squareSource==nil) {
-            openGroupStream()
+        if liveRecording==nil && (groupStream || (fleetPreferred && squareSource==nil)) {
+            openGroupStream(automatic:true)
             return
         }
         hardwareCanvas=false
-        presentLive()
+        if !groupStream {presentLive()}
         // Only this explicit return replaces the frozen rolling buffer.
         // Manual restarts still use the unsaved-history confirmation.
         guard let binding,devices.observation.binding==binding else {
@@ -2759,6 +2774,7 @@ final class DeskModel: ObservableObject {
             stopSquare()
         }
         devices.followStartup=false
+        scopeGroup.cancelLive()
         if liveActive != nil {
             settingsAfterLive = .triggerLive
             stop()
@@ -2888,15 +2904,14 @@ final class DeskModel: ObservableObject {
         return setupPlan(target,resumeLive:true)
     }
 
-    func presentLive() {
+    func presentLive(automatic:Bool=false) {
         guard !locked else {return}
         #if PXIE_NATIVE_DESK && os(macOS)
         if fleetPreferred && liveRecording==nil && playback==nil {
-            openGroupStream()
+            openGroupStream(automatic:automatic)
             return
         }
         groupStream=false
-        softwareScope=false
         #endif
         devices.bufferMode=false
         if liveRecording==nil {
@@ -2919,8 +2934,45 @@ final class DeskModel: ObservableObject {
     @Published private(set) var lastContinuous:URL?
     @Published private(set) var recordWarning:String?
 
+    struct LiveRecordingInput {
+        let memory:RollingMemory
+        let card:String
+        var peer:RollingMemory?
+        var ports:[Int]?
+        var isReceiving:()->Bool
+    }
+    /// A .scope file has one clock. Combine only a real shared-start P2/P3
+    /// pair in physical order. Independent or larger groups record the
+    /// selected module alone, with its port stored in the file header.
+    var liveRecordingInput:LiveRecordingInput? {
+        if let memory=liveActive {
+            return .init(memory:memory,card:liveCard=="AB" ? "A":liveCard,
+                         isReceiving:{[weak self] in self?.liveActive===memory})
+        }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        let plan=fleet.selected
+        guard groupStream,!hardwareCanvas,plan.buffer==nil,
+              let run=fleet.running[plan.id],run.plan==plan,
+              let current=scopeGroup.analysisInput(plan)?.card else {return nil}
+        let pair=plan.timing == .sharedStart && plan.members.map(\.id.port).sorted()==[2,3]
+        let pins=pair ? plan.members.map(\.id).sorted {$0.port<$1.port}:[current]
+        guard let primary=pins.first,let memory=run.memories[primary],
+              !pins.contains(where:run.finished.contains) else {return nil}
+        let other=pair ? run.memories[pins[1]]:nil
+        guard !pair || other != nil else {return nil}
+        return .init(memory:memory,card:primary.port==3 ? "B":"A",peer:other,ports:pins.map(\.port),
+                     isReceiving:{[weak self,weak run] in
+            guard let run,self?.fleet.running[plan.id]===run else {return false}
+            return !pins.contains(where:run.finished.contains)
+        })
+        #else
+        return nil
+        #endif
+    }
+
     func recordLive(samples:Int?=nil) {
-        guard let memory=liveActive,continuous==nil,!sdStopping else {return}
+        guard let input=liveRecordingInput,continuous==nil,!sdStopping else {return}
+        let memory=input.memory
         #if os(macOS)
         let panel=NSSavePanel()
         panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
@@ -2928,17 +2980,26 @@ final class DeskModel: ObservableObject {
         panel.canCreateDirectories=true
         panel.prompt=L("Start recording")
         guard panel.runModal()==NSApplication.ModalResponse.OK,let url=panel.url,
-              memory===liveActive,continuous==nil,!sdStopping else {return}
+              input.isReceiving(),memory===liveRecordingInput?.memory,continuous==nil,!sdStopping else {return}
         #else
         let url=Self.recordingURL(liveCard)
         #endif
         do {
-            let writer=try DeskContinuous(memory:memory,card:liveCard=="AB" ? "A":liveCard,url:url,
-                                          seconds:samples==nil ? recordSeconds:0,samples:samples)
+            let writer=try DeskContinuous(memory:memory,card:input.card,url:url,
+                                          seconds:samples==nil ? recordSeconds:0,samples:samples,
+                                          sharedPeer:input.peer,physicalPorts:input.ports)
             continuous=writer
             recordWarning=nil
             Task {
-                defer {continuous=nil}
+                // The inspector can disappear while an individual module
+                // stops or fails. Finish at the last common acknowledged row.
+                let monitor=Task { @MainActor in
+                    while !writer.finishing && !Task.isCancelled {
+                        if !input.isReceiving() {writer.finish();return}
+                        do {try await Task.sleep(nanoseconds:50_000_000)} catch {return}
+                    }
+                }
+                defer {monitor.cancel();continuous=nil}
                 do {
                     let result=try await Task.detached(priority:.userInitiated) {try writer.run()}.value
                     lastContinuous=url
@@ -3101,9 +3162,6 @@ final class DeskModel: ObservableObject {
     #if PXIE_NATIVE_DESK
     func startLive(replacing:Bool=false,readSensors:Bool=false,acquire:@escaping @Sendable (SD200Target,String,RollingMemory)throws ->
                    (SD200LiveRecording,InstrumentStatus?)) {
-        #if PXIE_NATIVE_DESK && os(macOS)
-        guard softwareSelectionValid else {liveError=SD200Plan.changed.scopeDescription;return}
-        #endif
         guard !locked,!readingTables,showingLive,squareCompatible(liveCard),replacing || liveRecording==nil,
               let t=liveTarget,t.liveAvailable(card:liveCard,rate:liveRate) else {return}
         let card=liveCard
@@ -3206,10 +3264,10 @@ final class DeskModel: ObservableObject {
     }
     // Only called on the analysis workspace's model. The owning model keeps
     // the hardware lock and never gets an unverified preview in its history.
-    func updateFeed(_ source:DeskFeed,samples:Int,estimate:Bool,after position:UInt64?) async throws -> DeskFeed.Snapshot? {
+    func updateFeed(_ source:DeskFeed,samples:Int,estimate:Bool,after position:UInt64?,shared:[RollingMemory]=[]) async throws -> DeskFeed.Snapshot? {
         guard !locked,pcmBus==nil,triggerPreview==nil else {return nil}
         let revision=historyRevision
-        let prior=page.id
+        let prior=page.id,port=livePort
         let math=appliedMath,requested=armed ? trigger:nil,originalChannel=triggerChannel
         let oldUnit=frame.unit
         let chain=inputs.map(\.converter)
@@ -3231,7 +3289,7 @@ final class DeskModel: ObservableObject {
         } : nil
         let result=try await Task.detached(priority:.userInitiated) { () throws ->
             (DeskFeed.Snapshot,DeskPage,[DeskCapture.Parent],TriggerSearch?,TriggerSearch.Result?)? in
-            guard let snapshot=try source.snapshot(samples:samples,estimate:estimate,after:position,trigger:liveTrigger) else {return nil}
+            guard let snapshot=try source.snapshot(samples:samples,estimate:estimate,after:position,trigger:liveTrigger,port:port,shared:shared) else {return nil}
             var frame=snapshot.frame,parents=[DeskCapture.Parent]()
             for converter in chain {
                 let (next,parent)=try converter.convert(frame)
