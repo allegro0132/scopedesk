@@ -35,6 +35,17 @@ class RollingAudit(unittest.TestCase):
             with self.assertRaises(ValueError):
                 receipt(dict(r, capacityBytes=size//2))
 
+    def test_two_gib_wrap(self):
+        r = example(200, 301)
+        size = 1 << 31
+        dropped = r["acquiredBytes"] - size
+        self.assertGreater(dropped, 0)
+        r.update(capacityBytes=size, retainedBytes=size, firstGroup=dropped//8, droppedFromHistory=dropped)
+        self.assertEqual(receipt(r)["Bytes"], r["acquiredBytes"])
+        with self.assertRaises(ValueError):
+            receipt(dict(r, capacityBytes=1 << 32, retainedBytes=r["acquiredBytes"],
+                         firstGroup=0, droppedFromHistory=0))
+
     def test_grown_history(self):
         r = example(200, 3)
         r.update(capacityBytes=32 << 20, resizeFloor=r["droppedFromHistory"])

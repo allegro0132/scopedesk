@@ -92,7 +92,7 @@ def receipt(r, *, paired=False):
             (r["version"] >= 300 or rate not in (250, 278, 526, 588)) and
             (r["version"] >= 303 or rate not in (263, 270)) and
             1 <= r["round"] <= 65535 and rate in PERIOD and
-            capacity in {1 << v for v in range(minimum, 31)} and 1 <= frames <= 0x3fffff00 and
+            capacity in {1 << v for v in range(minimum, 32)} and 1 <= frames <= 0x3fffff00 and
             1 <= r["peakOutstanding"] <= min(frames, 4) and 0 < r["maximumMasterUS"] < 250000 and
             r["restored"] is True and type(r["centers"]) is list and len(r["centers"]) == 2 and
             all(type(x) is int and 0 < x < 65535 for x in r["centers"]), "request or restoration")

@@ -9,6 +9,13 @@ struct DeskFleetPanel:View {
     let pageMode:DeskFleetPage
     var close:(()->Void)?=nil
     @State private var editingName:UUID?
+    @State private var resizeRequest:WindowChange?
+    @State private var resizing=false
+    private struct WindowChange {
+        let member:FleetBinding
+        let memory:RollingMemory
+        let size:Int
+    }
     @FocusState private var nameFocused:Bool
     @State private var maintenance:Pending?
     @State private var releasing:DeskFleetConsole.Item?
@@ -65,6 +72,24 @@ struct DeskFleetPanel:View {
                 if !desk.devicesSleeping && !desk.replacingDriver {await console.refresh()}
                 do {try await Task.sleep(nanoseconds:2_000_000_000)} catch {return}
             }
+        }
+        .confirmationDialog(L("Change the Live history cache size?"),isPresented:Binding(
+            get:{resizeRequest != nil},set:{if !$0 {resizeRequest=nil}}),presenting:resizeRequest) { change in
+            Button(L("Switch to {0} MiB per card",change.size),role:.destructive) {
+                guard !resizing,desk.continuous==nil,!desk.sdStopping else {return}
+                resizing=true
+                Task { @MainActor in
+                    defer {resizing=false}
+                    do {try await console.resize(change.memory,on:change.member,size:change.size)}
+                    catch {console.message=error.scopeDescription}
+                }
+            }
+            Button(L("Cancel"),role:.cancel) {}
+        } message:{ change in
+            if change.size < change.memory.capacity >> 20 {
+                Text(L("Live will continue. Older samples outside the smaller window will be discarded."))
+            }
+            Text(L("The held view will be released. Live triggering will resume with the same settings."))
         }
         .alert(item:$maintenance) { request in
             let reset=request.task == .reset
@@ -301,6 +326,46 @@ struct DeskFleetPanel:View {
         }
     }
 
+    private func rollingSettings(_ row:FleetDevice,_ member:FleetPlan.Member)->some View {
+        let id=row.id
+        let shared=draft.timing == .sharedStart
+        let listener=shared && draft.source != id
+        let scope=desk.scopeGroup
+        let rate=running ? member.rate:scope.suggestedRate(draft,member:id) ?? member.rate
+        let size=max(member.windowMiB,rate.minimumWindowMiB)
+        let memory=console.running[draft.id]?.memories[id]
+        return HStack(spacing:16) {
+            Picker(L("Rate"),selection:Binding(get:{rate},set:{value in
+                scope.changeStream(id,console:console,rate:value)
+            })) {
+                ForEach(RollingRate.choices(paired:shared,version:row.version),id:\.self) {choice in
+                    Text(choice.label).tag(choice)
+                }
+            }.frame(width:290).disabled(running || listener)
+                .accessibilityIdentifier("fleet.rate.\(id.port)")
+            Picker(L("RAM"),selection:Binding(get:{size},set:{value in
+                guard value != size else {return}
+                if let memory {
+                    resizeRequest=WindowChange(member:id,memory:memory,size:value)
+                } else if !running {
+                    scope.applyRates(console)
+                    scope.changeStream(id,console:console,window:value)
+                }
+            })) {
+                ForEach(rate.windowSizes,id:\.self) {n in Text("\(n) MiB").tag(n)}
+            }.frame(width:145)
+                .disabled(listener || resizing || desk.continuous != nil || desk.sdStopping ||
+                    (running && console.rollingOutput(id)==nil))
+                .accessibilityIdentifier("fleet.ram.\(id.port)")
+            Text(String(format:"≈ %.3g s",Double(size<<20)/rate.bytesPerSecond))
+                .monospacedDigit().foregroundStyle(DeskColor.muted)
+            Spacer()
+            if shared {
+                Text(listener ? L("Listener"):L("Trigger source")).foregroundStyle(DeskColor.accent)
+            }
+        }
+    }
+
     private func module(_ row:FleetDevice,owner:FleetPlan?)->some View {
         let id=row.id
         let member=draft.members.first {$0.id==id}
@@ -348,22 +413,7 @@ struct DeskFleetPanel:View {
                     DeskFleetEdgeControls(console:console,row:row,member:member).disabled(running)
                 }
             } else if let member,draft.buffer==nil {
-                HStack(spacing:16) {
-                    Picker(L("Rate"),selection:Binding(get:{member.rate},set:{v in console.change(id,rate:v)})) {
-                        ForEach(RollingRate.choices(paired:draft.timing == .sharedStart,version:row.version),id:\.self) { rate in
-                            Text(rate.label).tag(rate)
-                        }
-                    }.frame(width:290)
-                    Picker(L("RAM"),selection:Binding(get:{member.windowMiB},set:{v in console.change(id,window:v)})) {
-                        ForEach(member.rate.windowSizes,id:\.self) {n in Text("\(n) MiB").tag(n)}
-                    }.frame(width:145)
-                    Text(String(format:"≈ %.3g s",Double(member.windowMiB<<20)/member.rate.bytesPerSecond))
-                        .monospacedDigit().foregroundStyle(DeskColor.muted)
-                    Spacer()
-                    if draft.timing == .sharedStart {
-                        Text(id==draft.source ? L("Trigger source"):L("Listener")).foregroundStyle(DeskColor.accent)
-                    }
-                }.disabled(running)
+                rollingSettings(row,member)
             }
             if !row.detail.isEmpty {
                 Text(row.detail).font(.caption).foregroundStyle(DeskColor.muted)

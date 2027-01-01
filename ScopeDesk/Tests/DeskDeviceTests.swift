@@ -887,7 +887,7 @@ enum DeskDeviceTests {
         }
         print("One-shot setup: noise rejection, four modes, outliers, source, scale and Live rate transition passed")
         precondition(RollingMemory.sizes.map {DeskFeed.initialSpan(capacityBytes:$0<<20)} ==
-                     [8192,8192,8192,8192,8192,16384,32768,65536,131072,262144,262144])
+                     [8192,8192,8192,8192,8192,16384,32768,65536,131072,262144,262144,262144])
         for size in [16,32] {
             let memory=try RollingMemory(rate:.mb200,capacityMiB:size)
             let block=Data(repeating:0,count:1<<20)
