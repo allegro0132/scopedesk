@@ -512,7 +512,9 @@ enum {
     PXIeToneFrames = 8, PXIeToneWords = 16, PXIeToneBytes = 8 * (96 + 4) * 4,
     PXIePanelSquare = 1, PXIePanelReference = 2, PXIePanelOutputUS = 4000000,
     // v16 settles the initial bias before ARM for a single wide diagnostic.
-    PXIeLiveRefVersion = 16, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
+    // v17 reserves time for both tails and the second prefill on a
+    // divided pair. The v16 receipt layout is unchanged.
+    PXIeLiveRefVersion = 17, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
     // Per sealed slot, two 16-bit inputs and the usual
     // alignment allowance. The fixed 512 KiB descriptor stays unchanged.
     PXIeLiveRefMediumBytes = 16384*4+PXIeStreamOverlap,

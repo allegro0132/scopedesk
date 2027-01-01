@@ -46,7 +46,8 @@ static void holdoffRules() {
         auto &e=out.frontend.edge;
         if (role) e.io.code=pxieLiveBusKey(role,0,0,20);
         if (role==2) e.io.plan.source=PXIeFrontBackplane;
-        const unsigned hold=code ? 1250u<<code:0,tail=divider>1 ? out.liveDepth.tailUS():0;
+        const unsigned hold=code ? 1250u<<code:0;
+        const auto tail=divider>1 ? 2*out.liveDepth.tailUS()+out.liveDepth.fillUS():0u;
         assert(out.spacingUS()==hold && out.quietStates(0)==0x68 && out.quietStates(1)==(hold ? 0x2068u:0x68u));
         // The other card waits for the listener, so its end stays where it was.
         assert(out.deadline()==(role==2 ? 3700000u:4000000u-tail-hold) && out.grace()==20000u+tail+hold);
@@ -148,6 +149,33 @@ static void latchRules(const analog::passive::SlotOutcome<1> &one,const analog::
 
 static void holdoffTests(const AnalogCal &cal,const analog::Sweep &s) {
     holdoffRules();
+    // A late first edge can straddle the cutoff with either its tail or
+    // the next segment's fill. Sample a real second edge immediately
+    // after the fill, or leave that slot empty until the controller stops.
+    for (unsigned code:{0u,4u}) for (unsigned quarter:{1u,2u,3u})
+        for (bool inFill:{false,true}) for (bool full:{false,true}) {
+            const PairShape q{16,quarter,0,code};
+            analog::passive::SlotOutcome<2> out;
+            out.heldReference=out.parked=out.liveReference=true;
+            out.wait.window=2;out.wait.holdoff={code};
+            out.liveDepth={16,quarter,2500};
+            const auto cutoff=out.deadline();
+            const auto firstUS=cutoff-(inFill ? out.liveDepth.tailUS()+30000:30000);
+            const auto nextUS=firstUS+out.liveDepth.tailUS()+out.liveDepth.fillUS()+100;
+            PairTrain train{{ticks(firstUS)},full ? 2u:1u};
+            train.divider=2500;
+            if (full) train.edges.push_back(ticks(nextUS));
+            lr::Journal book{};
+            PairLease lease;
+            const auto end=q.run(cal,s,book,train,&lease,false);
+            assert(end.doneUS>=cutoff && end.doneUS<4020000 && book.stopped.records==train.records &&
+                   (end.states&(1u<<3)) && (end.states&(1u<<6)) && bool(book.lastReference)==full);
+            train.edges={ticks(300000),ticks(620000)};
+            train.records=2;
+            const auto next=q.run(cal,s,book,train,&lease);
+            assert(book.ordinal==2 && next.spacing==ticks(320000) && !lease.front.active);
+        }
+    std::puts("Live REF: 24 divided pair cutoff cases across tail and refill with subsequent rearm passed");
     // Last record completes on the count latch, or after the count
     // latch but before STOP reaches the engine. Reuse the same front,
     // journal and DMA lease on a subsequent pair in every case.
@@ -180,7 +208,8 @@ static void holdoffTests(const AnalogCal &cal,const analog::Sweep &s) {
             train.closing=gap;
             train.divider=2500;
             const auto closedAt=q.run(cal,s,book,train,&lease,false);
-            assert((manual ? closedAt.doneUS<2100000:closedAt.doneUS>3800000) &&
+            const auto end=4000000u-q.holdUS()-(2*((q.post()-1)*16+1)+q.pre()*16);
+            assert((manual ? closedAt.doneUS<2100000:closedAt.doneUS>=end && closedAt.doneUS<end+10000) &&
                    book.stopped.records==2 && !book.lastReference);
             train.edges.push_back(ticks(1830000));
             train.cancelUS=0;train.closing=PairTrain::normal;
@@ -337,4 +366,16 @@ static void holdoffFixture(const AnalogCal &cal,const analog::Sweep &s,std::ofst
         q.run(cal,s,book,{{ticks(3994900)},1},nullptr,true,&file);
         assert(book.ordinal==4);
     }
+    // A real v17 expiry before the former cutoff. The first REF arrives
+    // at 3.69 s. The second slot either waits or catches the next edge.
+    const PairShape q{16,2,0,0};
+    lr::Journal book{};
+    PairTrain train{{ticks(3690000)},1};
+    train.divider=2500;
+    const auto half=q.run(cal,s,book,train,nullptr,true,&file);
+    assert(half.doneUS>3880000 && half.doneUS<3900000 && book.stopped.records==1);
+    train.edges.push_back(ticks(3887000));
+    train.records=2;
+    const auto pair=q.run(cal,s,book,train,nullptr,true,&file);
+    assert(pair.spacing==ticks(197000) && book.ordinal==2);
 }

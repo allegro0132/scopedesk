@@ -309,7 +309,7 @@ enum FleetDesktopTests {
         let content:AnyView
         var synced:(DeskLiveReceiver,RollingRate)?
         var replay:DeskLiveReceiver?
-        if ["bus","phase-open","phase-ready"].contains(name) {
+        if ["bus","bus-acquire","phase-open","phase-ready"].contains(name) {
             let receiver=DeskLiveReceiver(console.rows[0].id)
             receiver.listenerID=console.rows[1].id
             receiver.input=1
@@ -322,8 +322,10 @@ enum FleetDesktopTests {
             receiver.publish(paired)
             try await awaitState {receiver.canExport}
             precondition(receiver.presentation?.listener?.frame.settings.id==console.rows[1].id)
-            let details=DeskLiveRefDetails(rx:receiver,console:console)
-            content=name.hasPrefix("phase-") ? AnyView(details.hardwarePanel(.clock)):AnyView(details)
+            if name=="bus-acquire" {desk.hardwareCanvas=true;desk.triggerTab=0}
+            let details=DeskLiveRefDetails(rx:receiver,console:console,owner:name=="bus-acquire" ? desk:nil,
+                                          softwareTrigger:name=="bus-acquire" ? {}:nil)
+            content=name.hasPrefix("phase-") ? AnyView(details.hardwarePanel(.clock)):AnyView(details.background(DeskColor.background))
         } else if name.hasPrefix("section-"),let device=console.rows.first {
             let pane=DeskLiveReceiver.Pane(rawValue:String(name.dropFirst(8)))
             let receiver=DeskLiveReceiver(device.id)
@@ -400,7 +402,7 @@ enum FleetDesktopTests {
             desk.triggerFullRate = !["deep-rates","fill","filled"].contains(name)
             if name=="deep-rates" {desk.liveRate = .mb4;synced=(receiver,.mb4)}
             // Changing the trigger mode keeps the tab.
-            if name.hasSuffix("acquire") {desk.triggerTab=0}
+            if name.hasSuffix("acquire") || name=="deep-filled" {desk.triggerTab=0}
             receiver.steps=60
             if name=="deep-replay" {
                 let path=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_BUFFER_RECORD"]!
@@ -729,8 +731,18 @@ enum FleetDesktopTests {
         let previousLive=depthRx.settings
         depthRx.selectPoints(LiveRefSettings.largestRecord)
         let singleDeep=depthRx.settings
+        precondition(LiveRefScope.divisionLabel(1000)=="125.0 mV/div" &&
+                     LiveRefScope.divisionLabel(50)=="6.25 mV/div")
         let viewport=LiveRefAxis(depthRx.settings,frame:nil,zoom:1)
         precondition(viewport.width==Double(LiveRefSettings.largestRecord) && viewport.sampleNS==20 && viewport.marker==0.5)
+        precondition(viewport.zeroLabel=="0 s" && abs(viewport.division-1.073741248)<1e-9)
+        precondition(viewport.cursorLabel(Int(viewport.zero)+1)=="+0.000000020000 s")
+        precondition(LiveRefAxis(singleDeep,frame:nil,zoom:64).scale.unit=="ms")
+        precondition(LiveRefAxis(previousLive,frame:nil,zoom:1).scale.unit=="µs")
+        var shortAxis=previousLive
+        shortAxis.io.divider=1
+        let ns=LiveRefAxis(shortAxis,frame:nil,zoom:64)
+        precondition(ns.scale.unit=="ns" && ns.cursorLabel(Int(ns.zero)+1)=="+0.400 ns")
         // The rate is shared with short records. It never changes the depth.
         precondition(RecordRing.supports(singleDeep) && singleDeep.io.divider==50 && singleDeep.points==LiveRefSettings.largestRecord &&
                      depthRx.rateHz==5e7 && abs(depthRx.recordSeconds-10.73741248)<1e-9 && singleDeep.position==500 &&
@@ -1159,6 +1171,7 @@ enum FleetDesktopTests {
             let controls=DeskFleetConsole(inventory:{_ in [complete]},prepare:{_ in fatalError("No hardware operation")})
             await controls.refresh()
             try await render(sharedPanel,name:"bus",size:NSSize(width:980,height:599),folder:folder)
+            try await render(sharedPanel,name:"bus-acquire",size:NSSize(width:1100,height:692),folder:folder)
             let centered=try await sharedConsole(testID,centered:true)
             try await render(sharedPanel,name:"phase-open",size:NSSize(width:1060,height:716),folder:folder)
             try await render(centered,name:"phase-ready",size:NSSize(width:1060,height:716),folder:folder)

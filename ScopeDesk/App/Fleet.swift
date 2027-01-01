@@ -134,7 +134,7 @@ struct LiveRefIncident:Equatable,Encodable,Sendable {
             guard let n=p["LiveRef"+name],n==0 || n==1 else {return nil}
             return n==1
         }
-        guard p["LiveRefProtocol"]==16,p["LiveRefFailure"]==1,p["LiveRefReady"]==0,
+        guard [16,Int(PXIeLiveRefVersion)].contains(p["LiveRefProtocol"] ?? 0),p["LiveRefFailure"]==1,p["LiveRefReady"]==0,
               p["LiveRefInFlight"]==0,let n=p["LiveRefOrdinal"],(1..<Int(UInt32.max)).contains(n),
               let through=p["LiveRefVerifiedThrough"],(0...n).contains(through),
               let stage=p["LiveRefStage"],let control=p["LiveRefControl"],let state=p["LiveRefState"],

@@ -3813,8 +3813,8 @@ extension TopazClient {
             guard end.again,!stop.requested,!lease.cancelled(settings.id) else {return}
             totals.restarts+=1
             if !restarts.permits(received:totals.received-before,at:ProcessInfo.processInfo.systemUptime) {
-                // Software arms start a new record list. Never drop a buffer
-                // that is meant to keep everything it has captured.
+                // Retain the short circular history through a change of
+                // rearm method. A nonempty fill stays on its original arm.
                 guard !settings.paged && (buffer.policy == .circular || totals.received==0) else {
                     throw ScopeError("The trigger engine stopped after \(totals.received) records and could not be restarted (\(end.summary.code)). The captured records were kept")
                 }

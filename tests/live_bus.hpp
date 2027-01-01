@@ -433,7 +433,9 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         if (automatic) {
             const auto stopped=book.stopped;
             const auto ref=book.lastReference;
+            if (book.acceptedBus) assert(!book.permits(PXIePFI1Continuous,true));
             book.forgetBus();
+            assert(!book.permits(PXIePFI1Continuous) && book.permits(PXIePFI1Continuous,true));
             assert(!book.acceptedBus && !book.diagnosticBus && !book.busReadyUS && !book.busListener &&
                    book.lastReference==ref && book.ordinal==current &&
                    book.stopped.matches(stopped.raw,stopped.records));

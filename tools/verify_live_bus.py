@@ -186,7 +186,7 @@ def local(doc, row, side, prior, first):
     aux = dict(proof=proof, triggered=hit, partial=partial,
                cycle=c, ordinal=n, diagnosticStepUS=int(test))
     p, lo, hi = _header(aux)
-    require(hi[0] in (15,16) and lo[0] == 0x52454631 and len(p) == (40 if slots == 2 else 32) and
+    require(hi[0] in (15,16,17) and lo[0] == 0x52454631 and len(p) == (40 if slots == 2 else 32) and
             p[1] == doc[side]["registryID"] and 0 < n < 0xffffffff, "header")
     quarter, hold = ticket(doc, rx, test, n, p[2])
     _baseline(p, prior and prior["frame"])

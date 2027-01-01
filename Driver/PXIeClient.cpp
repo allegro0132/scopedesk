@@ -505,7 +505,7 @@ struct MethodLock {
                        (s->inputLease.permits(selector) ||
                         (PXIeRollingDivisor(selector) && inputHandoff(s)));
 #ifdef PXIE_FLEET
-        if (flag) flag=s->liveRef.permits(selector) &&
+        if (flag) flag=s->liveRef.permits(selector,!s->analog && !s->livePhase.active() && !s->livePhase.pending) &&
             !(s->livePhase.active() && (selector==PXIeClockInput || PXIeRollingDivisor(selector)));
 #endif
 #else
@@ -1716,7 +1716,7 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
         (args->scalarInputCount==4 && !route) || !s->liveRef.select(args->scalarInput[2],false,choice,route) ||
         (args->scalarInputCount==5 && !multi::selectDepth(choice,args->scalarInput[4])) ||
         !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
-        PXIeLiveRefCancelled(client->refStop) || PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
+        PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
         return kIOReturnBadArgument;
     // The session reads both words again and checks them itself.
     const auto *wish=PXIeRecordRingControlAt(client->refStop);

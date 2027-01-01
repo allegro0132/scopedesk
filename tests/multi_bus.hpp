@@ -58,7 +58,7 @@ struct MultiBus {
         }
     }
     // Host side. Called whenever simulated time has moved.
-    std::function<void()> host;
+    std::function<void()> host,afterMaps;
     bool inHost=false;
     void step(uint64_t dt) {
         ns+=dt;
@@ -511,6 +511,7 @@ struct MultiBus {
             m.flags=i ? 2:1;
             m.parts[0]={map[i].address,m.capacity};
             m.prepared=true;
+            if (bus.afterMaps && bus.preparedMaps()==6) bus.afterMaps();
             return 0;
         }
         uint32_t complete(unsigned i) {

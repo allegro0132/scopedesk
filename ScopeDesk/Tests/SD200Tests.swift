@@ -4732,7 +4732,11 @@ import CryptoKit
             precondition(!settings.matchesFront(closedTrigger))
             settings.io.clockOut=false
             let returned=try SD200Target(status(closedTrigger,other:pfi))
-            precondition(returned.livePairAvailable && returned.canDrivePFI("A"))
+            precondition(returned.livePairAvailable && !returned.canDrivePFI("A") && returned.canDrivePFI("B"))
+            let passiveLease=closedTrigger.merging(["PassivePFIAfterRef":1]) {_,v in v}
+            let afterStop=try SD200Target(status(passiveLease,other:pfi))
+            precondition(afterStop.livePairAvailable && afterStop.canDrivePFI("A") && afterStop.canDrivePFI("B"))
+            precondition(!SD200Target.passivePFI(closedTrigger.merging(["PassivePFIAfterRef":2]) {_,v in v}))
             for key in ["LiveRefInFlight","LiveRefFrontReleased","LiveRefFailure","LiveRefPinsReleased","LiveRefVerifiedThrough","LiveRefAbandoned"] {
                 var invalid=closedTrigger
                 invalid[key]=invalid[key]==0 ? 1:0

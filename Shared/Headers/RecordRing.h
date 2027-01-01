@@ -46,6 +46,8 @@ enum {
     // In the otherwise unused part of the Live control page.
     PXIeRecordRingControlOffset = 256,
     // Summary words returned when the request ends.
+    // A clean pre-ARM cancellation must prove all resources are idle.
+    PXIeRecordRingIdleProof = 0x7ff,
     PXIeRecordRingWords = 16
 };
 typedef enum {

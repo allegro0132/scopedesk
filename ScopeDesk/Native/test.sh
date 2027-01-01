@@ -4,7 +4,7 @@
 source "$(dirname "$0")/../swift.sh"
 source ScopeDesk/Native/test-sources.sh
 link=(ScopeDesk/App/{DeskDiscovery,DeskStreamSession,DeskDuoSession,DeskAperture,DeskClockEvidence}.swift
-      ScopeDesk/Analysis/{ClockDeskew,PulsePilot}.swift Host/Chassis.swift Host/Transport.swift "${testNativeSources[@]}")
+      ScopeDesk/Analysis/{ClockDeskew,PulsePilot,SharedClockPilot,DetectorPhase}.swift Host/Chassis.swift Host/Transport.swift "${testNativeSources[@]}")
 dir="$out/native-test"
 mkdir -p "$dir"
 if [[ "${1:-}" != --reuse ]]; then

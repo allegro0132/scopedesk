@@ -437,6 +437,17 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
     assert(!memcmp(reply,page.get(),sizeof reply));
     assert(book.pending && book.permits(PXIeLiveRef) && book.permits(PXIeADCMap) && !book.permits(PXIeInputBegin));
     assert(!book.permits(PXIePFI1Continuous) && !book.permits(PXIeJointBegin));
+    assert(book.permits(PXIePFI1Continuous,true) && !book.permits(PXIeJointBegin,true));
+    auto blocks=[](const lr::Journal &j) {assert(!j.permits(PXIePFI1Continuous,true));};
+    auto invalid=book;
+    invalid.ordinal=0; blocks(invalid);
+    invalid=book; invalid.stopped.fromRef=false; blocks(invalid);
+    invalid=book; invalid.stopped.records=3; blocks(invalid);
+    invalid=book; invalid.stopped.raw=1; blocks(invalid);
+    invalid=book; invalid.busListener=2; blocks(invalid);
+    invalid=book; invalid.acceptedBus=2; blocks(invalid);
+    invalid=book; invalid.diagnosticBus=true; blocks(invalid);
+    invalid=book; invalid.busReadyUS=1; blocks(invalid);
     const unsigned groups=hit?tiles*lr::tile:0;
     if (hit && input && rising && !self) {
         assert(reads==4);

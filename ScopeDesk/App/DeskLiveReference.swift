@@ -811,19 +811,8 @@ struct DeskLiveReferenceButton:View {
                             var fresh=blank
                             let began=ProcessInfo.processInfo.systemUptime
                             if stream {
-                                var origin=began
                                 try LiveRefRun.stream(arm,buffer:buffer,stop:cancel,generation:generation) {update in
-                                    let now=ProcessInfo.processInfo.systemUptime
-                                    switch update {
-                                    case .records(let frames,let counters):
-                                        try fresh.append(frames,counters,seconds:now-origin)
-                                    case .frame(let frame):
-                                        try fresh.append(frame,seconds:now-origin)
-                                    case .softwareRearm(let code):
-                                        fresh=blank
-                                        fresh.softwareRearm=code
-                                        origin=now
-                                    }
+                                    try fresh.append(update,seconds:ProcessInfo.processInfo.systemUptime-began)
                                     relay.yield(fresh)
                                     return !change.requested
                                 }
@@ -1706,9 +1695,23 @@ struct DeskLiveRefDetails:View {
                 }
                 DeskDivider(vertical:true)
                 DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition.disabled(!controlsEnabled)),
-                              hardwareControls:AnyView(triggerSettings.disabled(!controlsEnabled)))
+                              hardwareControls:AnyView(triggerSettings.disabled(!controlsEnabled)),
+                              previewSummary:showsCanvas ? nil:AnyView(previewSummary))
                     .frame(width:322).background(DeskColor.panel)
             }
+        }
+    }
+
+    private var previewSummary:some View {
+        DeskSection(L("Display"), "waveform") {
+            if let bus=rx.busHistory {
+                Text(verbatim:bus.plan.source.id.label+" → PXI_Trig0 → "+bus.plan.listener.id.label)
+                    .font(mono(11))
+            } else if rx.preview==nil {
+                DeskHint(rx.recordProgress?.stage.caption ??
+                         (rx.running ? L("Waiting for a hardware edge"):L("No trigger records yet")))
+            }
+            LabeledContent(L("Vertical span"),value:"\(rx.span) mV · "+LiveRefScope.divisionLabel(rx.span))
         }
     }
 
@@ -1766,7 +1769,7 @@ struct DeskLiveRefDetails:View {
                 DeskRecordProgress(step:step,settings:rx.settings,stopping:rx.stopping)
             }
             issue
-            WaveformUnitPicker()
+            if showsCanvas {WaveformUnitPicker()}
         }
     }
 
@@ -1996,7 +1999,7 @@ struct DeskLiveRefDetails:View {
                     if rx.history.policy == .fill && !rx.single {recordCount} else {Text(L("{0} triggers",rx.history.hits))}
                     Text(L("{0} waits",rx.history.waits)).foregroundStyle(DeskColor.muted)
                 }
-                let discarded=rx.history.discardedAtStop+(rx.history.stream?.discarded ?? 0)
+                let discarded=rx.history.discarded
                 if discarded>0 {
                     Text(L("{0} discarded at stop",discarded)).foregroundStyle(DeskColor.amber)
                 }
@@ -2166,13 +2169,16 @@ struct DeskLiveRefDetails:View {
         let count=n.formatted(.number.grouping(.automatic))
         return n<=65536 ? count:count+" · "+RecordRing.capacity(n)
     }
+    private func pointCount(_ n:Int)->String {
+        L("{0} samples",n.formatted(.number.grouping(.automatic)))
+    }
     private var triggerPointMenu:some View {
         // The window can hide a part of the record. Show its full length.
         let displayedCount = !showsCanvas ? rx.recordPoints:frozen ?
             analysis.frame.metadata.details["onboardSamplesPerInput"].flatMap(Int.init)
             ?? analysis.historyTrace?.span ?? analysis.frame.count:rx.recordShape.points
         return HStack(spacing:6) {
-            if displayedCount != rx.recordPoints {Text(sampleCountText(displayedCount)).font(mono())}
+            if displayedCount != rx.recordPoints {Text(pointCount(displayedCount)).font(mono())}
             Menu {
                 Text(L("Points per input"))
                 ForEach(pointChoices,id:\.self) {n in
@@ -2182,7 +2188,7 @@ struct DeskLiveRefDetails:View {
                     }
                 }
             } label:{
-                Text(verbatim:(displayedCount==rx.recordPoints ? "":L("Next record")+" · ")+sampleCountText(rx.recordPoints))
+                Text(verbatim:(displayedCount==rx.recordPoints ? "":L("Next record")+" · ")+pointCount(rx.recordPoints))
                     .font(mono())
             }.menuStyle(.borderlessButton).fixedSize()
                 .help(L("Points per input"))
@@ -2808,6 +2814,9 @@ struct LiveRefScope:View {
     private var frame:LiveRefFrame? {display?.frame}
     let setup:LiveRefSettings
     let zoom,span:Int
+    static func divisionLabel(_ span:Int)->String {
+        String(format:span%4==0 ? "%.1f mV/div":"%.2f mV/div",Double(span)/8)
+    }
     let waiting:Bool
     var progress:RecordRing.Progress?=nil
     private var emptyText:String {
@@ -2844,7 +2853,7 @@ struct LiveRefScope:View {
                 }
                 if let frame,let display,let cursor,let i=axis.visibleSample(cursor,count:frame.points) {
                     let levels=display.tracks.map {$0.value(i).map {String(format:"%+.2f",$0)} ?? "—"}
-                    Text(verbatim:String(format:"%+.3f ns   ",axis.tickNS(i))+levels.joined(separator:"  /  ")+" mV")
+                    Text(verbatim:axis.cursorLabel(i)+"   "+levels.joined(separator:"  /  ")+" mV")
                         .font(mono(11))
                 } else if frame != nil,cursor != nil {
                     Text(L("Outside this record")).font(mono(11)).foregroundStyle(DeskColor.muted)
@@ -2863,7 +2872,7 @@ struct LiveRefScope:View {
                 if let q=source.io.clockInput {
                     Text(verbatim:String(format:"CLK IN  %.6g GS/s",Double(q.rate)/1e9)).font(mono(11))
                 }
-                Text(verbatim:String(format:"%.2f ns/div   %.1f mV/div",width*axis.sampleNS/10,Double(span)/8))
+                Text(verbatim:String(format:"%.2f %@/div   ",axis.division,axis.scale.unit)+Self.divisionLabel(span))
                     .font(mono(11)).foregroundStyle(DeskColor.muted)
             }.lineLimit(1)
             GeometryReader {bounds in
@@ -2906,19 +2915,19 @@ struct LiveRefScope:View {
         func extent(_ label:String)->Double {
             context.resolve(Text(verbatim:label).font(mono(10))).measure(in:size).width
         }
-        let zero=extent("0 ns")/2+8
+        let zero=extent(axis.zeroLabel)/2+8
         for i in 0...10 {
             let column=w*Double(i)/10
             line(CGPoint(x:column,y:0),CGPoint(x:column,y:h),DeskColor.line)
             guard i%2==0 else {continue}
-            let label=String(format:width>=1000 ? "%+.1f":"%+.2f",axis.timeNS(Double(i)/10))
+            let label=axis.label(Double(i)/10)
             // The trigger can be anywhere. Its label has priority.
             let long=extent(label),left=i==0 ? 0:i==10 ? column-long:column-long/2
             if left>reference+zero || left+long<reference-zero {
                 text(label,CGPoint(x:column,y:h+15),i==0 ? .leading:i==10 ? .trailing:.center)
             }
         }
-        text("0 ns",CGPoint(x:reference,y:h+15))
+        text(axis.zeroLabel,CGPoint(x:reference,y:h+15))
         if source.io.localComparator {
             let trip=y(frame?.estimatedTripMV ?? source.levelMV)
             line(CGPoint(x:0,y:trip),CGPoint(x:w,y:trip),DeskColor.trace("A\(source.input)").opacity(0.68),[5,5])

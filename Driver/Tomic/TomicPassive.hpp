@@ -258,12 +258,15 @@ template<unsigned slots> struct SlotOutcome {
         // high-impedance transition can itself look like a rising edge.
         if (heldReference && pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusListener)
             return PXIeLiveRefHoldUS-PXIeLiveBusReserveUS;
-        // Reserve enough of the original four seconds for an in-flight tail
-        // and for a holdoff that began just before the end.
+        // Remain inside the original four seconds when the first REF
+        // arrives just before the cutoff, even at 1 MS/s. The controller
+        // may finish the tail, fill the second slot and take its REF
+        // before we next see a state in which STOP is safe.
         return heldReference ? PXIeLiveRefHoldUS-reservedTailUS()-spacingUS():wait.deadline();
     }
     unsigned reservedTailUS() const {
-        return liveDepth.divider>1 ? liveDepth.tailUS():0u;
+        if (liveDepth.divider<=1) return 0;
+        return slots==2 ? liveDepth.tailUS()*2+liveDepth.fillUS():liveDepth.tailUS();
     }
     unsigned grace() const {
         return heldReference ? 20000u+reservedTailUS()+spacingUS():10000u;
@@ -671,12 +674,15 @@ struct Transfer final: dma::EventBatch<slots> {
                 c.liveWaitUS=out.doneUS;
                 if (elapsed>=deadline) out.cancelled=false;
             }
-            // One extra poll for the tail of an already triggered record.
-            // A partial event can never be reported as a quiet window. A
-            // holdoff is waited out too: STOP is only proven from state 5.
-            const bool extended=out.liveDepth.divider>1 || spacing;
-            const bool tail=out.longLive() && (!extending || extended) && (r.state==6 || r.state==holdoffState) &&
-                elapsed>=deadline && elapsed<deadline+(extended ? out.grace()-10000u:out.grace()/2);
+            // A partial pair can still be filling its second slot at the
+            // cutoff. Finish that transition, never treat state 3 as idle
+            // or let a stuck initial fill extend an arm. Only state 5
+            // permits a normal quiet STOP. State 10 always requires DMA.
+            const bool refill=slots==2 && r.state==3 && (r.seen&((1u<<5)|(1u<<6)));
+            const bool extended=out.liveDepth.divider>1 || slots==2;
+            const bool tail=out.longLive() && (!extending || extended) &&
+                (r.state==6 || r.state==holdoffState || refill) && elapsed>=deadline &&
+                elapsed<deadline+(extended ? out.grace()-10000u:out.grace()/2);
             if (tail) extending=true;
             if (r.state==10 || out.cancelled || out.busClosed || (elapsed>=deadline && !tail)) {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;

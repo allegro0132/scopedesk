@@ -446,6 +446,26 @@ import Foundation
                 prior=f.lastReference
             }
         }
+        var slow=LiveRefSettings(id:id,input:0,rising:true,steps:-16,points:65536,hold:true,batch:true,quarter:2,dual:true)
+        slow.io.divider=2500
+        let decoder=try LiveRefDecoder(slow,front:config)
+        var partial:LiveRefFrame?
+        for ordinal in 1...2 {
+            let hit=ordinal==2
+            var data=try file.read(slow.headerWords*8)
+            if hit {for _ in 0..<2 {data.append(try file.read(4*slow.points))}}
+            let v=FullAnalogAudit.words(data,0,40)
+            let proof=try cycle(v,decoder,ordinal:ordinal,hit:hit,&clock)
+            let frame=try decoder.decode(Array(v.prefix(16)),data,ordinal:ordinal,prior:0,cycle:proof)
+            if let partial {
+                precondition(frame.hit && frame.follows(partial) && frame.firstFrame != nil)
+            } else {
+                precondition(!frame.hit && frame.partial && !frame.cancelled &&
+                             frame.discardedAtStop==0 && (3_880_000..<3_900_000).contains(frame.waitUS))
+                partial=frame
+            }
+        }
+        print("Live REF: divided pair expiry, prefill and rearm decoded")
         print("Live REF: 12 pairs with a holdoff decoded, \(refused) foreign states refused")
     }
     static func pairs(_ file:FullRecordInput,_ id:FleetBinding,_ config:StreamFrontPlan,

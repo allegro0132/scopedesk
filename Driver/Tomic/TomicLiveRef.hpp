@@ -308,6 +308,9 @@ struct Journal {
         diagnosticBus=false;
         busReadyUS=0;
     }
+    bool hasStop() const {
+        return pending && ordinal && stopped.fromRef && stopped.matches(stopped.raw,stopped.records);
+    }
     bool select(uint64_t value,bool test,Choice &choice,uint64_t io=0) const {
         const unsigned tagRate=uint32_t(io>>32);
         const bool placed=tagRate>>22==PXIeFreePositionTag>>22;
@@ -325,12 +328,16 @@ struct Journal {
         if (placed) c.permille=tagRate>>12&1023u;
         if (tagRate) c.divider=tagRate&(placed ? 4095u:65535u);
         if (c.route()!=io || !value || c.token()!=value || !c.valid() || c.ordinal!=ordinal+1 ||
-            (pending && (!ordinal || !stopped.fromRef ||
-             !stopped.matches(stopped.raw,stopped.records)))) return false;
+            (pending && !hasStop())) return false;
         choice=c;
         return true;
     }
-    bool permits(uint64_t op) const {
+    bool permits(uint64_t op,bool passiveIdle=false) const {
+        // A committed handoff belongs to the next ARM. The exclusive
+        // passive pin lease touches neither the acquisition counter nor
+        // the REF timer. Never consume the handoff or any bus evidence.
+        if (pending && op==PXIePFI1Continuous)
+            return passiveIdle && hasStop() && !acceptedBus && !busListener && !diagnosticBus && !busReadyUS;
         return !pending || op==PXIeMultiRecord || op==PXIeLiveRef || op==PXIeLiveRefSelfTest || op==PXIeClockInput || op==PXIeBoardTemperature ||
             op==PXIePanelOutput || op==PXIeADCMap || op==PXIeLivePhase || op==PXIeSyncPulse ||
             op==PXIeTopazQuery || op==PXIeTopazRecheck || op==PXIeAnalogQuery ||

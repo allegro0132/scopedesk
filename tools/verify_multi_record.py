@@ -20,7 +20,8 @@ def require(ok, label):
 def coordinate(record, n, pre, divider, coarse):
     """Recover time zero from START, REF, SYNC, TDC and STOP, including odd STOPs."""
     h, t = record['header'], record['timing']
-    require(len(h) == 32 and h[0] == 0x14D524543, 'receipt')
+    require(len(h) == 32 and h[0] == 0x14D524543 and
+            all(type(v) is int and 0 <= v < 1 << 64 for v in h), 'receipt')
     require([w >> 61 for w in h[16:21]] == [2, 3, 7, 0 if coarse else 5, 4], 'tags')
     start, ref, sync, fine, stop = [x & MASK for x in h[16:21]]
     require(0 < start < ref == sync == h[15] == t['referenceTicks'], 'reference')
@@ -31,9 +32,14 @@ def coordinate(record, n, pre, divider, coarse):
     require(expected <= blocks <= expected + 8 and blocks * 64 == h[22], 'written length')
     require(stop in (blocks, blocks % 2**32), 'STOP')
     if coarse:
-        require(fine == 0 and t['minCode'] == t['maxCode'] == 0, 'unexpected fine code')
+        require(fine == 0 and all(t[k] == 0 for k in
+                ('minCode', 'maxCode', 'rawCode', 'clampedCode', 'phase')), 'unexpected fine code')
         ratio, unit = delta * 8, divider
     else:
+        # Check the association before deriving a sample coordinate. A
+        # different event can have the same phase and low eight bits.
+        offset = (fine >> 12) - ref
+        require(fine and (offset == -19 or 0 <= offset < 128 * divider), 'unrelated TDC event')
         lo, hi = t['minCode'], t['maxCode']
         require(60 <= lo < hi <= 200 and (fine & 255) == t['rawCode'], 'TDC bounds')
         code = min(hi, max(lo, fine & 255))
@@ -133,11 +139,14 @@ def verify(folder, square=False):
             zero, half = coordinate(record, n, pre, d, s['source'] in (2, 3))
             require(h[1] == s['id']['registryID'] and (h[3] & 0xffffffff) == n//2 and
                     h[3] >> 32 == e['transfers'] == pages + 1, 'binding or page count')
-            require(0 <= e['missed'] < e['number'] and 0 <= e['record'] < (1 if 2**29//(n+288) == 1 else 2*(2**29//(n+288))) and
-                    e['armedUS'] <= e['observedUS'] <= e['readUS'] <= e['publishedUS'], 'event order')
+            require(0 < record['ordinal'] <= 0xffffffff and record['segment'] == 0 and
+                    0 <= e['missed'] < e['number'] and 0 <= e['record'] < (1 if 2**29//(n+288) == 1 else 2*(2**29//(n+288))) and
+                    min(e['run'], e['backlog'], e['dmaUS']) >= 0 and
+                    0 <= e['armedUS'] <= e['observedUS'] <= e['readUS'] <= e['publishedUS'], 'event order')
             if last is not None:
                 a = last['event']
                 require(last['header'][15] == h[14] < h[15] and a['number'] < e['number'] and
+                        a['publishedUS'] <= e['publishedUS'] and
                         (last['ordinal'] < record['ordinal'] or
                          (last['ordinal'] == record['ordinal'] and e['number'] - a['number'] - 1 == e['missed']
                           and (a['run'], a['record']) < (e['run'], e['record']))), 'inter-record continuity')

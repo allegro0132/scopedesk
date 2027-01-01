@@ -276,6 +276,23 @@ struct LiveRefAxis {
     let zero,left,width:Double
     let sampleNS:Double
     var marker:Double {(zero-left)/width}
+    // Use the visible division, never the original record length. Keep
+    // the cursor at 1 ps precision even after changing the graticule unit.
+    var scale:(unit:String,ns:Double,places:Int) {
+        let d=width*sampleNS/10
+        if d>=1e9 {return ("s",1e9,12)}
+        if d>=1e6 {return ("ms",1e6,9)}
+        if d>=1e3 {return ("µs",1e3,6)}
+        return ("ns",1,3)
+    }
+    var division:Double {width*sampleNS/(10*scale.ns)}
+    var zeroLabel:String {"0 "+scale.unit}
+    func label(_ position:Double)->String {
+        String(format:division>=10 ? "%+.1f":"%+.2f",timeNS(position)/scale.ns)
+    }
+    func cursorLabel(_ sample:Int)->String {
+        String(format:"%+.*f",Int32(scale.places),tickNS(sample)/scale.ns)+" "+scale.unit
+    }
     init(_ setup:LiveRefSettings,frame:LiveRefFrame?,zoom:Int,offsetPS:Double?=nil,leader:LiveRefAxis?=nil) {
         let source=frame?.settings ?? setup
         sampleNS=source.io.sampleNS
@@ -566,8 +583,10 @@ struct LiveRefDecoder {
         let hold=settings.hold
         let paced=resident && settings.deepPaced
         let post=resident ? settings.deepTailTicks:UInt64(settings.trailTicks)
-        let reserve=settings.io.divider==1 && !resident ? 0:Int((post*4+624)/625)
-        // A pair waits out a holdoff that began just before the end.
+        let tailUS=settings.io.divider==1 && !resident ? 0:Int((post*4+624)/625)
+        // In v17 a first edge can still be followed by the entire second
+        // segment before the next safe wait state. Round each side up.
+        let reserve=settings.dual && settings.io.divider>1 ? 2*tailUS+(settings.leadTicks*4+624)/625:tailUS
         let spacing=hold && settings.batch && settings.dual ? settings.holdoff.us:0
         let armUS=resident ? settings.deepDeadlineUS:hold ? PXIeLiveRefHoldUS-reserve-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:spacing):deadline.us
         let period=paced ? PXIeDeepPollUS:hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
@@ -753,8 +772,12 @@ struct LiveRefFrame: Sendable, Identifiable {
     var rolling:LiveRefRollingStop?=nil
     // One of many records of a single ARM. The number counts triggers.
     var event:RecordRing.Event?=nil
-    var id:Int {event?.number ?? (settings.dual ? ordinal*2+segment:ordinal)}
-    var label:String {event.map {"\($0.number)"} ?? (settings.dual && hit ? "\(ordinal).\(segment+1)":"\(ordinal)")}
+    // A short circular run may fall back to individual hardware arms.
+    // Its display sequence continues, but the actual ARM ordinal, receipt
+    // and optional DMA event always belong to the original producer.
+    var continuedTrigger:Int?=nil
+    var id:Int {continuedTrigger ?? event?.number ?? (settings.dual ? ordinal*2+segment:ordinal)}
+    var label:String {(continuedTrigger ?? event?.number).map(String.init) ?? (settings.dual && hit ? "\(ordinal).\(segment+1)":"\(ordinal)")}
     var firstFrame:LiveRefFrame? {
         guard let pair,segment==1 else {return nil}
         return LiveRefFrame(settings:settings,ordinal:ordinal,scales:scales,activeMV:activeMV,rearmMV:rearmMV,
@@ -987,25 +1010,67 @@ struct LiveRefHistory:Sendable {
     private(set) var seconds=0.0
     private(set) var waitingSeconds=0.0
     private(set) var lastGapUS:UInt64?
-    // Set only while the FPGA rearms itself. The text explains why a
-    // session went back to one software arm per event.
+    // Counts cover the whole session. Only the FPGA-rearmed portion
+    // provides armedUS and gapUS, so never extrapolate its duty cycle.
     private(set) var stream:RecordRing.Counters?
-    var softwareRearm:String?
+    private(set) var softwareRearm:String?
+    var discarded:Int {stream?.discarded ?? discardedAtStop}
     var waitingRatio:Double? {
+        if softwareRearm != nil {return nil}
         if let stream {return stream.armedRatio}
         guard seconds>0,waitingSeconds<=seconds else {return nil}
         return waitingSeconds/seconds
     }
 
-    mutating func append(_ frame:LiveRefFrame,seconds:Double,discardUnpaired:Bool=false) throws {
-        guard seconds.isFinite,seconds>=self.seconds,!frame.settings.diagnostic else {throw LiveRefFrame.invalid}
+    /// A change of rearm method is not a new acquisition. Keep the
+    /// verified records, the sequence gaps and the original time origin.
+    mutating func append(_ update:RecordRing.Update,seconds:Double) throws {
+        switch update {
+        case .records(let records,let counters):
+            try append(records,counters,seconds:seconds)
+        case .frame(let frame):
+            try append(frame,seconds:seconds)
+        case .softwareRearm(let reason):
+            guard seconds.isFinite,seconds>=self.seconds,softwareRearm==nil,
+                  let totals=stream,totals.received==hits,totals.triggers>=(frames.last?.id ?? 0),
+                  policy == .circular || hits==0,latest?.settings.paged != true else {throw LiveRefFrame.invalid}
+            softwareRearm=reason
+            self.seconds=seconds
+        }
+    }
+
+    mutating func append(_ incoming:LiveRefFrame,seconds:Double,discardUnpaired:Bool=false) throws {
+        var frame=incoming
+        guard seconds.isFinite,seconds>=self.seconds,!frame.settings.diagnostic,
+              frame.continuedTrigger==nil else {throw LiveRefFrame.invalid}
         if let last=latest {
-            guard !last.cancelled,last.settings==frame.settings,last.ordinal+1==frame.ordinal,
-                  last.lastReference==frame.header[14] else {throw LiveRefFrame.invalid}
-            if let current=frame.cycle {
-                guard let old=last.cycle,let gap=current.gap(after:old) else {throw LiveRefFrame.invalid}
-                lastGapUS=gap
+            guard !last.cancelled,last.settings==frame.settings else {throw LiveRefFrame.invalid}
+            if last.event != nil {
+                // A failed hardware run may have consumed ordinals and
+                // seen REFs beyond the last record it could transfer.
+                guard softwareRearm != nil,last.ordinal<frame.ordinal,last.reference<=frame.header[14],
+                      last.scales==frame.scales,last.tableSHA256==frame.tableSHA256,
+                      last.activeMV==frame.activeMV,last.rearmMV==frame.rearmMV else {throw LiveRefFrame.invalid}
+            } else {
+                guard last.ordinal+1==frame.ordinal,last.lastReference==frame.header[14] else {throw LiveRefFrame.invalid}
+                if let current=frame.cycle {
+                    guard let old=last.cycle,let gap=current.gap(after:old) else {throw LiveRefFrame.invalid}
+                    lastGapUS=gap
+                }
             }
+        }
+        if var totals=stream {
+            guard softwareRearm != nil,!discardUnpaired,frame.event==nil,!frame.settings.paged,
+                  !frame.settings.dual,frame.firstFrame==nil,RecordRing.supports(frame.settings),
+                  !frame.hit || frame.reference>frame.header[14] else {throw LiveRefFrame.invalid}
+            totals.arms+=1
+            totals.triggers+=frame.hit ? 1:frame.discardedAtStop
+            totals.discarded+=frame.discardedAtStop
+            if frame.hit {
+                totals.received+=1
+                frame.continuedTrigger=totals.triggers
+            }
+            stream=totals
         }
         if discardUnpaired {
             discardedAtStop+=Int(frame.header[30]&0xffffffff)
@@ -1026,7 +1091,7 @@ struct LiveRefHistory:Sendable {
     /// Records of a hardware-rearmed session. Trigger numbers may skip
     /// records that were overwritten on the card, but never repeat.
     mutating func append(_ records:[LiveRefFrame],_ counters:RecordRing.Counters,seconds:Double) throws {
-        guard seconds.isFinite,seconds>=self.seconds,latest==nil || stream != nil else {throw LiveRefFrame.invalid}
+        guard seconds.isFinite,seconds>=self.seconds,softwareRearm==nil,latest==nil || stream != nil else {throw LiveRefFrame.invalid}
         for frame in records {
             guard frame.hit,let event=frame.event,latest.map({
                 $0.settings==frame.settings && $0.reference<frame.reference && ($0.event?.number ?? .max)<event.number

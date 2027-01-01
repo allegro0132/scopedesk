@@ -73,10 +73,10 @@ enum RecordRingCLI {
         defer {timer.cancel()}
         try LiveRefRun.stream(settings,buffer:buffer,stop:stop,generation:FleetNative.coordinator.generation) {update in
             let elapsed=ProcessInfo.processInfo.systemUptime-began
+            try history.append(update,seconds:elapsed)
+            if let totals=history.stream {counters=totals}
             switch update {
-            case .records(let frames,let next):
-                try history.append(frames,next,seconds:elapsed)
-                counters=next
+            case .records(let frames,_):
                 received+=frames.count
                 for frame in frames {
                     guard let event=frame.event else {throw RecordRing.invalid}
@@ -96,10 +96,8 @@ enum RecordRingCLI {
                     last=frame
                 }
             case .softwareRearm(let code):
-                history=LiveRefHistory(capacity:capacity,policy:buffer.policy)
                 software=code
             case .frame(let frame):
-                try history.append(frame,seconds:elapsed)
                 arms+=1
                 if frame.hit {received+=1}
                 if software==nil {software="this buffer policy or rearm is not offered by the driver"}
@@ -119,9 +117,9 @@ enum RecordRingCLI {
                       firstRetainedTrigger:history.frames.first?.id,lastRetainedTrigger:history.frames.last?.id,
                       savedFolder:saved,armedUS:counters.armedUS,gapUS:counters.gapUS,
                       full:buffer.policy == .fill ? history.full:nil,
-                      triggers:software==nil ? counters.triggers:received+history.discardedAtStop,received:received,
-                      overwritten:counters.overwritten,discarded:counters.discarded+history.discardedAtStop,
-                      arms:software==nil ? counters.arms:arms,
+                      triggers:history.stream?.triggers ?? (received+history.discardedAtStop),received:received,
+                      overwritten:counters.overwritten,discarded:history.discarded,
+                      arms:history.stream?.arms ?? arms,
                       restarts:counters.restarts,armedPercent:100*(counters.armedRatio ?? 0),recordsPerSecond:rate,
                       megabytesPerSecond:rate*Double(settings.points)*4e-6,shortestIntervalUS:shortest,
                       longestIntervalUS:longest,medianLatencyUS:latency.isEmpty ? nil:latency[latency.count/2],

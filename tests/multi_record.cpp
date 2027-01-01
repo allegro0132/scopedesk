@@ -646,7 +646,31 @@ static void fullSlots(const AnalogCal &cal,bool large) {
         slow.stopAtUS=121000;
         slow.run(cal);slow.finished();
         assert(!slow.taken && !slow.packets && slow.header()->leadHigh && slow.header()->trailHigh);
-        puts("Multi-record: two complete 2 GiB slots with a rearm, high clock words and prefill STOP passed");
+        // Both dwell counters have nonzero high words for a centered
+        // 536.87 s capture. Exercise their full duration and the switch
+        // straight back to a 4k full-speed trigger in the same journal.
+        Setup largest=s;
+        largest.divider=2500;
+        largest.quarter=2;
+        largest.permille=0;
+        Run held(largest);
+        held.fill(1);
+        held.stopAction=PXIeRecordRingKeepClosed;
+        held.bus.periodUS=1000;
+        held.run(cal);
+        held.finished(End::full);
+        lr::Journal book{};
+        assert(held.taken==1 && held.totals().armedUS>=536870912 && held.totals().armedUS<537000000 &&
+               held.header()->leadHigh && held.header()->trailHigh && multi::commit(book,held.choice,*held.out));
+        Run rapid(Setup{},2);
+        rapid.bus.warm=true;
+        rapid.bus.ns=held.bus.ns+5000000;
+        rapid.bus.retainedRaw=book.stopped.raw;
+        rapid.fill(3);
+        rapid.run(cal,book);
+        rapid.finished(End::full);
+        assert(rapid.taken==3 && multi::commit(book,rapid.choice,*rapid.out) && book.ordinal==2);
+        puts("Multi-record: 2 GiB rearm, prefill STOP, 536.87 s at 1 MS/s and return to full speed passed");
     }
     puts("Multi-record: all 12 full-slot depths x 17 rates, overlap, lapped reads, rearm and drain passed");
 }
@@ -772,6 +796,52 @@ int main(int argc,char **argv) {
         longer.finished();
         assert(longer.totals().overwritten);
     }
+    // Cancellation on admission and during front preparation must
+    // never turn an untouched board into a count or context fault.
+    for (bool paged:{false,true}) for (bool filling:{false,true}) for (unsigned stage:{0u,1u,2u}) {
+        const bool preparing=stage==2;
+        Setup s;
+        if (paged) {s.tiles=4;s.points=262144;}
+        lr::Journal book{};
+        book.pending=true;
+        book.ordinal=1;
+        book.stopped={256,0,false,true,false};
+        book.lastReference=1000;
+        Run r(s,2);
+        if (filling) r.fill(1);
+        r.bus.retainedRaw=256;
+        r.bus.warm=true;
+        r.stopAction=PXIeRecordRingKeepClosed;
+        if (preparing) r.stopAtUS=2000;
+        else if (stage==1) r.bus.afterMaps=[&r]() {r.stop();};
+        else r.stop();
+        r.run(cal,book);
+        if (!r.out->ok()) r.explain();
+        assert(r.out->ok() && r.out->end==End::cancelled && !r.totals().runs &&
+               !r.totals().triggers && !r.taken && !r.out->transfers && r.bus.quiet());
+        assert(r.out->lastReference==1000 && (preparing ? r.bus.frontReleased():r.bus.config.empty()));
+        assert(multi::commit(book,r.choice,*r.out)==preparing);
+        assert(book.ordinal==1+unsigned(preparing) && book.lastReference==1000 &&
+               (preparing || book.stopped.raw==256));
+        Run next(s,book.ordinal+1);
+        next.bus.warm=true;
+        next.bus.ns=r.bus.ns+5000000;
+        next.bus.retainedRaw=book.stopped.raw;
+        next.fill(1);
+        next.run(cal,book);
+        next.finished(End::full);
+        assert(multi::commit(book,next.choice,*next.out) && book.lastReference>1000);
+    }
+    {
+        // The STOP bit can never hide damage to a prepared map.
+        Run bad(Setup{});
+        bad.waveCorrupt=1;
+        bad.bus.afterMaps=[&bad]() {bad.stop();};
+        bad.run(cal);
+        bad.failed(Reason::unmap,false);
+        assert(bad.bus.config.empty());
+    }
+    std::puts("Multi-record: 12 pre-ARM stops preserved the journal or sealed a new counter, then rearmed");
     {
         // No trigger, then a normal cancel. A wait of 40 s is accepted.
         Setup s;

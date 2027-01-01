@@ -97,6 +97,9 @@ struct PairBus : SegmentsBus<2> {
     void MemoryRead32(unsigned bar,unsigned a,uint32_t *v) {
         Base::MemoryRead32(bar,a,v);
         if (!board.armed && previous && a==0x210a0) *v=uint32_t(baselineRaw>>32);
+        // A first-ever partial pair still has a real STOP count, even
+        // though there has never been a published REF timestamp.
+        if (!board.armed && previous && !priorPair && a==0x210a4) *v=priorRecords;
         if (mode==train && board.arm && a==0x201a0) {
             const auto v0=now();
             looked=time-armedAt;

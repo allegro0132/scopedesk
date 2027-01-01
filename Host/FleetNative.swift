@@ -75,7 +75,7 @@ extension Chassis {
                     p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol)
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
-                result.passiveSquare=result.liveRefAvailable && p["PassivePFIProtocol"]==1
+                result.passiveSquare=result.liveRefAvailable && SD200Target.passivePFI(p)
                 result.liveRefPending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
                 result.supportsLiveIO2=result.liveRefAvailable && p["LiveIOProtocol"]==2
                 result.supportsLiveBus=result.liveRefAvailable && LiveRefSettings.automaticBus(p)

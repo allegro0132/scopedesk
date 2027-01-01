@@ -31,6 +31,8 @@ import Foundation
         var reply:((inout [UInt64])->Void)?
         var damage:((Int,UnsafeMutableRawPointer)->Void)?
         var fails=false
+        var beforeArm:Bool?
+        var requestStop=true
         // Records on the card when the host stops a buffer that fills.
         var backlog=0
         private(set) var cancelledAt:Int?,maximumHeld=0,beats:UInt32=0
@@ -66,6 +68,16 @@ import Foundation
             precondition(PXIeRecordRingStopAction(host)==PXIeRecordRingKeepClosed)
             beats=PXIeRecordRingPulse(host)
             open()
+            if let prepared=beforeArm {
+                if requestStop {PXIeLiveRefCancel(control)}
+                var v=Array(shot.reply.prefix(3))+[UInt64](repeating:0,count:13)
+                v[5]=UInt64(RecordRing.Summary.End.cancelled.rawValue)
+                v[12]=shot.prior
+                v[13]=(UInt64(prepared ? 3:1)<<32)|UInt64(PXIeRecordRingIdleProof)
+                reply?(&v)
+                PXIeRecordRingSetPhase(h,PXIeRecordRingClosed.rawValue)
+                return v
+            }
             var n=0
             var status=PXIeRecordRingStatus()
             var kept=shot.packets
@@ -260,11 +272,91 @@ import Foundation
         print("Multi-record: \(seen) full slots, \(odd) odd STOPs, \(skips) overwritten. Every sample, seam and witness verified.")
     }
 
+    /// The driver may exhaust the restart budget after delivering good
+    /// records. Simulate the producer transition after receipt decoding.
+    static func recovery(_ shot:Shot)throws {
+        var sample=[LiveRefFrame]()
+        _=try replay(shot,stopAfter:8,each:{f,i in if i<5 {sample.append(f)}})
+        precondition(sample.count==5)
+        let arm=shot.ordinal+3
+        let s=sample[0].settings
+        var before=RecordRing.Counters()
+        before.received=2;before.triggers=sample[1].id+3
+        before.overwritten=before.triggers-3;before.discarded=1;before.arms=3
+        before.armedUS=90;before.gapUS=10
+        var h=LiveRefHistory(capacity:3)
+        try h.append(.records(Array(sample.prefix(2)),before),seconds:2)
+        func next(_ index:Int,_ ordinal:Int,_ prior:UInt64,quiet:Bool=false,drop:Bool=false)throws->LiveRefFrame {
+            let f=sample[index]
+            var p=f.header
+            p[0]=UInt64(PXIeLiveRefVersion)<<32 | 0x52454631
+            p[2]=try s.request(ordinal)
+            p[14]=prior
+            p[7]=quiet ? 0x100000005:0x10000000a
+            if quiet {
+                p[3]=0
+                for i in 15...20 {p[i]=0}
+                p[22]=drop ? 0x53544f5000000200:0
+                p[30]=drop ? 1:0
+            }
+            return LiveRefFrame(settings:s,ordinal:ordinal,scales:f.scales,activeMV:f.activeMV,
+                    rearmMV:f.rearmMV,timing:quiet ? nil:f.timing,header:p,bytes:quiet ? Data():f.bytes,
+                    tableSHA256:f.tableSHA256)
+        }
+        let last=sample[1].reference
+        rejects {try h.append(.frame(next(2,arm,last)),seconds:2)}
+        var fill=LiveRefHistory(capacity:3,policy:.fill)
+        try fill.append(.records(Array(sample.prefix(2)),before),seconds:2)
+        rejects {try fill.append(.softwareRearm("fault"),seconds:2)}
+        try h.append(.softwareRearm("fault"),seconds:2.5)
+        let stopped=h
+        precondition(stopped.frames.map(\.id)==sample.prefix(2).map(\.id) && stopped.hits==2 &&
+                     stopped.attempts==3 && stopped.seconds==2.5 && stopped.waitingRatio==nil)
+        rejects {try h.append(.softwareRearm("again"),seconds:3)}
+        rejects {try h.append(.records([],before),seconds:3)}
+        rejects {try h.append(.frame(next(2,arm,last-1)),seconds:3)}
+        rejects {try h.append(.frame(next(2,shot.ordinal,last)),seconds:3)}
+        rejects {try h.append(.frame(next(2,arm,last)),seconds:0.1)}
+        try h.append(.frame(next(2,arm,last,quiet:true)),seconds:6)
+        try h.append(.frame(next(2,arm+1,last,quiet:true,drop:true)),seconds:7)
+        precondition(h.frames.count==2 && h.waits==1 && h.discarded==2 && h.discardedAtStop==1)
+        let f=try next(2,arm+2,last)
+        try h.append(.frame(f),seconds:8)
+        let number=before.triggers+2
+        precondition(h.frames.last!.id==number && h.frames.last!.label=="\(number)" &&
+                     h.frames.last!.event==nil && h.frames.last!.ordinal==f.ordinal && f.header==h.frames.last!.header)
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer {try? FileManager.default.removeItem(at:root)}
+        let folder=try RecordFile.save(h,in:root)
+        let reopened=try RecordFile.open(folder)
+        precondition(reopened.frames.map(\.id)==h.frames.map(\.id) && reopened.stream==h.stream)
+        for i in 0..<3 {
+            precondition(h.frames[i].bytes==reopened.frames[i].bytes && reopened.frames[i].bytes==sample[i].bytes)
+            precondition(reopened.frames.index(of:h.frames[i].id)==i)
+        }
+        let manifest=folder.appendingPathComponent(RecordFile.manifest)
+        var info=try JSONSerialization.jsonObject(with:Data(contentsOf:manifest)) as! [String:Any]
+        var rows=info["records"] as! [[String:Any]]
+        rows[2]["continuedTrigger"]=number+1
+        info["records"]=rows
+        try JSONSerialization.data(withJSONObject:info).write(to:manifest)
+        rejects {_=try RecordFile.open(folder)}
+        for i in 3...4 {try h.append(.frame(next(i,arm+i,sample[i-1].reference)),seconds:Double(6+i))}
+        let c=h.stream!
+        precondition(h.frames.map(\.id)==[number,number+1,number+2] && c.received==5 && h.hits==5 &&
+                     c.arms==h.attempts && h.attempts==8 && c.triggers==c.overwritten+c.received+c.discarded)
+        let replayed=try RecordFile.open(RecordFile.save(h,in:root))
+        precondition(replayed.frames.map(\.id)==h.frames.map(\.id) && replayed.stream==c)
+        print("Recovery: stopped during switch, late loss, retained history, first and last overwrite, archive and counter guards passed")
+    }
+
     static func main() throws {
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         let all=try load(CommandLine.arguments[1],id)
         try pages(all.filter {$0.decoder.settings.paged})
         let shots=all.filter {!$0.decoder.settings.paged}
+        try recovery(shots[0])
         var records=0,skipped=0,held=0,spans=0,ends=0,filled=0
         for shot in shots {
             let kept=shot.buffer.capacity(shot.decoder.settings.points)
@@ -467,6 +559,38 @@ import Foundation
                  "MultiRecordPublished":first.count,"MultiRecordTriggers":Int(first.reply[6]),"MultiRecordCommitted":1,
                  "LiveRefInFlight":0,"LiveRefRetained":0,"PCICommand":0,"LiveRefOrdinal":first.ordinal,
                  "LiveRefVerifiedThrough":first.ordinal,"LiveRefReady":1,"LiveRefRestored":1,"LiveRefReference":Int(first.reply[12])]
+        // STOP before a trigger ARM. No new counters. Only a front
+        // already programmed by the driver can produce a new ordinal.
+        for shot in [first,all.first(where:{$0.decoder.settings.paged})!] {
+            for prepared in [false,true] {
+                let (_,closed,unchanged,again)=try replay(shot,base:before,prepare:{$0.beforeArm=prepared})
+                precondition(closed.stoppedBeforeArm && closed.committed==prepared && unchanged==before && !again)
+                let last=prepared ? shot.ordinal:shot.ordinal-1
+                var idle=row
+                idle["MultiRecordArms"]=0
+                idle["MultiRecordEnd"]=closed.end.rawValue
+                idle["MultiRecordProof"]=Int(PXIeRecordRingIdleProof)
+                idle["MultiRecordPolicy"]=Int(shot.buffer.policy.rawValue)
+                idle["MultiRecordOrdinal"]=shot.ordinal
+                idle["MultiRecordCommitted"]=prepared ? 1:0
+                idle["MultiRecordPublished"]=0
+                idle["MultiRecordTriggers"]=0
+                idle["LiveRefOrdinal"]=last
+                idle["LiveRefVerifiedThrough"]=last
+                idle["LiveRefReference"]=Int(shot.prior)
+                precondition(closed.verified(idle,ordinal:shot.ordinal,buffer:shot.buffer))
+                for key in ["MultiRecordEnd","MultiRecordArms","MultiRecordProof","MultiRecordCommitted",
+                            "LiveRefOrdinal","LiveRefVerifiedThrough","LiveRefReference"] {
+                    var stale=idle
+                    stale[key]! += 1
+                    precondition(!closed.verified(stale,ordinal:shot.ordinal,buffer:shot.buffer))
+                }
+                rejects {_=try replay(shot,prepare:{$0.beforeArm=prepared;$0.requestStop=false})}
+                for index in [3,4,6,7,8,9,10,11,12,13,14,15] {
+                    rejects {_=try replay(shot,prepare:{$0.beforeArm=prepared;$0.reply={$0[index]^=1}})}
+                }
+            }
+        }
         let good=try RecordRing.Summary(first.reply,registry:456,ticket:first.reply[2])
         precondition(good.verified(row,ordinal:first.ordinal))
         precondition(!good.verified(row,ordinal:first.ordinal,buffer:.full))

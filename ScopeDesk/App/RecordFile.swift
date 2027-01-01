@@ -51,6 +51,8 @@ enum RecordFile {
         let header:[UInt64]
         let cycle:LiveRefCycle?
         let event:RecordRing.Event?
+        // Only individual arms following a short multi-record run.
+        let continuedTrigger:Int?
     }
     struct Manifest:Codable {
         let format:String
@@ -130,7 +132,7 @@ enum RecordFile {
             let list=try history.frames.map {frame in
                 guard let timing=frame.timing else {throw invalid}
                 let record=Record(ordinal:frame.ordinal,segment:frame.segment,triggerSample:frame.zero,timing:timing,
-                              header:frame.header,cycle:frame.cycle,event:frame.event)
+                              header:frame.header,cycle:frame.cycle,event:frame.event,continuedTrigger:frame.continuedTrigger)
                 if s.paged {guard try position(s,record)==frame.zero else {throw invalid}}
                 return record
             }
@@ -197,6 +199,12 @@ enum RecordFile {
                 rearmMV:info.rearmMV,timing:t,header:record.header,bytes:bytes,
                 cycle:record.cycle,segment:record.segment,tableSHA256:info.tableSHA256)
             frame.event=record.event
+            if let number=record.continuedTrigger {
+                guard let totals=info.counters,!settings.paged,RecordRing.supports(settings),
+                      record.event==nil,number>0,number<=totals.triggers,
+                      i==0 || info.records[i-1].ordinal<record.ordinal else {throw invalid}
+                frame.continuedTrigger=number
+            } else if i>0 && info.records[i-1].continuedTrigger != nil {throw invalid}
             if settings.paged {
                 frame.slotZero=try position(settings,record)
                 frame.slotIdentity=UUID()

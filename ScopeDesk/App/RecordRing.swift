@@ -128,6 +128,7 @@ enum RecordRing {
         // The driver only answers after a verified return to idle. The
         // second flag says whether this ordinal is now used.
         let committed:Bool
+        var stoppedBeforeArm:Bool {end == .cancelled && arms==0}
         let transfers,witnesses,maximumDMAUS,maximumBacklog:Int
         var code:String {String(format:"R%d.%d @%05X %08X",fault,step,at,value)}
 
@@ -144,12 +145,28 @@ enum RecordRing {
             committed=hi(13)&2 != 0
             transfers=lo(14);witnesses=hi(14);maximumDMAUS=lo(15);maximumBacklog=hi(15)
             // A failed run may stop between two counters. A normal one may not.
-            guard (end == .failed)==(fault != 0),
-                  end == .failed || (committed && arms>0 && triggers==published+overwritten+discarded) else {throw RecordRing.invalid}
+            guard (end == .failed)==(fault != 0) else {throw RecordRing.invalid}
+            if stoppedBeforeArm {
+                // Before decode was enabled the previous STOP survives.
+                // Cancelling during front setup seals a fresh neutral STOP.
+                guard lo(13)==PXIeRecordRingIdleProof,v[3]==0,v[4]==0,
+                      (6...11).allSatisfy({v[$0]==0}),v[14]==0,v[15]==0 else {throw RecordRing.invalid}
+            } else if end != .failed {
+                guard committed,arms>0,triggers==published+overwritten+discarded else {throw RecordRing.invalid}
+            }
         }
         /// The registry must show the same closed request after the call.
         func verified(_ p:[String:Int],ordinal:Int,buffer:Buffer = .circular)->Bool {
-            p["MultiRecordInFlight"]==0 && p["MultiRecordOrdinal"]==ordinal && p["MultiRecordRestored"]==1 &&
+            if stoppedBeforeArm {
+                guard p["MultiRecordArms"]==0,p["MultiRecordEnd"]==end.rawValue,
+                      p["MultiRecordProof"]==PXIeRecordRingIdleProof else {return false}
+                if !committed {
+                    guard (p["LiveRefOrdinal"] ?? 0)==ordinal-1,
+                          (p["LiveRefVerifiedThrough"] ?? 0)==ordinal-1,
+                          (p["LiveRefReference"] ?? 0)==Int(lastReference) else {return false}
+                }
+            }
+            return p["MultiRecordInFlight"]==0 && p["MultiRecordOrdinal"]==ordinal && p["MultiRecordRestored"]==1 &&
                 p["MultiRecordFault"]==fault && (p["MultiRecordPolicy"] ?? 0)==Int(buffer.policy.rawValue) &&
                 p["MultiRecordPublished"]==published && p["MultiRecordTriggers"]==triggers &&
                 p["MultiRecordCommitted"]==(committed ? 1:0) && p["LiveRefInFlight"]==0 && (p["LiveRefRetained"] ?? 0)==0 &&
@@ -374,8 +391,11 @@ enum RecordRing {
             }
             return result
         }
-        func finish(_ reply:[UInt64]) throws -> (Summary,Counters) {
+        func finish(_ reply:[UInt64],stopRequested:Bool=false) throws -> (Summary,Counters) {
             let end=try Summary(reply,registry:live.settings.id.registryID,ticket:ticket)
+            if end.stoppedBeforeArm {
+                guard stopRequested,opened,packets==0,end.lastReference==prior else {throw RecordRing.invalid}
+            }
             guard end.published==sequence,end.overwritten>=overwritten,
                   assembling==nil || (end.end != .full && (end.end == .failed || end.overwritten>overwritten || end.discarded>0)),end.triggers>=sequence+overwritten,
                   end.lastReference>=lastReference,
@@ -435,7 +455,7 @@ enum RecordRing {
                 }
                 if joined,Int(PXIeRecordRingProduced(header))==decoder.packets {break}
             }
-            let (summary,final)=try decoder.finish(job.finish())
+            let (summary,final)=try decoder.finish(job.finish(),stopRequested:PXIeLiveRefCancelled(control) != 0)
             if try !receive([],final) {again=false}
             return (summary,final,again && summary.end != .cancelled && summary.end != .full)
         } catch {

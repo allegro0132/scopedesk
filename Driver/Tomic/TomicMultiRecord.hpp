@@ -250,6 +250,7 @@ struct Report {
         routes=128,frontend=256,decodeOff=512,unmapped=1024
     };
     static constexpr uint32_t proof=(unmapped<<1)-1;
+    static_assert(proof==PXIeRecordRingIdleProof);
     bool attempted=false,finished=false,retained=false,committed=false,filling=false;
     sense::Report front{};
     Geometry geometry{};
@@ -906,7 +907,7 @@ public:
         // Tests shorten a circular run. The FPGA count of Fill is the limit.
         if (!ring || !control || !c.online || !cal || !cal->ok() || !records ||
             !out.geometry.make(choice,out.filling || run==maxRun ? records:run) ||
-            !r.begin() || PXIeRecordRingConsumed(host) || PXIeLiveRefCancelled(control)) {
+            !r.begin() || PXIeRecordRingConsumed(host)) {
             fail(Fault::context);
             return;
         }
@@ -926,7 +927,6 @@ public:
         }
         previous=out.lastReference=book.lastReference;
         out.lastTrailTicks=book.lastTrailTicks;
-        out.stoppedCount=r.handoff;
         out.timeline.digital=e.io.coarse();
         __builtin_memset(ring,0,PXIeRecordRingDataOffset);
         auto &h=*header;
@@ -962,26 +962,41 @@ public:
         c.start=began;
         bool good=c.available() && b.serial.command(0);
         if (!good) fail(Fault::command);
-        else if (!wave.map(waves,g.extent()) || !stamp.map(events,PXIeBulkBufferBytes)) {
+        else if (PXIeLiveRefCancelled(control)) {
+            // STOP can arrive between method admission and this call.
+            // Nothing has been mapped or enabled. Preserve the previous
+            // journal verbatim, including a nonzero partial-pair cursor.
+            out.flags=Report::proof;
+            out.end=End::cancelled;
+        } else if (!wave.map(waves,g.extent()) || !stamp.map(events,PXIeBulkBufferBytes)) {
             // Nothing on the card was touched, and decode is still off.
             good=fail(Fault::buffers,wave.maps.code ? wave.maps.code:stamp.maps.code);
             wave.pages.release(waves,wave.maps);
             stamp.pages.release(events,stamp.maps);
             out.retained=((wave.maps.flags|stamp.maps.flags)&link::retained)!=0;
             if (!out.retained) out.flags=Report::proof;
+        } else if (PXIeLiveRefCancelled(control)) {
+            // Both maps exist but PCI memory decode is still disabled.
+            // Require the normal release and integrity checks.
+            out.flags=Report::proof&~Report::unmapped;
+            out.end=End::cancelled;
+            unmap();
         } else {
             if (!b.serial.set(2)) fail(Fault::command);
             else if (open()) {
                 pulse=PXIeRecordRingPulse(host);
                 pulseAt=c.timer.nowUS();
-                bool more=true;
-                while (more && beginRun()) {
-                    PXIeRecordRingSetPhase(header,PXIeRecordRingRunning);
-                    more=stream() && endRun() && out.end==End::none;
-                    if (more && PXIeLiveRefCancelled(control)) {
+                for (;;) {
+                    // Check before the first ARM as well as every rearm.
+                    // After front setup the counter was programmed, so
+                    // close() must still leave a neutral STOP handoff.
+                    if (PXIeLiveRefCancelled(control)) {
                         out.end=End::cancelled;
                         break;
                     }
+                    if (!beginRun()) break;
+                    PXIeRecordRingSetPhase(header,PXIeRecordRingRunning);
+                    if (!stream() || !endRun() || out.end!=End::none) break;
                 }
             }
             close();

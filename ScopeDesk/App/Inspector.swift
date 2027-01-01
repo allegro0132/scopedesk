@@ -7,6 +7,9 @@ struct DeskInspector: View {
     var feedControls:AnyView?=nil
     var setupAction: (() -> Void)? = nil
     var hardwareControls:AnyView?=nil
+    // The trigger preview has its own axes. Until the analysis canvas
+    // is visible its DeskModel may still contain a demo or an older trace.
+    var previewSummary:AnyView?=nil
     @AppStorage(TriggerScale.Unit.key) private var triggerUnit = TriggerScale.Unit.millivolts
 
     var body: some View {
@@ -46,12 +49,15 @@ struct DeskInspector: View {
                         if let feedControls {
                             feedControls
                             DeskDivider()
-                            vertical
+                            if let previewSummary {previewSummary}
+                            else {vertical}
                         } else {sources}
                     case 1:
                         if let hardwareControls {hardwareControls}
                         else {triggers}
-                    case 2: DeskAnalysisControls(desk: desk)
+                    case 2:
+                        if let previewSummary {previewSummary}
+                        else {DeskAnalysisControls(desk: desk)}
                     default: sharing
                     }
                     }
@@ -584,12 +590,15 @@ struct DeskInspector: View {
             DeskHint(L("Once analysis is ready, the snapshot includes the current settings. Reuse the analysis call returned by scope_open and fetch details with scope_samples. The service cannot trigger hardware."))
         }
         DeskDivider()
-        DeskSection(L("Current frame"), "doc.text") {
-            LabeledContent(L("Format"), value: desk.frame.metadata.format)
-            LabeledContent(L("Source"), value: desk.frame.metadata.origin)
-            LabeledContent(L("Unit"), value: desk.adcScale(desk.primary)?.resolved(triggerUnit).rawValue ?? displayUnit(desk.frame.unit).label)
-            ForEach(desk.frame.metadata.details.keys.sorted(), id: \.self) { k in
-                LabeledContent(k, value: desk.frame.metadata.details[k] ?? "").font(mono(10)).textSelection(.enabled)
+        if let previewSummary {previewSummary}
+        else {
+            DeskSection(L("Current frame"), "doc.text") {
+                LabeledContent(L("Format"), value: desk.frame.metadata.format)
+                LabeledContent(L("Source"), value: desk.frame.metadata.origin)
+                LabeledContent(L("Unit"), value: desk.adcScale(desk.primary)?.resolved(triggerUnit).rawValue ?? displayUnit(desk.frame.unit).label)
+                ForEach(desk.frame.metadata.details.keys.sorted(), id: \.self) { k in
+                    LabeledContent(k, value: desk.frame.metadata.details[k] ?? "").font(mono(10)).textSelection(.enabled)
+                }
             }
         }
     }

@@ -40,7 +40,7 @@ def _key(channel, rising, mv):
     return 256 + 8*(n-20) + side
 
 
-VERSION = 16
+VERSION = 17
 HOLDOFF = (0, 2500, 5000, 10000, 20000)
 
 
@@ -501,7 +501,10 @@ def _passive(document, expect_hits, *, rolling_stop=None):
             else:
                 partials += int(bool(finished))
                 waits += int(not finished and not cancelled)
-            end = limit - ((trail*4+624)//625 if divider > 1 else 0) - (d.get("holdoffUS", 0) if slots == 2 else 0)
+            reserve = (trail*4+624)//625 if divider > 1 else 0
+            if hi[0] >= 17 and slots == 2 and divider > 1:
+                reserve = 2*reserve + (lead*4+624)//625
+            end = limit - reserve - (d.get("holdoffUS", 0) if slots == 2 else 0)
             require(type(cancelled) is bool and p[21] == int(cancelled) and
                     (hold and i+1 == len(rows) and lo[4] < end if cancelled else end <= lo[4] < limit+grace),
                     "stop or expiry")

@@ -2724,9 +2724,16 @@ extension SD200Target {
     var livePairAvailable:Bool {
         version>=RollingRate.pairVersion && ["A","B"].allSatisfy {(liveRound(card:$0) ?? Int.max)<=65535}
     }
+    static func passivePFI(_ p:[String:Int]) -> Bool {
+        let pending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
+        return p["PassivePFIProtocol"]==1 && (!pending || p["PassivePFIAfterRef"]==1)
+    }
     func canDrivePFI(_ card:String) -> Bool {
         guard ["A","B"].contains(card), liveAvailable(card:card,rate:.mb200) else {return false}
-        if passiveLive {return cards.allSatisfy { $0.probe["PassivePFIProtocol"]==1 }}
+        if passiveLive {
+            return cards.allSatisfy { $0.probe["PassivePFIProtocol"]==1 } &&
+                Self.passivePFI(cards[card=="A" ? 0:1].probe)
+        }
         return version>=307 && cards.allSatisfy { $0.probe["InputReady"]==nil && RingFront.settings($0.probe)==PXIeRollingFront }
     }
 

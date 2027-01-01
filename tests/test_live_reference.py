@@ -4,12 +4,14 @@ import base64
 from copy import deepcopy
 import io
 import json
+from pathlib import Path
 from unittest.mock import patch
 from itertools import permutations
 import struct
 import unittest
 
-from tools.verify_live_reference import _read, _edge_detail, transition, _baseline, alignment, bench, decode, events, quiet, session
+from tools.verify_live_reference import (_read, _edge_detail, transition, _baseline, _header, _stop_snapshot,
+                                         alignment, bench, decode, events, quiet, session)
 
 
 def receipt():
@@ -570,6 +572,37 @@ class TestLiveReference(unittest.TestCase):
                 self.assertRaises(ValueError, session, [hit, after])
                 field[word] = original
 
+    def test_divided_pair_expiry_at_the_last_safe_poll(self):
+        # 16,384 points at 1 MS/s. The margin for the second slot is
+        # present only on protocol 17. Exercise both sides of each cutoff.
+        for version, cutoff in ((16, 4_000_000-24_833), (17, 4_000_000-2*24_833-24_640)):
+            for cancelled in (True, False):
+                for when in (cutoff-1, cutoff):
+                    d = renewed_session()
+                    del d["correction"]
+                    d.update(segmentsPerArm=2, records=0, partialArms=1, incompleteTest=False,
+                             shortPretriggerPercent=50, levelMV=50, hysteresisPercent=0, holdoffUS=0,
+                             divider=2500)
+                    r = d["receipts"][0]
+                    d["receipts"] = [r]
+                    elapsed = when + r["elapsedUS"] - r["waitUS"]
+                    for field in ("observedUS", "capturedUS", "readUS", "publishedUS"):
+                        r["cycle"][field] += when - r["waitUS"]
+                    r.update(waitUS=when, elapsedUS=elapsed, pretriggerPoints=8192,
+                             preTicks=3850000, postTicks=3880001, partial=True, cancelled=cancelled)
+                    p = r["proof"]
+                    p[0] = hex(version << 32 | 0x52454631)
+                    p[2], p[4] = "0x5aa4000000010253", hex(elapsed << 32 | when)
+                    p[8], p[21] = "0x6800000c03", hex(int(cancelled))
+                    p[13], p[29], p[30] = "0x140", "0x100", "0x1"
+                    p[23] = hex(3 << 32 | 2500)
+                    p.extend(["0x0"]*8)
+                    if cancelled == (when < cutoff):
+                        self.assertEqual(quiet(d)["partialArms"], 1)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "stop or expiry"):
+                            quiet(d)
+
     def test_late_stop_both_latch_windows(self):
         for slots in (1, 2):
             for before in range(slots-1, slots+1):
@@ -631,6 +664,38 @@ class TestLiveReference(unittest.TestCase):
                         r["discardedAtStop"] = d["discardedAtStop"] = 0
                         d["partialArms"] = 1
                         self.assertEqual(quiet(d)["partialArms"], 1)
+
+    def test_real_stop_and_rearm(self):
+        # Manual stops before and after replacing the host in the same
+        # binding. Only the registry ID in the headers has been replaced.
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        examples = json.loads((docs / "v417-stop.json").read_bytes())["lateStopSnapshots"]
+        refresh = json.loads((docs / "v417-multi-record.json").read_bytes())["hostRefresh"]
+        examples += refresh["rapid"]["lateStopSnapshots"]
+        self.assertEqual({case["ordinal"] for case in examples}, {165, 415, 806})
+        self.assertEqual({case["segmentsPerArm"] for case in examples}, {1, 2})
+        for case in examples:
+            with self.subTest(arm=case["ordinal"]):
+                slots = case["segmentsPerArm"]
+                row = dict(proof=case["stopHeader"], triggered=False, partial=slots == 2)
+                p, lo, hi = _header(row)
+                n = case["points"]
+                length = 30976 if n == 4096 else 4*n+256
+                aperture = 3*length//64+9
+                self.assertEqual((p[7], p[3], p[11], p[21], p[30]), (0x100000005, 0, 0, 1, 1))
+                self.assertEqual((hi[22], lo[4], lo[22]), (0x53544f50, case["observedUS"], case["sealedUS"]))
+                _stop_snapshot(p, lo, hi, slots, 152 << 28, aperture, case["holdoffUS"], 1)
+                with self.assertRaises(ValueError):
+                    _stop_snapshot(p, lo, hi, slots, 152 << 28, aperture, case["holdoffUS"], 0)
+                arm, _, _ = _header(dict(proof=case["nextHeader"], triggered=True, partial=False))
+                self.assertEqual((arm[2] >> 16 & 0xffffffff, arm[7], arm[14]),
+                                 (case["ordinal"]+1, 0x10000000a, p[14]))
+                self.assertGreater(arm[15], arm[14])
+                _baseline(arm, row)
+                # Reusing the pre-STOP cursor instead must be rejected.
+                arm[24] = p[29]
+                with self.assertRaises(ValueError):
+                    _baseline(arm, row)
 
     def test_pair_expiry_cancel_reuse(self):
         d = renewed_session()
