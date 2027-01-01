@@ -622,8 +622,44 @@ import SwiftUI
         }
         return panel
     }
+    private static func streamMeters(_ a:FleetBinding,_ b:FleetBinding)async throws {
+        let initial=FleetPlan(id:UUID(),name:"Two packed inputs",members:[
+            .init(id:a,rate:.mb556,windowMiB:16,liveInput:0),
+            .init(id:b,rate:.mb556,windowMiB:16,liveInput:1)])
+        let run=try DeskRateRun(initial) {child in
+            let card=child.members[0]
+            let ring=try RollingMemory(rate:card.rate,capacityMiB:card.windowMiB,sampledInput:card.liveInput)
+            return Burst(child,memories:[card.id:ring],backlogged:b)
+        }
+        func tick()->[DeskStreamReading] {DeskStreamReading.snapshot(run,order:[a,b])}
+        let empty=tick()
+        precondition(empty.map(\.id)==[a,b] && empty.allSatisfy {$0.seconds==0 && $0.warning==nil})
+        let task=Task.detached {try run.acquire()}
+        try await FleetDesktopTests.awaitState {tick().allSatisfy {$0.seconds>0}}
+        let before=tick()
+        precondition(before[0].warning==nil && before[1].warning != nil && !before[1].finished)
+        run.stop(b)
+        try await FleetDesktopTests.awaitState {tick()[1].finished}
+        let frozen=tick()[1]
+        precondition(frozen.warning != nil && frozen.warning != before[1].warning)
+        var next=initial
+        next.members[0].rate = .singleD9
+        try run.change(next,pins:[a])
+        try await FleetDesktopTests.awaitState {run.plan==next && tick()[0].seconds>0}
+        let active=tick()
+        precondition(active[0].progress.sampledInput==0 && !active[0].finished && active[0].warning==nil)
+        precondition(active[0].seconds==Double(active[0].progress.samples)/RollingRate.singleD9.samplesPerSecond)
+        precondition(active[1].finished && active[1].seconds==frozen.seconds && active[1].progress.sampledInput==1)
+        precondition(active[1].progress.throughput==frozen.progress.throughput && active[1].warning==frozen.warning)
+        run.stop(nil)
+        _=try await task.value
+        precondition(tick().allSatisfy(\.finished))
+        print("Live meters: independent backlog stop, frozen peer and packed 138.89 → 277.78 MS/s clock change passed")
+    }
+
     private static func hotRates()async throws {
         let devices=rows([2,3]),a=devices[0].id,b=devices[1].id
+        try await streamMeters(a,b)
         // Hold the first block after a rate change. The old serial is
         // nonzero but no history may be built against its sample interval.
         let screen=DeskModel()

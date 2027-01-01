@@ -335,6 +335,68 @@ struct DeskStreamRate:View {
     }
 }
 
+// Capture the ring, its clock and the counters together on every tick.
+// Reading a mutable producer inside ForEach leaves SwiftUI free to reuse
+// the row for an unchanged binding, even after a clock change swaps rings.
+struct DeskStreamReading:Identifiable {
+    let id:FleetBinding
+    let progress:RollingMemory.Progress
+    let seconds:Double
+    let finished:Bool
+    let failure:String?
+
+    static func snapshot(_ run:any FleetPreview,order:[FleetBinding])->[Self] {
+        let memories=run.memories,done=run.finished,failures=run.failures
+        return order.compactMap {id in
+            guard let memory=memories[id] else {return nil}
+            let progress=memory.progress
+            return Self(id:id,progress:progress,seconds:Double(progress.retained)/memory.nominalBytesPerSecond,
+                        finished:done.contains(id),failure:failures[id])
+        }
+    }
+
+    var warning:String? {
+        if let failure {return failure}
+        guard let lag=progress.backlog else {return nil}
+        if lag.tripped {
+            return finished ? L("Stopped at the backlog limit. The verified history is available. Try a lower rate."):
+                L("Onboard backlog reached 128 MiB. Finishing this window…")
+        }
+        return lag.latestBytes>=RollingBacklog.warning
+            ? L("Readout is falling behind. Live requests a stop at 128 MiB to protect history."):nil
+    }
+}
+
+private struct DeskStreamMeters:View {
+    let run:any FleetPreview
+    let order:[FleetBinding]
+    let shared:Bool
+    var body:some View {
+        TimelineView(.periodic(from:.now,by:0.5)) {_ in
+            let readings=DeskStreamReading.snapshot(run,order:order)
+            ForEach(readings) {row in
+                let progress=row.progress,id=row.id
+                HStack {
+                    Text(verbatim:id.label)
+                    Text(verbatim:compact(row.seconds,"s")).font(mono(11))
+                        .accessibilityIdentifier("scope.stream.retained.\(id.port)")
+                    ProgressView(value:Double(progress.retained),total:Double(progress.capacity))
+                    Text(verbatim:String(format:"%.1f MB/s",progress.throughput)).font(mono(11))
+                        .accessibilityIdentifier("scope.stream.throughput.\(id.port)")
+                    if !shared && !row.finished {
+                        Button(L("Stop module")) {run.stop(id)}
+                            .accessibilityIdentifier("scope.stream.stopModule.\(id.port)")
+                    }
+                }
+                if let message=row.warning {
+                    Text(verbatim:message).font(.callout).foregroundStyle(DeskColor.amber)
+                        .accessibilityIdentifier("scope.stream.warning.\(id.port)")
+                }
+            }
+        }
+    }
+}
+
 /// Controls embedded in the Acquire or Trigger tab of DeskInspector.
 struct DeskScopeAcquisition:View {
     let captureState:DeskScopeCapture
@@ -364,31 +426,7 @@ struct DeskScopeAcquisition:View {
             else if plan.buffer != nil {
                 Button(L("Use rolling memory")) {console.edit {$0.buffer=nil}}.disabled(running)
             } else if let run=console.running[plan.id] {
-                TimelineView(.periodic(from:.now,by:0.5)) {_ in
-                    ForEach(plan.ordered) {member in
-                        let id=member.id
-                        if let memory=run.memories[id] {
-                            let progress=memory.progress
-                            HStack {
-                                Text(verbatim:id.label)
-                                Text(verbatim:compact(Double(progress.retained)/memory.nominalBytesPerSecond,"s")).font(mono(11))
-                                ProgressView(value:Double(progress.retained),total:Double(progress.capacity))
-                                Text(verbatim:String(format:"%.1f MB/s",progress.throughput)).font(mono(11))
-                                if !shared && !run.finished.contains(id) {
-                                    Button(L("Stop module")) {run.stop(id)}
-                                }
-                            }
-                            if let failure=run.failures[id] {Text(verbatim:failure).foregroundStyle(DeskColor.amber)}
-                            else if let lag=progress.backlog,lag.tripped || lag.latestBytes>=RollingBacklog.warning {
-                                let warning=lag.tripped
-                                    ? (run.finished.contains(id) ? L("Stopped at the backlog limit. The verified history is available. Try a lower rate."):
-                                       L("Onboard backlog reached 128 MiB. Finishing this window…"))
-                                    : L("Readout is falling behind. Live requests a stop at 128 MiB to protect history.")
-                                Text(verbatim:warning).font(.callout).foregroundStyle(DeskColor.amber)
-                            }
-                        }
-                    }
-                }
+                DeskStreamMeters(run:run,order:plan.ordered.map(\.id),shared:shared)
             }
             ForEach(console.plans.filter {$0.id != plan.id}) {other in
                 Button(L("Stop {0}",other.name)) {console.stop(other.id)}

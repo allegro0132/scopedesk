@@ -17,7 +17,7 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
 FLEET = os.getenv('TOPAZ_FLEET') == '1'
 # Both halves must advertise the single-input converter protocol.
-FLEET_BUILDS = {'APPL': '456', 'DEXT': '454'}
+FLEET_BUILDS = {'APPL': '457', 'DEXT': '454'}
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')
@@ -92,7 +92,7 @@ def refresh_desk(app):
     probe_build = plistlib.loads(probes[0].read_bytes()).get("CFBundleVersion") if len(probes) == 1 else None
     if info.get("PXIeFleetProtocol") == 1:
         stock = info.get("CFBundleVersion")
-        if probe_build == FLEET_BUILDS["DEXT"] and stock in {probe_build, "455"}:
+        if probe_build == FLEET_BUILDS["DEXT"] and stock in {probe_build, "455", "456"}:
             info["CFBundleVersion"] = FLEET_BUILDS["APPL"]
         elif probe_build == "436" and stock in {str(n) for n in range(436, 449)}:
             # The last stock host for the extended-rate dual-input driver.
