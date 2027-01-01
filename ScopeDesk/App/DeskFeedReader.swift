@@ -75,7 +75,8 @@ struct DeskFeedReader {
                 // ring. Opening history early would block updateFeed forever.
                 if liveReady,case .rolling(let memory,_) = source,!request.held,!Task.isCancelled {
                     if analysis.analysisSamples==nil,analysis.serial>1 {
-                        analysis.setAnalysisWindow(min(65536,memory.capacity/4),memory:memory)
+                        analysis.setAnalysisWindow(analysis.liveWindowSamples(capacityBytes:memory.capacity),
+                                                   memory:memory,remember:false)
                     }
                     await analysis.refreshHistory(memory,shared:shared)
                 }

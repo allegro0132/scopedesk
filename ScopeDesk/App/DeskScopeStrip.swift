@@ -217,26 +217,30 @@ struct DeskScopeRun:View {
         let reason=scope.reason(console)
         let running=sources.filter(\.running)
         let fills=sources.allSatisfy {$0.bufferPolicy == .fill}
+        // Keep both slots occupied while waiting, even before the first
+        // edge. Otherwise the entire trailing toolbar moves by one button.
+        let canHold=running.contains {$0.history.hits>0 && $0.busHistory==nil}
         HStack(spacing:9) {
-            if running.isEmpty {
+            if canHold {
+                let held=running.contains(where:\.held)
+                Button {
+                    for card in running where card.busHistory==nil {card.hold(!held)}
+                } label:{
+                    Label(held ? L("Resume display"):L("Hold display"),systemImage:held ? "play":"pause")
+                        .labelStyle(ToolbarLabelStyle()).modifier(LiveActionLabel(secondary:true))
+                }.accessibilityIdentifier("desk.liveRef.hold")
+            } else {
                 Button {scope.start(console,once:true)} label:{
                     Text(L("Single")).modifier(LiveActionLabel(secondary:true))
-                }.accessibilityIdentifier("desk.liveRef.single")
+                }.disabled(!running.isEmpty).accessibilityIdentifier("desk.liveRef.single")
+            }
+            if running.isEmpty {
                 Button {scope.start(console,once:false)} label:{
                     Label(fills ? L("Fill"):sources.allSatisfy {$0.bufferPolicy == .circular} ? L("Continuous"):L("Run"),
                           systemImage:"play.fill").modifier(LiveActionLabel())
                 }.keyboardShortcut(.space,modifiers:[])
                     .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.liveRef.run")
             } else {
-                if running.contains(where:{$0.history.hits>0 && $0.busHistory==nil}) {
-                    let held=running.contains(where:\.held)
-                    Button {
-                        for card in running where card.busHistory==nil {card.hold(!held)}
-                    } label:{
-                        Label(held ? L("Resume display"):L("Hold display"),systemImage:held ? "play":"pause")
-                            .labelStyle(ToolbarLabelStyle()).modifier(LiveActionLabel(secondary:true))
-                    }.accessibilityIdentifier("desk.liveRef.hold")
-                }
                 Button {scope.stop(plan)} label:{
                     Label(plan.members.count>1 ? L("Stop group"):L("Stop"),systemImage:"stop.fill")
                         .modifier(LiveActionLabel())

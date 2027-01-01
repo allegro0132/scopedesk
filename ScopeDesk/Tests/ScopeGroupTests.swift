@@ -288,6 +288,7 @@ import SwiftUI
         // The switching session holds the old ring through the first ACK.
         var retained=[RollingMemory]()
         defer {withExtendedLifetime(retained) {}}
+        var expected=65536
         for rate in [RollingRate.mb80,.mb200,.mb80] {
             let ring=try RollingMemory(rate:rate,capacityMiB:16)
             retained.append(ring)
@@ -295,7 +296,8 @@ import SwiftUI
             let follow=Task {await reader.follow(screen,wiring:nil) {if let issue=$0 {fatalError(issue)}}}
             try await Task.sleep(nanoseconds:150_000_000)
             precondition(screen.analysisSamples==nil && screen.historyView==nil,"Early history at divisor \(rate.divisor)")
-            let n=rate.block,span=DeskFeed.initialSpan(capacityBytes:ring.capacity)*4
+            precondition(screen.liveWindowSamples(capacityBytes:ring.capacity)==expected)
+            let n=rate.block,span=max(expected,DeskFeed.initialSpan(capacityBytes:ring.capacity))*4
             for i in 0..<max(1,(span+n-1)/n) {
                 try ring.append(Data(count:n),tail:Data(),at:UInt64(i*n),frames:i+1,highWater:1,
                                 us:UInt64(i+1)*40000,backlog:RollingBacklog(2304)) {true}
@@ -303,10 +305,15 @@ import SwiftUI
             try await FleetDesktopTests.awaitState {
                 screen.analysisSamples != nil && abs((screen.frame.intervalS ?? 0)*rate.samplesPerSecond-1)<1e-6
             }
+            precondition(screen.analysisSamples==expected)
+            try await FleetDesktopTests.awaitState {screen.retainedSamples==expected}
             follow.cancel()
             await follow.value
+            expected=rate == .mb80 ? 524288:8192
+            screen.setAnalysisWindow(expected,memory:ring)
+            precondition(screen.liveWindowSamples(capacityBytes:1<<20)==min(expected,262144))
         }
-        print("Delayed first DMA block: 20 → 50 → 20 MS/s, current interval and history passed")
+        print("Delayed first DMA block: 20 → 50 → 20 MS/s, interval and 65536 → 524288 → 8192 window retention passed")
         let rx=DeskLiveReceiver(a),initial=rx.history.capacity
         rx.editAxes(true)
         rx.presentHistory(LiveRefHistory(capacity:4))

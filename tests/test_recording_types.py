@@ -131,14 +131,14 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "442")
+                self.assertEqual(desk["CFBundleVersion"], override or "445")
                 self.assertEqual(driver["CFBundleVersion"], override or "436")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
 
                 # The first host with extended rates requires the matching extension.
                 prior = probe.read_bytes()
-                for old in ([override] if override else ["436","437","438","439","440","441","442"]):
+                for old in ([override] if override else ["436","437","438","439","440","441","442","443","444","445"]):
                     desk["CFBundleVersion"] = old
                     (app / "Info.plist").write_bytes(plistlib.dumps(desk))
                     subprocess.run([sys.executable, "-B", "-c",
@@ -146,7 +146,7 @@ class RecordingTypes(unittest.TestCase):
                                     "import bundle; bundle.refresh_desk(pathlib.Path(sys.argv[2]))",
                                     str(ROOT), str(app.parent)], cwd=base, env=env, check=True)
                     updated = plistlib.loads((app / "Info.plist").read_bytes())
-                    self.assertEqual(updated["CFBundleVersion"], override or "442")
+                    self.assertEqual(updated["CFBundleVersion"], override or "445")
                     self.assertEqual(prior, probe.read_bytes())
 
 

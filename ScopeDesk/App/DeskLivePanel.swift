@@ -1052,7 +1052,7 @@ struct DeskLivePanel:View {
 
     private func analysisWindow(_ memory:RollingMemory)->some View {
         let capacity=memory.capacity
-        let selected=min(analysis.analysisSamples ?? 65536,capacity/4)
+        let selected=analysis.liveWindowSamples(capacityBytes:capacity)
         return Menu {
             Text(L("Analysis window"))
             ForEach(DeskModel.analysisChoices(capacityBytes:capacity),id:\.self) { n in

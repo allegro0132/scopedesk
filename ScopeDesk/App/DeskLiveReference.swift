@@ -2036,10 +2036,10 @@ struct DeskLiveRefDetails:View {
         }
     }
 
-    @ViewBuilder private func scopeStatus(_ scope:DeskScopeGroup)->some View {
+    @ViewBuilder private func scopeStatus(_ scope:DeskScopeGroup,showCards:Bool)->some View {
         let plan=console.selected
         let mode=scope.mode(plan)
-        if mode == .independent && plan.members.count>1 {
+        if showCards && mode == .independent && plan.members.count>1 {
             ForEach(scope.cards(plan)) {card in
                 DeskScopeCardStatus(rx:card,active:card.id==rx.id) {scope.select(card.id,console:console)}
             }
@@ -2077,7 +2077,7 @@ struct DeskLiveRefDetails:View {
 
     private var acquisition:some View {
         VStack(alignment:.leading,spacing:12) {
-            if let scope {scopeStatus(scope)} else {modules}
+            if let scope {scopeStatus(scope,showCards:true)} else {modules}
             triggerStatus
             issue
             triggerPointMenu
@@ -2099,7 +2099,7 @@ struct DeskLiveRefDetails:View {
 
     private var triggerSettings:some View {
         VStack(alignment:.leading,spacing:10) {
-                if let scope {scopeStatus(scope)}
+                if let scope {scopeStatus(scope,showCards:false)}
                 triggerSourcePicker
                 Divider()
                 issue

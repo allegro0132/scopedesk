@@ -640,13 +640,21 @@ final class DeskModel: ObservableObject {
     }
 
     @Published private(set) var analysisSamples:Int?
+    // A rolling rate change replaces the ring, but the user's sample count
+    // survives. Keep it separate from the active window until the new frame
+    // supplies the correct channel names and sample interval.
+    private var requestedLiveSamples=65536
+    func liveWindowSamples(capacityBytes:Int)->Int {
+        min(requestedLiveSamples,capacityBytes/4)
+    }
     static func analysisChoices(capacityBytes:Int)->[Int] {
         (12...28).map {1 << $0}.filter {$0<=capacityBytes/4}
     }
-    func setAnalysisWindow(_ samples:Int,memory:RollingMemory) {
+    func setAnalysisWindow(_ samples:Int,memory:RollingMemory,remember:Bool=true) {
         guard historySource==ObjectIdentifier(memory),
-              Self.analysisChoices(capacityBytes:memory.capacity).contains(samples),
-              samples != analysisSamples else {return}
+              Self.analysisChoices(capacityBytes:memory.capacity).contains(samples) else {return}
+        if remember {requestedLiveSamples=samples}
+        guard samples != analysisSamples else {return}
         analysisSamples=samples
         historyRevision+=1
         triggerPreview=nil
@@ -668,7 +676,9 @@ final class DeskModel: ObservableObject {
         if case .rolling(let memory,let card) = source {
             let id=ObjectIdentifier(memory)
             if historySource != id {
+                let requested=requestedLiveSamples
                 resetHistory()
+                requestedLiveSamples=requested
                 historySource=id
                 if let wiring {configureLiveProbes(card:card,paired:memory.companion != nil,wiring:wiring)}
             }
@@ -719,6 +729,7 @@ final class DeskModel: ObservableObject {
         triggerPreview=nil
         preciseTarget=nil
         analysisSamples=nil
+        requestedLiveSamples=65536
         loadedFull=false
         timeSelection=nil
         retainedSamples=0
@@ -773,7 +784,7 @@ final class DeskModel: ObservableObject {
             return
         }
         if let analysisSamples,analysisSamples>memory.capacity/4 {
-            setAnalysisWindow(memory.capacity/4,memory:memory)
+            setAnalysisWindow(memory.capacity/4,memory:memory,remember:false)
         }
         let analysisLimit=analysisSamples
         let request=historyView,template=frame,prior=page.id,math=appliedMath
