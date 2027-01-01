@@ -1,4 +1,8 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+import QuartzCore
+#endif
 
 struct PlotGeometry {
     let width: CGFloat
@@ -254,7 +258,11 @@ extension DeskModel {
             return Double(viewport.bounds.lowerBound)+position*Double(viewport.bounds.count-1)
         }
         guard let p=guide.pretrigger else {return guide.edge}
-        return guide.edge+(position-p.fraction)*p.length
+        // An automatic analysis window follows the trigger at the same
+        // fraction as the record. Use its length in displayed sample units.
+        let span=deepOrigin.map {Double($0.points)/Double(max(1,(historyTrace?.span ?? frame.count)/max(1,frame.count)))}
+            ?? Double(frame.count)
+        return guide.edge+(position-p.fraction)*min(p.length,span)
     }
     /// Place on the time plot, including a zoom or pan that is still loading.
     func hardwareTriggerFraction(_ position:Double)->Double {
@@ -352,6 +360,7 @@ struct HardwareTriggerAxes {
     let setSteps: ((Int) -> Void)?
     let setPosition: ((Int) -> Void)?
     var editing:((Bool)->Void)?=nil
+    var levelText:((Double)->String)?=nil
 
     func step(at mv: Double) -> Int {
         guard mv.isFinite else { return steps }
@@ -378,6 +387,99 @@ struct TriggerHandleMotion {
     }
 }
 
+#if os(macOS)
+// Pointer events move three composited layers. No observable state or new
+// waveform display list is needed for an intermediate mouse location.
+@MainActor private final class TriggerPointer {
+    weak var feedback:TriggerLayerView?
+    var delta:CGFloat=0 {didSet {feedback?.move(delta)}}
+}
+
+private struct TriggerFeedback:NSViewRepresentable {
+    let pointer:TriggerPointer
+    let motion:TriggerHandleMotion
+    let grid:PlotGeometry
+    let axes:HardwareTriggerAxes
+    let verticalRange:ClosedRange<CGFloat>?
+
+    func makeNSView(context:Context)->TriggerLayerView {TriggerLayerView(frame:.zero)}
+    func updateNSView(_ view:TriggerLayerView,context:Context) {
+        pointer.feedback=view
+        view.configure(self)
+    }
+    static func dismantleNSView(_ view:TriggerLayerView,coordinator:()) {view.detach()}
+}
+
+private final class TriggerLayerView:NSView {
+    override var isFlipped:Bool {true}
+    override func hitTest(_ point:NSPoint)->NSView? {nil}
+    private let line=CAShapeLayer(),handle=CATextLayer(),value=CATextLayer()
+    private var input:TriggerFeedback?
+    private let amber=NSColor(DeskColor.amber).cgColor
+    override init(frame:NSRect) {
+        super.init(frame:frame)
+        wantsLayer=true
+        line.strokeColor=amber
+        line.lineDashPattern=[5,4]
+        line.lineWidth=1
+        for text in [handle,value] {
+            text.alignmentMode = .center
+            text.cornerRadius=4
+            text.font=NSFont.monospacedSystemFont(ofSize:12,weight:.semibold)
+            text.fontSize=12
+        }
+        handle.foregroundColor=NSColor(DeskColor.background).cgColor
+        handle.backgroundColor=amber
+        value.foregroundColor=amber
+        value.backgroundColor=NSColor(DeskColor.background).withAlphaComponent(0.94).cgColor
+        value.bounds=CGRect(x:0,y:0,width:96,height:18)
+        for item in [line,handle,value] {layer?.addSublayer(item)}
+    }
+    required init?(coder:NSCoder) {nil}
+    func detach() {
+        if input?.pointer.feedback === self {input?.pointer.feedback=nil}
+        input=nil
+    }
+    func configure(_ next:TriggerFeedback) {
+        input=next
+        let g=next.grid,vertical=next.verticalRange != nil
+        let path=CGMutablePath()
+        path.move(to:.zero)
+        path.addLine(to:vertical ? CGPoint(x:g.width,y:0):CGPoint(x:0,y:g.height))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for item in [line,handle,value] {item.contentsScale=window?.backingScaleFactor ?? 2}
+        line.path=path
+        handle.string=vertical ? "↕":"↔T"
+        handle.bounds=CGRect(x:0,y:0,width:vertical ? 23:30,height:16)
+        move(next.pointer.delta)
+        CATransaction.commit()
+    }
+    func move(_ delta:CGFloat) {
+        guard let input else {return}
+        let g=input.grid,sample=input.motion.sample(delta)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let label:String
+        if let range=input.verticalRange {
+            let y=min(range.upperBound,max(range.lowerBound,sample.pixel))
+            line.position=CGPoint(x:g.left,y:y)
+            handle.position=CGPoint(x:g.x(1)+7.5,y:y)
+            value.position=CGPoint(x:g.x(1)-60,y:y<g.top+24 ? y+15:y-15)
+            let mv=Double(input.axes.step(at:sample.setting))*2.5
+            label=input.axes.levelText?(mv) ?? compact(mv,"mV")
+        } else {
+            let x=max(g.left,min(g.x(1),sample.pixel))
+            line.position=CGPoint(x:x,y:g.top)
+            handle.position=CGPoint(x:x,y:8)
+            value.position=CGPoint(x:max(g.left+48,min(g.x(1)-48,x)),y:g.top+13)
+            label=String(format:"%.1f%%",Double(input.axes.position(at:sample.setting))/10)
+        }
+        if value.string as? String != label {value.string=label}
+        CATransaction.commit()
+    }
+}
+#else
 // Only this small overlay subscribes to pointer motion. TimePlot itself
 // updates on grab/release and on normal acquisition publications.
 private final class TriggerPointer:ObservableObject {
@@ -417,6 +519,8 @@ private struct TriggerFeedback:View {
         }.allowsHitTesting(false)
     }
 }
+
+#endif
 
 struct TimePlot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -606,11 +710,11 @@ struct TimePlot: View {
     }
 
     private func dragTarget(_ p:CGPoint,_ grid:PlotGeometry,_ lanes:[Lane],_ view:ScopeViewport) -> AxisDrag {
-        if let hardware, hardware.setPosition != nil, p.y <= grid.top {
+        if let hardware, hardware.setPosition != nil, p.y <= grid.top+5 {
             // Outside the plot the marker is a label at the nearer edge.
             let u=positionX(view,grid)
             let handle=u<grid.left ? grid.left+16:u>grid.x(1) ? grid.x(1)-16:u
-            if abs(p.x-handle) <= 15 {
+            if abs(p.x-handle) <= 21 {
                 let travel=(desk.hardwareTriggerFraction(1)-desk.hardwareTriggerFraction(0))*grid.width
                 let start=hardware.place(hardware.position)
                 return .hardwarePosition(TriggerHandleMotion(origin:u,value:start,
@@ -628,7 +732,7 @@ struct TimePlot: View {
         guard showAxes,let lane=lanes.first(where:{$0.name==axisChannel}) else {return .waveform}
         let y=grid.y(min(lane.position+lane.height/2,max(lane.position-lane.height/2,lane.y(axisLevel))))
         if let hardware {
-            guard hardware.setSteps != nil,p.x>=grid.x(1)-4,abs(p.y-y)<=12 else {return .waveform}
+            guard hardware.setSteps != nil,p.x>=grid.x(1)-10,abs(p.y-y)<=16 else {return .waveform}
             let slope = -lane.division*Double(lane.divisions)/(lane.height*grid.height)
             let limits=(Double(hardware.limits.lowerBound)*2.5)...(Double(hardware.limits.upperBound)*2.5)
             return .hardwareLevel(lane.name,TriggerHandleMotion(origin:y,value:axisLevel,
@@ -699,7 +803,7 @@ struct TimePlot: View {
                     else { hover = nil }
                 }
                 .onChange(of:touchingPlot) {down in if !down {endAxisEdit()}}
-                .gesture(DragGesture(minimumDistance: dragThreshold).updating($touchingPlot) {_,down,_ in down=true}.onChanged { value in
+                .gesture(DragGesture(minimumDistance: dragThreshold).updating($touchingPlot) {_,down,_ in if !down {down=true}}.onChanged { value in
                     #if os(iOS)
                     guard !pinching else {return}
                     pinch=nil

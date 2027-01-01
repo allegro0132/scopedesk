@@ -127,6 +127,19 @@ struct DeskStreamRate:View {
     var capture:DeskFleetConsole.Item? {console.displayedRecording}
     var frozen:DeskFleetConsole.Freeze? {hardware || capture != nil ? nil:console.frozen}
     var frozenClip:DeskFeed.Clip? {current.flatMap {frozen?.clips[$0]}}
+    var stoppedHistory:LiveHistoryRange? {
+        guard !hardware,!running,let current else {return nil}
+        if let capture,case .live(let live)=capture.capture {return LiveHistoryRange(live,card:current)}
+        return frozen.flatMap {LiveHistoryRange($0.live,card:current)}
+    }
+    var reviewed:Range<Int>? {
+        guard let saved=scope.reviewedWindow,saved.id==(capture?.id ?? frozen?.id),let history=stoppedHistory else {return nil}
+        return history.window(samples:saved.samples,secondsBehind:saved.secondsBehind)
+    }
+    func review(_ range:Range<Int>) {
+        guard let key=capture?.id ?? frozen?.id,let history=stoppedHistory else {return}
+        scope.reviewedWindow=(key,history.secondsBehind(range),range.count)
+    }
     var active:RollingMemory? {current.flatMap {console.running[plan.id]?.memories[$0]}}
     var recording:SD200LiveRecording? {
         guard let item=capture,case .live(let data)=item.capture else {return nil}
@@ -194,7 +207,7 @@ struct DeskStreamRate:View {
         if !hardware {
             scope.applyRates(console)
             guard let next=LiveWindowBudget.fit(plan,available:LiveWindowBudget.available,
-                remaining:FleetCoordinator.capacity-console.usage().ramBytes) else {
+                remaining:FleetCoordinator.capacity-console.usage(replacing:plan.id).ramBytes) else {
                 console.message=L("Reduce the total RAM window for the active groups")
                 return
             }
@@ -260,7 +273,7 @@ struct DeskStreamRate:View {
             let traces=data.tracks.compactMap {ScopeTrace.segment($0,segment,key:item.id)}
             return ScopeScene(traces:traces,timing:L("Shared event · sample phase unverified"))
         }
-        if let frozen {
+        if let frozen,reviewed==nil {
             let traces=plan.members.compactMap {member -> ScopeTrace? in
                 guard let frame=frozen.clips[member.id]?.frame else {return nil}
                 return ScopeTrace(card:member.id,clock:.init(samples:frame.count,stepNS:1e9/member.rate.samplesPerSecond,
@@ -270,6 +283,9 @@ struct DeskStreamRate:View {
         }
         let memories:[FleetBinding:RollingMemory]
         if let run=console.running[plan.id] {memories=run.memories}
+        else if let frozen {
+            memories=Dictionary(uniqueKeysWithValues:frozen.live.tracks.map {($0.id,$0.recording.memory)})
+        }
         else if let item=capture,case .live(let data)=item.capture {
             memories=Dictionary(uniqueKeysWithValues:data.tracks.map {($0.id,$0.recording.memory)})
         } else {memories=[:]}

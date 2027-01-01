@@ -254,8 +254,11 @@ final class DeskFleetConsole: ObservableObject {
     }
     // Independent members release their slot on completion. The complete
     // reservation still counts against the RAM budget until the run ends.
-    func usage(measure:Bool=false) -> Usage {
+    func usage(measure:Bool=false,replacing:UUID?=nil) -> Usage {
         var load=Usage()
+        for (id,page) in stoppedPages where id != replacing && running[id]==nil {
+            load.ramBytes+=page.live.tracks.reduce(0) {$0+$1.recording.memory.capacity}
+        }
         var observed=0.0,complete=true
         for plan in plans {
             let run=running[plan.id]
@@ -574,7 +577,7 @@ final class DeskFleetConsole: ObservableObject {
         if inUse(plan.id) {return nil}
         if plan.members.isEmpty {return L("Select one or more modules.")}
         do {try plan.validate()} catch {return error.scopeDescription}
-        let load=usage()
+        let load=usage(replacing:plan.id)
         if plan.timing == .sharedStart,load.trigger != nil {
             return L("PXI_Trig0 is in use.")
         }
@@ -665,14 +668,16 @@ final class DeskFleetConsole: ObservableObject {
         }
     }
 
-    // Stop only needs the last displayed page, never a reference to the
-    // entire rolling ring. Keep explicit recordings separate from this page.
+    // One transient sealed ring per group, replaced at the next start.
+    // The held frame can predate the oldest sample still in that ring.
     struct Freeze:Sendable {
         let id=UUID()
         let plan:FleetPlan
         let clips:[FleetBinding:DeskFeed.Clip]
+        let live:FleetRecording
 
         init(_ data:FleetRecording,display:(FleetBinding,ScopeFrame)?)throws {
+            live=data
             plan=data.plan
             let shared=data.plan.timing == .sharedStart
             let memories=shared ? data.tracks.map { $0.recording.memory }:[]

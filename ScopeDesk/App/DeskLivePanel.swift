@@ -417,7 +417,7 @@ struct DeskLivePanel:View {
             }
             Button(L("Capture history"),action:captureClip)
                 .disabled(copying || analysis.serial==1)
-            if !finite && desk.continuous==nil {pointMenu}
+            if !finite && buffer != nil && desk.continuous==nil {pointMenu}
             if active && desk.continuous==nil {
                 Menu(L("Timed recording")) {
                     ForEach([0.1,0.5,1.0,2.0,5.0,10.0,30.0,60.0,300.0],id:\.self) {seconds in
@@ -456,7 +456,7 @@ struct DeskLivePanel:View {
     private var clipSettings:some View {
         VStack(alignment:.leading,spacing:8) {
             Text(L("Record Live")).font(.headline)
-            if !finite && desk.continuous==nil {pointMenu}
+            if !finite && buffer != nil && desk.continuous==nil {pointMenu}
             if active && desk.continuous==nil {
                 Picker(L("Record Live"),selection:$recordMode) {
                     Text(L("Capture history")).tag(0)
@@ -464,7 +464,7 @@ struct DeskLivePanel:View {
                     Text(L("Continuous")).tag(2)
                 }.pickerStyle(.segmented).labelsHidden()
             }
-            if finite {
+            if finite || buffer==nil {
                 Button(L("Capture history"),action:captureClip).disabled(copying || analysis.serial==1)
                 Text(L("Capture the displayed measurement range, including a zoom or cursor selection."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
@@ -518,7 +518,7 @@ struct DeskLivePanel:View {
     private func captureClip() {
         guard let feed,!copying,analysis.serial>1 else {return}
         let count:Int
-        if case .clip=feed {count=0} else {count=desk.clipSamples}
+        if case .clip=feed {count=0} else {count=buffer==nil ? 0:desk.clipSamples}
         let position=historyPosition,port=analysis.livePort
         #if PXIE_NATIVE_DESK && os(macOS)
         let shared=scopes?.rollingGroup ?? []
@@ -586,7 +586,7 @@ struct DeskLivePanel:View {
             recordMenu.disabled(changingRate)
             Button {overview=true} label:{
                 Label(L("History"),systemImage:"waveform").labelStyle(ToolbarLabelStyle())
-            }.help(L("History")).disabled(buffer==nil || changingRate)
+            }.help(L("History")).disabled(!canReview || changingRate).accessibilityIdentifier("desk.live.history")
             #if PXIE_NATIVE_DESK && os(macOS)
             if recording?.replay != true {
                 DeskTriggerModePicker(hardware:finite) {
@@ -632,9 +632,23 @@ struct DeskLivePanel:View {
         #endif
     }
 
+    private var selectedSamples:Int? {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        return capture?.reviewed?.count
+        #else
+        return nil
+        #endif
+    }
+    private var canReview:Bool {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if capture?.stoppedHistory != nil {return true}
+        #endif
+        return buffer != nil
+    }
     private var feed:DeskFeed? {
         if finite {return segmentClip.map { .clip($0) }}
         #if PXIE_NATIVE_DESK && os(macOS)
+        if let range=capture?.reviewed,let history=capture?.stoppedHistory {return history.feed(range)}
         if let clip=capture?.frozenClip {return .clip(clip)}
         #endif
         if let recording {
@@ -655,11 +669,7 @@ struct DeskLivePanel:View {
     @ViewBuilder private var feedControls:some View {
         if capture != nil {
             groupControls
-            if let rec=recording {
-                Text(L("History")).font(.headline)
-                Slider(value:$selected,in:0...1).disabled(rec.groups<=span)
-            }
-            if buffer != nil || segmentClip != nil {DeskDivider();clipSettings}
+            if canReview || segmentClip != nil {DeskDivider();clipSettings}
         } else if let buffer {
             clipSettings
             DeskDivider()
@@ -699,10 +709,20 @@ struct DeskLivePanel:View {
             } else if !overview && (feed != nil || capture != nil) {
                 DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",hardwareButton:AnyView(navigation),
                     actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate,liveOwner:desk,
-                    analysisMenu:activeMemory.map { memory in AnyView(analysisWindow(memory)) },
+                    selectedSamples:selectedSamples,analysisMenu:activeMemory.map { memory in AnyView(analysisWindow(memory)) },
                     sampleRateMenu:streamRateMenu,link:scopes,hardwareControls:finite ? groupControls:nil)
             } else {
+                #if PXIE_NATIVE_DESK && os(macOS)
+                if let capture,let history=capture.stoppedHistory {
+                    DeskStoppedHistory(history:history,initial:capture.reviewed ?? history.initial(capture.frozenClip?.frame),
+                        navigation:AnyView(navigation),analyze:{range in
+                            capture.review(range)
+                            overview=false
+                        })
+                } else {historyWorkspace}
+                #else
                 historyWorkspace
+                #endif
             }
             if let writer=desk.continuous {
                 TimelineView(.periodic(from:.now,by:0.2)) { _ in

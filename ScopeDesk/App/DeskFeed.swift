@@ -547,7 +547,9 @@ enum DeskFeed: Sendable {
 
     func snapshot(samples:Int,estimate:Bool,after last:UInt64?,trigger:LiveTrigger? = nil,port:Int?=nil,
                   shared:[RollingMemory]=[]) throws -> Snapshot? {
-        guard (2...262144).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
+        let limit:Int
+        if case .saved=self {limit=2*SD200LiveRecording.pageGroups} else {limit=262144}
+        guard (2...limit).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
         switch self {
         case let .playback(file,offset):
             guard last==nil else {return nil}

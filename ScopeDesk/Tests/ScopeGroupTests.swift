@@ -172,6 +172,7 @@ import SwiftUI
         cursorBoundaries(a)
         try await stackedHistory()
         triggerMotion()
+        try await triggerReposition()
         trackpadPinch()
         if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_GROUP_RECEIPTS"] {
             try await groupReceipts(fixture)
@@ -507,6 +508,14 @@ import SwiftUI
         precondition(scene.traces.allSatisfy {$0.streaming==nil && $0.frozen != nil && $0.clock.samples<=65536})
         let lines=try await ScopeSampler().read(scene,window:scene.full)
         precondition(lines.count==4 && lines.values.allSatisfy {!$0.bands.isEmpty})
+        let history=live.stoppedHistory!
+        let range=history.window(samples:4096,secondsBehind:1)
+        live.review(range)
+        precondition(live.reviewed==range)
+        let reviewScene=live.scene(segment:0)!
+        precondition(reviewScene.traces.allSatisfy {$0.streaming != nil})
+        let reviewed=try await ScopeSampler().read(reviewScene,window:reviewScene.full)
+        precondition(reviewed.count==4)
         live.stop()
         live.configure()
         await panel.refresh()
@@ -734,8 +743,10 @@ import SwiftUI
         let ids=panel.records.map(\.id),size=panel.totalRecordBytes
         let member=panel.selected.members[0].id
         var page:UUID?
+        weak var previous:RollingMemory?
         for n in 0..<5 {
             panel.start()
+            precondition(previous==nil)
             try await FleetDesktopTests.awaitState {panel.running[panel.selected.id] != nil}
             let current={ [weak ring=panel.running[panel.selected.id]?.memories[member]] in ring }
             precondition(current() != nil && panel.frozen==nil && panel.keeping.isEmpty)
@@ -747,14 +758,34 @@ import SwiftUI
                 paired:true,scales:nil,estimate:false,position:2051,live:true,skipSample:true,physicalPorts:[member.port]).frame
             panel.displayed(frame,card:member,memory:current()!)
             if n.isMultiple(of:2) {panel.stopAll()} else {panel.stop(panel.selected.id)}
-            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning && current()==nil}
+            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
             guard let frozen=panel.frozen,let clip=frozen.clips[member] else {fatalError("Missing frozen input")}
+            guard let history=LiveHistoryRange(frozen.live,card:member) else {fatalError("Missing sealed history")}
+            precondition(history.recording.memory===current())
+            previous=current()
+            let whole=history.overview(0..<history.count)!
+            precondition(whole.endSample-whole.firstSample==history.count && !whole.columns.isEmpty)
+            let detail=history.overview(7..<1007)!
+            precondition(detail.columns.count==1000 && detail.firstSample==whole.firstSample+7)
+            for behind in [Double(history.count)/history.rate,Double(history.count)/2/history.rate,0] {
+                let range=history.window(samples:4096,secondsBehind:behind)
+                precondition(range.count==4096 && range.lowerBound>=0 && range.upperBound<=history.count)
+                precondition(history.window(samples:4096,secondsBehind:history.secondsBehind(range))==range)
+                let model=DeskModel()
+                model.livePort=member.port
+                var reader=DeskFeedReader(source:history.feed(range),samples:8192,estimate:false,held:false)
+                reader.selectedSamples=range.count
+                await reader.follow(model,wiring:nil) {if let error=$0 {fatalError(error)}}
+                precondition(model.frame.first==range.lowerBound && model.frame.count==range.count)
+                let expected=try history.recording.frame(start:range.lowerBound/2,count:range.count/2)
+                precondition(model.frame.values==expected.values)
+            }
             precondition(clip.frame.first==5 && clip.frame.values==frame.values && frozen.id != page)
             precondition(panel.records.map(\.id)==ids && panel.totalRecordBytes==size && panel.unsaved==2)
             precondition(panel.displayedRecording==nil && panel.keeping.isEmpty)
             page=frozen.id
         }
-        print("Live STOP: 5 rings released, one frozen page, two explicit recordings unchanged")
+        print("Live STOP: 5 rings replaced, retained history with first/middle/last analysis windows, two explicit recordings unchanged")
     }
 
     private static func recordingSelection()async throws {
@@ -826,6 +857,23 @@ import SwiftUI
         _=try await desk.refreshDeep(record,corrected:false)
         precondition(Lane.make(desk)[0].center==0)
         print("Stacked hardware history: high, falling, low, rising, return and whole record centered")
+    }
+
+    private static func triggerReposition() async throws {
+        let desk=DeskModel(),n=262144
+        let window=RecordWindow(samples:n)
+        let first=try DeepViewTests.record(DeepViewTests.points/2,ordinal:1,divider:20)
+        _=try await desk.refreshDeep(first,window:window,corrected:false,livePosition:500)
+        var zoom=desk.horizontalView
+        zoom.set(first:32768,count:214872)
+        desk.moveHorizontal(zoom,panning:false)
+        _=try await desk.refreshDeep(first,window:window,corrected:false,livePosition:500)
+        let expected=desk.hardwareTriggerFraction(0.625)
+        precondition(abs(expected-desk.hardwareTriggerFraction(0.5)-0.125*Double(n)/Double(zoom.range.count-1))<0.001)
+        let next=try DeepViewTests.record(DeepViewTests.points*5/8,ordinal:2,divider:20,at:625)
+        _=try await desk.refreshDeep(next,window:window,corrected:false,livePosition:625)
+        precondition(desk.horizontalView==zoom && abs(desk.hardwareTriggerFraction(0.625)-expected)<0.002)
+        print("Live T drag: local window and zoom retained after rearm")
     }
 
     private static func triggerMotion() {
@@ -1367,7 +1415,7 @@ import SwiftUI
         guard let stopped=modelAtPlot(host) else {fatalError("Missing frozen plot")}
         precondition(stopped.armed && stopped.trigger.holdoff==15000 && stopped.frame.values==last.values)
         try FleetDesktopTests.save(host,prefix+"-frozen",folder)
-        print("Root startup:",ports,"auto-run, hardware idle, software resumes once, frozen frame without history")
+        print("Root startup:",ports,"auto-run, hardware idle, software resumes once, frozen frame with transient RAM history")
     }
 
     private final class CapturedGroup:FleetPreview {

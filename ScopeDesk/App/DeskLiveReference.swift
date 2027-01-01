@@ -439,6 +439,7 @@ struct DeskLiveReferenceButton:View {
             steps=nextSteps
         } else if let nextPosition,(0...1000).contains(nextPosition),placed(nextPosition) != recordPosition {
             pretrigger=nextPosition
+            if running,window.start != nil {window.start=nil}
         } else {return}
         rearm?.request()
     }
@@ -1064,7 +1065,16 @@ struct DeskLiveReferenceButton:View {
                                 return !change.requested && clock==nil && !fresh.full
                             }
                         }
-                        for await update in updates {presentHistory(update)}
+                        // The worker owns the complete history. Coalesce UI updates
+                        // at the stream boundary, including while tracking a handle.
+                        for await update in updates {
+                            presentHistory(update)
+                            if stream && !once && !change.requested && !cancel.requested {
+                                // Leave time for mouse-down and the first drag event
+                                // between costly full-panel layout transactions.
+                                try? await Task.sleep(nanoseconds:80_000_000)
+                            }
+                        }
                         editAxes(false)
                         try await worker.value
                         guard change.requested,!cancel.requested,!stopping else {break}
@@ -1864,6 +1874,9 @@ struct DeskLiveRefDetails:View {
             editing:{[weak rx,weak analysis] on in
                 analysis?.draggingHardwareAxis=on
                 rx?.editAxes(on)
+            },levelText:{[weak analysis] mv in
+                guard let analysis,let channel else {return compact(mv,"mV")}
+                return analysis.amplitude(mv,channel)
             })
     }
 
@@ -2006,12 +2019,13 @@ struct DeskLiveRefDetails:View {
                 if let record=rx.windowedRecord,accepts(record.arm) {
                     let scene=matchingScene()
                     do {
-                        loaded=try await analysis.refreshDeep(record,window:rx.window,corrected:rx.compensateADC)
+                        loaded=try await analysis.refreshDeep(record,window:rx.window,corrected:rx.compensateADC,
+                            livePosition:rx.running ? rx.recordPosition:nil)
                         if loaded {pairedScene=scene;frozen=false;displayed=nil}
                     } catch is CancellationError {return}
                     catch {rx.message=error.scopeDescription}
                 }
-                try? await Task.sleep(nanoseconds:loaded ? 8_000_000:30_000_000)
+                try? await Task.sleep(nanoseconds:loaded ? (rx.running ? 40_000_000:8_000_000):30_000_000)
                 continue
             }
             let window=rx.window

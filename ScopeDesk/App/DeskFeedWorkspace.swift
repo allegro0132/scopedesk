@@ -13,6 +13,7 @@ struct DeskFeedWorkspace:View {
     @Binding var held:Bool
     @Binding var estimate:Bool
     var liveOwner: DeskModel? = nil
+    var selectedSamples:Int?=nil
     var analysisMenu:AnyView?=nil
     var sampleRateMenu:AnyView?=nil
     var link:ScopeLiveLink?=nil
@@ -29,6 +30,7 @@ struct DeskFeedWorkspace:View {
         var reader=DeskFeedReader(source:source,samples:samples,estimate:estimate,held:held)
         #if PXIE_NATIVE_DESK && os(macOS)
         reader.shared=link?.rollingGroup ?? []
+        reader.selectedSamples=selectedSamples
         #endif
         return reader
     }

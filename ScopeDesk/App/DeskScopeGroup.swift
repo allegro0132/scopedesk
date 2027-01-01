@@ -167,6 +167,7 @@ final class DeskScopeGroup: ObservableObject {
     // Only coordinates survive changing the reader. Never retain a closed
     // recording or restore a position into a different capture.
     var bufferPosition:(id:UUID,segment:Int,page:Int)?
+    var reviewedWindow:(id:UUID,secondsBehind:Double,samples:Int)?
     var rollingPosition:(id:UUID,secondsBehind:Double)?
     private var initializedProbes=Set<ScopeInput>()
     func prepareProbes(_ plan:FleetPlan,from wiring:DeskConnections) {

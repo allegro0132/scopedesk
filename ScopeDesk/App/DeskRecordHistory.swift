@@ -154,6 +154,26 @@ struct DeskRecordSelector:View {
 
 /// History has its own viewport. Navigating it never edits the analysis window.
 struct HistoryMotion {
+    mutating func track(_ event:NSEvent,_ point:CGPoint,_ size:CGSize,points:Int,view:RollingMemory.View?,automatic:Bool)->Bool {
+        guard let view=view else {return false}
+        let anchor=point.x/size.width
+        switch event.type {
+        case .smartMagnify:
+            smartZoom(points,anchor:anchor)
+        case .magnify:
+            zoom(points,anchor:anchor,delta:event.magnification,began:event.phase.contains(.began),
+                        ended:event.phase.contains(.ended) || event.phase.contains(.cancelled))
+        case .scrollWheel:
+            guard event.hasPreciseScrollingDeltas else {return false}
+            let momentum = !event.momentumPhase.isEmpty
+            scroll(points,view:view,automatic:automatic,location:point,size:size,dx:event.scrollingDeltaX,
+                          dy:event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY:event.scrollingDeltaY,
+                          began:event.phase.contains(.began) || (event.phase.isEmpty && !momentum),momentum:momentum)
+        default:return false
+        }
+        return true
+    }
+
     private enum Axis {case time,channel(Int)}
     private var pan=ScopePan()
     private var axis:Axis?
@@ -252,23 +272,7 @@ struct DeskRecordHistory:View {
     private func reset() {motion=HistoryMotion()}
 
     private func track(_ event:NSEvent,_ point:CGPoint,_ size:CGSize)->Bool {
-        guard let view=wave?.view else {return false}
-        let points=rx.recordShape.points,anchor=point.x/size.width
-        switch event.type {
-        case .smartMagnify:
-            motion.smartZoom(points,anchor:anchor)
-        case .magnify:
-            motion.zoom(points,anchor:anchor,delta:event.magnification,began:event.phase.contains(.began),
-                        ended:event.phase.contains(.ended) || event.phase.contains(.cancelled))
-        case .scrollWheel:
-            guard event.hasPreciseScrollingDeltas else {return false}
-            let momentum = !event.momentumPhase.isEmpty
-            motion.scroll(points,view:view,automatic:automatic,location:point,size:size,dx:event.scrollingDeltaX,
-                          dy:event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY:event.scrollingDeltaY,
-                          began:event.phase.contains(.began) || (event.phase.isEmpty && !momentum),momentum:momentum)
-        default:return false
-        }
-        return true
+        motion.track(event,point,size,points:rx.recordShape.points,view:wave?.view,automatic:automatic)
     }
 
     private func load(_ request:Request) async {
@@ -388,6 +392,166 @@ struct DeskRecordHistory:View {
         }
         .onChange(of:shape.points) {_ in reset()}
         .task(id:request) {await load(request)}
+    }
+}
+
+/// Sample indices are local to the retained interval. Read only the selected
+/// raw window for analysis, even after the ring has wrapped many times.
+struct LiveHistoryRange:Sendable {
+    let card:FleetBinding
+    let recording:SD200LiveRecording
+    let progress:RollingMemory.Progress
+    var count:Int {progress.retained/4}
+    var rate:Double {recording.memory.rate.samplesPerSecond}
+    var choices:[Int] {
+        let limit=min(count,2*SD200LiveRecording.pageGroups)
+        return (10...19).map {1 << $0}.filter {$0<limit}+[limit]
+    }
+    init?(_ live:FleetRecording,card:FleetBinding) {
+        let peers=live.plan.timing == .sharedStart ? live.tracks.map {$0.recording.memory}:[]
+        guard let rec=live.tracks.first(where:{$0.id==card})?.recording,
+              let p=rec.memory.retained(with:peers),p.retained>0 else {return nil}
+        self.card=card
+        recording=rec
+        progress=p
+    }
+    func window(samples:Int,secondsBehind:Double)->Range<Int> {
+        let n=min(count,2*SD200LiveRecording.pageGroups,max(2,samples & ~1))
+        let center=Double(count)-secondsBehind*rate
+        let start=min(count-n,max(0,Int(((center-Double(n)/2)/2).rounded())*2))
+        return start..<(start+n)
+    }
+    func secondsBehind(_ range:Range<Int>)->Double {
+        Double(count-range.lowerBound-range.count/2)/rate
+    }
+    func initial(_ frame:ScopeFrame?)->Range<Int> {
+        let first=frame?.startS.map {Int(($0*rate).rounded())-Int(progress.groups.lowerBound)*2} ?? count
+        let n=frame?.count ?? 65536
+        let behind=first<0 || first+n>count ? 0:Double(count-first-n/2)/rate
+        return window(samples:n,secondsBehind:behind)
+    }
+    func feed(_ range:Range<Int>)->DeskFeed {
+        let base=Int(progress.groups.lowerBound-recording.receipt.firstGroup)
+        return .saved(recording,base+range.lowerBound/2+range.count/4)
+    }
+    func overview(_ range:Range<Int>)->RollingMemory.View? {
+        let memory=recording.memory,q=RollingMemory.tile/4
+        guard !range.isEmpty,range.lowerBound>=0,range.upperBound<=count else {return nil}
+        if range.count>262144 {
+            let a=range.lowerBound/q,b=(range.upperBound+q-1)/q
+            return memory.view(columns:4096,latestGroups:(b-a)*q/2,shared:progress,skipTiles:count/q-b)
+        }
+        let first=progress.groups.lowerBound*2+UInt64(range.lowerBound),end=first+UInt64(range.count)
+        guard let (data,_)=DeskFeed.copy(memory,(first/2)..<((end+1)/2)) else {return nil}
+        let width=(range.count+4095)/4096,full=range.count/width,tail=range.count%width
+        var bins=[PXIeRollingTile](repeating:.init(),count:full+(tail==0 ? 0:1))
+        data.withUnsafeBytes {raw in
+            let start=raw.baseAddress!.assumingMemoryBound(to:Int16.self)+2*Int(first%2)
+            PXIeRollingEnvelopeWidth(start,&bins,UInt32(full),UInt32(width))
+            if tail>0 {PXIeRollingEnvelopeWidth(start+2*full*width,&bins[full],1,UInt32(tail))}
+        }
+        return .init(progress:progress,firstSample:first,endSample:end,columns:bins,detail:nil,crossing:nil)
+    }
+}
+
+struct DeskStoppedHistory:View {
+    let history:LiveHistoryRange
+    let initial:Range<Int>
+    let navigation:AnyView
+    let analyze:(Range<Int>)->Void
+    @State private var chosen:Range<Int>?
+    @State private var motion=HistoryMotion()
+    @State private var automatic=true
+    @State private var wave:RollingMemory.View?
+    private var range:Range<Int> {chosen ?? initial}
+    private var viewport:ScopeViewport {motion.viewport(history.count)}
+    private var visible:Range<Int> {
+        guard let wave else {return viewport.range}
+        let base=history.progress.groups.lowerBound*2
+        return Int(wave.firstSample-base)..<Int(wave.endSample-base)
+    }
+    private func track(_ event:NSEvent,_ point:CGPoint,_ size:CGSize)->Bool {
+        motion.track(event,point,size,points:history.count,view:wave,automatic:automatic)
+    }
+    private func time(_ sample:Int)->String {compact(Double(sample-history.count)/history.rate,"s",digits:7)}
+    private var controls:some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text(L("Analysis window")).font(.headline)
+            Menu {
+                ForEach(history.choices,id:\.self) {n in
+                    Button {
+                        chosen=history.window(samples:n,secondsBehind:history.secondsBehind(range))
+                    } label:{
+                        let label=sampleCountText(n)+" · "+compact(Double(n)/history.rate,"s")
+                        if n==range.count {Label(label,systemImage:"checkmark")} else {Text(verbatim:label)}
+                    }
+                }
+            } label:{Text(verbatim:sampleCountText(range.count))}
+                .accessibilityIdentifier("desk.live.window")
+            Text(verbatim:time(range.lowerBound)+" … "+time(range.upperBound)).monospacedDigit()
+                .accessibilityIdentifier("desk.live.selectedRange")
+            HStack {
+                ForEach([-1,1],id:\.self) {direction in
+                    Button {
+                        let shift=Double(direction*range.count)/2/history.rate
+                        chosen=history.window(samples:range.count,secondsBehind:history.secondsBehind(range)-shift)
+                    } label:{Image(systemName:direction<0 ? "chevron.left":"chevron.right")}
+                    .disabled(direction<0 ? range.lowerBound==0:range.upperBound==history.count)
+                    .help(direction<0 ? L("Back half a window"):L("Forward half a window"))
+                }
+                Button(L("Latest")) {chosen=history.window(samples:range.count,secondsBehind:0)}
+                    .disabled(range.upperBound==history.count)
+            }
+            Text(L("Pinch to zoom. Swipe with two fingers horizontally to pan or vertically to scale a channel. Drag to move the analysis window. Press ⌘0 for the whole record."))
+                .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+        }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
+    }
+    var body:some View {
+        let shown=visible,selection=range.clamped(to:shown),request=viewport.range
+        let start=Double(selection.lowerBound-shown.lowerBound)/Double(shown.count)
+        let end=Double(selection.upperBound-shown.lowerBound)/Double(shown.count)
+        VStack(spacing:0) {
+            HStack(spacing:12) {
+                Image(systemName:"waveform.path").font(.title2).foregroundStyle(DeskColor.accent)
+                navigation
+                Spacer()
+                Text(verbatim:history.card.label+" · "+L("Stopped · in RAM"))
+                Button {analyze(range)} label:{Label(L("Analyze"),systemImage:"chart.xyaxis.line")}
+                    .buttonStyle(.borderedProminent).tint(DeskColor.accent).accessibilityIdentifier("desk.live.analyze")
+            }.padding(.horizontal,18).frame(height:60)
+            DeskDivider()
+            HStack(spacing:0) {
+                VStack(alignment:.leading,spacing:12) {
+                    HStack(spacing:12) {
+                        Button {motion=HistoryMotion()} label:{Text(L("Whole record")).font(.headline)}
+                            .buttonStyle(.plain).keyboardShortcut("0",modifiers:.command)
+                        if viewport.travel>0 {Text(verbatim:compact(viewport.zoom)+"×").font(mono(11))}
+                        Spacer()
+                        WaveformUnitPicker().labelsHidden().frame(width:95)
+                        Toggle(L("Auto scale"),isOn:$automatic).onChange(of:automatic) {_ in motion.vertical.removeAll()}
+                    }.controlSize(.small).frame(height:25)
+                    DeskLivePlot(view:wave,automatic:automatic,card:history.card.label,scales:history.recording.scale?.scales,
+                        sine:nil,marker:selection.isEmpty ? nil:start...end,choose:{fraction in
+                            let p=Double(shown.lowerBound)+fraction*Double(shown.count)
+                            chosen=history.window(samples:range.count,secondsBehind:(Double(history.count)-p)/history.rate)
+                        },vertical:motion.vertical,selectable:wave != nil)
+                        .background(PlotTrackpad(history:track)).frame(minHeight:224)
+                    HStack {
+                        Text(verbatim:time(shown.lowerBound))
+                        Spacer()
+                        Text(verbatim:sampleCountText(shown.count)+" · "+compact(Double(shown.count)/history.rate,"s")+" · "+compact(history.rate,"S/s"))
+                        Spacer()
+                        Text(verbatim:time(shown.upperBound))
+                    }.monospacedDigit().font(.caption).foregroundStyle(DeskColor.muted)
+                }.padding(20)
+                DeskDivider(vertical:true)
+                ScrollView {controls}.frame(width:322).background(DeskColor.panel)
+            }
+        }.task(id:request) {
+            let source=history
+            let result=await Task.detached(priority:.userInitiated) {source.overview(request)}.value
+            if !Task.isCancelled {wave=result}
+        }
     }
 }
 #endif

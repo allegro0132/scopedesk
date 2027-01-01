@@ -971,13 +971,18 @@ final class DeskModel: ObservableObject {
     /// Load what the current zoom needs from an onboard record. A capture
     /// that rearms keeps the zoom and the distance to the trigger. Returns
     /// false if the canvas already shows this view, or shows another page.
-    func refreshDeep(_ record:any RecordSamples,window:RecordWindow = .whole,corrected:Bool) async throws -> Bool {
+    func refreshDeep(_ record:any RecordSamples,window:RecordWindow = .whole,corrected:Bool,livePosition:Int?=nil) async throws -> Bool {
         guard !locked,triggerPreview==nil,record.identity != deepReplaced else {return false}
         let origin=DeepBufferView.Origin(record,window),previous=deepOrigin
         let fresh=origin != previous
         // Another window of the same record shows all of it, or keeps the
         // zoom if it only moved.
         func resumed()->ScopeViewport {
+            // Keep the viewport stationary when a newly armed card moves T.
+            // The normal carry follows the edge and would undo the drag.
+            if let previous,previous.identity != origin.identity,previous.points==origin.points,
+               livePosition==record.arm.settings.position,previous.place != origin.place,
+               let view=historyView {return view}
             guard let previous,previous.identity==origin.identity,let view=historyView else {
                 return origin.carry(previous.map {$0.shown(historyView)} ?? deepResume)
             }

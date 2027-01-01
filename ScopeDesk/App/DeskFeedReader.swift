@@ -7,6 +7,7 @@ struct DeskFeedReader {
     let samples:Int
     let estimate,held:Bool
     var shared:[RollingMemory]=[]
+    var selectedSamples:Int?
 
     struct Query:Equatable {
         let identity:ObjectIdentifier
@@ -24,7 +25,7 @@ struct DeskFeedReader {
         case let .rolling(memory,card):
             return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:samples,estimate:estimate,held:held)
         case let .saved(recording,offset):
-            return Query(identity:ObjectIdentifier(recording),card:recording.cards,offset:offset,samples:source.liveInitialSpan ?? samples,estimate:estimate,held:false)
+            return Query(identity:ObjectIdentifier(recording),card:recording.cards,offset:offset,samples:selectedSamples ?? source.liveInitialSpan ?? samples,estimate:estimate,held:false)
         case let .stream(monitor,card):
             return Query(identity:ObjectIdentifier(monitor),card:card,offset:0,samples:samples,estimate:estimate,held:held)
         }
@@ -42,7 +43,7 @@ struct DeskFeedReader {
         let request=query
         if request.held && analysis.serial>1 {return}
         analysis.prepareHistory(source,wiring:wiring)
-        let initialSpan=source.liveInitialSpan ?? request.samples
+        let initialSpan=selectedSamples ?? source.liveInitialSpan ?? request.samples
         var position:UInt64?
         var liveReady=false
         var previousTrigger:TriggerSearch?
@@ -60,7 +61,7 @@ struct DeskFeedReader {
                 let channel=analysis.triggerChannel
                 let changed=trigger != previousTrigger || channel != previousChannel
                 if analysis.historyView != nil || (liveReady && analysis.fullHistoryAnalysis) {position=nil}
-                else if let next=try await analysis.updateFeed(source,samples:analysis.followingSamples(initialSpan),
+                else if let next=try await analysis.updateFeed(source,samples:selectedSamples ?? analysis.followingSamples(initialSpan),
                                                          estimate:request.estimate,after:changed ? nil:position,shared:shared) {
                     guard !Task.isCancelled else {return}
                     failure(nil)
