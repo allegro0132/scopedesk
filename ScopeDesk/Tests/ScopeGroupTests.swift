@@ -8,16 +8,19 @@ import SwiftUI
         ports.map {port in
             let id=FleetBinding(switchID:77,controller:78,port:port,registryID:UInt64(300+port),
                                 serviceID:UInt64(800+port),bdf:"\(30+port):0:0")
-            var row=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,
-                                detail:"PXI_Clk10",version:TomicFrontPreset.current)
-            row.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
-            row.supportsLiveBus=true;row.liveRefAvailable=true;row.supportsLiveIO2=true
-            row.supportsLivePilot=true;row.supportsClockDetector=true
-            row.recordMemory = .mib2048;row.passiveRate=true;row.freePosition=true
-            row.recordDepths=true;row.recordGroups=true;row.recordRing=true
-            row.routeCapacity=8;row.manualRound=1;row.edgeAvailable=true
-            return row
+            return device(id)
         }
+    }
+    static func device(_ id:FleetBinding)->FleetDevice {
+        var row=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,
+                            detail:"PXI_Clk10",version:TomicFrontPreset.current)
+        row.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
+        row.supportsLiveBus=true;row.liveRefAvailable=true;row.supportsLiveIO2=true
+        row.supportsLivePilot=true;row.supportsClockDetector=true
+        row.recordMemory = .mib2048;row.passiveRate=true;row.freePosition=true
+        row.recordDepths=true;row.recordGroups=true;row.recordRing=true
+        row.routeCapacity=8;row.manualRound=1;row.edgeAvailable=true
+        return row
     }
     static func console(_ rows:[FleetDevice])async->DeskFleetConsole {
         let result=DeskFleetConsole(inventory:{_ in rows},prepare:{_ in fatalError("Unexpected acquisition")})
@@ -115,6 +118,9 @@ import SwiftUI
         try await discovery(Array(list.prefix(2)))
         try await replacement(list)
         try await geometry(list)
+        if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_GROUP_RECEIPTS"] {
+            try await groupReceipts(fixture)
+        }
         print("Scope group: single, arbitrary ports, 16 lengths, independent rates, shared source reversal, phase guard, hot replacement, common timeline")
     }
 
@@ -174,6 +180,76 @@ import SwiftUI
         scope.toggle(b,console:console)
         precondition(scope.focus(console.selected)==b && scope.receivers[b]?.steps != 5)
         precondition(scope.reason(console)==nil)
+    }
+
+    /// A real ring header, terminal counters and a pair of analog REF
+    /// receipts from the virtual card. No hand-built sample geometry.
+    private static func groupReceipts(_ path:String)async throws {
+        let lead=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
+        let shots=try RecordRingTests.load(path,lead)
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        precondition(shots.count==6)
+        for points in [65536,262144,1048576] {
+            let pair=shots.filter {$0.decoder.settings.points==points}
+            precondition(pair.count==2)
+            let source=try RecordRingTests.collect(pair.first {$0.decoder.settings.io.bus == .source}!)
+            let listener=try RecordRingTests.collect(pair.first {$0.decoder.settings.io.bus == .listener}!)
+            var setup=source.frames[0].settings
+            setup.io.bus=nil
+            let bus=try LiveBusPlan(setup,listener:listener.frames[0].settings.id)
+            let plan=try RecordGroupPlan(bus.source,bus:bus,buffer:.init(policy:.fill,limit:2))
+            var update=RecordGroupUpdate(source:source,listener:listener),cursor=RecordGroupCursor()
+            try update.finish(plan,cancelled:false,cursor:&cursor)
+            func retained(_ member:RecordGroupUpdate.Member)throws->LiveRefHistory {
+                var h=LiveRefHistory(capacity:2,policy:.fill)
+                try h.appendGroup(member,partial:false,seconds:0.2)
+                return h
+            }
+            let url=try RecordFile.save(retained(update.source),listener:retained(update.listener!),in:root)
+            let panel=await console(bus.devices.map(device)),scope=DeskScopeGroup()
+            scope.reconcile(panel)
+            try scope.adopt(bus,aligned:false,console:panel)
+            let rx=scope.receivers[lead]!
+            rx.compensateADC=false
+            rx.openRecords(url)
+            try await FleetDesktopTests.awaitState {!rx.openingRecords}
+            precondition(rx.replayingRecords && rx.canSelectRecord && rx.groupListener?.hits==2)
+            precondition(rx.dual && rx.pairHoldoff == .us5000 && rx.busPlan==bus)
+            let rate=points==1048576 ? 2500:100
+            precondition(rx.io.divider==2500/rate && rx.steps==(rate==2500 ? 60:0))
+            let sampler=ScopeSampler()
+            for i in [1,0,1] {
+                rx.selectRecord(i)
+                let scene=scope.scene(panel.selected)
+                precondition(scene.traces.map(\.card)==bus.devices)
+                let all=try await sampler.read(scene,window:scene.full)
+                precondition(all.count==4)
+                for (j,frame) in [source.frames[i],listener.frames[i]].enumerated() {
+                    let trace=scene.traces[j]
+                    precondition(trace.frame?.reference==frame.reference && trace.frame?.segment==i)
+                    precondition(trace.clock.samples==frame.points && trace.clock.zero==frame.zero)
+                    precondition(trace.clock.stepNS==1000/Double(rate) && trace.clock.shiftPS==0)
+                    for sample in [0,1,Int(frame.zero),frame.points-2,frame.points-1] {
+                        let at=frame.timeNS(sample)
+                        let detail=try await sampler.read(scene,window:.init(lower:at-32,upper:at+32))
+                        for ch in 0...1 {
+                            let key=ScopeInput(card:trace.card,channel:ch)
+                            let v=frame.value(sample,input:ch)
+                            let exact=detail[key]!.read(at)!
+                            precondition(exact.first==sample && exact.low==v && exact.high==v)
+                            let band=all[key]!.read(at)!
+                            precondition(band.first<=sample && sample<=band.last && band.low<=v && band.high>=v)
+                        }
+                    }
+                }
+            }
+            scope.select(bus.listener.id,console:panel)
+            precondition(scope.scene(panel.selected).traces.allSatisfy {$0.frame==nil})
+            scope.choose(.independent,console:panel)
+            precondition(scope.scene(panel.selected).traces.allSatisfy {$0.frame==nil})
+            print("Group timeline: \(points) points, \(rate) MS/s, dual 5 ms, both REF records, four channels, exact ends and source replacement passed")
+        }
     }
 
     static func geometry(_ rows:[FleetDevice])async throws {

@@ -2,7 +2,10 @@ import Foundation
 
 /// Plays receipts written by the driver's own code on the virtual card back
 /// through a ring, with a producer thread that obeys the consumed count.
-@main enum RecordRingTests {
+#if !PXIE_NATIVE_DESK
+@main
+#endif
+enum RecordRingTests {
     struct Shot {
         let decoder:LiveRefDecoder
         let ordinal:Int,prior:UInt64
@@ -361,28 +364,29 @@ import Foundation
         print("Recovery: stopped during switch, late loss, retained history, first and last overwrite, archive and counter guards passed")
     }
 
+    static func collect(_ shot:Shot)throws->RecordGroupUpdate.Member {
+        let h=shot.header.withUnsafeBytes {$0.loadUnaligned(as:PXIeRecordRingHeader.self)}
+        let s=shot.decoder.settings,arm=RecordArm(h.group)
+        try arm.verify(s,ordinal:shot.ordinal,count:2,fixture:false)
+        var frames=[LiveRefFrame]()
+        let (_,end,counts,again)=try replay(shot,each:{f,i in
+            var f=f
+            f.segment=i;f.recordArm=arm
+            frames.append(f)
+        })
+        precondition(frames.count==2 && counts.triggers==2 && end.arms==1 && !again)
+        for edit in [{$0.group.role+=1},{$0.group.holdoffTicks+=1},{$0.group.io^=1},{$0.group.ordinal+=1}]
+                    as [(inout PXIeRecordRingHeader)->Void] {
+            rejects {_=try replay(shot,prepare:{$0.header=edit})}
+        }
+        rejects {_=try replay(shot,as:.circular)}
+        return .init(frames:frames,counters:counts,arms:[arm])
+    }
+
     static func groups(_ shots:[Shot])throws {
         precondition(shots.count==3)
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}
-        func collect(_ shot:Shot)throws->RecordGroupUpdate.Member {
-            let h=shot.header.withUnsafeBytes {$0.loadUnaligned(as:PXIeRecordRingHeader.self)}
-            let s=shot.decoder.settings,arm=RecordArm(h.group)
-            try arm.verify(s,ordinal:shot.ordinal,count:2,fixture:false)
-            var frames=[LiveRefFrame]()
-            let (_,end,counts,again)=try replay(shot,each:{f,i in
-                var f=f
-                f.segment=i;f.recordArm=arm
-                frames.append(f)
-            })
-            precondition(frames.count==2 && counts.triggers==2 && end.arms==1 && !again)
-            for edit in [{$0.group.role+=1},{$0.group.holdoffTicks+=1},{$0.group.io^=1},{$0.group.ordinal+=1}]
-                        as [(inout PXIeRecordRingHeader)->Void] {
-                rejects {_=try replay(shot,prepare:{$0.header=edit})}
-            }
-            rejects {_=try replay(shot,as:.circular)}
-            return .init(frames:frames,counters:counts,arms:[arm])
-        }
         let a=try collect(shots[0]),b=try collect(shots[1]),c=try collect(shots[2])
         for (member,peer) in [(a,nil),(c,Optional(b))] {
             var u=RecordGroupUpdate(source:member,listener:peer)

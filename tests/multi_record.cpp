@@ -383,7 +383,7 @@ static AnalogCal calibration() {
 
 // Header, receipts, samples and reply exactly as the driver leaves them, in
 // the order of publication. The Swift test plays them back through a ring.
-static void fixture(AnalogCal cal,const char *path) {
+static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false) {
     cal.elapsed=7011;
     std::ofstream file(path,std::ios::binary);
     const auto write=[&](const auto &x) {file.write(reinterpret_cast<const char*>(&x),sizeof x);};
@@ -425,10 +425,23 @@ static void fixture(AnalogCal cal,const char *path) {
         {pin,2000,0,400,0,true,3},{full,20,4,100,0},{pair,200,0,400,0,true,2},
         {rx,80000,0,400,0,true,2},{tx,80000,0,400,0,true,2},
         {compact,80000,0,400,0,true,2},{listen,80000,0,400,0,true,2},{lead,80000,0,400,0,true,2}};
-    write(uint64_t(std::size(shots)));
+    // The scope only needs the two shared runs above, plus the same
+    // 2.5 GS/s, 1 Mi-point pair used in the desktop launch check. Avoid
+    // emitting the large wrap and backpressure traces for a UI test.
+    std::vector<Shot> selected;
+    for (const auto &shot:shots)
+        if (!scopeOnly || pxieLiveBusRole(shot.s.io)) selected.push_back(shot);
+    if (scopeOnly) {
+        rx.points=tx.points=1u<<20;
+        rx.divider=tx.divider=1;
+        tx.level=60;
+        selected.push_back({rx,80000,0,400,0,true,2});
+        selected.push_back({tx,80000,0,400,0,true,2});
+    }
+    write(uint64_t(selected.size()));
     uint32_t ordinal=7;
     uint64_t peerReady=0;
-    for (const auto &x:shots) {
+    for (const auto &x:selected) {
         Run r(x.s,ordinal);
         lr::Journal book{};
         book.ordinal=ordinal-1;
@@ -860,6 +873,10 @@ static void groups(const AnalogCal &cal) {
 int main(int argc,char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--compare")) return compare() ? 0:1;
     const auto cal=calibration();
+    if (argc==3 && !std::strcmp(argv[1],"--scope-fixture")) {
+        fixture(cal,argv[2],true);
+        return 0;
+    }
     groups(cal);
     if (argc==2 && !std::strcmp(argv[1],"--groups")) return 0;
     if (argc==2 && !std::strcmp(argv[1],"--full")) {fullSlots(cal,true);return 0;}
