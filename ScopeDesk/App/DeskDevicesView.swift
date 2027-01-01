@@ -1,48 +1,5 @@
 import SwiftUI
 
-#if PXIE_NATIVE_DESK
-struct DeskRecoveryBar: View {
-    @ObservedObject var desk:DeskModel
-
-    var body:some View {
-        let snapshot=desk.devices.observation
-        if desk.resettingPair {
-            HStack {ProgressView().controlSize(.small);Text(L("Resetting both cards…"));Spacer()}
-                .padding(12)
-        } else if desk.devices.state == .fault {
-            HStack(spacing:12) {
-                Image(systemName:"exclamationmark.triangle").foregroundStyle(DeskColor.amber)
-                Text(desk.devices.stateTitle).bold()
-                Text(snapshot.resetPair == nil ? L("Reset unavailable. Check PCI and DMA status before continuing.") :
-                     L("Release both card sessions and reconnect.")).foregroundStyle(DeskColor.muted)
-                Spacer()
-                Button {desk.resetPair(snapshot)} label:{Label(L("Reset"),systemImage:"arrow.counterclockwise")}
-                    .buttonStyle(.borderedProminent).disabled(!desk.recoveryAllowed || snapshot.resetPair == nil)
-                    .accessibilityIdentifier("desk.resetPair")
-            }.padding(12).background(DeskColor.amber.opacity(0.09))
-        } else if !desk.showingLive,desk.selfTestAvailable,!desk.devices.bufferMode {
-            HStack {
-                #if os(macOS)
-                DeskBoardDiagnostics(desk:desk)
-                #endif
-                DeskSelfTest(desk:desk)
-            }.padding(10)
-        } else if let plan=desk.recoverySetup {
-            HStack(spacing:12) {
-                Image(systemName:"cpu").foregroundStyle(DeskColor.accent)
-                Text(L("Disconnect all external cables for setup. Configure inputs after setup passes."))
-                    .fixedSize(horizontal:false,vertical:true)
-                Spacer()
-                Button {desk.reinitialize(plan)} label:{
-                    Label(L("Cables disconnected · Reinitialize"),systemImage:"arrow.triangle.2.circlepath")
-                }.buttonStyle(.borderedProminent).disabled(!desk.recoveryAllowed)
-                    .accessibilityIdentifier("desk.reinitialize")
-            }.padding(12).background(DeskColor.accent.opacity(0.09))
-        }
-    }
-}
-#endif
-
 extension DeskDevices {
     var stateTitle: String {
         if state == .fault, let report=observation.bufferStop { return report.headline }
@@ -179,6 +136,7 @@ struct DeskDeviceWorkspace: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     #if PXIE_NATIVE_DESK
+                    recoveryActions
                     DeskDriverGuide(desk:desk)
                     #endif
                     if devices.bufferMode,let target=desk.hardware.flatMap({try? SD200Target($0)}) {
@@ -252,6 +210,29 @@ struct DeskDeviceWorkspace: View {
             DeskSignalPanel(desk:desk,map:map)
         }
     }
+
+    #if PXIE_NATIVE_DESK
+    // Recovery belongs with the device status, outside the scope toolbars.
+    @ViewBuilder private var recoveryActions:some View {
+        let snapshot=devices.observation
+        if desk.resettingPair {
+            ProgressView(L("Resetting both cards…"))
+        } else if state == .fault {
+            Label(snapshot.resetPair == nil ? L("Reset unavailable. Check PCI and DMA status before continuing.") :
+                  L("Release both card sessions and reconnect."),systemImage:"exclamationmark.triangle")
+                .foregroundStyle(DeskColor.amber)
+            Button(L("Reset")) {desk.resetPair(snapshot)}
+                .disabled(!desk.recoveryAllowed || snapshot.resetPair == nil)
+                .accessibilityIdentifier("desk.resetPair")
+        } else if let plan=desk.recoverySetup,desk.showingLive || !desk.selfTestAvailable || devices.bufferMode {
+            Text(L("Disconnect all external cables for setup. Configure inputs after setup passes."))
+                .fixedSize(horizontal:false,vertical:true)
+            Button(L("Cables disconnected · Reinitialize")) {desk.reinitialize(plan)}
+                .disabled(!desk.recoveryAllowed)
+                .accessibilityIdentifier("desk.reinitialize")
+        }
+    }
+    #endif
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -1455,28 +1436,39 @@ struct DeskSquareOutput:View {
     var hardwareOptions:AnyView?=nil
     @State private var pending:String?
 
+    #if os(macOS)
+    @State private var pendingPin:FleetBinding?
+    #endif
+    var outputsOnly=false
     private func routed(_ name:String)->Bool {
         if let memory=desk.liveActive ?? desk.bufferCapture {
             return (memory.companion != nil && name=="B" ? memory.companion:memory)?.calibrationActive==true
         }
-        return desk.squareActive
+        return desk.squareIsActive(name)
     }
 
     var body:some View {
         Menu {
-            #if os(macOS)
-            DeskBoardDiagnostics(desk:desk)
-            Divider()
-            #endif
-            DeskSelfTest(desk:desk)
-            hardwareOptions
+            if !outputsOnly {
+                #if os(macOS)
+                DeskBoardDiagnostics(desk:desk)
+                Divider()
+                #endif
+                DeskSelfTest(desk:desk)
+                hardwareOptions
+            }
             Menu(L("PFI 1 square wave")) {
                 Text(verbatim:"1 kHz · 50%")
-                ForEach(["A","B"],id:\.self) { name in
+                ForEach(desk.squareNames,id:\.self) { name in
                     let on=desk.squareSources.contains(name)
                     Button {
                         if on {desk.stopSquare(name)}
-                        else {pending=name}
+                        else {
+                            #if os(macOS)
+                            pendingPin=desk.hasModuleOutputs ? desk.outputRow(name)?.id:nil
+                            #endif
+                            pending=name
+                        }
                     } label: {
                         Label(on ? L("Turn off card {0}",name):L("Enable card {0}…",name),
                               systemImage:on ? "checkmark.circle.fill":"circle")
@@ -1485,8 +1477,8 @@ struct DeskSquareOutput:View {
                     .accessibilityIdentifier("desk.pfi1.continuous."+name)
                 }
                 Divider()
-                if desk.squareCard != nil || desk.squareSource != nil {
-                    Text(L("Use A+B Live to control both outputs independently."))
+                if desk.squareCard != nil || desk.squareSource != nil || desk.hasModuleOutputs {
+                    Text(L("Hardware triggering and PFI 1 output cannot share a card."))
                 } else if let target=desk.liveTarget, target.passiveLive,
                           target.cards.contains(where: { $0.probe["PassivePFIProtocol"] != 1 }) {
                     Text(L("Update the driver to use PFI 1 with automatic Live."))
@@ -1509,11 +1501,20 @@ struct DeskSquareOutput:View {
             }
         }
         .menuStyle(.borderlessButton).fixedSize().padding(.horizontal,5)
-        .help(L("More hardware options"))
+        .help(L("More hardware options")).accessibilityIdentifier("desk.pfi1.options")
         .alert(L("Enable continuous PFI 1 output on {0}?",pending ?? ""),
                isPresented:Binding(get:{pending != nil},set:{if !$0 {pending=nil}}),presenting:pending) { name in
             Button(L("Cancel"),role:.cancel) {}
-            Button(L("Enable output")) {desk.startSquare(name)}
+            Button(L("Enable output")) {
+                #if os(macOS)
+                guard desk.hasModuleOutputs == (pendingPin != nil),
+                      pendingPin==nil || pendingPin==desk.outputRow(name)?.id else {
+                    desk.error=SD200Plan.changed.scopeDescription
+                    return
+                }
+                #endif
+                desk.startSquare(name)
+            }
         } message:{ _ in
             Text(L("Use a 10× high-impedance probe on CH0 or CH1. Connect ground first. Disconnect other sources and terminators. Never connect directly to a 50 Ω input."))
         }

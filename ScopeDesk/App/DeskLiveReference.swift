@@ -1133,7 +1133,7 @@ struct DeskLiveReference:View {
     private var receivers:[FleetBinding:DeskLiveReceiver] {group.receivers}
     private func reconcile() {group.reconcile(console)}
     private var outputReady:Bool {
-        !desk.squareStopping && (desk.squareSource==nil || (console.squareModule != nil && desk.squareActive))
+        !desk.squareStopping && (desk.squareSource==nil || (!console.squareModules.isEmpty && desk.squareActive))
     }
 
     private var direct:Bool {!desk.hardwareCanvas && (desk.liveActive != nil || desk.liveRecording != nil)}
@@ -1157,7 +1157,6 @@ struct DeskLiveReference:View {
     }
     var body:some View {
         VStack(spacing:0) {
-            if !direct {DeskRecoveryBar(desk:desk)}
             if direct {
                 // PFI handoff and direct point captures already own their
                 // transport. Keep the group and lock it to the captured pins.
@@ -1268,8 +1267,8 @@ struct DeskLiveReference:View {
                 _=await group.discover(console,desk:desk,force:true)
             }
         }
-        .onChange(of:console.squareModule) {module in
-            if module==nil {Task {_=await group.discover(console,desk:desk,force:true)}}
+        .onChange(of:console.squareModules) {modules in
+            if modules.isEmpty {Task {_=await group.discover(console,desk:desk,force:true)}}
             else {reconcile()}
         }
         .onChange(of:console.rows) {_ in reconcile()}

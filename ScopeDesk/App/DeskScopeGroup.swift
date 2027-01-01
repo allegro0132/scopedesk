@@ -330,7 +330,7 @@ final class DeskScopeGroup: ObservableObject {
     // This never releases its reservation or enables hardware triggering on it.
     func canAdd(_ id:FleetBinding,console:DeskFleetConsole,rolling:Bool)->Bool {
         if console.selectable.contains(where:{$0.id==id}) {return true}
-        return rolling && console.squareModule==id && console.operations[id]==nil &&
+        return rolling && console.squareModules.contains(id) && console.operations[id]==nil &&
             console.usage().owners[id]==nil && console.rows.contains {$0.id==id && $0.state == .ready}
     }
     func toggle(_ id:FleetBinding,console:DeskFleetConsole,rolling:Bool=false) {
@@ -392,6 +392,9 @@ final class DeskScopeGroup: ObservableObject {
         let plan=console.selected
         guard !plan.members.isEmpty else {return L("Select one or more modules.")}
         guard !locked(console) else {return L("Stop the group before changing its setup.")}
+        if let member=plan.members.first(where:{console.squareModules.contains($0.id)}) {
+            return L("Turn off PFI 1 on {0} before hardware triggering.",member.id.label)
+        }
         if plan.members.count>2 && mode(plan) != .independent {return console.reason(plan)}
         let all=cards(plan)
         guard all.count==plan.members.count else {return L("Driver service disconnected.")}

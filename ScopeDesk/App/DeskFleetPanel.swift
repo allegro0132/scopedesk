@@ -8,6 +8,8 @@ struct DeskFleetPanel:View {
     @ObservedObject var console:DeskFleetConsole
     let pageMode:DeskFleetPage
     var close:(()->Void)?=nil
+    @State private var editingName:UUID?
+    @FocusState private var nameFocused:Bool
     @State private var maintenance:Pending?
     @State private var releasing:DeskFleetConsole.Item?
     @State private var estimate=false
@@ -225,6 +227,44 @@ struct DeskFleetPanel:View {
         .background(DeskColor.well,in:RoundedRectangle(cornerRadius:8)).padding(.bottom,6)
     }
 
+    // The first text field in a macOS sheet can be selected automatically.
+    // Create the editor only after a deliberate rename on this group.
+    private var groupName:some View {
+        let id=draft.id
+        return Group {
+            if editingName==id && !running {
+                TextField(L("Group name"),text:Binding(get:{draft.name},set:{value in
+                    guard console.selected.id==id else {return}
+                    console.edit {$0.name=value}
+                }))
+                .textFieldStyle(.plain)
+                .focused($nameFocused)
+                .task {
+                    // Let the button action complete and AppKit install the
+                    // replacement text field before requesting first responder.
+                    do {try await Task.sleep(nanoseconds:50_000_000)} catch {return}
+                    guard editingName==id,console.selected.id==id,!running else {return}
+                    nameFocused=true
+                }
+                .onSubmit {editingName=nil}
+                .onChange(of:nameFocused) {focused in
+                    if !focused && editingName==id {editingName=nil}
+                }
+            } else {
+                Button {editingName=id} label:{
+                    Text(verbatim:draft.name.isEmpty ? L("Group name"):draft.name)
+                        .lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(running)
+            }
+        }
+        .font(.title3.weight(.medium))
+        .frame(maxWidth:240,alignment:.leading)
+        .accessibilityIdentifier("fleet.name")
+        .onChange(of:id) {_ in editingName=nil}
+        .onChange(of:running) {if $0 {editingName=nil}}
+    }
+
     private var moduleList:some View {
         ScrollView {
             LazyVStack(alignment:.leading,spacing:10) {
@@ -232,10 +272,7 @@ struct DeskFleetPanel:View {
                     DeskFleetBufferProgress(run:run)
                 }
                 HStack(spacing:10) {
-                    TextField(L("Group name"),text:Binding(get:{draft.name},set:{v in console.edit {$0.name=v}}))
-                        .font(.title3.weight(.medium)).textFieldStyle(.plain)
-                        .frame(maxWidth:240).disabled(running)
-                        .accessibilityIdentifier("fleet.name")
+                    groupName
                     Button {console.remove()} label:{Image(systemName:"trash")}
                         .help(L("Delete group")).disabled(running || console.groups.count==1)
                     Spacer()

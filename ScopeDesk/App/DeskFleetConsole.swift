@@ -127,10 +127,21 @@ final class DeskFleetConsole: ObservableObject {
         if measure,complete,load.nominalMBps>0 {load.measuredMBps=observed}
         return load
     }
-    @Published var squareModule:FleetBinding?
+    @Published private(set) var squareModules=Set<FleetBinding>()
+    func claimSquare(_ id:FleetBinding)->Bool {
+        guard !reserved.contains(id),rows.contains(where:{$0.id==id && $0.state == .ready && $0.passiveSquare}) else {return false}
+        squareModules.insert(id)
+        return true
+    }
+    func releaseSquare(_ id:FleetBinding) {squareModules.remove(id)}
+    func rollingOutput(_ id:FleetBinding)->RollingMemory? {
+        guard let plan=usage().owners[id],plan.buffer==nil,let run=running[plan.id],
+              !run.finished.contains(id),let memory=run.memories[id],!memory.stopRequested else {return nil}
+        return memory
+    }
     var reserved:Set<FleetBinding> {
         var ids=Set(operations.keys).union(usage().owners.keys)
-        if let squareModule {ids.insert(squareModule)}
+        ids.formUnion(squareModules)
         return ids
     }
     func inUse(_ id:UUID) -> Bool {starting[id] != nil || running[id] != nil}
@@ -565,9 +576,11 @@ final class DeskFleetConsole: ObservableObject {
         return page
     }
 
-    func start() {
+    func start(outputs:DeskModel?=nil) {
         let plan=selected
-        guard !inUse(plan.id),reason(plan)==nil,!plan.members.contains(where:{$0.id==squareModule}) else {return}
+        let pins=squareModules.intersection(plan.members.map(\.id))
+        guard !inUse(plan.id),reason(plan)==nil,
+              pins.isEmpty || (plan.buffer==nil && outputs?.fleet===self) else {return}
         message=nil
         groupIssues[plan.id]=nil
         shown=nil
@@ -578,6 +591,7 @@ final class DeskFleetConsole: ObservableObject {
         lastIdle.removeAll {selectedIDs.contains($0.id)}
         Task { [prepare,check=scanTask] in
             defer {
+                outputs?.finishRollingTransfer(pins,commit:false)
                 starting[plan.id]=nil
                 running[plan.id]=nil
                 lastPages[plan.id]=nil
@@ -589,11 +603,16 @@ final class DeskFleetConsole: ObservableObject {
             do {
                 _=await check?.result
                 guard !stopPending.contains(plan.id) else {return}
+                if !pins.isEmpty {
+                    try await outputs?.releaseToRolling(pins)
+                    guard !stopPending.contains(plan.id) else {return}
+                }
                 let run=try await Task.detached(priority:.userInitiated) {try prepare(plan)}.value
                 guard run.plan==plan else {throw SD200Plan.changed}
                 guard !stopPending.contains(plan.id) else {return}
                 running[plan.id]=run
                 starting[plan.id]=nil
+                outputs?.finishRollingTransfer(pins,commit:true)
                 let result=try await Task.detached(priority:.userInitiated) {try run.acquire()}.value
                 guard result.plan==run.plan,result.plan.sameAcquisition(as:plan) else {throw SD200Plan.changed}
                 publishGeometry(result.plan)

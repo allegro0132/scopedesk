@@ -76,17 +76,7 @@ struct DeskNavigation: View {
             #if PXIE_NATIVE_DESK
             if desk.hardwareCanvas || desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
                 (inLive || !desk.devices.bufferMode)) {
-                if navigationLocked,let source=desk.squareSource {
-                    // Keep output shutdown accessible while a trigger holds the input.
-                    Menu {
-                        Button(L("Turn off card {0}",source)) {desk.stopSquare()}
-                            .accessibilityIdentifier("desk.trigger.squareOff")
-                    } label:{
-                        Label("PFI 1 · "+source,systemImage:"waveform.path").foregroundStyle(DeskColor.amber)
-                    }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal,5)
-                } else {
-                    DeskSquareOutput(desk:desk,hardwareOptions:hardwareOptions).disabled(navigationLocked)
-                }
+                DeskSquareOutput(desk:desk,hardwareOptions:hardwareOptions,outputsOnly:navigationLocked)
             }
             #endif
         }.padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
@@ -689,9 +679,6 @@ struct DeskLivePanel:View {
 
     var body:some View {
         VStack(spacing:0) {
-            #if PXIE_NATIVE_DESK
-            if capture==nil && recording?.replay != true && desk.liveSetup==nil {DeskRecoveryBar(desk:desk)}
-            #endif
             if let clip=desk.streamClip,showClip {
                 DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip,navigation:AnyView(navigation),
                     stop:running ? stopCapture:nil)

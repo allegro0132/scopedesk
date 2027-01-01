@@ -242,7 +242,6 @@ struct DeskWorkspace: View {
             }
             DeskDivider()
             #if PXIE_NATIVE_DESK
-            if desk.devices.displaying {DeskRecoveryBar(desk:desk)}
             if desk.devices.displaying && desk.devices.bufferMode && desk.sdTransfer == nil &&
                 desk.sdOpening == nil && desk.sdStartReport == nil {
                 DeskBufferBar(desk:desk)

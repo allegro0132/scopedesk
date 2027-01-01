@@ -59,7 +59,15 @@ import SwiftUI
         return directReady ? .direct:.unavailable
     }
     private var route:Route {
-        guard desk.squareSource != nil else {return console.squareModule==nil ? .group:.unavailable}
+        guard desk.squareSource != nil else {return console.squareModules.isEmpty ? .group:.unavailable}
+        if desk.hasModuleOutputs && !console.squareModules.isEmpty {
+            let overlap=console.squareModules.intersection(plan.members.map(\.id))
+            if overlap.isEmpty {return .group}
+            guard !hardware,plan.buffer==nil,overlap.allSatisfy({
+                desk.squareIsActive(DeskLiveGroup.roles[$0.port] ?? $0.label)
+            }) else {return .unavailable}
+            return .group
+        }
         guard !hardware else {return .unavailable}
         return Self.route(plan,output:desk.independentSquareModule,directReady:desk.readyDirectCommand(plan) != nil)
     }
@@ -82,7 +90,7 @@ import SwiftUI
         if !hardware {scope.applyRates(console)}
         guard canStart else {return}
         switch route {
-        case .group:console.start()
+        case .group:console.start(outputs:desk)
         case .direct:
             guard desk.useDirectPlan(plan) else {return}
             desk.startLive()

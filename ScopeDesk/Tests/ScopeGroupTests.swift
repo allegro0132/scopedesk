@@ -16,7 +16,7 @@ import SwiftUI
         var row=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,
                             detail:"PXI_Clk10",version:TomicFrontPreset.current)
         row.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
-        row.supportsLiveBus=true;row.liveRefAvailable=true;row.supportsLiveIO2=true
+        row.passiveSquare=true;row.supportsLiveBus=true;row.liveRefAvailable=true;row.supportsLiveIO2=true
         row.supportsLivePilot=true;row.supportsClockDetector=true
         row.recordMemory = .mib2048;row.passiveRate=true;row.freePosition=true
         row.recordDepths=true;row.recordGroups=true;row.recordRing=true
@@ -125,6 +125,7 @@ import SwiftUI
         try await stoppedFrames()
         try await softwareEntries()
         try await quickSelection()
+        try await squareOwnership()
         try ramAndWriter()
         try await rollingBands(a)
         cursorBoundaries(a)
@@ -228,6 +229,51 @@ import SwiftUI
         }
         return panel
     }
+    private static func squareOwnership()async throws {
+        let devices=rows([2,3,7]),a=devices[0].id,b=devices[1].id
+        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in
+            let rings=try Dictionary(uniqueKeysWithValues:plan.members.map {
+                ($0.id,try RollingMemory(rate:$0.rate,capacityMiB:$0.windowMiB))
+            })
+            return Burst(plan,memories:rings)
+        })
+        let reader=DeskDiscovery(inventory:{fatalError()},stamp:{[]},check:{fatalError()},connect:{fatalError()})
+        let owner=DeskModel(discovery:reader,fleet:panel)
+        owner.hardwareCanvas=true
+        await panel.refresh()
+        let scope=owner.scopeGroup
+        scope.reconcile(panel)
+        scope.toggle(devices[2].id,console:panel)
+        scope.toggle(b,console:panel)
+        precondition(owner.squareNames==["A","B","P7"])
+        precondition(owner.canStartSquare("A") && owner.canStartSquare("B") && owner.canStartSquare("P7"))
+        let stop=StreamStop()
+        try await panel.ownReference(a,stop:stop)
+        precondition(!owner.canStartSquare("A") && owner.canStartSquare("B"))
+        precondition(!panel.claimSquare(a) && panel.claimSquare(b))
+        await panel.endReference(a,stop:stop)
+        precondition(owner.canStartSquare("A") && !owner.canStartSquare("B"))
+        precondition(panel.claimSquare(a) && panel.squareModules==[a,b])
+        precondition(scope.reason(panel) != nil)
+        panel.releaseSquare(a)
+        precondition(panel.squareModules==[b] && !panel.reserved.contains(a))
+        panel.releaseSquare(b)
+        owner.hardwareCanvas=false
+        owner.groupStream=true
+        owner.showingLive=true
+        scope.toggle(b,console:panel,rolling:true)
+        panel.start()
+        try await FleetDesktopTests.awaitState {panel.running[panel.selected.id]?.memories[b]?.progress.retained ?? 0 > 0}
+        owner.startSquare("B")
+        owner.startSquare("A")
+        precondition(owner.squareSources==["A","B"] && panel.squareModules.isEmpty)
+        owner.stopSquare("A")
+        precondition(owner.squareSources==["B"])
+        panel.stopAll()
+        try await FleetDesktopTests.awaitState {!panel.busy && owner.squareSources.isEmpty}
+        print("PFI: independent slots, hardware exclusion both orders, dual rolling controls and STOP release")
+    }
+
     private static func quickSelection()async throws {
         let devices=rows([2,3]),a=devices[0].id,b=devices[1].id
         let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{Burst($0)})
@@ -235,7 +281,7 @@ import SwiftUI
         let desk=DeskModel(),scope=desk.scopeGroup
         scope.reconcile(panel)
         let capture=DeskScopeCapture(desk:desk,console:panel,scope:scope,hardware:false,switchTrigger:{})
-        panel.squareModule=b
+        precondition(panel.claimSquare(b))
         let route=DeskScopeCapture.route
         precondition(route(panel.selected,b,false) == .unavailable)
         panel.start()
@@ -254,12 +300,12 @@ import SwiftUI
         scope.toggle(b,console:panel,rolling:true)
         precondition(panel.selected.members.map { $0.id }==[a])
         try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
-        precondition(panel.squareModule==b && panel.reserved.contains(b) && panel.frozen?.clips[a] != nil)
+        precondition(panel.squareModules==[b] && panel.reserved.contains(b) && panel.frozen?.clips[a] != nil)
         scope.toggle(b,console:panel,rolling:true)
         scope.toggle(a,console:panel,rolling:true)
         precondition(capture.current==b && capture.frozenClip==nil && route(panel.selected,b,true) == .direct)
         precondition(route(panel.selected,b,false) == .unavailable)
-        panel.squareModule=nil
+        panel.releaseSquare(b)
         for pin in [b,a] {
             capture.start()
             try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}

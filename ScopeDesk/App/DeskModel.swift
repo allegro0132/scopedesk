@@ -2521,10 +2521,43 @@ final class DeskModel: ObservableObject {
     // Hardware and Live share a binding. One owner at a time controls the pin.
     @Published private(set) var squareSources=Set<String>()
     var squareSource:String? { squareSources.isEmpty ? nil : squareSources.sorted().joined() }
-    @Published private(set) var squareActive=false
-    @Published private(set) var squareStopping=false
-    private(set) var squareLease:TopazClient.SquareLease?
-    private var squareJob:Task<Bool,Never>?
+    @Published private var acknowledgedSquares=Set<String>()
+    @Published private var closingSquares=Set<String>()
+    private var squareLeases=[String:TopazClient.SquareLease]()
+    private var squareJobs=[String:Task<Bool,Never>]()
+    private var ringOutputs=[String:RollingMemory]()
+    private var transferringSquares=Set<String>()
+    var squareLease:TopazClient.SquareLease? {squareLeases.values.first}
+    var squareStopping:Bool {!closingSquares.isEmpty}
+    var squareActive:Bool {!squareSources.isEmpty && squareSources.allSatisfy(squareIsActive)}
+    func squareIsActive(_ name:String)->Bool {
+        acknowledgedSquares.contains(name) || ringOutputs[name]?.calibrationActive==true
+    }
+    var hasModuleOutputs:Bool {
+        #if os(macOS)
+        return inGroupWorkspace && squareMemory==nil
+        #else
+        return false
+        #endif
+    }
+    var squareNames:[String] {
+        #if os(macOS)
+        if hasModuleOutputs {
+            let names=fleet.rows.map {DeskLiveGroup.roles[$0.id.port] ?? $0.id.label}
+            return Array(Set(names).union(squareSources)).sorted()
+        }
+        #endif
+        return Array(Set(["A","B"]).union(squareSources)).sorted()
+    }
+    #if os(macOS)
+    func outputRow(_ name:String)->FleetDevice? {
+        let matches=fleet.rows.filter {(DeskLiveGroup.roles[$0.id.port] ?? $0.id.label)==name}
+        guard matches.count==1,let row=matches.first,row.id.valid,row.state == .ready,
+              row.passiveSquare,row.front?.field==PXIeRollingFront,row.referenceLocked,
+              row.outputNotice==nil,row.adcCheckNotice==nil else {return nil}
+        return row
+    }
+    #endif
     private var squareBinding:DeskBinding?
     private var squareMemory:RollingMemory? {liveActive ?? bufferCapture}
 
@@ -2552,17 +2585,29 @@ final class DeskModel: ObservableObject {
             guard squareSources.remove(card) != nil else {return}
         } else {squareSources.removeAll()}
         if let memory=squareMemory {routeSquare(memory,card:liveCard)}
-        guard squareSources.isEmpty else {return}
-        squareBinding=nil
-        squareActive=false
-        if let lease=squareLease {squareStopping=true;lease.stop()}
+        let names=card.map {[$0]} ?? Array(Set(squareLeases.keys).union(ringOutputs.keys))
+        for name in names {
+            ringOutputs.removeValue(forKey:name)?.setCalibration(false)
+            acknowledgedSquares.remove(name)
+            if let lease=squareLeases[name] {closingSquares.insert(name);lease.stop()}
+        }
+        if squareSources.isEmpty {squareBinding=nil}
     }
 
     func canStartSquare(_ name:String)->Bool {
-        guard ["A","B"].contains(name),!squareSources.contains(name),!squareStopping,
-              bufferCapture==nil,playback==nil,liveRecording?.replay != true,
-              let selected=squareCard,let binding=devices.observation.binding,
-              liveTarget?.canDrivePFI(name)==true else {return false}
+        guard !squareSources.contains(name),!closingSquares.contains(name),!transferringSquares.contains(name),squareLeases[name]==nil,
+              bufferCapture==nil,playback==nil,liveRecording?.replay != true else {return false}
+        #if os(macOS)
+        if hasModuleOutputs {
+            guard !locked,!devicesSleeping,!replacingDriver,!waitingForDevice,!verifyAfterWake,!readingTables,deviceRead==nil,
+                  !sdStopping,!devices.rechecking,let row=outputRow(name),
+                  !scopeGroup.receivers.values.contains(where:{$0.id==row.id && ($0.running || $0.outputUncertain)}) else {return false}
+            if let ring=fleet.rollingOutput(row.id) {return !ring.stopRequested}
+            return !fleet.reserved.contains(row.id)
+        }
+        #endif
+        guard ["A","B"].contains(name),!squareStopping,squareCard != nil,
+              let binding=devices.observation.binding,liveTarget?.canDrivePFI(name)==true else {return false}
         if let memory=liveActive {
             // Each board owns a separate control page during paired Live.
             // Never open a second standalone lease alongside a running capture.
@@ -2575,11 +2620,26 @@ final class DeskModel: ObservableObject {
         guard !fleet.usingHardware else {return false}
         #endif
         guard squareSources.isEmpty,squareLease==nil else {return false}
-        return name==selected || (showingLive ? liveCard=="AB":!devices.bufferMode)
+        return true
     }
 
     func startSquare(_ name:String) {
-        guard canStartSquare(name),let binding=devices.observation.binding else {return}
+        guard canStartSquare(name) else {return}
+        #if os(macOS)
+        if hasModuleOutputs,let row=outputRow(name) {
+            let id=row.id
+            if let memory=fleet.rollingOutput(id) {
+                driveRing(name,id:id,memory:memory)
+            } else {
+                guard fleet.claimSquare(id) else {return}
+                squareBinding=devices.observation.binding
+                squareSources.insert(name)
+                beginSquare(name,module:id,expected:nil)
+            }
+            return
+        }
+        #endif
+        guard let binding=devices.observation.binding else {return}
         sdDisconnected=false
         squareBinding=binding
         squareSources.insert(name)
@@ -2588,6 +2648,48 @@ final class DeskModel: ObservableObject {
     }
 
     #if os(macOS)
+    private func driveRing(_ name:String,id:FleetBinding,memory:RollingMemory) {
+        ringOutputs[name]=memory
+        squareSources.insert(name)
+        memory.setCalibration(true)
+        // A channel can finish before its peers. A later run must never
+        // inherit an output request from a released DMA mapping.
+        Task { [weak self,weak memory] in
+            while let self,let memory,self.ringOutputs[name]===memory {
+                if self.fleet.rollingOutput(id) !== memory {
+                    self.stopSquare(name)
+                    return
+                }
+                try? await Task.sleep(nanoseconds:100_000_000)
+            }
+        }
+    }
+
+    // Only transfer pins on the cards entering this rolling run. Keep the
+    // other heartbeats running and wait for verified release before DMA.
+    func releaseToRolling(_ pins:Set<FleetBinding>) async throws {
+        let names=pins.map {DeskLiveGroup.roles[$0.port] ?? $0.label}
+        guard pins.allSatisfy({outputRow(DeskLiveGroup.roles[$0.port] ?? $0.label)?.id==$0}),
+              names.allSatisfy({squareJobs[$0] != nil && acknowledgedSquares.contains($0)}) else {
+            throw SD200Plan.changed
+        }
+        transferringSquares.formUnion(names)
+        closingSquares.formUnion(names)
+        let jobs=names.compactMap {squareJobs[$0]}
+        for name in names {squareLeases[name]?.stop()}
+        var ok=true
+        for job in jobs {if await !job.value {ok=false}}
+        guard ok else {throw SD200Plan.changed}
+    }
+    func finishRollingTransfer(_ pins:Set<FleetBinding>,commit:Bool) {
+        for id in pins {
+            let name=DeskLiveGroup.roles[id.port] ?? id.label
+            guard transferringSquares.remove(name) != nil,squareSources.contains(name) else {continue}
+            if commit,let memory=fleet.rollingOutput(id) {driveRing(name,id:id,memory:memory)}
+            else {stopSquare(name)}
+        }
+    }
+
     private func squareModule(_ name:String,expected:InstrumentStatus)->FleetBinding? {
         guard liveTarget?.passiveLive==true,let controller=expected.controllers?.first,
               let card=expected.cards.first(where:{$0.port==(name=="A" ? 2:3)}),
@@ -2600,58 +2702,67 @@ final class DeskModel: ObservableObject {
     #endif
 
     func resumeSquare() {
-        guard squareSources.count==1,let name=squareSource,squareLease==nil,!locked,!squareStopping,
+        guard squareSources.count==1,ringOutputs.isEmpty,transferringSquares.isEmpty,let name=squareSource,squareLease==nil,!locked,!squareStopping,
               let expected=hardware,devices.observation.trusted==expected,
               squareBinding==devices.observation.binding,liveTarget?.canDrivePFI(name)==true else {return}
         #if os(macOS)
         guard !fleet.usingHardware else {return}
         let module=squareModule(name,expected:expected)
+        if let module,!fleet.claimSquare(module) {stopSquare(name);return}
+        beginSquare(name,module:module,expected:expected)
+        #else
+        beginSquare(name,expected:expected)
+        #endif
+    }
+
+    private func beginSquare(_ name:String,module:FleetBinding?=nil,expected:InstrumentStatus?) {
+        #if os(macOS)
         let generation=FleetNative.coordinator.generation
-        fleet.squareModule=module
         #endif
         let lease=TopazClient.SquareLease(name)
-        squareLease=lease
+        squareLeases[name]=lease
         let pulse=Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds:100_000_000)
-                guard !Task.isCancelled,let self,self.squareLease === lease,!self.squareStopping else {return}
-                if lease.renew(),!self.squareActive {self.squareActive=true}
+                guard !Task.isCancelled,let self,self.squareLeases[name]===lease,
+                      !self.closingSquares.contains(name) else {return}
+                if lease.renew(),!self.acknowledgedSquares.contains(name) {self.acknowledgedSquares.insert(name)}
             }
         }
-        squareJob=Task {
+        squareJobs[name]=Task {
             defer {
                 pulse.cancel()
                 #if os(macOS)
-                fleet.squareModule=nil
+                if let module {fleet.releaseSquare(module)}
                 #endif
-                squareLease=nil
-                squareJob=nil
-                squareActive=false
-                squareStopping=false
+                squareLeases[name]=nil
+                squareJobs[name]=nil
+                acknowledgedSquares.remove(name)
+                closingSquares.remove(name)
+                if squareSources.isEmpty {squareBinding=nil}
             }
             do {
                 try await Task.detached(priority:.userInitiated) {
                     #if os(macOS)
                     if let module {
                         let scan=try Chassis.scan()
-                        try scan.verifyTunnelMembers()
-                        guard try DeskDiscovery.decode(scan).cards==expected.cards else {throw SD200Plan.changed}
+                        try scan.verifyBackplaneInventory()
+                        _=try scan.fleetEndpoint(module)
                         try LiveRefRun.continuousSquare(module,beat:lease,generation:generation)
                         return
                     }
                     #endif
+                    guard let expected else {throw SD200Plan.changed}
                     try TopazClient.square(lease,expected:expected)
                 }.value
-                if !squareStopping || squareSource==nil {
-                    squareSources.removeAll()
-                    squareBinding=nil
+                if !closingSquares.contains(name) || !squareSources.contains(name) {
+                    squareSources.remove(name)
                     status=L("PFI 1 · {0} · output released",name)
                     scheduleInventory()
                 }
                 return true
             } catch {
-                squareSources.removeAll()
-                squareBinding=nil
+                squareSources.remove(name)
                 status=L("PFI 1 release unconfirmed. Check the card before reconnecting.")
                 self.error=status+" "+error.scopeDescription
                 scheduleInventory()
@@ -2663,10 +2774,15 @@ final class DeskModel: ObservableObject {
     private func handoffSquare(_ memory:RollingMemory,card:String,target:SD200Target) async throws -> SD200Target {
         guard let source=squareSource else {return target}
         var current=target
-        if let lease=squareLease,let job=squareJob {
-            squareStopping=true
-            lease.stop()
-            guard await job.value else {throw SD200Plan.changed}
+        let names=squareSources
+        if !squareLeases.isEmpty {
+            guard ringOutputs.isEmpty,Set(squareJobs.keys)==names else {throw SD200Plan.changed}
+            closingSquares.formUnion(names)
+            let jobs=Array(squareJobs.values)
+            squareLeases.values.forEach {$0.stop()}
+            var released=true
+            for job in jobs {if await !job.value {released=false}}
+            guard released else {throw SD200Plan.changed}
             #if os(macOS)
             // The receiving card may have published new hardware references
             // while the other module held the pin. Recheck both attachments.
@@ -2674,11 +2790,11 @@ final class DeskModel: ObservableObject {
                 try SD200Target(InstrumentStatus.scan())
             }.value
             guard refreshed.cards.map(\.attachment)==target.cards.map(\.attachment),
-                  refreshed.canDrivePFI(source) else {throw SD200Plan.changed}
+                  names.allSatisfy({refreshed.canDrivePFI($0)}) else {throw SD200Plan.changed}
             current=refreshed
             #endif
         }
-        guard squareSource==source,squareCompatible(card),liveTarget?.canDrivePFI(source)==true,
+        guard squareSource==source,squareCompatible(card),names.allSatisfy({liveTarget?.canDrivePFI($0)==true}),
               !memory.stopRequested else {throw SD200Plan.changed}
         routeSquare(memory,card:card)
         return current
@@ -2732,7 +2848,7 @@ final class DeskModel: ObservableObject {
     // leases, stale services and a PFI handoff in progress cannot be shared.
     var independentSquareModule:FleetBinding? {
         guard let name=squareSource,squareActive,squareLease != nil,squareCompatible(name),
-              let hardware,let module=fleet.squareModule,squareModule(name,expected:hardware)==module
+              let hardware,let module=squareModule(name,expected:hardware),fleet.squareModules.contains(module)
         else {return nil}
         return module
     }
@@ -2784,7 +2900,7 @@ final class DeskModel: ObservableObject {
         guard continuous==nil else {error=L("Stop recording");return}
         // Rolling Live releases its pins during shutdown. Reopen only a
         // previously requested single output, on its exact driver binding.
-        if let name=squareSource,let hardware,squareModule(name,expected:hardware)==nil {
+        if let name=squareSource,fleet.squareModules.isEmpty,let hardware,squareModule(name,expected:hardware)==nil {
             stopSquare()
         }
         devices.followStartup=false
