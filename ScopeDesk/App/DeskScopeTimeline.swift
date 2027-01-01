@@ -190,9 +190,11 @@ struct ScopeTrace:Sendable {
             corrected:corrected,calibration:calibration,revision:revision)
     }
     static func stream(_ member:FleetPlan.Member,_ memory:RollingMemory,_ p:RollingMemory.Progress)->Self {
-        let points=p.samples
-        return .init(card:member.id,clock:.init(samples:points,stepNS:1e9/member.rate.samplesPerSecond,zero:Double(points-1),latest:true),
-                     lanes:ScopeFrame.streamPairLabels(member.rate.divisor),inputs:memory.activeInputs,streaming:(memory,p))
+        // A switch can publish the next ring before the UI receives its
+        // updated plan. Always interpret samples with their own clock.
+        let points=p.samples,rate=memory.rate
+        return .init(card:member.id,clock:.init(samples:points,stepNS:1e9/rate.samplesPerSecond,zero:Double(points-1),latest:true),
+                     lanes:ScopeFrame.streamPairLabels(rate.divisor),inputs:memory.activeInputs,streaming:(memory,p))
     }
     static func segment(_ t:FleetBuffer.Track,_ index:Int,key:UUID)->Self? {
         guard t.events.indices.contains(index),t.retained.indices.contains(index) else {return nil}

@@ -522,11 +522,17 @@ import SwiftUI
         let failures=[FleetBinding:String]()
         let fractions=[FleetBinding:Double]()
         let finished=Set<FleetBinding>()
-        init(_ plan:FleetPlan,memories:[FleetBinding:RollingMemory]=[:]) {self.plan=plan;self.memories=memories}
+        let backlogged:FleetBinding?
+        init(_ plan:FleetPlan,memories:[FleetBinding:RollingMemory]=[:],backlogged:FleetBinding?=nil) {
+            self.plan=plan;self.memories=memories;self.backlogged=backlogged
+        }
+        private func lag(_ member:FleetPlan.Member)->RollingBacklog {
+            RollingBacklog(member.id==backlogged ? RollingBacklog.limit:2304)
+        }
         func stop(_ member:FleetBinding?) {stopped.signal()}
         func acquire()throws->FleetArchive {
             let blocks=try plan.members.map {member -> RollingMemory in
-                let rate=member.rate,n=rate.block,lag=RollingBacklog(2304)
+                let rate=member.rate,n=rate.block,lag=self.lag(member)
                 let memory=try memories[member.id] ?? RollingMemory(rate:rate,capacityMiB:member.windowMiB,sampledInput:member.liveInput)
                 var data=Data(count:n)
                 data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
@@ -554,12 +560,12 @@ import SwiftUI
                 precondition(stopped.wait(timeout:.now()+20) == .success,"Software entry had no stop")
             }
             let tracks=try zip(plan.members,blocks).map {member,memory in
-                let rate=member.rate,n=memory.progress.retained,lag=RollingBacklog(2304)
+                let rate=member.rate,n=memory.progress.retained,lag=self.lag(member)
                 let r=RollingReceipt(card:"A",registryID:"0x"+String(member.id.registryID,radix:16),
                     version:TomicFrontPreset.current,round:1,rate:rate,capacityBytes:memory.capacity,
                     retainedBytes:n,acquiredBytes:UInt64(n),firstGroup:0,droppedFromHistory:0,
                     frames:n/rate.block,laps:0,peakOutstanding:1,maximumMasterUS:350,startCursor:128,previousStop:0,
-                    finalCursor:UInt64(n+8192),stopCursor:UInt64(n+16384),elapsedUS:40000,elapsedHostUS:40200,
+                    finalCursor:UInt64(n+8192)+lag.latestBytes,stopCursor:UInt64(n+16384)+lag.latestBytes,elapsedUS:40000,elapsedHostUS:40200,
                     nominalBytesPerSecond:member.bytesPerSecond,measuredBytesPerSecond:Double(n)*25,
                     sampleIntervalNS:rate.period*0.5,centers:[32000,33000],restored:true,backlog:lag,sampledInput:member.liveInput)
                 memory.requestStop()
@@ -994,6 +1000,15 @@ import SwiftUI
         }
         precondition(RollingRate.choices(paired:false,version:309).count==16)
         precondition(RollingRate.choices(paired:true,version:309,single:true).allSatisfy {!$0.singleOnly})
+        let pins=rows([2,3]).map(\.id)
+        let overloaded=FleetPlan(id:UUID(),name:"Mixed",members:[
+            .init(id:pins[0],rate:.mb80,windowMiB:16),
+            .init(id:pins[1],rate:.singleD9,windowMiB:16,liveInput:1)])
+        guard case let .live(stopped)=try Burst(overloaded,backlogged:pins[1]).acquire() else {fatalError()}
+        let freeze=try DeskFleetConsole.Freeze(stopped,display:nil)
+        precondition(freeze.live.backlogStops==[pins[1]] && freeze.clips[pins[1]]?.frame.channels==["Pair13D9"])
+        precondition(LiveHistoryRange(stopped,card:pins[1])?.choices.last==1048576)
+        let analysis=DeskModel()
         for (ch,rate) in [0,1].flatMap({ ch in rates.map {(ch,$0)} }) {
             let key=ScopeInput(card:id,channel:ch)
             if panel.selected.members.first?.liveInput != ch {
@@ -1031,6 +1046,41 @@ import SwiftUI
             precondition(memory.activeInputs==[ch] && p.samples==rec.groups*4 && p.tileSamples==1024)
             let snapshot=try feed.snapshot(samples:65536,estimate:false,after:nil,port:id.port)!
             verify(snapshot.frame,p.samples-65536,65536)
+            // Use the same workspace for every transition. CH 1 remains
+            // physical input 1 when its only visible trace is at index 0.
+            let result=try await analysis.updateFeed(feed,samples:65536,estimate:false,after:nil)
+            precondition(result != nil && analysis.triggerChannel==label && analysis.frame.count==65536)
+            analysis.trigger = .init(level:-0.5,pretrigger:100,length:512)
+            analysis.armed=true
+            let aligned=try await analysis.updateFeed(feed,samples:65536,estimate:false,after:nil)
+            precondition(aligned?.alignedHits?.matches.isEmpty==false && analysis.triggerChannel==label)
+            let csv=root.appendingPathComponent("single.csv")
+            let short=try snapshot.frame.slice(0..<64)
+            try short.csv().write(to:csv)
+            let pageCSV=try ScopeFrame.load(csv,first:7,limit:23,raw:true)
+            precondition(pageCSV.channels==[label] && pageCSV.metadata.details["sampledInput"]==String(ch)
+                         && pageCSV.metadata.details["samplesPerGroup"]=="4"
+                         && pageCSV.first==short.first+7 && pageCSV.intervalS==short.intervalS
+                         && pageCSV.metadata.details["streamFirstGroup"]==String((short.first+7)/4)
+                         && pageCSV.metadata.details["streamLastGroup"]==String((short.first+29)/4)
+                         && pageCSV.values[label]==Array(short.values[label]![7..<30]))
+            let estimated=try ScopeFrame(channels:[label],values:[label:short.values[label]!.map {$0*0.125}],
+                                         unit:ScopeFrame.estimatedMV,startS:short.startS,intervalS:short.intervalS,
+                                         source:short.source,first:short.first,metadata:short.metadata)
+            try estimated.csv().write(to:csv)
+            let reopened=try ScopeFrame.load(csv)
+            precondition(reopened.channels==[label] && reopened.first==short.first && reopened.unit==ScopeFrame.estimatedMV
+                         && reopened.metadata.details["sampledInput"]==String(ch) && reopened.values==estimated.values)
+            precondition((try? ScopeFrame.load(csv,raw:true))==nil)
+            let wrong="nominal_time_s,Pair02D125_signed10-single,Pair13D125_signed10-single\n0,0,0\n5e-8,1,1\n"
+            try Data(wrong.utf8).write(to:csv)
+            precondition((try? ScopeFrame.load(csv))==nil)
+            // Legacy one-column exports at ordinary speeds could be a
+            // subset of a dual capture. Only high rates imply packing.
+            let oldCSV=String(decoding:short.csv(),as:UTF8.self).replacingOccurrences(of:"-single",with:"")
+            try Data(oldCSV.utf8).write(to:csv)
+            let oldPage=try ScopeFrame.load(csv,first:7,limit:23,raw:true)
+            precondition(oldPage.metadata.details["samplesPerGroup"]==(rate.singleOnly ? "4":"2"))
             for offset in 0...3 {
                 let input=DeskFeed.LiveTrigger(channel:label,settings:.init(level:Double(offset)-0.5,pretrigger:2048,length:4096),unit:"code")
                 let page=try feed.snapshot(samples:4096,estimate:false,after:nil,trigger:input)!
@@ -1049,7 +1099,10 @@ import SwiftUI
             let view=history.overview(7..<1007)!
             precondition(view.columns.count==1000 && view.firstSample==7)
             precondition((ch==0 ? view.columns[0].lo0:view.columns[0].lo1) == -249)
-            let trace=ScopeTrace.stream(member,memory,p)
+            var stale=member
+            stale.rate = .mb20
+            let trace=ScopeTrace.stream(stale,memory,p)
+            precondition(trace.clock.stepNS==1e9/rate.samplesPerSecond && trace.inputs==[ch] && trace.lanes[ch]==label)
             let scene=ScopeScene(traces:[trace],timing:"test")
             let lines=try await ScopeSampler().read(scene,window:.init(lower:trace.clock.time(p.samples-3332),upper:0))
             precondition(lines.count==1 && lines[key]?.bands.last?.high==255)

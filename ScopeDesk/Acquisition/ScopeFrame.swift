@@ -306,7 +306,7 @@ struct ScopeFrame: Sendable {
             let stride=Int(info["liveStride"] ?? "") ?? 1
             let single=info["layout"]=="single"
             if single {
-                guard !joint,metadata.format=="live",let text=info["sampledInput"],
+                guard !joint,["live","csv"].contains(metadata.format),let text=info["sampledInput"],
                       let input=Int(text),(0...1).contains(input),text==String(input),
                       channels==Self.streamInputLabels(divisor,sampledInput:input),
                       info["streamInputLayout"]=="ch"+text,info["samplesPerGroup"]=="4",
@@ -565,7 +565,10 @@ struct ScopeFrame: Sendable {
         let group = metadata.format=="math" ? nil:(metadata.details["moduleGroupView"] ?? metadata.details["bufferInterleaveView"])
         let suffix = group ?? (corrected ? display.suffix(band:band ?? .fundamental,simulated:metadata.details["simulated"]=="true") :
             (averaged ? "mean-" : "") + (signedDMA ? rawUnit : displayUnit))
-        let names = channels.map { unit == "V" ? $0 : "\($0)_\(suffix)" }
+        // A single exported trace can also be a slice of a two-input
+        // record. Only packed Live data carries the four-sample marker.
+        let layout = metadata.details["layout"]=="single" && (signedDMA || estimate) ? "-single":""
+        let names = channels.map { unit == "V" ? $0 : "\($0)_\(suffix)\(layout)" }
         let clockColumn = nominalClock && (signedDMA || estimate || corrected || group != nil) ? "nominal_time_s" : "time_s"
         let header = [intervalS == nil ? "sample" : clockColumn] + names
         var out = Data((header.joined(separator: ",") + "\n").utf8)

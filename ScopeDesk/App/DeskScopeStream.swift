@@ -84,6 +84,10 @@ struct DeskStreamRate:View {
                 }
                 Menu {
                     Text(L("Sample rate"))
+                    if members.count>1,members.contains(where:{$0.liveInput != nil}) {
+                        let total=members.reduce(0.0) {$0+$1.bytesPerSecond}
+                        Text(L("Shared link · {0} MB/s requested",String(format:"%.1f",total/1e6)))
+                    }
                     ForEach(rates,id:\.self) {choice in
                         Button {
                             state.scope.setStreamRate(choice,plan:plan,console:state.console,desk:state.desk)
@@ -375,6 +379,13 @@ struct DeskScopeAcquisition:View {
                                 }
                             }
                             if let failure=run.failures[id] {Text(verbatim:failure).foregroundStyle(DeskColor.amber)}
+                            else if let lag=progress.backlog,lag.tripped || lag.latestBytes>=RollingBacklog.warning {
+                                let warning=lag.tripped
+                                    ? (run.finished.contains(id) ? L("Stopped at the backlog limit. The verified history is available. Try a lower rate."):
+                                       L("Onboard backlog reached 128 MiB. Finishing this window…"))
+                                    : L("Readout is falling behind. Live requests a stop at 128 MiB to protect history.")
+                                Text(verbatim:warning).font(.callout).foregroundStyle(DeskColor.amber)
+                            }
                         }
                     }
                 }

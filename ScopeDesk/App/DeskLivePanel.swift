@@ -875,6 +875,16 @@ struct DeskLivePanel:View {
         if capture==nil,let warning=desk.liveError {
             return .warning("exclamationmark.triangle",warning)
         }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        // A stopped group normally shows a clip and has no active buffer.
+        // A peer may have reached the guard while this card was healthy.
+        if let capture,!capture.running,let live=capture.frozen?.live {
+            let ports=live.backlogStops.map(\.label)
+            if !ports.isEmpty {
+                return .warning("stop.circle",L("{0} reached the onboard backlog limit. History is available. Lower the sample rate.",ports.joined(separator:", ")))
+            }
+        }
+        #endif
         guard buffer != nil else {return nil}
         if lag?.tripped==true && savedHistory==nil {
             return .warning("stop.circle",active ? L("Onboard backlog reached 128 MiB. Finishing this window…"):

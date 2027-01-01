@@ -12,6 +12,9 @@ struct FleetRecording: Sendable {
     let tracks: [Track]
     let starts: [DuoStart]
     let clock:FleetClock?
+    var backlogStops:[FleetBinding] {
+        tracks.compactMap { $0.recording.receipt.backlog?.tripped==true ? $0.id:nil }
+    }
     var missing: [FleetBinding] {
         let ids=Set(tracks.map(\.id))
         return plan.ordered.map(\.id).filter {!ids.contains($0)}

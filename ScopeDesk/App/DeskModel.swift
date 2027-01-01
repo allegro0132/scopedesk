@@ -3430,12 +3430,19 @@ final class DeskModel: ObservableObject {
         // Pair labels include the rate divisor. Carry the physical input and
         // time settings into the next Live run when the selected rate changes.
         var nextChannel=originalChannel, nextSettings=requested
-        if case .rolling(let memory,_) = source, chain.isEmpty, let index=frame.channels.firstIndex(of:originalChannel),
-           let divisor=ScopeFrame.streamPairDivisor(for:frame.channels), divisor != memory.rate.divisor {
-            let names = memory.companion == nil ? ScopeFrame.streamPairLabels(memory.rate.divisor)
+        if case .rolling(let memory,_) = source, chain.isEmpty,
+           let divisor=ScopeFrame.streamPairDivisor(for:frame.channels) {
+            // A packed CH 1 trace is column zero. Resolve the old physical
+            // input from its label, never from the number of visible traces.
+            let oldNames = ScopeFrame.jointStreamDivisor(for:frame.channels) == nil
+                ? ScopeFrame.streamPairLabels(divisor):ScopeFrame.jointStreamLabels(divisor)
+            let names = memory.companion == nil
+                ? ScopeFrame.streamInputLabels(memory.rate.divisor,sampledInput:memory.sampledInput)
                 : ScopeFrame.jointStreamLabels(memory.rate.divisor)
-            if names.indices.contains(index) { nextChannel=names[index] }
-            if let old=requested {
+            if let input=oldNames.firstIndex(of:originalChannel) {
+                nextChannel=names[names.indices.contains(input) ? input:0]
+            }
+            if divisor != memory.rate.divisor,let old=requested {
                 nextSettings=old.resampled(ratio:Double(divisor)/Double(memory.rate.divisor),limit:samples)
             }
         }

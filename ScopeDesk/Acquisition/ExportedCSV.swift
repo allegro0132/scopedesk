@@ -26,9 +26,11 @@ extension ScopeFrame {
         let units = Set(labels.map { $0.count == 1 ? "V" : String($0[1]) })
         let math = names == ["M"]
         guard timed || fields.first == "sample", (1...8).contains(names.count), Set(names).count == names.count,
-              first < Waveform.maxSamples, units.count == 1, let encodedSuffix = units.first else {
+              first < Waveform.maxSamples, units.count == 1, let field = units.first else {
             throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
+        let packed=field.hasSuffix("-single")
+        let encodedSuffix=packed ? String(field.dropLast("-single".count)):field
         let fir=FIRDisplay.parse(encodedSuffix)
         let simulatedCode = ["signed10-sim","mean-signed10-sim"].contains(encodedSuffix) ||
             (fir != nil && encodedSuffix.hasSuffix("-sim"))
@@ -47,6 +49,16 @@ extension ScopeFrame {
         let streamMean = mean != nil
         let streamPair = streamPairDivisor(for:names)
         let jointStream=jointStreamDivisor(for:names) != nil
+        // Older high-rate exports predate the marker. These divisors
+        // were never valid in the two-input layout.
+        var sampledInput:Int?
+        if packed || (streamPair ?? 15)<15 {
+            guard let divisor=streamPair,!jointStream,names.count==1,
+                  let input=streamPairLabels(divisor).firstIndex(of:names[0]) else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            sampledInput=input
+        }
         if streamPair != nil {
             guard suffix=="signed10" || (estimate && independent==jointStream), !timed || nominal else {
                 throw ScopeError(L("Invalid CSV header, unit, or selection."))
@@ -205,10 +217,11 @@ extension ScopeFrame {
         if simulatedCode { details["simulated"]="true" }
         if signedDMA { details["encoding"] = streamMean ? "mean-signed10" : "signed10" }
         if let divisor=streamPair {
-            describeStreamPairs(divisor,in:&details)
+            describeStreamPairs(divisor,in:&details,sampledInput:sampledInput)
             if jointStream {details["relativeDelayVerified"]="false"}
-            details["streamFirstGroup"]=String((base+first)/2)
-            details["streamLastGroup"]=String((base+first+columns[0].count-1)/2)
+            let width=sampledInput==nil ? 2:4
+            details["streamFirstGroup"]=String((base+first)/width)
+            details["streamLastGroup"]=String((base+first+columns[0].count-1)/width)
             if nominal { details["timeOrigin"]="firstRetainedGroup" }
         }
         if let mean { describeStreamMean(mean.width, divisor:mean.divisor, in:&details) }

@@ -635,7 +635,7 @@ enum DeskFeed: Sendable {
             var skip=length*d-samples
             if var trigger, lookup {
                 let names = blocks.count == 2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor)
-                    : memory.activeInputs.map {ScopeFrame.streamPairLabels(memory.rate.divisor)[$0]}
+                    : ScopeFrame.streamInputLabels(memory.rate.divisor,sampledInput:memory.sampledInput)
                 if let i = names.firstIndex(of: trigger.channel) {
                     guard let source = i < 2 ? memory : memory.companion else { return nil }
                     let scale = estimate ? scales?[memory.sampledInput ?? i] : nil
