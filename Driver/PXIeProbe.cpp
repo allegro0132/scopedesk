@@ -229,6 +229,7 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIeMultiRecordDepthProtocol", attachment.entry ? PXIeRecordRingDepthProtocol : 0) ||
             !put(props, "PXIeFreePositionProtocol", attachment.entry ? PXIeFreePositionProtocol : 0) ||
             !put(props, "PXIePassiveRateProtocol", attachment.entry ? 1 : 0) ||
+            !put(props, "PXIePreparedRateProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassivePFIProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassivePFIAfterRef", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeIdleTemperatureProtocol", attachment.entry ? 1 : 0) ||

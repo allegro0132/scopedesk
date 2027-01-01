@@ -106,7 +106,7 @@ extension Chassis {
                 var result=row(.ready,details+" · DC · 1 MΩ")
                 result.front=preset
                 result.cableSense=CableSenseEvidence(p)
-                // Only the DC and comparator checks can run with either wider input filter.
+                // A wider filter must match the prepared front, before any rolling capture.
                 let wide=p["LiveBandProtocol"]==1 && preset.rangeMV==1000 &&
                     [175,300].contains(preset.bandMHz) && !previousLive && readyForInput
                 let refFront=(live && preset.field==PXIeRollingFront) || wide
@@ -135,6 +135,7 @@ extension Chassis {
                 result.liveAvailable=live && result.livePhaseStep==0
                 result.manualRound=local
                 result.edgeAvailable=edge
+                result.passiveRate=refFront && p["PreparedRateProtocol"]==1
                 result.liveRefPending=refPending
                 result.liveRefAvailable=refFront && p["LiveRefProtocol"]==PXIeLiveRefVersion && p["FleetProtocol"]==1 &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1

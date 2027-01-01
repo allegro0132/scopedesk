@@ -412,7 +412,7 @@ struct DeskLivePanel:View {
         Button {
             if desk.liveUnsaved {restart=true} else {desk.startLive(replacing:true)}
         } label:{
-            Label(L("Restart Live"),systemImage:"play.fill")
+            Label(L("Restart Live"),systemImage:"play.fill").modifier(LiveActionLabel())
         }.buttonStyle(.borderedProminent).tint(DeskColor.accent).disabled(!ready)
             .accessibilityIdentifier("desk.restartLive")
     }
@@ -458,10 +458,10 @@ struct DeskLivePanel:View {
             if active {
                 Button {held.toggle()} label:{
                     Label(held ? L("Resume display"):L("Hold display"),systemImage:held ? "play":"pause")
-                        .labelStyle(ToolbarLabelStyle())
+                        .labelStyle(ToolbarLabelStyle()).modifier(LiveActionLabel(secondary:true))
                 }.help(held ? L("Resume display"):L("Hold display")).disabled(desk.sdStopping || analysis.serial==1)
                 Button {desk.stop()} label:{
-                    Label(L("Stop Live"),systemImage:"stop.fill")
+                    Label(L("Stop Live"),systemImage:"stop.fill").modifier(LiveActionLabel())
                 }.buttonStyle(.borderedProminent).tint(DeskColor.amber)
                     .keyboardShortcut(.space,modifiers:[]).disabled(desk.sdStopping)
             } else {
@@ -1121,6 +1121,8 @@ struct DeskLivePlot:View {
     let choose:(Double)->Void
     /// Label and colors of the second card.
     var peer="B"
+    var vertical:[Int:DeskModel.Vertical]=[:]
+    var selectable:Bool=false
     @State private var hover:CGFloat?
 
     private func grid(_ context:inout GraphicsContext,_ w:CGFloat,_ h:CGFloat) {
@@ -1146,12 +1148,15 @@ struct DeskLivePlot:View {
             low=min(low,i==0 ? c.lo0:c.lo1)
             high=max(high,i==0 ? c.hi0:c.hi1)
         }
-        let center=automatic ? CGFloat(Int(high)+Int(low))/2:0
+        let center=vertical[i+(peer ? 2:0)]?.center ?? (automatic ? CGFloat(Int(high)+Int(low))/2:0)
         let range=automatic ? CGFloat(max(16,Int(high)-Int(low))):1024
         let color=DeskColor.trace((["A","B"].contains(board) ? board:peer ? "B":"A")+String(i))
         let height=h/(view.other==nil ? 2:4)
         let origin=CGFloat(i+(peer ? 2:0))*height,row=origin+height/2+8
-        let gain=max(1,height-(view.other==nil ? 38:29))/range
+        let style=vertical[i+(peer ? 2:0)]
+        let gain=max(1,height-(view.other==nil ? 38:29))/CGFloat(style?.baseDivision ?? Double(range))*CGFloat(style?.gain ?? 1)
+        let original=canvas
+        if style != nil {canvas.clip(to:Path(CGRect(x:0,y:origin+20,width:w,height:height-20)))}
         func y(_ v:Int16) -> CGFloat {row-(CGFloat(v)-center)*gain}
         let dx=w/CGFloat(max(1,columns.count-(exact ? 1:0)))
         func x(_ j:Int) -> CGFloat {(CGFloat(j)+(exact ? 0:0.5))*dx}
@@ -1207,6 +1212,7 @@ struct DeskLivePlot:View {
             canvas.stroke(top,with:.color(color),lineWidth:0.9)
             canvas.stroke(bottom,with:.color(color),lineWidth:0.9)
         }
+        canvas=original
         let units=TriggerScale(calibration:scale,estimated:false)
         let bounds=units.text(Double(low),preference)+" … "+units.text(Double(high),preference)
         let label=Text(verbatim:"\(board) · CH \(i)    "+bounds).font(.system(size:11,weight:.medium,design:.monospaced))
@@ -1263,7 +1269,7 @@ struct DeskLivePlot:View {
                  }
              }
              .gesture(DragGesture(minimumDistance:0).onChanged {
-                 if marker != nil {choose(Double(max(0,min(1,$0.location.x/max(1,box.size.width)))))}
+                 if selectable || marker != nil {choose(Double(max(0,min(1,$0.location.x/max(1,box.size.width)))))}
              })
         }.background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
          .clipShape(RoundedRectangle(cornerRadius:9))

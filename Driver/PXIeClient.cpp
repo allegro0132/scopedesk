@@ -1274,7 +1274,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
     const bool automatic=!s->analog;
-    if (request.divider!=1 && (!automatic || !request.passiveInput())) return kIOReturnBadArgument;
+    if (request.divider!=1 && !request.inputOnly()) return kIOReturnBadArgument;
     if (automatic && pxieLiveBusRole(request.io)) {
 #ifdef PXIE_FLEET
         if (devices.count<2) return kIOReturnNotReady;

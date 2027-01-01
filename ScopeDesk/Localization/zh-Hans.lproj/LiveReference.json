@@ -13,7 +13,7 @@
   "Select a record": "选择记录",
   "Display held": "显示已暂停",
   "Time from the hardware trigger.": "相对硬件触发的时间。",
-  "Drag on the waveform to move the window. Analyze shows this part on the canvas.": "在波形上拖动可移动分析窗。点“分析”在画布上查看这一段。",
+  "Pinch to zoom. Swipe with two fingers horizontally to pan or vertically to scale a channel. Drag to move the analysis window. Press ⌘0 for the whole record.": "双指捏合缩放，左右滑动平移，上下滑动调整所在通道的纵向比例。拖动波形上的选框可移动分析窗。按 ⌘0 查看整段。",
   "Saving records…": "正在保存记录…",
   "Reading saved records…": "正在读取已保存的记录…",
   "Show the whole record": "查看完整记录",

@@ -182,9 +182,12 @@ struct Choice {
     // A local or multi-record arm may only listen. The two-ended
     // backplane handshake has its own admission check below.
     bool passiveInput() const {
+        return presetKey()==PXIeRollingFront && inputOnly();
+    }
+    bool inputOnly() const {
         if (!hold || !batch || test || traverse || incomplete || clockSource() ||
             pxieLiveBusRole(io) || io==PXIeLivePilotRoute || pxieLiveStepPilot(io) ||
-            presetKey()!=PXIeRollingFront || !valid()) return false;
+            !valid()) return false;
         PXIeLiveIOPlan route{};
         return !io || (pxieLiveIOSetting(io,key,&route) && !route.event && !route.clockOut && !route.dcSlot);
     }
@@ -233,7 +236,7 @@ struct Choice {
             io==PXIeLivePilotRoute || pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
         if (divider!=1 && (!quarter || !depth().valid() || !hold || !batch || test ||
             traverse || incomplete || clockSource() || pxieLiveBusRole(io) || io==PXIeLivePilotRoute ||
-            pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
+            pxieLiveStepPilot(io) || !presetKey())) return false;
         // A free position belongs to a passive input, on one card or two.
         if (permille && !freePosition()) return false;
         if (freePosition() && (!depth().valid() || !hold || test || traverse || incomplete ||

@@ -1,16 +1,18 @@
 import SwiftUI
 
-/// Observe only the plot under the pointer. SwiftUI still owns clicks, cursor
-/// drags and pinch gestures. No system-wide event tap or accessibility access.
+/// Observe only the plot under the pointer. SwiftUI still owns clicks and
+/// drags. Only History handles pinch events here.
 struct PlotTrackpad: NSViewRepresentable {
-    let desk: DeskModel
+    var desk: DeskModel?=nil
+    var history:((NSEvent,CGPoint,CGSize)->Bool)?=nil
 
     func makeNSView(context: Context) -> Receiver { Receiver() }
-    func updateNSView(_ view: Receiver, context: Context) { view.desk = desk }
+    func updateNSView(_ view: Receiver, context: Context) { view.desk = desk;view.history=history }
     static func dismantleNSView(_ view: Receiver, coordinator: ()) { view.detach() }
 
     final class Receiver: NSView {
         weak var desk: DeskModel?
+        var history:((NSEvent,CGPoint,CGSize)->Bool)?
         private var monitor: Any?
         private var pan = ScopePan()
         private var scrolling: DeskPlot?
@@ -22,7 +24,7 @@ struct PlotTrackpad: NSViewRepresentable {
             super.viewDidMoveToWindow()
             detach()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe, .smartMagnify, .keyDown]) {
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe, .smartMagnify, .magnify, .keyDown]) {
                 [weak self] event in
                 self?.handle(event) == true ? nil : event
             }
@@ -36,9 +38,16 @@ struct PlotTrackpad: NSViewRepresentable {
         }
 
         private func handle(_ event: NSEvent) -> Bool {
-            guard let desk, let window, event.window === window, window.attachedSheet == nil,
+            guard let window, event.window === window, window.attachedSheet == nil,
                   !isHiddenOrHasHiddenAncestor, !visibleRect.isEmpty else { return false }
             let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+            if let history {
+                guard modifiers.isEmpty,event.type != .keyDown,event.type != .swipe else {return false}
+                let point=convert(event.locationInWindow,from:nil)
+                guard visibleRect.contains(point),bounds.width>0,bounds.height>0 else {return false}
+                return history(event,CGPoint(x:point.x,y:isFlipped ? point.y:bounds.height-point.y),bounds.size)
+            }
+            guard let desk,event.type != .magnify else {return false}
             if event.type == .keyDown {
                 guard modifiers == .option, !(window.firstResponder is NSTextView),
                       event.keyCode == 123 || event.keyCode == 124 else { return false }

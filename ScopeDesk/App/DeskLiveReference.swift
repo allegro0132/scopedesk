@@ -1034,8 +1034,6 @@ struct DeskLiveReference:View {
                 Button(L("Stop all triggers")) {receivers.values.forEach {$0.halt()}}
             }
             if console.scanning {ProgressView().controlSize(.small)}
-            Button {Task {await console.refresh(force:true)}} label:{Image(systemName:"arrow.clockwise")}
-                .help(L("Rescan")).disabled(console.scanning)
         }
     }
     var body:some View {
@@ -1043,7 +1041,8 @@ struct DeskLiveReference:View {
             DeskRecoveryBar(desk:desk)
             if let selected,let rx=receivers[console.liveSources[selected] ?? selected] {
                 DeskLiveRefDetails(rx:rx,console:console,
-                    owner:desk,language:language,modules:AnyView(moduleActions),
+                    owner:desk,language:language,
+                    modules:console.referenceCount>0 || console.scanning ? AnyView(moduleActions):nil,
                     sourceCards:available.compactMap {receivers[$0]},
                     selectCard:{self.selected=$0},
                     controlsEnabled:outputReady || console.usingHardware,
@@ -1057,6 +1056,8 @@ struct DeskLiveReference:View {
                         live:{exiting=true},navigationLocked:console.usingHardware)
                     cardTabs
                     moduleActions
+                    Button {Task {await console.refresh(force:true)}} label:{Image(systemName:"arrow.clockwise")}
+                        .help(L("Rescan")).disabled(console.scanning)
                     DeskTriggerModePicker(hardware:true) {
                         desk.showSoftwareTriggerOnReturn=true
                         exiting=true
@@ -1485,16 +1486,7 @@ struct DeskLiveRefDetails:View {
                 }
             }
             ZStack(alignment:.trailing) {
-                // Stop is narrower. Reserve the idle width, too, so the
-                // trigger switch stays in place when a capture starts.
-                HStack {
-                    ZStack {
-                        ForEach([RecordRing.Policy.circular,.fill],id:\.self) {policy in
-                            Button {} label:{Label(runLabel(policy),systemImage:"play.fill")}.buttonStyle(.borderedProminent)
-                        }
-                    }
-                    Button(L("Single")) {}
-                }.controlSize(.regular).disabled(true).hidden().accessibilityHidden(true)
+                if rx.running {idleActions.disabled(true).hidden().accessibilityHidden(true)}
                 actions.disabled(!controlsEnabled)
             }.frame(minWidth:owner?.liveRunWidth ?? 0,alignment:.trailing)
         }
@@ -1584,8 +1576,18 @@ struct DeskLiveRefDetails:View {
         }
     }
 
+    // Time each record separately, even when the FPGA rearms without a pause.
+    private struct ProgressID:Equatable {
+        let run:ObjectIdentifier
+        let received:Int
+    }
+    @State private var visibleProgress:ProgressID?
+    private var pendingProgress:ProgressID? {
+        guard let stop=rx.stop,rx.fullSlot,rx.checkingArchive==nil else {return nil}
+        return ProgressID(run:ObjectIdentifier(stop),received:rx.history.hits)
+    }
     private var recordProgress:AnyView? {
-        guard let step=rx.recordProgress else {return nil}
+        guard let step=rx.recordProgress,pendingProgress==visibleProgress else {return nil}
         return AnyView(DeskRecordProgress(step:step,settings:rx.settings,stopping:rx.stopping,compact:true).font(.system(size:12)))
     }
 
@@ -1606,11 +1608,14 @@ struct DeskLiveRefDetails:View {
     }
 
     /// The canvas row shows one record and the part of it to analyze.
-    private var canvasMenus:some View {
-        HStack(spacing:9) {
-            triggerPointMenu
-            if !frozen && rx.busHistory==nil {DeskRecordWindowMenu(rx:rx)}
-            recordSelector
+    @ViewBuilder private var canvasMenus:some View {
+        let showWindow = !frozen && rx.busHistory==nil
+        if showWindow || rx.history.frames.count>1 {
+            HStack(spacing:9) {
+                DeskDivider(vertical:true).frame(height:13)
+                if showWindow {DeskRecordWindowMenu(rx:rx)}
+                recordSelector
+            }
         }
     }
     @ViewBuilder private var recordSelector:some View {
@@ -1644,6 +1649,12 @@ struct DeskLiveRefDetails:View {
             analysis.showTriggerWindow={[weak receiver] in receiver?.window.start=nil}
             syncRate()
         }
+        .task(id:pendingProgress) {
+            visibleProgress=nil
+            guard let pending=pendingProgress else {return}
+            do {try await Task.sleep(nanoseconds:300_000_000)} catch {return}
+            if pending==pendingProgress {visibleProgress=pending}
+        }
         .sheet(item:$hardwarePane) { pane in hardwarePanel(pane) }
         .onChange(of:rateAvailable) {_ in syncRate()}
         .onChange(of:owner?.liveRate) {_ in syncRate()}
@@ -1668,7 +1679,6 @@ struct DeskLiveRefDetails:View {
                         HStack {
                             navigation
                             Spacer()
-                            if rateAvailable {triggerRateMenu}
                             toolbarActions.fixedSize()
                         }.padding(.horizontal).frame(height:60)
                     }
@@ -1684,11 +1694,11 @@ struct DeskLiveRefDetails:View {
                 } else {
                     // Without the canvas, its second row is missing, too.
                     VStack(spacing:8) {
-                        HStack {
-                            triggerPointMenu
+                        HStack(spacing:9) {
                             recordSelector
                             Spacer()
                             recordProgress
+                            if rateAvailable {triggerRateMenu}
                         }.frame(height:25).padding(.horizontal,17)
                         scopes
                     }.padding(.vertical,8)
@@ -1765,10 +1775,8 @@ struct DeskLiveRefDetails:View {
         VStack(alignment:.leading,spacing:12) {
             modules
             triggerStatus
-            if let step=rx.recordProgress {
-                DeskRecordProgress(step:step,settings:rx.settings,stopping:rx.stopping)
-            }
             issue
+            triggerPointMenu
             if showsCanvas {WaveformUnitPicker()}
         }
     }
@@ -1802,10 +1810,11 @@ struct DeskLiveRefDetails:View {
                         .foregroundStyle(DeskColor.amber).font(.caption).textSelection(.enabled)
                         .fixedSize(horizontal:false,vertical:true)
                 }
-                DisclosureGroup(L("Display")) {display}
+                Divider()
+                Text(L("Display")).fontWeight(.semibold)
+                display
                 if rx.preview != nil || !rx.history.frames.isEmpty {
                     Divider()
-                    playback
                     readings
                 }
                 Divider()
@@ -2084,11 +2093,9 @@ struct DeskLiveRefDetails:View {
                     .font(.caption).foregroundStyle(DeskColor.muted)
             }
             if !rx.io.digital {
-                DisclosureGroup(L("Advanced options")) {
-                    VStack(alignment:.leading,spacing:10) {
-                        analogOptions
-                    }.padding(.top,6)
-                }
+                Divider()
+                Text(L("Advanced options")).fontWeight(.semibold)
+                analogOptions
             }
         }
     }
@@ -2118,16 +2125,16 @@ struct DeskLiveRefDetails:View {
     }
     private var rateAvailable:Bool {
         guard owner != nil,row?.passiveRate==true,rx.listenerID==nil else {return false}
-        return rx.io.bandwidth==20 && !rx.io.drives && rx.io.clockInput==nil
+        return !rx.io.drives && rx.io.clockInput==nil
     }
     private func syncRate() {
         guard !rx.running,let owner else {return}
-        let d=rateAvailable && !owner.triggerFullRate ? owner.liveRate.divisor:1
+        let d=rateAvailable ? owner.triggerDivider:1
         if rx.io.divider != d {rx.io.divider=d}
     }
     @ViewBuilder private var triggerRateMenu:some View {
         if let owner {
-            let rates=RollingRate.choices(paired:owner.liveCard=="AB",version:owner.liveTarget?.version)
+            let rates=RollingRate.allCases.filter {pxieTriggerDivider(UInt32($0.divisor)) != 0}
             let current=analysis.acquiredIntervalS
             let changed=canvasReady && current.map {abs($0*2.5e9-Double(rx.io.divider))>0.00001} ?? false
             HStack(spacing:6) {
@@ -2136,17 +2143,17 @@ struct DeskLiveRefDetails:View {
                     Text(L("Sample rate"))
                     ForEach(rates,id:\.self) {rate in
                         Button {
-                            owner.triggerFullRate=false
-                            owner.liveRate=rate
+                            owner.selectTriggerRate(rate)
                             syncRate()
                         } label:{
-                            if rx.io.divider==rate.divisor {Label(rate.label,systemImage:"checkmark")}
-                            else {Text(verbatim:rate.label)}
+                            let title=compact(rate.samplesPerSecond,"S/s",digits:5)
+                            if rx.io.divider==rate.divisor {Label(title,systemImage:"checkmark")}
+                            else {Text(verbatim:title)}
                         }
                     }
                     Divider()
                     Button {
-                        owner.triggerFullRate=true
+                        owner.selectTriggerRate(nil)
                         syncRate()
                     } label:{
                         if rx.io.divider==1 {Label("2.5 GS/s",systemImage:"checkmark")}
@@ -2177,23 +2184,21 @@ struct DeskLiveRefDetails:View {
         let displayedCount = !showsCanvas ? rx.recordPoints:frozen ?
             analysis.frame.metadata.details["onboardSamplesPerInput"].flatMap(Int.init)
             ?? analysis.historyTrace?.span ?? analysis.frame.count:rx.recordShape.points
-        return HStack(spacing:6) {
-            if displayedCount != rx.recordPoints {Text(pointCount(displayedCount)).font(mono())}
-            Menu {
-                Text(L("Points per input"))
+        return VStack(alignment:.leading,spacing:5) {
+            Picker(L("Points per input"),selection:Binding(get:{rx.recordPoints},set:{rx.selectPoints($0)})) {
                 ForEach(pointChoices,id:\.self) {n in
-                    Button {rx.selectPoints(n)} label:{
-                        if n==rx.recordPoints {Label(pointLabel(n),systemImage:"checkmark")}
-                        else {Text(verbatim:pointLabel(n))}
-                    }
+                    Text(verbatim:pointLabel(n)).tag(n)
                 }
-            } label:{
-                Text(verbatim:(displayedCount==rx.recordPoints ? "":L("Next record")+" · ")+pointCount(rx.recordPoints))
-                    .font(mono())
-            }.menuStyle(.borderlessButton).fixedSize()
-                .help(L("Points per input"))
-                .accessibilityIdentifier("desk.liveRef.pointMenu")
-                .disabled(rx.running || !controlsEnabled || row?.adcCheckNotice != nil)
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("desk.liveRef.pointMenu")
+            .disabled(rx.running || !controlsEnabled || row?.adcCheckNotice != nil)
+            if displayedCount != rx.recordPoints {
+                VStack(spacing:3) {
+                    LabeledContent(L("Display"),value:pointCount(displayedCount))
+                    LabeledContent(L("Next record"),value:pointCount(rx.recordPoints))
+                }.font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+            }
         }
     }
     private var positionAdjustable:Bool {rx.freePosition || !rx.fullSlot}
@@ -2547,29 +2552,35 @@ struct DeskLiveRefDetails:View {
             if rx.showing != nil && rx.busHistory==nil {
                 Button {rx.hold(!rx.held)} label:{
                     Label(rx.held ? L("Resume display"):L("Hold display"),systemImage:rx.held ? "play":"pause")
-                        .labelStyle(ToolbarLabelStyle())
+                        .labelStyle(ToolbarLabelStyle()).modifier(LiveActionLabel(secondary:true))
                 }.help(rx.held ? L("Resume display"):L("Hold display")).disabled(rx.stopping)
                     .accessibilityIdentifier("desk.liveRef.hold")
             }
             Button {rx.halt()} label:{
                 Label(console.liveSources.values.contains(rx.id) ? L("Stop both modules"):L("Stop"),systemImage:"stop.fill")
+                    .modifier(LiveActionLabel())
             }
                 .buttonStyle(.borderedProminent).tint(.red).disabled(rx.stopping)
                 .keyboardShortcut(.space,modifiers:[]).controlSize(.regular)
                 .accessibilityIdentifier("desk.liveRef.stop")
             }
         } else {
-            HStack {
-                Button(L("Single")) {startRecord(once:true)}
-                    .help(!rx.fullSlot && rx.dual ? L("Wait for one complete pair, then stop."):L("Wait for one verified edge, then stop."))
-                    .accessibilityIdentifier("desk.liveRef.single")
-                Button {startRecord(once:false)} label:{
-                    Label(runLabel(fills ? .fill:.circular),systemImage:"play.fill")
-                }.keyboardShortcut(.space,modifiers:[])
-                    .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.liveRef.run")
-                    .help(runHint)
-            }.controlSize(.regular).disabled(!recordReady)
+            idleActions
         }
+    }
+    private var idleActions:some View {
+        HStack(spacing:10) {
+            Button {startRecord(once:true)} label:{
+                Text(L("Single")).modifier(LiveActionLabel(secondary:true))
+            }
+                .help(!rx.fullSlot && rx.dual ? L("Wait for one complete pair, then stop."):L("Wait for one verified edge, then stop."))
+                .accessibilityIdentifier("desk.liveRef.single")
+            Button {startRecord(once:false)} label:{
+                Label(runLabel(fills ? .fill:.circular),systemImage:"play.fill").modifier(LiveActionLabel())
+            }.keyboardShortcut(.space,modifiers:[])
+                .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.liveRef.run")
+                .help(runHint)
+        }.controlSize(.regular).disabled(!recordReady)
     }
     @ViewBuilder private func duration(_ label:String,_ values:LiveBusHistory.Durations,_ hint:String)->some View {
         if let result=values.stats {
@@ -2732,36 +2743,6 @@ struct DeskLiveRefDetails:View {
         case .inconsistent:return L("Raw · inconsistent fit")
         default:return L("Raw · no verified improvement")
         }
-    }
-    private var playback:some View {
-        VStack(alignment:.leading,spacing:6) {
-            Text(L("RAM · {0} of {1}",rx.history.frames.count,rx.history.capacity)).foregroundStyle(DeskColor.muted)
-            if let view=rx.preview {
-                let frame=view.frame
-                if let pair=frame.pair {
-                    Text(verbatim:String(format:"Δ REF %.3f µs",pair.spacingNS/1000)).font(mono(11))
-                        .help(L("First REF to second START {0} µs. Pretrigger fill follows.",
-                                String(format:"%.3f",Double(pair.restartTicks)*0.0064)))
-                }
-                if let level=view.measuredAtRef {
-                    Text(verbatim:String(format:"T  %+.1f mV",level)).font(mono(11))
-                        .help(L("Measured at the hardware timestamp. The calibrated trip setting can differ."))
-                }
-            }
-            if rx.history.frames.count>1 {DeskRecordSlider(rx:rx)}
-            if !rx.windowed {
-                Button {rx.save()} label:{
-                    Label(L("Export CSV…"),systemImage:"square.and.arrow.up")
-                        .foregroundStyle(rx.canExport ? DeskColor.accent:DeskColor.muted)
-                        .padding(.horizontal,10).frame(height:26)
-                        .background(DeskColor.raised,in:RoundedRectangle(cornerRadius:6))
-                }
-                    .buttonStyle(.plain).disabled(!rx.canExport)
-                    .help(rx.presentation?.listener != nil ?
-                          L("Export four channels with separate time and correction columns for each module."):
-                          L("CSV preserves both raw channels and adds verified corrections in separate columns."))
-            }
-        }.lineLimit(1)
     }
     private var readings:some View {
         VStack(alignment:.leading,spacing:4) {

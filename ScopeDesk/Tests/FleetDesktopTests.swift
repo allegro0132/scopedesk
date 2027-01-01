@@ -399,7 +399,7 @@ enum FleetDesktopTests {
                 try await awaitState {receiver.canExport && receiver.preview?.frame.id==list.frames[7].id}
             }
             // The shared rate setting reaches an onboard record, too.
-            desk.triggerFullRate = !["deep-rates","fill","filled"].contains(name)
+            if !["deep-rates","fill","filled"].contains(name) {desk.selectTriggerRate(nil)}
             if name=="deep-rates" {desk.liveRate = .mb4;synced=(receiver,.mb4)}
             // Changing the trigger mode keeps the tab.
             if name.hasSuffix("acquire") || name=="deep-filled" {desk.triggerTab=0}

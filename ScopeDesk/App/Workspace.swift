@@ -60,6 +60,17 @@ struct ToolbarLabelStyle:LabelStyle {
     }
 }
 
+/// Keep corresponding Live controls aligned across trigger modes.
+struct LiveActionLabel:ViewModifier {
+    @Environment(\.toolbarWidth) private var width
+    var secondary=false
+
+    func body(content:Content)->some View {
+        content.lineLimit(1).minimumScaleFactor(0.75)
+            .frame(width:width<1700 ? (secondary ? 36:84):100,height:18)
+    }
+}
+
 private struct DeskPlotTabs:View {
     @ObservedObject var desk:DeskModel
 
@@ -436,7 +447,18 @@ struct DeskWorkspace: View {
         }
     }
 
-    @ViewBuilder private func sourceInfo(receiving:Bool,analysisMenu:AnyView?,sampleRateMenu:AnyView?) -> some View {
+    @ViewBuilder private var sampleRateInfo:some View {
+        let frame=desk.frame
+        // Onboard records keep one rate. Only the display skips samples.
+        let interval=desk.acquiredIntervalS
+        if frame.nominalClock, let dt=interval {
+            Text(L("Nominal · {0}",compact(1/dt,"S/s"))).font(mono()).foregroundStyle(DeskColor.amber)
+        } else {
+            Text(interval.map { compact(1 / $0, "S/s") } ?? L("Unknown clock")).font(mono())
+        }
+    }
+
+    @ViewBuilder private func sourceInfo(receiving:Bool,analysisMenu:AnyView?,hardwareTrigger:Bool) -> some View {
         let frame = desk.frame
         let origin = frame.metadata.origin
         HStack(spacing: 9) {
@@ -474,16 +496,10 @@ struct DeskWorkspace: View {
                         .help(L("Offset {1} bytes in hardware slot {0}. This is record 1 in the file. Sample indices start at the first sample of this transfer.", slot, offset))
                 }
             }
-            DeskDivider(vertical: true).frame(height: 13)
+            if !hardwareTrigger {DeskDivider(vertical: true).frame(height: 13)}
             let count=sampleCountText(desk.historyTrace?.span ?? frame.count)
             if let analysisMenu {analysisMenu} else {Text(count).font(mono())}
-            // Onboard records keep one rate. Only the display skips samples.
-            let interval=desk.acquiredIntervalS
-            if let sampleRateMenu {sampleRateMenu} else if frame.nominalClock, let dt=interval {
-                Text(L("Nominal · {0}",compact(1/dt,"S/s"))).font(mono()).foregroundStyle(DeskColor.amber)
-            } else {
-                Text(interval.map { compact(1 / $0, "S/s") } ?? L("Unknown clock")).font(mono())
-            }
+            if analysisMenu == nil {sampleRateInfo}
             if let width=frame.metadata.details["liveStride"] {
                 Text(L("1 in {0} samples",width)).foregroundStyle(DeskColor.accent)
                     .help(L("Levels use all samples. Timing, spectrum and waveform export use regularly spaced raw samples. Zoom in to avoid aliasing."))
@@ -693,7 +709,7 @@ struct DeskWorkspace: View {
     func signalWorkspace(receiving:Bool=false,hardwareAxes:HardwareTriggerAxes?=nil,hold:Binding<Bool>?=nil,analysisMenu:AnyView?=nil,sampleRateMenu:AnyView?=nil,progress:AnyView?=nil) -> some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                sourceInfo(receiving:receiving,analysisMenu:analysisMenu,sampleRateMenu:sampleRateMenu)
+                sourceInfo(receiving:receiving,analysisMenu:analysisMenu,hardwareTrigger:hardwareAxes != nil)
                     .layoutPriority(progress == nil ? 0:1)
                 if let progress {progress.frame(maxWidth:.infinity,alignment:.trailing)}
                 else {Spacer(minLength: 8)}
@@ -701,6 +717,9 @@ struct DeskWorkspace: View {
                     wordMenu
                 }
                 if desk.hasDDC { inputMenu }
+                if analysisMenu != nil {
+                    if let sampleRateMenu {sampleRateMenu} else {sampleRateInfo.lineLimit(1)}
+                }
                 historyMenu(hold:hold)
             }.frame(height: 25)
             if desk.plot == .time, let selected=desk.corrected {

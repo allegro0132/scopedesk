@@ -221,7 +221,7 @@ struct LiveRefSettings: Equatable, Sendable {
         guard io.key != UInt32.max,let d=UInt32(exactly:io.divider),pxieTriggerDivider(d) != 0,
               io.divider==1 || (batch && hold && quarter>0 && !diagnostic && !io.drives &&
                   io.clockInput==nil && io.dcSlot==nil && io.bus==nil && !io.clockPilot &&
-                  !io.stepPilot && io.bandwidth==20),
+                  !io.stepPilot && io.frontPreset != nil),
               !io.stepPilot || (input==1 && !rising && steps==16 && points==65536 && quarter==2 && !dual &&
                   diagnostic && !hold && batch && hysteresis == .automatic && correction==nil),
               !io.clockPilot || (input==0 && rising && steps==60 && points==65536 && quarter==2 && !dual &&

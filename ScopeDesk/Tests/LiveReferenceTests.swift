@@ -1114,6 +1114,14 @@ import Foundation
             let d=rate.divisor
             var s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:4096,hold:true,batch:true,quarter:2)
             s.io.divider=d
+            for band:UInt32 in [175,300] {
+                var wide=s
+                wide.io.bandMHz=band
+                precondition(wide.choice != nil && !RecordRing.supports(wide))
+                precondition(wide.route == (UInt64(0x52460000|d)<<32 | UInt64(pxieLiveIOWithBand(0,band))))
+                wide.io.clockOut=true
+                precondition(wide.choice==nil)
+            }
             let decoder=try LiveRefDecoder(s,front:config)
             precondition(s.route==UInt64(0x52460000|d)<<32 && s.leadTicks==612*d)
             let t=AnalogTiming(digitalStart:1,reference:UInt64(1+700*d),divisor:d)!

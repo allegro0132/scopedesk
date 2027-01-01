@@ -413,7 +413,53 @@ import SwiftUI
         try await wait("Canvas") {canvas(host) != nil}
         precondition(canvas(host)===model && model.viewport==zoom)
     }
+    static func historyZoom() async throws {
+        let sampler=HistorySampler()
+        for n in [16384,262144] {
+            for divisor in [1,50] {
+                let s=settings(n,divider:divisor),f=frame(s,3,prior:nil)
+                let deep=MemoryRecord(f)
+                for span in [0..<n,113..<8304,123..<342,(n-99)..<n,(n-1)..<n] {
+                    let view=try await sampler.read(f,deep:deep,other:deep==nil ? f:nil,range:span)
+                    if span.count==n {
+                        var motion=HistoryMotion()
+                        motion.zoom(n,anchor:0.25,delta:0.5,began:true,ended:false)
+                        motion.zoom(n,anchor:0.8,delta:0.5,began:false,ended:true)
+                        let zoom=motion.viewport(n)
+                        precondition(zoom.range.count==n/2 && zoom.index(at:0.25)==n/4)
+                        func scroll(_ x:Double,_ y:Double,_ began:Bool,_ inertia:Bool=false) {
+                            motion.scroll(n,view:view,automatic:true,location:CGPoint(x:200,y:125),
+                                          size:CGSize(width:800,height:400),dx:x,dy:y,began:began,momentum:inertia)
+                        }
+                        scroll(-200,2,true)
+                        precondition(motion.viewport(n).range.lowerBound==zoom.range.lowerBound+n/8)
+                        scroll(-800,0,false,true)
+                        precondition(motion.viewport(n).range.upperBound==n)
+                        scroll(0,120,true)
+                        scroll(300,120,false,true)
+                        precondition(motion.vertical[deep==nil ? 1:0]?.gain==2 && motion.vertical.count==1)
+                        precondition(motion.viewport(n).range.upperBound==n)
+                        motion.smartZoom(n,anchor:0.5)
+                        precondition(motion.viewport(n).travel==0 && motion.vertical.isEmpty)
+                    }
+                    let first=Int(view.firstSample),end=Int(view.endSample)
+                    precondition(first<=span.lowerBound && end>=span.upperBound && end<=n)
+                    let width=(end-first)/view.columns.count
+                    precondition((view.detail != nil)==(width==1))
+                    precondition((view.crossing != nil)==span.contains(s.visibleBefore))
+                    for j in stride(from:0,to:view.columns.count,by:17) {
+                        let start=first+j*width
+                        let codes=(start..<(start+width)).map {code(1,$0,3,s.visibleBefore)}
+                        let t=view.columns[j]
+                        precondition(Int(t.lo1)==codes.min() && Int(t.hi1)==codes.max())
+                        if deep==nil {precondition(view.other?[j].lo1==t.lo1)}
+                    }
+                }
+            }
+        }
+    }
     static func run() async throws {
+        try await historyZoom()
         geometry()
         try await pages()
         try short()

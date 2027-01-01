@@ -56,8 +56,7 @@ extension RecordRing.Progress.Stage {
     }
 }
 
-/// The stage of a long record with its bar. The Acquire tab shows it, and
-/// so does the row above the waveform, for every inspector tab and plot.
+/// The progress of a long record in the row above the waveform.
 struct DeskRecordProgress:View {
     /// A short record passes a stage in milliseconds. Keep the last one that
     /// lasted, so that a fast rearm does not flicker.

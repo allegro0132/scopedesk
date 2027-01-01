@@ -623,6 +623,13 @@ int main(int argc,char **argv) {
         }
         q.io=pxieLiveIOKey(0,0,0,1,0);
         assert(q.valid() && !q.passiveInput());
+        q.divider=15;
+        assert(!q.inputOnly());
+        for (unsigned band:{175u,300u}) {
+            q.io=pxieLiveIOWithBand(0,band);
+            assert(q.inputOnly() && !q.automaticReference() && !q.passiveInput());
+        }
+        q.divider=1;
         q.io=0;
         q.test=true;
         q.hold=false;
@@ -676,6 +683,13 @@ int main(int argc,char **argv) {
     frontIOTests(cal,file);
     for (unsigned band:{175u,300u}) {
         auto wide=frontCheck(cal,1000,band);
+        for (unsigned factor=2;factor<=2500;++factor) if (pxieTriggerDivider(factor)) {
+            lr::Journal divided{};
+            analog::sense::HeldFront receiver{};
+            test(cal,wide,divided,16,0,true,true,false,0,nullptr,false,9,
+                 &receiver,true,1000,nullptr,3,0,band,false,factor);
+            assert(divided.ordinal==1 && !receiver.active);
+        }
         for (unsigned ch:{0u,1u}) for (bool rise:{false,true}) {
             const auto key=pxieInputSetpoint(1000,rise?-16:16,ch,rise,PXIeStampAPI);
             const auto ticket=PXIeLiveRefSpan(1,key,16);

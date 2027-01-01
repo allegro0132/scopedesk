@@ -2713,9 +2713,20 @@ final class DeskModel: ObservableObject {
         hardwareCanvas=true
     }
     #endif
-    var triggerFullRate=false
+    // A hardware record can use rates that rolling DMA cannot sustain.
+    private var triggerDividerOverride:Int?
+    var triggerDivider:Int {triggerDividerOverride ?? liveRate.divisor}
+    func selectTriggerRate(_ rate:RollingRate?) {
+        guard let rate else {triggerDividerOverride=1;return}
+        if RollingRate.choices(paired:liveCard=="AB",version:liveTarget?.version).contains(rate) {
+            triggerDividerOverride=nil
+            liveRate=rate
+        } else {
+            triggerDividerOverride=rate.divisor
+        }
+    }
     @Published var liveRate=RollingRate.mb200 {
-        didSet {if oldValue != liveRate {triggerFullRate=false}
+        didSet {if oldValue != liveRate {triggerDividerOverride=nil}
             if liveCapacity<liveRate.minimumWindowMiB {liveCapacity=liveRate.minimumWindowMiB}}
     }
     @Published var liveCapacity=128

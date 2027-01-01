@@ -173,3 +173,70 @@ struct RecordShape:Equatable,Sendable {
         window.range(points,place:place,trigger:Int(trigger.rounded()))
     }
 }
+
+/// Read only the visible portion of History. Serialize expensive reads so
+/// successive pinch events never launch competing scans of a 2 GiB slot.
+actor HistorySampler {
+    private var overview:(id:UUID,tiles:[PXIeRollingTile])?
+
+    private func columns(_ record:any RecordSamples,_ range:Range<Int>,_ width:Int)throws->[PXIeRollingTile] {
+        if width<4096 {return try record.summary(range,width:width)}
+        if overview?.id != record.identity {
+            overview=(record.identity,try record.summary(0..<record.points,width:4096))
+        }
+        let base=overview!.tiles
+        return stride(from:range.lowerBound,to:range.upperBound,by:width).map {first in
+            let i=first/4096
+            var tile=base[i]
+            for j in (i+1)..<min(base.count,i+width/4096) {tile.include(base[j])}
+            return tile
+        }
+    }
+
+    private func samples(_ frame:LiveRefFrame,_ range:Range<Int>,_ width:Int)->[PXIeRollingTile] {
+        let divided=frame.settings.io.divider>1
+        return frame.bytes.withUnsafeBytes {raw in
+            if width>1 {
+                var tiles=[PXIeRollingTile](repeating:.init(),count:range.count/width)
+                let first=(raw.baseAddress!+range.lowerBound*4).assumingMemoryBound(to:Int16.self)
+                _=PXIeDeepEnvelope(first,&tiles,UInt32(tiles.count),UInt32(width),divided)
+                return tiles
+            }
+            func code(_ n:Int,_ ch:Int)->Int16 {
+                let index=n/2*4+(divided ? n%2*2+ch:ch*2+n%2)
+                return Int16(littleEndian:raw.loadUnaligned(fromByteOffset:index*2,as:Int16.self))>>6
+            }
+            return range.map {n in
+                let a=code(n,0),b=code(n,1)
+                return PXIeRollingTile(lo0:a,hi0:a,lo1:b,hi1:b,sum0:0,sum1:0,squares0:0,squares1:0,first0:a,first1:b)
+            }
+        }
+    }
+
+    func read(_ frame:LiveRefFrame,deep:(any RecordSamples)?,other:LiveRefFrame?,
+              range:Range<Int>)throws->RollingMemory.View {
+        try Task.checkCancellation()
+        let points=deep?.points ?? frame.points,trigger=deep?.triggerSample ?? frame.zero
+        guard !range.isEmpty,range.lowerBound>=0,range.upperBound<=points,
+              deep != nil || frame.hit,other.map({$0.points==points && $0.hit}) ?? true else {throw RecordRing.invalid}
+        let width=range.count<=4096 ? 1:RecordEnvelope.columnWidth(range.count,columns:4096)
+        let first=range.lowerBound/width*width,end=min(points,(range.upperBound+width-1)/width*width)
+        let visible=first..<end
+        let tiles:[PXIeRollingTile]
+        if let deep {
+            if width==1 {
+                let start=first/2*2
+                let slice=try deep.frame(first:start,count:(end+1)/2*2-start)
+                tiles=samples(slice,(first-start)..<(end-start),1)
+            } else {tiles=try columns(deep,visible,width)}
+        } else {tiles=samples(frame,visible,width)}
+        let peer=other.map {samples($0,visible,width)}
+        let span=width==1 ? max(1,visible.count-1):visible.count
+        let x=(trigger-Double(first))/Double(span)
+        let progress=RollingMemory.Progress(bytes:UInt64(points*4),retained:points*4,capacity:points*4,frames:1,
+                                            highWater:0,backlog:nil,elapsedUS:0,stopping:false)
+        return RollingMemory.View(progress:progress,firstSample:UInt64(first),endSample:UInt64(end),columns:tiles,
+                                  detail:width==1 ? RollingDetail(samples:tiles.count):nil,
+                                  crossing:(0...1).contains(x) ? x*Double(tiles.count-1):nil,other:peer)
+    }
+}

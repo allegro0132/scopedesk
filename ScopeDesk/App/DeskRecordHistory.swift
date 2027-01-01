@@ -152,11 +152,73 @@ struct DeskRecordSelector:View {
     }
 }
 
+/// History has its own viewport. Navigating it never edits the analysis window.
+struct HistoryMotion {
+    private enum Axis {case time,channel(Int)}
+    private var pan=ScopePan()
+    private var axis:Axis?
+    private var pinch:TimeZoomMotion?
+    private var magnification=1.0
+    private(set) var horizontal:ScopeViewport?
+    var vertical=[Int:DeskModel.Vertical]()
+
+    func viewport(_ points:Int)->ScopeViewport {
+        let bounds=0..<points
+        if let horizontal,horizontal.bounds==bounds {return horizontal}
+        return ScopeViewport(bounds)
+    }
+    mutating func smartZoom(_ points:Int,anchor:Double) {
+        var next=viewport(points)
+        if next.travel>0 || !vertical.isEmpty {self=Self();return}
+        next.magnify(2,anchor:anchor)
+        horizontal=next
+    }
+    mutating func zoom(_ points:Int,anchor:Double,delta:Double,began:Bool,ended:Bool) {
+        if began || pinch==nil {
+            pinch=TimeZoomMotion(origin:viewport(points),anchor:anchor,triggerAnchor:nil,centered:false,pan:nil)
+            magnification=1
+        }
+        magnification=max(0.001,magnification+delta)
+        horizontal=pinch?.view(magnification)
+        if ended {pinch=nil}
+    }
+    mutating func scroll(_ points:Int,view:RollingMemory.View,automatic:Bool,location:CGPoint,size:CGSize,
+                         dx:Double,dy:Double,began:Bool,momentum:Bool) {
+        if began {pan=ScopePan();axis=nil}
+        guard dx != 0 || dy != 0 else {return}
+        if axis==nil {
+            guard !momentum else {return}
+            let count=view.other==nil ? 2:4
+            let lane=min(count-1,max(0,Int(location.y/size.height*Double(count))))
+            axis=abs(dx)>abs(dy) ? .time:.channel(lane)
+        }
+        switch axis {
+        case .time:
+            var next=viewport(points)
+            pan.move(&next,deltaX:dx,width:size.width)
+            horizontal=next
+        case .channel(let lane):
+            guard !momentum,dy != 0 else {return}
+            var style=vertical[lane] ?? .init()
+            if style.baseDivision==nil {
+                let tiles=lane<2 ? view.columns:(view.other ?? [])
+                guard !tiles.isEmpty else {return}
+                let low=tiles.reduce(511) {min($0,Int(lane%2==0 ? $1.lo0:$1.lo1))}
+                let high=tiles.reduce(-512) {max($0,Int(lane%2==0 ? $1.hi0:$1.hi1))}
+                style.center=automatic ? Double(high+low)/2:0
+                style.baseDivision=automatic ? Double(max(16,high-low)):1024
+            }
+            style.zoom(delta:dy,division:style.baseDivision ?? 1024)
+            vertical[lane]=style
+        case nil:break
+        }
+    }
+}
+
 /// The complete record, as History shows the complete memory of a software
 /// trigger. The marked part is what the canvas gets.
 struct DeskRecordHistory:View {
     private struct Wave {
-        let key:UUID
         let view:RollingMemory.View
         let scales:[CenteredLevels.Scale]
         let card,peer:String
@@ -176,39 +238,67 @@ struct DeskRecordHistory:View {
     private var linked:Bool {rx.busHistory != nil}
     private var state:String {rx.running && rx.held ? L("Display held"):rx.status}
 
-    private func load() async {
-        guard let key else {wave=nil;return}
+    private struct Request:Equatable {
+        let key:UUID?
+        let range:Range<Int>
+    }
+    @State private var sampler=HistorySampler()
+    @State private var motion=HistoryMotion()
+    private var viewport:ScopeViewport {motion.viewport(rx.recordShape.points)}
+    private var visible:Range<Int> {
+        guard let view=wave?.view,view.endSample<=rx.recordShape.points else {return viewport.range}
+        return Int(view.firstSample)..<Int(view.endSample)
+    }
+    private func reset() {motion=HistoryMotion()}
+
+    private func track(_ event:NSEvent,_ point:CGPoint,_ size:CGSize)->Bool {
+        guard let view=wave?.view else {return false}
+        let points=rx.recordShape.points,anchor=point.x/size.width
+        switch event.type {
+        case .smartMagnify:
+            motion.smartZoom(points,anchor:anchor)
+        case .magnify:
+            motion.zoom(points,anchor:anchor,delta:event.magnification,began:event.phase.contains(.began),
+                        ended:event.phase.contains(.ended) || event.phase.contains(.cancelled))
+        case .scrollWheel:
+            guard event.hasPreciseScrollingDeltas else {return false}
+            let momentum = !event.momentumPhase.isEmpty
+            motion.scroll(points,view:view,automatic:automatic,location:point,size:size,dx:event.scrollingDeltaX,
+                          dy:event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY:event.scrollingDeltaY,
+                          began:event.phase.contains(.began) || (event.phase.isEmpty && !momentum),momentum:momentum)
+        default:return false
+        }
+        return true
+    }
+
+    private func load(_ request:Request) async {
         let deep=rx.windowedRecord,shown=rx.presentation
+        guard request.key != nil,let frame=deep?.arm ?? shown?.source.frame else {wave=nil;return}
+        let other=deep==nil ? shown?.listener?.frame:nil
         do {
-            let next=try await Task.detached(priority:.userInitiated) { () throws -> Wave? in
-                if let deep {
-                    return Wave(key:key,view:RecordEnvelope.view(try RecordEnvelope.tiles(deep),points:deep.points,trigger:deep.triggerSample),
-                                scales:deep.arm.scales,card:Self.name(deep.arm.settings.id),peer:"")
-                }
-                guard let frame=shown?.source.frame else {return nil}
-                let other=shown?.listener?.frame
-                return Wave(key:key,view:RecordEnvelope.view(RecordEnvelope.tiles(frame),points:frame.points,trigger:frame.zero,
-                                                             other:other.map(RecordEnvelope.tiles)),
-                            scales:frame.scales+(other?.scales ?? []),card:Self.name(frame.settings.id),peer:other.map {Self.name($0.settings.id)} ?? "")
-            }.value
+            let view=try await sampler.read(frame,deep:deep,other:other,range:request.range)
             guard !Task.isCancelled else {return}
-            wave=next
+            wave=Wave(view:view,scales:frame.scales+(other?.scales ?? []),card:Self.name(frame.settings.id),
+                      peer:other.map {Self.name($0.settings.id)} ?? "")
             failure=nil
         } catch {if !Task.isCancelled {failure=error.scopeDescription}}
     }
 
     private var times:some View {
-        let shape=rx.recordShape
+        let shape=rx.recordShape,range=visible
+        func time(_ n:Int)->String {
+            let seconds=shape.seconds(Double(n)-shape.trigger)
+            return (seconds>0 ? "+":"")+compact(seconds,"s",digits:7)
+        }
         return HStack {
-            Text(verbatim:compact(-shape.seconds(shape.trigger),"s"))
+            Text(verbatim:time(range.lowerBound))
             Spacer()
-            Text(verbatim:sampleCountText(shape.points)+" · "+compact(shape.seconds(Double(shape.points)),"s")+" · "+compact(1e9/shape.sampleNS,"S/s"))
+            Text(verbatim:sampleCountText(range.count)+" · "+compact(shape.seconds(Double(range.count)),"s")+" · "+compact(1e9/shape.sampleNS,"S/s"))
             Spacer()
-            Text(verbatim:"+"+compact(shape.seconds(Double(shape.points)-shape.trigger),"s"))
+            Text(verbatim:time(range.upperBound))
         }.monospacedDigit().font(.caption).foregroundStyle(DeskColor.muted)
             .help(L("Time from the hardware trigger."))
     }
-
     private var windowControls:some View {
         let shape=rx.recordShape,range=shape.range(rx.window)
         return VStack(alignment:.leading,spacing:9) {
@@ -218,14 +308,17 @@ struct DeskRecordHistory:View {
             Button(L("Move window to trigger")) {rx.window.start=nil}.controlSize(.small)
                 .disabled(rx.window.start==nil || range.count==shape.points)
                 .accessibilityIdentifier("desk.record.trigger")
-            Text(L("Drag on the waveform to move the window. Analyze shows this part on the canvas."))
+            Text(L("Pinch to zoom. Swipe with two fingers horizontally to pan or vertically to scale a channel. Drag to move the analysis window. Press ⌘0 for the whole record."))
                 .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
         }
     }
 
     var body:some View {
         let shape=rx.recordShape,range=shape.range(rx.window)
-        let part=Double(range.lowerBound)/Double(shape.points)...Double(range.upperBound)/Double(shape.points)
+        let shown=visible,selection=range.clamped(to:shown)
+        let start=Double(selection.lowerBound-shown.lowerBound)/Double(shown.count)
+        let end=Double(selection.upperBound-shown.lowerBound)/Double(shown.count)
+        let request=Request(key:key,range:viewport.range)
         VStack(spacing:0) {
             HStack(spacing:12) {
                 Image(systemName:"waveform.path").font(.title2).foregroundStyle(DeskColor.accent)
@@ -242,15 +335,23 @@ struct DeskRecordHistory:View {
             HStack(spacing:0) {
                 VStack(alignment:.leading,spacing:12) {
                     HStack(spacing:12) {
-                        Text(L("Whole record")).font(.headline)
+                        Button(action:reset) {Text(L("Whole record")).font(.headline)}
+                            .buttonStyle(.plain).keyboardShortcut("0",modifiers:.command)
+                            .foregroundStyle(viewport.travel>0 || !motion.vertical.isEmpty ? DeskColor.accent:DeskColor.ink)
+                        if viewport.travel>0 {Text(verbatim:compact(viewport.zoom)+"×").font(mono(11))}
                         if rx.history.frames.count>1 {DeskRecordSelector(rx:rx)}
                         Spacer()
                         progress
                         WaveformUnitPicker().labelsHidden().frame(width:95)
                         Toggle(L("Auto scale"),isOn:$automatic)
+                            .onChange(of:automatic) {_ in motion.vertical.removeAll()}
                     }.controlSize(.small).frame(height:25)
                     DeskLivePlot(view:wave?.view,automatic:automatic,card:wave?.card ?? "A",scales:wave?.scales,sine:nil,
-                                 marker:linked || wave==nil ? nil:part,choose:{rx.moveWindow(to:$0)},peer:wave?.peer ?? "B")
+                                 marker:linked || wave==nil || selection.isEmpty ? nil:start...end,
+                                 choose:{fraction in
+                                     rx.moveWindow(to:(Double(shown.lowerBound)+fraction*Double(shown.count))/Double(shape.points))
+                                 },peer:wave?.peer ?? "B",vertical:motion.vertical,selectable:!linked && wave != nil)
+                        .background(PlotTrackpad(history:track))
                         .frame(minHeight:224)
                     times
                     if let text=failure ?? rx.message {
@@ -284,7 +385,8 @@ struct DeskRecordHistory:View {
                 }.frame(width:322).background(DeskColor.panel)
             }
         }
-        .task(id:key) {await load()}
+        .onChange(of:shape.points) {_ in reset()}
+        .task(id:request) {await load(request)}
     }
 }
 #endif
