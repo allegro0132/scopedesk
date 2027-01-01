@@ -297,7 +297,7 @@ final class DeskScopeGroup: ObservableObject {
         issue=nil
         reconcile(console)
     }
-    /// The member edited in the rolling inspector is also the proposed
+    /// The member edited in Devices is also the proposed
     /// pulse source. Never redirect a rate change from a disabled listener.
     func changeStream(_ id:FleetBinding,console:DeskFleetConsole,rate:RollingRate?=nil,window:Int?=nil) {
         let plan=console.selected

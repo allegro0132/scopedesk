@@ -4,6 +4,7 @@ extension RollingTests {
     /// Optional high-memory check. Use the real allocation policy and no
     /// files. Keep a formula for the expected data instead of a shadow ring.
     static func capacities() throws {
+        precondition(RollingRate.allCases.allSatisfy {$0.windowSizes.last == 2048})
         var total=0
         for rate in [RollingRate.mb4,.mb200] {
             for size in rate.windowSizes where rate == .mb200 || size<16 {

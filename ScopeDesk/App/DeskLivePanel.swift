@@ -634,13 +634,6 @@ struct DeskLivePanel:View {
 
     @ViewBuilder private var feedControls:some View {
         if capture != nil {
-            if let memory=activeMemory {
-                HStack {
-                    Text(L("Live history cache"))
-                    Spacer()
-                    memoryWindow(memory,storage(UInt64(display.progress?.retained ?? 0)))
-                }
-            }
             groupControls
             if let rec=recording {
                 Text(L("History")).font(.headline)
@@ -744,6 +737,9 @@ struct DeskLivePanel:View {
         .onChange(of:buffer.map(ObjectIdentifier.init)) { _ in sineChannel = -1;sineAnswer=nil }
         .onChange(of:points) { _ in sineChannel = -1 }
         .onChange(of:showPoints) { _ in sineChannel = -1 }
+        .onChange(of:activeMemory?.capacity) { _ in
+            if capture != nil,let memory=activeMemory {held=false;refresh(memory)}
+        }
         .onChange(of:active) { _ in held=false;fraction=1;selected=1;refresh(buffer) }
         .onChange(of:desk.streamClip.map(ObjectIdentifier.init)) { clip in
             if clip != nil {showClip=true}
@@ -1025,13 +1021,7 @@ struct DeskLivePanel:View {
         Task { @MainActor in
             defer {resizing=false}
             do {
-                #if PXIE_NATIVE_DESK && os(macOS)
-                if let capture,let member=capture.current {
-                    try await capture.console.resize(memory,on:member,size:size)
-                } else {try await resizeDirect(memory,size:size)}
-                #else
                 try await resizeDirect(memory,size:size)
-                #endif
                 guard activeMemory===memory else {return}
                 held=false
                 clipError=nil

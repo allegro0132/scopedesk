@@ -221,13 +221,24 @@ struct DeskScopeAcquisition:View {
             if hardware {joint}
             else if plan.buffer != nil {
                 Button(L("Use rolling memory")) {console.edit {$0.buffer=nil}}.disabled(running)
-            } else {
-                if plan.members.count>1 {
-                    Text(shared ? L("PXI_Clk10 · One source, all listeners armed before the pulse. Phase needs a common signal."):
-                        L("Independent rates. Each trace ends at its own newest sample."))
-                        .foregroundStyle(DeskColor.muted).font(.caption).fixedSize(horizontal:false,vertical:true)
+            } else if let run=console.running[plan.id] {
+                TimelineView(.periodic(from:.now,by:0.5)) {_ in
+                    ForEach(plan.ordered) {member in
+                        let id=member.id
+                        if let memory=run.memories[id] {
+                            let progress=memory.progress
+                            HStack {
+                                Text(verbatim:id.label)
+                                ProgressView(value:Double(progress.retained),total:Double(progress.capacity))
+                                Text(verbatim:String(format:"%.1f MB/s",progress.throughput)).font(mono(11))
+                                if !shared && !run.finished.contains(id) {
+                                    Button(L("Stop module")) {run.stop(id)}
+                                }
+                            }
+                            if let failure=run.failures[id] {Text(verbatim:failure).foregroundStyle(DeskColor.amber)}
+                        }
+                    }
                 }
-                ForEach(plan.ordered) {member in streamMember(member).id(member.id)}
             }
             ForEach(console.plans.filter {$0.id != plan.id}) {other in
                 Button(L("Stop {0}",other.name)) {console.stop(other.id)}
@@ -259,47 +270,6 @@ struct DeskScopeAcquisition:View {
             }.accessibilityIdentifier("scope.recordings")
         }
     }
-    private func streamMember(_ member:FleetPlan.Member)->some View {
-        let id=member.id
-        let row=console.rows.first {$0.id==id}
-        let focused=scope.focus(plan)==id && plan.members.count>1
-        let choices=RollingRate.choices(paired:shared,version:row?.version)
-        return VStack(alignment:.leading,spacing:9) {
-            HStack {
-                Text(verbatim:id.label+"  ·  PXIe-5160").font(mono(12,.semibold))
-                    .foregroundStyle(focused ? DeskColor.accent:DeskColor.ink)
-                Spacer()
-                if plan.source==id {Text(L("Source")).foregroundStyle(DeskColor.accent)}
-            }
-            if let run=console.running[plan.id],let memory=run.memories[id] {
-                TimelineView(.periodic(from:.now,by:0.25)) {_ in
-                    let p=memory.progress
-                    ProgressView(value:Double(p.retained),total:Double(p.capacity))
-                    HStack {
-                        Text(verbatim:String(format:"%.1f MB/s",p.throughput)).font(mono(11))
-                        Spacer()
-                        if !shared && !run.finished.contains(id) {
-                            Button(L("Stop module")) {run.stop(id)}
-                        }
-                    }
-                    if let text=run.failures[id] {Text(verbatim:text).foregroundStyle(DeskColor.amber)}
-                }
-            }
-            Picker(L("Sample rate"),selection:Binding(get:{
-                running ? member.rate:scope.suggestedRate(plan,member:id) ?? member.rate
-            },set:{scope.changeStream(id,console:console,rate:$0)})) {
-                ForEach(choices,id:\.self) {r in Text(verbatim:compact(r.samplesPerSecond,"S/s",digits:5)).tag(r)}
-            }.disabled(running || (shared && plan.source != id))
-            Picker(L("RAM window"),selection:Binding(get:{member.windowMiB},set:{scope.changeStream(id,console:console,window:$0)})) {
-                ForEach(member.rate.windowSizes,id:\.self) {n in Text(verbatim:"\(n) MiB").tag(n)}
-            }.disabled(running || (shared && plan.source != id))
-            Text(verbatim:compact(Double(member.windowMiB<<18)/member.rate.samplesPerSecond,"s")+"  ·  " +
-                 String(format:"%.1f MB/s",member.rate.bytesPerSecond/1e6)).font(mono(11)).foregroundStyle(DeskColor.muted)
-        }.padding(12).background(DeskColor.background,in:RoundedRectangle(cornerRadius:8))
-            .overlay(RoundedRectangle(cornerRadius:8)
-                .stroke(focused ? DeskColor.accent.opacity(0.48):Color.clear).allowsHitTesting(false))
-    }
-
     private func edge<T>(_ member:FleetPlan.Member,_ key:WritableKeyPath<FleetPlan.Edge,T>)->Binding<T> {
         Binding(get:{(member.edge ?? .zero)[keyPath:key]},set:{value in
             console.editEdge(member.id) {$0[keyPath:key]=value}

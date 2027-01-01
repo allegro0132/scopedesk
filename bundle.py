@@ -17,7 +17,7 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
 FLEET = os.getenv('TOPAZ_FLEET') == '1'
 # Both halves must advertise the single-input converter protocol.
-FLEET_BUILDS = {'APPL': '434', 'DEXT': '434'}
+FLEET_BUILDS = {'APPL': '435', 'DEXT': '435'}
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')
@@ -94,9 +94,9 @@ def refresh_desk(app):
         stock = info.get("CFBundleVersion")
         if probe_build == FLEET_BUILDS["DEXT"] and stock == probe_build:
             info["CFBundleVersion"] = FLEET_BUILDS["APPL"]
-        elif probe_build == "420" and stock in {str(n) for n in range(420, 432)}:
+        elif probe_build == "420" and stock in {str(n) for n in range(420, 434)}:
             # A desk-only refresh cannot add converter mode to v420.
-            info["CFBundleVersion"] = "432"
+            info["CFBundleVersion"] = "434"
     documents = desk_document_types()
     info.update(CFBundleName="ScopeDesk", CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns",
                 CFBundleDocumentTypes=documents["CFBundleDocumentTypes"],

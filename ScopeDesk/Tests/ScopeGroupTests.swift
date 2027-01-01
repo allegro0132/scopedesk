@@ -248,6 +248,15 @@ import SwiftUI
         scope.select(row.id,console:panel)
         precondition(scope.activeInputs(panel.selected).count==3 && scope.analysisInput(panel.selected)==key)
         precondition(scope.activeInputs(panel.selected,rolling:true).count==4)
+        // Both controls share the hardware page. A software stream edit
+        // must not change the ADC clock, trigger source or hardware depth.
+        let before=rx.settings
+        scope.changeStream(row.id,console:panel,rate:.mb200)
+        scope.changeStream(row.id,console:panel,window:2048)
+        scope.reconcile(panel)
+        let rolling=panel.selected.members.first {$0.id==row.id}!
+        precondition(rolling.rate == .mb200 && rolling.windowMiB==2048 && rx.settings==before &&
+                     rx.rateHz==5e9 && !rx.running && !panel.usingHardware)
         scope.choose(.shared,console:panel)
         precondition(scope.mode(panel.selected) == .independent)
         ordinary.selectPoints(4096)

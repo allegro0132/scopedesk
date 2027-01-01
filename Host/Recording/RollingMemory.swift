@@ -291,7 +291,7 @@ struct RollingDetail:Equatable,Sendable {
 /// work queue grows with run time. A tail stays outside the visible ring
 /// until both full head copies agree. Absolute group numbers never wrap.
 final class RollingMemory: @unchecked Sendable {
-    static let sizes=[1,2,4,8,16,32,64,128,256,512,1024]
+    static let sizes=[1,2,4,8,16,32,64,128,256,512,1024,2048]
     static var invalid:ScopeError {ScopeError("Invalid live capture data, read/write order or device state")}
     static let tile=Int(PXIeRollingTileBytes)
     let rate:RollingRate
