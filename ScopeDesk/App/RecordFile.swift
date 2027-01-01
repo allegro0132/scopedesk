@@ -373,3 +373,53 @@ enum RecordFile {
         return history
     }
 }
+
+extension QuadReference {
+    /// Keep at most four small reference records. The report can be encoded
+    /// independently. Neither measurement nor a successful fit writes a file.
+    struct Measurement:Sendable {
+        typealias Arm=(frames:[LiveRefFrame],counters:RecordRing.Counters)
+        private let first:Arm
+        private var rearm:Arm?
+        private(set) var survey:Survey
+        var count:Int {first.frames.count+(rearm?.frames.count ?? 0)}
+
+        init(_ s:LiveRefSettings,_ initial:Arm)throws {
+            survey=try Survey(s,frames:initial.frames)
+            first=initial
+        }
+        mutating func confirm(_ s:LiveRefSettings,_ next:Arm)throws {
+            try survey.confirm(s,frames:next.frames)
+            rearm=next
+        }
+
+        /// The original single-arm export remains a plain record folder.
+        /// Publish both arms together for a repeated check. Each subfolder
+        /// reopens on its own and carries the unmodified raw DMA columns.
+        func save(in root:URL)throws->URL {
+            guard count>0 else {throw RecordRing.invalid}
+            func write(_ arm:Arm,_ parent:URL)throws->URL {
+                var history=LiveRefHistory(capacity:buffer.limit,policy:.fill)
+                try history.append(arm.frames,arm.counters,seconds:Double(arm.counters.armedUS)*1e-6)
+                return try RecordFile.save(history,in:parent)
+            }
+            guard let rearm,!rearm.frames.isEmpty else {return try write(first,root)}
+            try RecordStorage.prepare(at:root,bytes:count*65536*4)
+            let fs=FileManager.default,tag=UUID().uuidString
+            let part=root.appendingPathComponent(".partial-\(tag)",isDirectory:true)
+            let name="Quad-\(survey.binding.label)-CH\(survey.input)-\(survey.bandwidthMHz)MHz-\(tag.prefix(8))"
+            let output=root.appendingPathComponent(name,isDirectory:true)
+            try fs.createDirectory(at:part,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+            do {
+                for (arm,name) in [(first,"first"),(rearm,"rearm")] {
+                    try fs.moveItem(at:write(arm,part),to:part.appendingPathComponent(name,isDirectory:true))
+                }
+                let json=JSONEncoder()
+                json.outputFormatting=[.sortedKeys,.prettyPrinted]
+                try json.encode(survey).write(to:part.appendingPathComponent("report.json"),options:.withoutOverwriting)
+                try fs.moveItem(at:part,to:output)
+                return output
+            } catch {try? fs.removeItem(at:part);throw error}
+        }
+    }
+}

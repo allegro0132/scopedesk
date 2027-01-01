@@ -437,8 +437,12 @@ static AnalogCal calibration() {
 
 // Header, receipts, samples and reply exactly as the driver leaves them, in
 // the order of publication. The Swift test plays them back through a ring.
-static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false,bool quad=false) {
-    if (quad) oneChannelRows(cal);
+static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false,unsigned quadBand=0) {
+    const bool quad=quadBand!=0;
+    if (quad) {
+        cal=withBands(cal);
+        oneChannelRows(cal);
+    }
     cal.elapsed=7011;
     std::ofstream file(path,std::ios::binary);
     const auto write=[&](const auto &x) {file.write(reinterpret_cast<const char*>(&x),sizeof x);};
@@ -499,11 +503,11 @@ static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false,bool qua
         // Emit both reference arms before ordinary mixed-depth captures.
         for (unsigned input:{0u,1u}) {
             Setup s;
-            s.tiles=16;s.level=50;s.input=input;s.io=pxieLiveOneKey(input,20);
+            s.tiles=16;s.level=50;s.input=input;s.io=pxieLiveOneKey(input,quadBand);
             for (int arm=0;arm<2;++arm) selected.push_back({s,2000,0,400,0,true,2});
         }
         for (unsigned input:{0u,1u}) for (auto s:{c,compact,full,pair}) {
-            s.io=pxieLiveOneKey(input,20);
+            s.io=pxieLiveOneKey(input,quadBand);
             s.input=1-input;
             selected.push_back({s,2000,0,400,0,true,2});
         }
@@ -1077,8 +1081,11 @@ static void oneRecords(AnalogCal cal,bool all=false) {
 int main(int argc,char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--compare")) return compare() ? 0:1;
     const auto cal=calibration();
-    if (argc==3 && !std::strcmp(argv[1],"--quad-fixture")) {
-        fixture(cal,argv[2],false,true);
+    if ((argc==3 || argc==4) && !std::strcmp(argv[1],"--quad-fixture")) {
+        const unsigned band=argc==3 || !std::strcmp(argv[3],"20") ? 20:
+                            !std::strcmp(argv[3],"175") ? 175:!std::strcmp(argv[3],"300") ? 300:0;
+        if (!band) return 2;
+        fixture(cal,argv[2],false,band);
         return 0;
     }
     if (argc==3 && !std::strcmp(argv[1],"--scope-fixture")) {

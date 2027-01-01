@@ -129,15 +129,14 @@ enum RecordRingTests {
         let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
         func calibration(_ id:FleetBinding)throws->TomicProfile {
             let table=try CalibrationReport(card:"A",entry:id.registryID,meta:words(16)) {_,n in words(n/8)}
-            let base=TomicProfile(table,card:"A",registryID:table.registryID)!
-            return base.qualified(TomicFrontPreset(rangeMV:1000,bandMHz:20)!)!
+            return TomicProfile(table,card:"A",registryID:table.registryID)!
         }
         let first=try calibration(id),second=try calibration(peer)
         let tx=id
         let shots=try (0..<Int(words(1)[0])).map { _->Shot in
             let v=words(17)
             let bus=LiveRefIO.Bus(rawValue:pxieLiveBusRole(UInt32(v[6])))
-            let id=bus == .listener ? peer:tx,profile=bus == .listener ? second:first
+            let id=bus == .listener ? peer:tx,table=bus == .listener ? second:first
             var s=LiveRefSettings(id:id,input:Int(v[4]),rising:v[5]==1,steps:Int(v[3]),points:v[14]==0 ? Int(v[0])*4096:Int(v[14]),
                                   hold:true,batch:true,quarter:Int(v[1]),permille:Int(v[12]))
             s.io.divider=Int(v[2])
@@ -146,11 +145,14 @@ enum RecordRingTests {
             s.compactGroup = !s.paged && (s.dual || bus != nil)
             if pxieLiveOneInput(UInt32(v[6])) != 0 {
                 s.io.oneChannel=OneChannel(Int(v[6]&1))
+                let band=pxieLiveIOBand(UInt32(v[6]))
+                s.io.bandMHz=band==20 ? nil:band
                 s.compactGroup=false
             } else if v[6] != 0 && bus==nil {s.io.source = .pfi1}
             precondition(s.io.key==UInt32(v[6]) && (s.grouped || RecordRing.supports(s)))
             let reply=words(Int(PXIeRecordRingWords)),head=take(Int(PXIeRecordRingReceiptOffset))
             let stride=256+(s.paged ? Int(PXIeRecordRingPacketBytes):s.points*4),count=Int(v[9])
+            let profile=table.qualified(s.io.frontPreset)!
             return Shot(decoder:try LiveRefDecoder(s,profile:profile,binding:id.serviceID),ordinal:Int(v[7]),prior:v[8],
                         reply:reply,header:head,log:take(stride*Int(v[13])),count:count,stride:stride,
                         buffer:.init(policy:RecordRing.Policy(rawValue:UInt32(v[10]))!,limit:Int(v[11])))
@@ -478,18 +480,38 @@ enum RecordRingTests {
             return result
         }
         let frames=try sample()
-        let survey=try QuadReference.Survey(s,frames:frames)
+        var measurement=try QuadReference.Measurement(s,(frames,totals))
+        let survey=measurement.survey
         guard let model=survey.candidate,let independent=survey.independent else {fatalError(survey.rejection ?? "reference")}
         precondition(survey.records==2 && model.order==order && independent.fit==model.result.fit &&
                      independent.groupsPerSet==32768 && independent.maxSkewPS<0.3)
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer {try? FileManager.default.removeItem(at:root)}
-        var history=LiveRefHistory(capacity:2,policy:.fill)
-        try history.append(frames,totals,seconds:1)
-        let folder=try RecordFile.save(history,in:root)
+        let single=try measurement.save(in:root)
+        let plain=try RecordFile.open(single)
+        precondition(measurement.count==2 && plain.frames.count==2)
+        let verified=try sample(rearm:true)
+        try measurement.confirm(s,(verified,totals))
+        let bundle=try measurement.save(in:root)
+        let folder=bundle.appendingPathComponent("first"),second=bundle.appendingPathComponent("rearm")
+        let items=try FileManager.default.contentsOfDirectory(atPath:bundle.path)
+        precondition(Set(items)==["first","rearm","report.json"] && measurement.count==4)
+        let check=try RecordFile.open(second)
+        precondition(check.frames.map(\.bytes)==verified.map(\.bytes))
+        let report=try JSONSerialization.jsonObject(with:Data(contentsOf:bundle.appendingPathComponent("report.json"))) as! [String:Any]
+        precondition(report["records"] as? Int==2 && report["rearmRecords"] as? Int==2)
+        let empty=try QuadReference.Measurement(s,([],RecordRing.Counters()))
+        rejects {_=try empty.save(in:root)}
+        // Fail after staging the first arm. Neither a partial bundle nor
+        // a misleading single-arm folder may escape the failed export.
+        var broken=try QuadReference.Measurement(s,(frames,plain.stream!))
+        try broken.confirm(s,(verified,.init()))
+        rejects {_=try broken.save(in:root)}
+        let kept=try FileManager.default.contentsOfDirectory(atPath:root.path)
+        precondition(Set(kept)==[single.lastPathComponent,bundle.lastPathComponent])
         let checker=Process(),pipe=Pipe()
         checker.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
-        checker.arguments=["-B","tools/verify_quad_tone.py",folder.path]
+        checker.arguments=["-B","tools/verify_quad_tone.py"]+(ch==0 ? [bundle.path]:[folder.path,"--rearm",second.path])
         checker.standardOutput=pipe
         try checker.run()
         let output=pipe.fileHandleForReading.readDataToEndOfFile()
@@ -497,6 +519,8 @@ enum RecordRingTests {
         guard checker.terminationStatus==0,
               let json=try JSONSerialization.jsonObject(with:output) as? [String:Any],
               json["internal_reference"] as? Bool==true,json["sampled_input"] as? Int==ch,
+              json["rearm_checked"] as? Bool==true,(json["validation"] as? [[String:Any]])?.count==4,
+              (json["report_verified"] as? Bool ?? false)==(ch==0),
               let values=json["columns"] as? [String:Any],values["order"] as? [Int]==order,
               let phase=values["skew_ps"] as? [Double],let gain=values["gain"] as? [Double],
               phase.count==4,gain.count==4 else {fatalError("Internal tone independent replay")}
@@ -504,12 +528,24 @@ enum RecordRingTests {
             precondition(abs(phase[i]-model.result.fit.skewPS[i])<0.3)
             precondition(abs(gain[i]-model.result.fit.gain[i])<0.0004)
         }
+        let duplicate=Process()
+        duplicate.executableURL=checker.executableURL
+        if ch==0 {
+            duplicate.arguments=["-B","tools/verify_quad_tone.py",folder.path,"--rearm",folder.path]
+        } else {
+            var bad=report
+            bad["input"]=0
+            try JSONSerialization.data(withJSONObject:bad).write(to:bundle.appendingPathComponent("report.json"))
+            duplicate.arguments=["-B","tools/verify_quad_tone.py",bundle.path]
+        }
+        duplicate.standardOutput=FileHandle.nullDevice
+        duplicate.standardError=FileHandle.nullDevice
+        try duplicate.run();duplicate.waitUntilExit()
+        precondition(duplicate.terminationStatus != 0)
         let cache=QuadCalibrationCache.shared
         cache.install(model)
         precondition(!model.qualified && cache.current(s)==nil)
-        let verified=try sample(rearm:true)
-        var repeated=survey
-        try repeated.confirm(s,frames:verified)
+        var repeated=measurement.survey
         guard let accepted=repeated.candidate,accepted.qualified else {fatalError("ADC re-entry")}
         precondition(accepted.result==model.result && accepted.confirmation?.ordinal==next.ordinal &&
                      accepted.checks.count==4 && accepted.maximumSkewPS<0.3)
@@ -670,6 +706,8 @@ enum RecordRingTests {
 
     static func quad(_ all:[Shot])throws {
         precondition(all.count==12)
+        let band=all[0].decoder.settings.io.bandwidth
+        precondition([20,175,300].contains(band) && all.allSatisfy {$0.decoder.settings.io.bandwidth==band})
         let profiles=try [reference(all[0],after:all[1]),reference(all[2],after:all[3])]
         print("Reference DMA: 2 inputs × 2 alignments × 2 records, same-fit verification, missing, repeated, reordered and drifted re-arms rejected")
         let shots=Array(all.dropFirst(4))
@@ -700,7 +738,7 @@ enum RecordRingTests {
                 precondition(cache.current(other) != profile)
                 precondition(!profile.matches(other,digest:f.tableSHA256,ordinal:f.ordinal,scales:f.scales))
                 if ch==1 {precondition(cache.current(other)?.key==other.io.key)}
-                other=s;other.io.bandMHz=175
+                other=s;other.io.bandMHz=s.io.bandwidth==175 ? 300:175
                 precondition(cache.current(other)==nil)
                 precondition(!profile.matches(s,digest:"bad",ordinal:f.ordinal,scales:f.scales))
                 var selected=f;selected.quad=profile
@@ -782,7 +820,7 @@ enum RecordRingTests {
             try JSONSerialization.data(withJSONObject:json).write(to:manifest)
             rejects {_=try RecordFile.open(folder)}
         }
-        print("5 GS/s DMA → ScopeDesk: both inputs, 16 records, dual, holdoff, full slots, 4 detail phases, moments and replay passed")
+        print("5 GS/s DMA → ScopeDesk at \(band) MHz: both inputs, 16 records, dual, holdoff, full slots, 4 detail phases, moments and replay passed")
     }
 
     static func main() throws {

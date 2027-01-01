@@ -75,33 +75,41 @@ def check_quad(meta):
             require(e['run'] == e['missed'] == 0 and e['record'] == i and e['number'] == i+1 and
                     rec['ordinal'] == meta['records'][0]['ordinal'], 'internal reference sequence')
     if 'quad' in meta:
-        p = meta['quad']
-        scale = meta['scales'][ch]
-        require(p['binding'] == s['id'] and p['key'] == key and p['digest'] == meta['tableSHA256'] and
-                p['scale'] == scale and
-                type(p['ordinal']) is int and 0 < p['ordinal'] <= meta['records'][0]['ordinal'] and
-                abs(p['zeroCode']) < 128 and p['zeroCode'] == -scale['zeroMV']/scale['mvPerCode'],
-                'quad calibration binding')
-        r = p['result']
-        fit = r['fit']
-        require(all(type(c) is int for c in fit['order']) and sorted(fit['order']) == [0, 1, 2, 3] and
-                all(len(fit[k]) == 4 for k in ('gain', 'offsetCode', 'skewPS')) and
-                all(0.85 <= x <= 1.18 for x in fit['gain']) and abs(math.prod(fit['gain'])-1) < 1e-6 and
-                all(abs(x) <= 24 for x in fit['offsetCode']) and
-                all(abs(x) <= 55 for x in fit['skewPS']) and abs(sum(fit['skewPS'])) < 1e-5, 'quad coefficients')
-        proof = p['confirmation']
-        require(proof['ordinal'] == p['ordinal'] + 1 < meta['records'][0]['ordinal'] and
-                len(proof['checks']) == 3 and abs(r['trainingHz']-193.7e6) <= 3e6, 'rearm proof')
-        for j, result in enumerate([r, *proof['checks']]):
-            require(result['fit'] == fit and result['trainingHz'] == r['trainingHz'] and
-                    result['groupsPerSet'] == (32768 if j else 16384) and
-                    abs(result['validationHz']-193.7e6) <= 3e6 and
-                    abs(r['trainingHz']-result['validationHz']) <= max(10000, r['trainingHz']*1e-4) and
-                    -240 <= result['beforeDBc'] <= 0 and
-                    -240 <= result['afterDBc'] <= max(-58, result['beforeDBc']-6) and
-                    0 <= result['maxGainError'] <= .004 and 0 <= result['maxOffsetCode'] <= .6 and
-                    0 <= result['maxSkewPS'] <= 3, 'quad validation')
+        check_calibration(meta, meta['quad'])
     return key
+
+
+def check_calibration(meta, p, *, reference=False):
+    """A saved fit must match the measuring arm or predate a corrected waveform."""
+    s = meta['setup']
+    ch, key = s['sampledInput'], quad_key(s)
+    scale = meta['scales'][ch]
+    require(p['binding'] == s['id'] and p['key'] == key and p['digest'] == meta['tableSHA256'] and
+            p['scale'] == scale and
+            type(p['ordinal']) is int and 0 < p['ordinal'] < 0xffffffff-2 and
+            abs(p['zeroCode']) < 128 and p['zeroCode'] == -scale['zeroMV']/scale['mvPerCode'],
+            'quad calibration binding')
+    r = p['result']
+    fit = r['fit']
+    require(all(type(c) is int for c in fit['order']) and sorted(fit['order']) == [0, 1, 2, 3] and
+            all(len(fit[k]) == 4 for k in ('gain', 'offsetCode', 'skewPS')) and
+            all(0.85 <= x <= 1.18 for x in fit['gain']) and abs(math.prod(fit['gain'])-1) < 1e-6 and
+            all(abs(x) <= 24 for x in fit['offsetCode']) and
+            all(abs(x) <= 55 for x in fit['skewPS']) and abs(sum(fit['skewPS'])) < 1e-5, 'quad coefficients')
+    proof = p['confirmation']
+    ordinal = meta['records'][0]['ordinal']
+    require(p['ordinal'] == ordinal if reference else proof['ordinal'] < ordinal, 'calibration arm')
+    require(type(proof['ordinal']) is int and proof['ordinal'] == p['ordinal'] + 1 and
+            len(proof['checks']) == 3 and abs(r['trainingHz']-193.7e6) <= 3e6, 'rearm proof')
+    for j, result in enumerate([r, *proof['checks']]):
+        require(result['fit'] == fit and result['trainingHz'] == r['trainingHz'] and
+                result['groupsPerSet'] == (32768 if j else 16384) and
+                abs(result['validationHz']-193.7e6) <= 3e6 and
+                abs(r['trainingHz']-result['validationHz']) <= max(10000, r['trainingHz']*1e-4) and
+                -240 <= result['beforeDBc'] <= 0 and
+                -240 <= result['afterDBc'] <= max(-58, result['beforeDBc']-6) and
+                0 <= result['maxGainError'] <= .004 and 0 <= result['maxOffsetCode'] <= .6 and
+                0 <= result['maxSkewPS'] <= 3, 'quad validation')
 
 
 def coordinate(record, n, pre, divider, coarse, density=1):

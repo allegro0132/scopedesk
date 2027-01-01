@@ -6,7 +6,7 @@ import Foundation
 enum OneChannelCLI {
     static let command="live-ref-5gs"
     static let referenceCommand=QuadReference.command
-    static let referenceHelp="\nPXIeHost module-5gs-reference-disconnected <port> <0xentryID> <serviceID> ch0|ch1 band20|band175|band300 [--save <directory>]    Disconnect this module completely. Capture two internal reference records on one 1 Vpp high-Z input. Report DMA order, relative gain and skew if independently verified. Only --save writes raw reference records. No persistent device changes."
+    static let referenceHelp="\nPXIeHost module-5gs-reference-disconnected <port> <0xentryID> <serviceID> ch0|ch1 band20|band175|band300 [--rearm] [--save <directory>]    Disconnect this module completely. Capture two internal reference records on one 1 Vpp high-Z input. Report DMA order, relative gain and skew if independently verified. Use --rearm to check two more records after a new ADC alignment if the first pair passes. Only --save writes raw reference records. No persistent device changes."
     static func reference(_ args:[String],stop:StreamStop)throws->QuadReference.Survey {
         guard let request=QuadReference.Request(args) else {throw ScopeError("Usage"+referenceHelp)}
         let id=try LiveRefCLI.pin(args)
@@ -14,8 +14,13 @@ enum OneChannelCLI {
         guard !stop.requested,try Chassis.scan().fleetDevices().contains(where:{
             $0.id==id && $0.supportsQuadReference && $0.liveRefAvailable && $0.outputNotice==nil && $0.adcCheckNotice==nil
         }) else {throw OneChannel.Failure.unsupported}
-        return try LiveRefRun.quadReference(s,stop:stop,generation:FleetNative.coordinator.generation,
-                                            destination:request.destination)
+        let result=try LiveRefRun.quadReference(s,stop:stop,generation:FleetNative.coordinator.generation,
+                                               confirmReentry:request.confirmReentry)
+        var report=result.survey
+        if let directory=request.destination,result.count>0,!stop.requested {
+            report.archive=try result.save(in:directory).path
+        }
+        return report
     }
     static let help="\nPXIeHost live-ref-5gs <port> <0xentryID> <serviceID> ch0|ch1 <trigger 0|1> rising|falling <mV> 8192|32768|131072 pre25|pre50|pre75 band20|band175|band300 <new.csv> [tone MHz]    One record with all four ADC cores on one input, 200 ps per sample. The other input is not sampled. Prepare the module at 1 Vpp and the same bandwidth first. With a known sine on the input, the tone frequency checks the order of the cores."
     struct Report:Encodable {

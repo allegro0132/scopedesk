@@ -1,4 +1,10 @@
 {
+  "Export reference…": "导出校准记录…",
+  "{0} raw reference records in RAM": "内存中有 {0} 条原始校准记录",
+  "Software trigger · RAM stream": "软件触发 · 内存滚动",
+  "Hardware trigger · Multi-Record": "硬件触发 · 多记录",
+  "Hardware trigger bandwidth": "硬件触发带宽",
+  "Manual initialization only. RAM streaming needs 20 MHz.": "仅手动初始化生效。内存滚动需 20 MHz 档。",
   "Two ADC alignments · four records · same coefficients": "两次对齐 · 四条记录 · 同一组校正系数",
   "Four-core calibration": "四核交织校准",
   "Relative to the four-column mean · {0} MHz": "相对四列均值 · {0} MHz",

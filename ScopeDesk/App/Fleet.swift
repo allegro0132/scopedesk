@@ -201,6 +201,9 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsClockCheck=false
     var supportsLiveClock=false
     var supportsOneChannel=false
+    // Cold driver capability only. Actual ADC availability also requires
+    // the initialized front end, record memory and ring protocols.
+    var canChooseHardwareBand=false
     var supportsOneRecord=false
     var supportsQuadReference=false
     var supportsLiveBus=false

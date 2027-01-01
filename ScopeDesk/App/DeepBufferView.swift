@@ -18,7 +18,7 @@ struct DeepBufferView:Sendable {
             // A window starts on a column of its overview. A short one also
             // leaves out the samples at both ends that have no correction.
             let step=n<total ? max(2,n/4096):1
-            let edge=n<total && n<=DeepBufferView.detailLimit ? DeepBufferView.margin:0
+            let edge=n<total && n<=DeepBufferView.detailLimit ? DeepBufferView.margin(record.arm.settings):0
             func first(_ trigger:Int)->Int {
                 window.range(total,place:place,trigger:trigger,within:edge..<(total-edge),step:step).lowerBound
             }
@@ -78,9 +78,12 @@ struct DeepBufferView:Sendable {
         }
     }
     private static let grid=8192
-    static let margin=max(2*LiveInterleave.radius,4*InterleaveDSP.radius)
-    // The widest view that always fits within one corrected context.
-    static let detailLimit=RecordStorage.detail-grid-2*margin
+    static func margin(_ settings:LiveRefSettings)->Int {
+        settings.io.oneChannel==nil ? 2*LiveInterleave.radius:4*InterleaveDSP.radius
+    }
+    // Preserve the dual-input zoom limit. Four-core correction uses more
+    // context on each side, so place its cached detail on a finer grid.
+    static let detailLimit=RecordStorage.detail-grid-4*LiveInterleave.radius
     static let budget=1<<18
     static func width(_ samples:Int)->Int {
         var width=1
@@ -107,7 +110,8 @@ struct DeepBufferView:Sendable {
         var bins=[[PXIeRollingTile]]()
         if n<=Self.detailLimit {
             let half=RecordStorage.detail/2
-            let nearest=(range.lowerBound+n/2-half+Self.grid/2)/Self.grid*Self.grid
+            let grid=Self.grid/record.arm.settings.density
+            let nearest=(range.lowerBound+n/2-half+grid/2)/grid*grid
             let first=min(points-RecordStorage.detail,max(0,nearest))
             let part:Detail
             if let prior,prior.matches(record,first,corrected) {part=prior}

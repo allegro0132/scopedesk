@@ -80,6 +80,16 @@ struct DeskQuadDetails:View {
     }
 }
 
+@MainActor private func chooseLiveFolder(_ message:String,creating:Bool)->URL? {
+    let panel=NSOpenPanel()
+    panel.canChooseDirectories=true
+    panel.canChooseFiles=false
+    panel.canCreateDirectories=creating
+    panel.allowsMultipleSelection=false
+    panel.message=message
+    return panel.runModal() == .OK ? panel.url:nil
+}
+
 /// Editing this control only changes the next hardware trigger request.
 /// Device inventory and the main inspector share the same bound receiver.
 struct DeskQuadPicker:View {
@@ -90,9 +100,11 @@ struct DeskQuadPicker:View {
     let row:FleetDevice
     let shared:Bool
     var body:some View {
-        let blocked=shared || !rx.canSelectQuad || !row.supportsOneRecord || row.livePhaseStep != 0
+        let occupied=console.reserved.contains(row.id)
+        let blocked=shared || console.squareModules.contains(row.id) || !rx.canSelectQuad ||
+            !row.supportsOneRecord || row.livePhaseStep != 0
         let selected=Binding<Int>(get:{rx.io.oneChannel?.input ?? -1},set:{index in
-            guard index == -1 || !blocked else {return}
+            guard !occupied,index == -1 || !blocked else {return}
             rx.selectSampling(OneChannel(index),on:row)
         })
         VStack(alignment:.leading,spacing:5) {
@@ -102,7 +114,7 @@ struct DeskQuadPicker:View {
                 Text(verbatim:"CH 1 · 5 GS/s").tag(1).disabled(blocked)
             }.pickerStyle(.menu)
             .accessibilityIdentifier("desk.liveRef.adcInput.\(rx.id.port)")
-            .disabled(rx.running || rx.openingRecords || row.adcCheckNotice != nil || row.outputNotice != nil)
+            .disabled(occupied || rx.running || rx.openingRecords || row.adcCheckNotice != nil || row.outputNotice != nil)
             .help(L("Choose the sampled input independently of the trigger source."))
             if blocked {
                 Text(L("5 GS/s requires an independent module with a local edge trigger and no panel outputs."))
@@ -145,6 +157,26 @@ struct DeskQuadPicker:View {
                     if let note=rx.quadNote {
                         Text(verbatim:note).foregroundStyle(model==nil ? DeskColor.amber:DeskColor.muted)
                             .font(.caption.monospacedDigit()).fixedSize(horizontal:false,vertical:true)
+                    }
+                    if !rx.checkingQuad,let check=rx.quadMeasurement,check.count>0 {
+                        HStack {
+                            Button(L("Export reference…")) {
+                                if let root=chooseLiveFolder(L("Choose a folder for these records."),creating:true) {
+                                    rx.saveQuad(in:root)
+                                }
+                            }.accessibilityIdentifier("desk.liveRef.quadExport.\(rx.id.port)")
+                             .disabled(rx.savingQuad || rx.running)
+                            if rx.savingQuad {ProgressView().controlSize(.small)}
+                            else if let folder=rx.savedQuad {
+                                Button(L("Show in Finder")) {NSWorkspace.shared.activateFileViewerSelecting([folder])}
+                            } else {
+                                Text(L("{0} raw reference records in RAM",check.count))
+                                    .font(.caption).foregroundStyle(DeskColor.muted)
+                            }
+                        }.controlSize(.small)
+                        if let error=rx.quadSaveError {
+                            Text(verbatim:error).foregroundStyle(DeskColor.amber).font(.caption)
+                        }
                     }
                 }
             }
@@ -474,7 +506,16 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var balanceReport:ADCBalance?
     @Published private(set) var balanceStep:Int?
     @Published private(set) var checkingQuad=false
-    @Published private(set) var quadSurvey:QuadReference.Survey?
+    // One check per input and band. The immutable observations belong
+    // to this receiver, independently of whether correction is enabled.
+    @Published private var quadChecks=[UInt32:QuadReference.Measurement]()
+    @Published private var quadExports=[UInt32:URL]()
+    @Published private var quadErrors=[UInt32:String]()
+    @Published private(set) var savingQuad=false
+    var quadMeasurement:QuadReference.Measurement? {quadChecks[io.key]}
+    var quadSurvey:QuadReference.Survey? {quadMeasurement?.survey}
+    var savedQuad:URL? {quadExports[io.key]}
+    var quadSaveError:String? {quadErrors[io.key]}
     @Published private(set) var balanceUnconfirmed=false
     @Published private(set) var outputUncertain=false
     var adc:LiveRefDC.Checked? {calibrationReport?.adc}
@@ -850,10 +891,11 @@ struct DeskLiveReferenceButton:View {
         }
     }
     var quadNote:String? {
-        guard let survey=quadSurvey,survey.binding==id,survey.input==io.oneChannel?.input,
+        guard !checkingQuad,let survey=quadSurvey,survey.binding==id,survey.input==io.oneChannel?.input,
               survey.bandwidthMHz==io.bandwidth else {return nil}
         if let model=survey.candidate,model.qualified,
            let result=model.confirmation?.checks.suffix(2).max(by:{$0.afterDBc<$1.afterDBc}) {
+            guard QuadCalibrationCache.shared.current(settings)==model else {return nil}
             return L("Re-entry verified · {0} MHz · images {1} → {2} dBc",
                      String(format:"%.3f",result.validationHz/1e6),String(format:"%.1f",result.beforeDBc),
                      String(format:"%.1f",result.afterDBc))
@@ -864,7 +906,7 @@ struct DeskLiveReferenceButton:View {
         return L("The reference failed validation. Four-core correction is off.")
     }
     func canCheckQuad(_ console:DeskFleetConsole)->Bool {
-        guard canSelectQuad,let one=io.oneChannel,!running,!openingRecords,!console.reserved.contains(id),
+        guard canSelectQuad,let one=io.oneChannel,!running,!savingQuad,!openingRecords,!console.reserved.contains(id),
               QuadReference.accepts(QuadReference.settings(id,one:one,band:io.bandMHz)),
               let row=console.rows.first(where:{$0.id==id}) else {return false}
         return row.liveRefAvailable && row.state == .ready && row.front==io.frontPreset &&
@@ -872,8 +914,28 @@ struct DeskLiveReferenceButton:View {
     }
     func clearQuad() {
         guard !running,!openingRecords,io.oneChannel != nil else {return}
+        objectWillChange.send()
         QuadCalibrationCache.shared.remove(id,key:io.key)
-        quadSurvey=nil
+    }
+    func saveQuad(in folder:URL) {
+        guard !savingQuad,!running,let check=quadMeasurement,check.count>0 else {return}
+        let key=io.key
+        savingQuad=true
+        quadErrors[key]=nil
+        Task {
+            defer {savingQuad=false}
+            do {quadExports[key]=try await Task.detached(priority:.utility) {try check.save(in:folder)}.value}
+            catch {quadErrors[key]=error.scopeDescription}
+        }
+    }
+    func rememberQuad(_ check:QuadReference.Measurement) {
+        let report=check.survey
+        guard report.binding==id,report.input==io.oneChannel?.input,report.bandwidthMHz==io.bandwidth,
+              io.key != .max,!savingQuad else {return}
+        if let model=report.candidate,model.qualified {QuadCalibrationCache.shared.install(model)}
+        quadChecks[io.key]=check
+        quadExports[io.key]=nil
+        quadErrors[io.key]=nil
     }
     func checkQuad(_ console:DeskFleetConsole) {
         guard canCheckQuad(console),let one=io.oneChannel else {return}
@@ -881,7 +943,6 @@ struct DeskLiveReferenceButton:View {
         let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
         stop=cancel
         checkingQuad=true
-        quadSurvey=nil
         message=nil
         Task {
             var submitted=false
@@ -893,13 +954,8 @@ struct DeskLiveReferenceButton:View {
                         QuadCalibrationCache.shared.remove(module,key:s.io.key)
                         return try LiveRefRun.quadReference(s,stop:cancel,generation:generation,confirmReentry:true)
                     }
-                    let report=try await worker.value
-                    if !cancel.requested,report.binding==module,io==s.io,stop === cancel {
-                        if let model=report.candidate,model.qualified {
-                            QuadCalibrationCache.shared.install(model)
-                        }
-                        quadSurvey=report
-                    }
+                    let check=try await worker.value
+                    if !cancel.requested,io==s.io,stop === cancel {rememberQuad(check)}
                 }
             } catch is CancellationError where cancel.requested {
                 // A clean user STOP has already been verified in liveRecords.
@@ -1860,15 +1916,6 @@ struct DeskLiveRefDetails:View {
     private var recordCounts:[Int] {
         [2,3,4,5,8,10,16,20,32,50,64,100,128,200,256,500,512,1000,1024,2000,5000].filter {$0<rx.bufferCapacity && $0%rx.settings.segments==0}
     }
-    private func chooseFolder(_ message:String,creating:Bool)->URL? {
-        let panel=NSOpenPanel()
-        panel.canChooseDirectories=true
-        panel.canChooseFiles=false
-        panel.canCreateDirectories=creating
-        panel.allowsMultipleSelection=false
-        panel.message=message
-        return panel.runModal() == .OK ? panel.url:nil
-    }
     private var groupLimitReady:Bool {
         guard let scope else {return true}
         return scope.armers(console.selected).count==1 && scope.reason(console)==nil
@@ -1891,10 +1938,10 @@ struct DeskLiveRefDetails:View {
                 Button(L("Save this record as CSV…")) {rx.save()}.disabled(!rx.canExport)
             }
             Button(L("Save all {0} records…",rx.history.frames.count)) {
-                if let folder=chooseFolder(L("Choose a folder for these records."),creating:true) {rx.saveRecords(in:folder)}
+                if let folder=chooseLiveFolder(L("Choose a folder for these records."),creating:true) {rx.saveRecords(in:folder)}
             }.disabled(!rx.canSaveRecords)
             Button(L("Open saved records…")) {
-                if let folder=chooseFolder(L("Choose a folder that contains records.json or capture.json."),creating:false) {rx.openRecords(folder)}
+                if let folder=chooseLiveFolder(L("Choose a folder that contains records.json or capture.json."),creating:false) {rx.openRecords(folder)}
             }.disabled(rx.running || rx.openingRecords)
             if let scope {
                 Button(L("View recordings…")) {scope.showRecordings(console)}

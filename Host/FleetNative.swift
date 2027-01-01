@@ -57,7 +57,12 @@ extension Chassis {
             if let fault=FleetNative.failure(p) {return row(.fault,fault)}
             if p["ConfigStatus"]==1,p["FPGAProbe"]==1,p["FPGASignature"]==0,p["TopazStage"]==nil,
                !["Recheck","StartStage","AlignStage","SurveyFailure","CalReady","AnalogReady","RollingRound"]
-                .contains(where:{p[$0] != nil}) {return row(.cold,"")}
+                .contains(where:{p[$0] != nil}) {
+                var result=row(.cold,"")
+                result.canChooseHardwareBand=result.routeCapacity>0 && OneChannel.supported(p) &&
+                    p["OneRecordProtocol"]==Int(PXIeOneRecordProtocol)
+                return result
+            }
             if locked,FleetNative.prepared(card),SD200Target.passiveReady(p),
                let n=SD200Target.nextRollingRound(p,version:TopazClient.version),n<=65535 {
                 var result=row(.ready,"PXI_Clk10 · 1 Vpp · 20 MHz · DC · 1 MΩ")

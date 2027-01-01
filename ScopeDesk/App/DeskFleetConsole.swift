@@ -60,6 +60,7 @@ final class DeskFleetConsole: ObservableObject {
     @Published private(set) var opening=false
     @Published var processing=false
     @Published private(set) var presets=[FleetBinding:TomicFrontPreset]()
+    @Published private var hardwareBands=[FleetBinding:Int]()
     @Published var message:String?
     private var stopPending=Set<UUID>()
     private var discovered=false
@@ -231,6 +232,10 @@ final class DeskFleetConsole: ObservableObject {
             if devices != rows {rows=devices}
             let cold=Set(devices.filter {$0.state == .cold}.map(\.id))
             if !presets.keys.allSatisfy(cold.contains) {presets=presets.filter {cold.contains($0.key)}}
+            if !hardwareBands.isEmpty {
+                let eligible=Set(devices.filter {$0.state == .cold && $0.canChooseHardwareBand}.map(\.id))
+                if !hardwareBands.keys.allSatisfy(eligible.contains) {hardwareBands=hardwareBands.filter {eligible.contains($0.key)}}
+            }
             let found=devices.filter {$0.state == .ready || $0.state == .cold}
             if !discovered,!found.isEmpty,groups.count==1,groups[0].members.isEmpty {
                 groups[0].members=found.map {FleetPlan.Member(id:$0.id)}
@@ -451,6 +456,21 @@ final class DeskFleetConsole: ObservableObject {
     }
 
     #if PXIE_NATIVE_DESK
+    // Only the explicit, disconnected initialization dialog uses this
+    // setting. A software-trigger auto-start always uses the passive front.
+    private func selectsHardwareBand(_ id:FleetBinding)->Bool {
+        selected.buffer==nil && selected.members.contains {$0.id==id} &&
+            rows.contains {$0.id==id && $0.state == .cold && $0.canChooseHardwareBand}
+    }
+    func chooseHardwareBand(_ id:FleetBinding,_ mhz:Int) {
+        guard !reserved.contains(id),selectsHardwareBand(id),TomicFrontPreset.bands.contains(mhz) else {return}
+        hardwareBands[id]=mhz
+    }
+    func initializationPreset(_ id:FleetBinding)->TomicFrontPreset {
+        if selectsHardwareBand(id),let band=hardwareBands[id],
+           let settings=TomicFrontPreset(rangeMV:1000,bandMHz:band) {return settings}
+        return preset(id)
+    }
     func initializeLive() async {
         let plan=selected
         let pins=Set(plan.members.map(\.id))
@@ -479,7 +499,7 @@ final class DeskFleetConsole: ObservableObject {
         guard !reserved.contains(id),let row=rows.first(where:{$0.id==id}),
               action == .reset ? row.canReset : row.state == .cold else {return}
         request+=1
-        let setup=preset(id)
+        let setup=initializationPreset(id)
         let check=scanTask
         let generation=FleetNative.coordinator.generation
         lastIdle.removeAll {$0.id==id}

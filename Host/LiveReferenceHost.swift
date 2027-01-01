@@ -300,10 +300,10 @@ enum LiveRefRun {
     /// also checks them across an exit and re-entry under the same exclusive
     /// lease. Never retry a missing trigger or a failed qualification.
     static func quadReference(_ s:LiveRefSettings,stop:StreamStop,generation:UUID,
-                              destination:URL?=nil,confirmReentry:Bool=false)throws->QuadReference.Survey {
-        guard QuadReference.accepts(s),!confirmReentry || destination==nil else {throw RecordRing.invalid}
-        typealias Arm=([LiveRefFrame],RecordRing.Counters)
-        let capture:(QuadReference.Survey,Arm)?=try inspect(s.id,generation:generation) {client,lease in
+                              confirmReentry:Bool=false)throws->QuadReference.Measurement {
+        guard QuadReference.accepts(s) else {throw RecordRing.invalid}
+        typealias Arm=QuadReference.Measurement.Arm
+        let capture:QuadReference.Measurement?=try inspect(s.id,generation:generation) {client,lease in
             var first=true
             func arm()throws->Arm? {
                 guard !stop.requested,!lease.cancelled(s.id) else {return nil}
@@ -324,26 +324,20 @@ enum LiveRefRun {
             }
             do {
                 guard let initial=try arm() else {return nil}
-                var report=try QuadReference.Survey(s,frames:initial.0)
-                if confirmReentry,report.candidate != nil {
+                var result=try QuadReference.Measurement(s,initial)
+                if confirmReentry,result.survey.candidate != nil {
                     guard let next=try arm() else {return nil}
-                    try report.confirm(s,frames:next.0)
+                    try result.confirm(s,next)
                 }
-                return (report,initial)
+                return result
             } catch is CancellationError where stop.requested || lease.cancelled(s.id) {
                 // A pre-arm cancellation must not flag a clean lease as
                 // faulty. A failed restore is always a driver error.
                 return nil
             }
         }
-        guard let (survey,(records,counters))=capture,!stop.requested else {throw CancellationError()}
-        var report=survey
-        if let destination,!records.isEmpty,!stop.requested {
-            var history=LiveRefHistory(capacity:QuadReference.buffer.limit,policy:.fill)
-            try history.append(records,counters,seconds:Double(counters.armedUS)*1e-6)
-            report.archive=try RecordFile.save(history,in:destination).path
-        }
-        return report
+        guard let capture,!stop.requested else {throw CancellationError()}
+        return capture
     }
 
     /// Hardware trigger into a record buffer, with the FPGA's own rearm if

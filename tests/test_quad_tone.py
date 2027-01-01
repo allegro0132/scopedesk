@@ -40,6 +40,20 @@ class QuadTests(unittest.TestCase):
                     self.assertLess(row['projected_image_dbc'], -67)
                     self.assertLess(row['max_skew_ps'], .8)
 
+    def test_rearm(self):
+        order = [3, 0, 1, 2]
+        first, second = tone(order), tone(order, angle=.9)
+        third, fourth = tone(order, angle=1.1), tone(order, angle=-1.2)
+        one = compare(first, second, 193.7e6, ZERO)
+        both = compare(first, second, 193.7e6, ZERO, (third, fourth))
+        self.assertFalse(one['rearm_checked'])
+        self.assertTrue(both['rearm_checked'])
+        self.assertEqual(one['columns'], both['columns'])
+        self.assertEqual(len(both['validation']), 4)
+        for changed in ((third,), (tone(order[::-1]), fourth), (third, tone(order, skew=[0.]*4))):
+            with self.assertRaises(ValueError):
+                compare(first, second, 193.7e6, ZERO, changed)
+
     def test_rejected(self):
         order = [3, 0, 2, 1]
         good = tone(order)

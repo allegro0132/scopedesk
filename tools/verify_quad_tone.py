@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only cross-check of two known-tone ScopeDesk.Records.4 records.
+"""Read-only check of a known-tone ScopeDesk.Records.4 pair and optional re-entry.
 
 Do not trust the saved order, calibration or the provisional column diagram.
 Use a narrow-band search and a least-squares sinusoid fit on the raw DMA
@@ -16,9 +16,9 @@ import struct
 import sys
 
 if __package__:
-    from .verify_multi_record import require, verify
+    from .verify_multi_record import check_calibration, require, verify
 else:
-    from verify_multi_record import require, verify
+    from verify_multi_record import check_calibration, require, verify
 
 GROUP_HZ = 1_250_000_000
 PS = 1e12
@@ -111,17 +111,18 @@ def characterize(f, z, dc, zero):
                 image_dbc=20*math.log10(max(1e-12, image/abs(sum(relative)))))
 
 
-def compare(first, second, target, zero):
+def compare(first, second, target, zero, rearm=()):
     """Train on part of the first record. Require two disjoint checks."""
     require(math.isfinite(target) and 50e6 <= target <= 500e6 and abs(zero) < 128, 'expected tone or scale')
-    require(len(first) == len(second) == 4, 'four columns required')
+    records = (first, second, *rearm)
+    require(len(rearm) in (0, 2) and all(len(r) == 4 for r in records), 'complete four-column pairs required')
     n = len(first[0])
-    require(16384 <= n <= 65536 and all(len(x) == n for x in (*first, *second)), 'record length')
-    require(all(-512 < min(x) <= max(x) < 511 for x in (*first, *second)), 'clipped ADC word')
+    require(16384 <= n <= 65536 and all(len(x) == n for r in records for x in r), 'record length')
+    require(all(-512 < min(x) <= max(x) < 511 for r in records for x in r), 'clipped ADC word')
     freq, z, dc = fit_tone([x[:n//2] for x in first], target)
     model = characterize(freq, z, dc, zero)
     checks = []
-    for block in ([x[n//2:] for x in first], second):
+    for block in ([x[n//2:] for x in first], second, *rearm):
         f, p, bias = fit_tone(block, target)
         require(abs(f-freq) <= max(10000, freq*1e-4), 'carrier drift')
         before = characterize(f, p, bias, zero)
@@ -138,10 +139,10 @@ def compare(first, second, target, zero):
         checks.append(dict(hz=f, max_gain_error=gain, max_offset_code=offset, max_skew_ps=skew,
                            raw_image_dbc=before['image_dbc'], projected_image_dbc=after['image_dbc']))
     return dict(fit_hz=freq, columns=model, validation=checks, absolute_timebase_verified=False,
-                writes_calibration=False)
+                rearm_checked=bool(rearm), writes_calibration=False)
 
 
-def analyze(folder, mhz=None, start=1):
+def read_pair(folder, mhz, start):
     """Read the central part of two consecutive records after a full audit."""
     report = verify(folder)
     meta = json.loads((folder/'records.json').read_text())
@@ -168,19 +169,63 @@ def analyze(folder, mhz=None, start=1):
                 for col, x in zip(lanes, row):
                     col.append(x >> 6)
             data.append(lanes)
-    check = compare(*data, target, -scale['zeroMV']/scale['mvPerCode'])
-    check.update(sampled_input=report['sampled_input'], records=[start, start+1], groups=used,
+    return meta, report, target, scale, data
+
+
+def check_report(meta, saved, check):
+    """Compare a completed ScopeDesk qualification with the independent result."""
+    s = meta['setup']
+    require(saved['binding'] == s['id'] and saved['input'] == s['sampledInput'] and
+            saved['bandwidthMHz'] == s.get('bandMHz', 20) and saved['records'] == saved['rearmRecords'] == 2 and
+            saved['lastReferenceTicks'] == meta['records'][-1]['header'][15] and
+            saved['hardwareTrimsWritten'] is False and saved['absoluteTimebaseVerified'] is False and
+            'rejection' not in saved and 'candidate' in saved, 'reference report')
+    profile = saved['candidate']
+    check_calibration(meta, profile, reference=True)
+    expected, measured = profile['result']['fit'], check['columns']
+    require(profile['confirmation']['checks'][0] == saved['independent'] and
+            expected['order'] == measured['order'] and
+            abs(profile['result']['trainingHz']-check['fit_hz']) <= max(10000, check['fit_hz']*1e-4),
+            'reported DMA order, frequency or validation changed')
+    for name, independent, limit in (('gain', 'gain', .004), ('offsetCode', 'offset_code', .6),
+                                     ('skewPS', 'skew_ps', 3.)):
+        require(all(abs(x-y) <= limit for x, y in zip(expected[name], measured[independent])),
+                f'reported {name} disagrees with raw columns')
+
+
+def analyze(folder, mhz=None, start=1, rearm=None):
+    bundle = None
+    if (folder/'report.json').exists() and not (folder/'records.json').exists():
+        require(mhz is None and rearm is None and start == 1, 'a reference bundle takes no other options')
+        bundle = folder
+        folder, rearm = bundle/'first', bundle/'rearm'
+    meta, report, target, scale, data = read_pair(folder, mhz, start)
+    later = ()
+    if rearm is not None:
+        require(report['internal_reference'], 're-entry requires two internal reference archives')
+        other, status, _, _, later = read_pair(rearm, None, 1)
+        last, new = meta['records'][-1], other['records'][0]
+        require(status['internal_reference'] and all(meta[k] == other[k] for k in
+                ('setup', 'tableSHA256', 'scales', 'activeMV', 'rearmMV', 'internalReferenceHz')) and
+                new['ordinal'] == last['ordinal']+1 and new['header'][14] == last['header'][15] < new['header'][15],
+                're-entry binding, scale or arm sequence changed')
+    check = compare(*data, target, -scale['zeroMV']/scale['mvPerCode'], rearm=later)
+    if bundle is not None:
+        check_report(meta, json.loads((bundle/'report.json').read_text()), check)
+        check['report_verified'] = True
+    check.update(sampled_input=report['sampled_input'], records=[start, start+1], groups=len(data[0][0]),
                  internal_reference=report['internal_reference'])
     return check
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('folder', type=Path)
+    parser.add_argument('folder', type=Path, help='single record archive or two-arm Quad reference bundle')
     parser.add_argument('--mhz', type=float, help='required only for an external sine')
     parser.add_argument('--start', type=int, default=1, help='first of two consecutive records, numbered from 1')
+    parser.add_argument('--rearm', type=Path, help='next two-record internal archive from the same binding')
     args = parser.parse_args()
     try:
-        print(json.dumps(analyze(args.folder, args.mhz, args.start), indent=2, allow_nan=False))
+        print(json.dumps(analyze(args.folder, args.mhz, args.start, args.rearm), indent=2, allow_nan=False))
     except (OSError, ValueError, KeyError, IndexError, TypeError, ArithmeticError, struct.error) as error:
         sys.exit(f'Quad verification failed: {error}')

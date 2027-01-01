@@ -515,7 +515,7 @@ extension ScopeSampler {
             } else if let frame=trace.frame,frame.hit {
                 let view:LiveRefDisplay,base:Int
                 if let deep=trace.deep {
-                    let margin=trace.corrected && range.count<=DeepBufferView.detailLimit ? 80*frame.settings.density:0
+                    let margin=trace.corrected && range.count<=DeepBufferView.detailLimit ? DeepBufferView.margin(frame.settings):0
                     base=max(0,range.lowerBound-margin) & ~1
                     let end=min(deep.points,range.upperBound+margin+1) & ~1
                     guard end-base<=RecordStorage.detail else {continue}

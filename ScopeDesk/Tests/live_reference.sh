@@ -27,8 +27,10 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
     ScopeDesk/App/{RecordWindow,RecordFile}.swift ScopeDesk/Tests/RecordRingTests.swift -o "$out/live-ref/ring"
 "$out/live-ref/ring" "$out/live-ref/records.bin"
 "$out/live-ref/records" --quad-full
-"$out/live-ref/records" --quad-fixture "$out/live-ref/quad.bin"
-"$out/live-ref/ring" "$out/live-ref/quad.bin" --quad
+for band in 20 175 300; do
+    "$out/live-ref/records" --quad-fixture "$out/live-ref/quad.bin" "$band"
+    "$out/live-ref/ring" "$out/live-ref/quad.bin" --quad
+done
 rm -f "$out/live-ref/records.bin" "$out/live-ref/quad.bin"
 python3 -B tests/check_live_bus.py
 python3 -B tests/check_bus_epoch.py

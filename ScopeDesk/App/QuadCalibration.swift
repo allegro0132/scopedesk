@@ -142,8 +142,11 @@ enum QuadReference {
         let one:OneChannel
         let band:UInt32?
         let destination:URL?
+        let confirmReentry:Bool
         init?(_ args:[String]) {
-            guard args.count==6 || (args.count==8 && args[6]=="--save" && !args[7].isEmpty),
+            let repeatArm=args.count>6 && args[6]=="--rearm"
+            let i=repeatArm ? 7:6
+            guard args.count==i || (args.count==i+2 && args[i]=="--save" && !args[i+1].isEmpty),
                   args[0]==command,Int(args[1]) != nil,args[2].hasPrefix("0x"),
                   UInt64(args[2].dropFirst(2),radix:16) != nil,UInt64(args[3]) != nil,
                   let channel=["ch0":0,"ch1":1][args[4]].flatMap(OneChannel.init),
@@ -151,7 +154,8 @@ enum QuadReference {
             else {return nil}
             one=channel
             band=width==20 ? nil:UInt32(width)
-            destination=args.count==8 ? URL(fileURLWithPath:args[7],isDirectory:true):nil
+            confirmReentry=repeatArm
+            destination=args.count==i ? nil:URL(fileURLWithPath:args[i+1],isDirectory:true)
         }
     }
 
