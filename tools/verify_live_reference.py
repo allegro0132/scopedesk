@@ -414,7 +414,7 @@ def _passive(document, expect_hits, *, rolling_stop=None):
     scale = 10 if source == 1 else 1
     _key(d["input"], d["rising"], requested/scale)
     if trim is not None:
-        require(_source(trim, _header(rows[0])[2][0]) == (d["input"], d["rising"]) and
+        require("quadInput" not in trim and _source(trim, _header(rows[0])[2][0]) == (d["input"], d["rising"]) and
                 abs(requested) <= 40, "correction range")
         require(_calibration_band(trim) == (d.get("frontIO") or {}).get("bandMHz", 20),
                 "correction bandwidth")
@@ -566,8 +566,8 @@ def cycle_stats(cycles):
     return report
 
 
-def decode(document):
-    """Return recomputed measurements along with two calibrated input arrays."""
+def decode(document, *, quad=False):
+    """Recompute measurements. For a four-core receipt the unused input is empty."""
     d = document
     require(d["diagnostic"] is True and d.get("hold", False) is False and
             d.get("correction") is None and d.get("programmedMV", d["levelMV"]) == d["levelMV"] and
@@ -579,10 +579,19 @@ def decode(document):
     require(type(span) is bool and type(batch) is bool and not (span and batch) and
             row["triggered"] is True and row.get("cancelled", False) is False and
             (abs(d["levelMV"]) <= 60 if span else d["levelMV"] == (-40 if up else 40)), "diagnostic trigger")
+    proof, lo, hi = _header(row)
+    if quad:
+        # The FPGA counts a group of four ADC words every 800 ps. The
+        # common bounds checker works in units of two samples per group.
+        require(not batch and "frontIO" not in d and hi[0] >= 17 and
+                row["pointsPerInput"] == 131072 and row["pretriggerPoints"] == 65536 and
+                d["shortPretriggerPercent"] == 50 and hi[28] == 0xd0050000 + source, "quad route")
+        row = dict(row, pointsPerInput=65536, pretriggerPoints=32768)
+        clock = 0x11df
+    else:
+        _, _, clock = _front_io(d, hi)
     n, ordinal = row["pointsPerInput"], row["ordinal"]
     require(n in (4096, 16384, 65536) and 0 < ordinal < 0xffffffff, "geometry")
-    proof, lo, hi = _header(row)
-    _, _, clock = _front_io(d, hi)
     armed_step = batch and hi[0] >= 6
     slots = 2 if len(proof) == 40 else 1
     prefix = 0x5b60 if slots == 2 else 0x5660 if span else 0x5860 if armed_step else 0x5760 if batch else 0x5360
@@ -623,7 +632,7 @@ def decode(document):
         require("cycle" not in row and (lo[27], hi[27], hi[31]) ==
                 ((38, 87, 285100) if span else (35, 80, 255100)), "step timing")
     if slots == 1:
-        return _segment(d, row, proof[16:21], proof[14], proof[15], proof[21], hi[3], slots)
+        return _segment(d, row, proof[16:21], proof[14], proof[15], proof[21], hi[3], slots, quad=quad)
     require(64 <= proof[38] and not proof[38] % 8 and 30000 <= hi[39] <= 40000 and
             (proof[38] < 1 << 29 if hi[0] == 10 else proof[38] <= ((lo[39]-lo[22])*157+512)*64) and
             lo[22]+30000+hi[39] < lo[39] < lo[22]+85000 and lo[39]+30000 <= lo[4] and
@@ -731,7 +740,7 @@ def _pair_segments(d, row, proof, lo, hi, lead, trail):
     return b, inputs
 
 
-def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, first=False):
+def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, first=False, *, quad=False):
     _, lo, hi = _header(row)
     source, up = d["input"], d["rising"]
     n, ordinal = row["pointsPerInput"], row["ordinal"]
@@ -808,17 +817,26 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
         return {}, None
     samples = base64.b64decode(row["firstDiagnosticSamples" if first else "diagnosticSamples"], validate=True)
     signals = row["firstSignals" if first else "signals"]
-    require(len(samples) == n*4 and len(row["diagnosticScales"]) == len(signals) == 2, "length")
+    require(len(samples) == n*4 and len(row["diagnosticScales"]) == 2 and
+            len(signals) == (1 if quad else 2), "length")
     inputs = [[], []]
     for group in struct.iter_unpack("<hhhh", samples):
         require(all(v & 63 == 0 for v in group), "10-bit format")
-        for i, code in enumerate(group):
-            inputs[i//2].append(code >> 6)
-    levels = []
+        if quad:
+            inputs[source].extend(group[i] >> 6 for i in (0, 2, 1, 3))
+        else:
+            for i, code in enumerate(group):
+                inputs[i//2].append(code >> 6)
+    if quad:
+        n, pre = 2*n, 2*pre
+    levels = [None, None]
     for i, codes in enumerate(inputs):
-        scale, measured = row["diagnosticScales"][i], signals[i]
+        if quad and i != source:
+            continue
+        scale, measured = row["diagnosticScales"][i], signals[0 if quad else i]
         center = (hi[5] >> (i*16)) & 65535
-        require(i == scale["input"] == measured["input"] and scale["columns"] == [i*2, i*2+1] and
+        columns = [0, 2, 1, 3] if quad else [i*2, i*2+1]
+        require(i == scale["input"] == measured["input"] and scale["columns"] == columns and
                 scale["offsetDAC"] == center and 0 < scale["mvPerCode"] < 10 and
                 math.isfinite(scale["zeroMV"]), "ADC layout")
         if i == source:
@@ -829,20 +847,20 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
         means = [sum(x[:count])/count, sum(x[-count:])/count]
         require(all(near(v, measured[k]) for v, k in zip(means+[min(x), max(x)],
                 ("beforeMV", "afterMV", "minMV", "maxMV"))), "sample statistics")
-        levels.append(means)
+        levels[i] = means
         inputs[i] = x
     x = inputs[source]
-    frac = ps / 400
+    frac = ps / (200 if quad else 400)
     index = pre + int(frac)
     value = x[index] + (x[index+1]-x[index]) * (frac-int(frac))
     # A local average suppresses ADC noise on the slow internal DAC ramp.
-    window = slice(pre-512, pre+512)
+    half = 1024 if quad else 512
+    window = slice(pre-half, pre+half)
     around = x[window]
-    mean = sum(around)/1024
-    # Keep both physical storage columns visible. They can differ even
-    # when the averaged waveform looks smooth. No lane shift or trim here.
-    lanes = [sum(around[k::2])/512 for k in range(2)]
-    peer = sum(inputs[1-source][window])/1024
+    mean = sum(around)/len(around)
+    # Even and odd averages use the same aperture in each mode.
+    lanes = [sum(around[k::2])/half for k in range(2)]
+    peer = None if quad else sum(inputs[1-source][window])/1024
     target, rearm = row["activeMV"], row["rearmMV"]
     require(abs(target-d["levelMV"]) < 2 and (target-rearm if up else rearm-target) > 0, "trip settings")
     before, after = levels[source]
@@ -853,6 +871,8 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
                    laneMeansMV=lanes, peerMeanMV=peer,
                    directionMatches=after > before if up else after < before,
                    spansTrip=min(x) <= target <= max(x))
+    if quad:
+        summary["quarterMeansMV"] = [sum(around[k::4])/512 for k in range(4)]
     return summary, inputs
 
 
@@ -941,25 +961,37 @@ def _alignment_waveform(d, rows, i, pt, command, channel, rising, band, version,
         before, _, high0 = _header(rows[0])
         actual, _, high = _header(row)
         require((high[5], actual[27], high[31]) == (high0[5], before[27], high0[31]), "band sweep changed")
+    quad = "quadInput" in d["correction"]
+    if quad:
+        require(type(d["correction"]["quadInput"]) is int and d["correction"]["quadInput"] == channel
+                and band == 20 and "timing" not in d, "quad correction")
+        front = dict(shortPretriggerPercent=50)
     t, inputs = decode(dict(**front, module=d["module"], diagnostic=True, hold=False, batch=False, traverse=True,
                        hits=1, verifiedUnmap=True, input=channel, rising=rising, levelMV=level,
                        receipts=[row], segmentsPerArm=1, records=1, partialArms=0, incompleteTest=False,
                        **({"holdoffUS": 0} if version >= 13 else {}),
-                       **({"hysteresisPercent": 0} if version >= 9 else {})))
+                       **({"hysteresisPercent": 0} if version >= 9 else {})), quad=quad)
     proof, _, hi = _header(row)
     require(5 <= hi[0] <= VERSION and row["proof"][0] == rows[0]["proof"][0] and
-            pt["steps"] == command and t["points"] == 65536 and
+            pt["steps"] == command and t["points"] == (131072 if quad else 65536) and
             row["ordinal"] == pt["ordinal"] == rows[0]["ordinal"]+i and
             row["reference"] == pt["reference"] and (not i or proof[14] == rows[i-1]["reference"]) and
             row["diagnosticScales"] == rows[0]["diagnosticScales"], "alignment order")
     a, b = t["laneMeansMV"]
+    if quad:
+        lanes = t["quarterMeansMV"]
+        require("peerMV" not in pt and len(pt["quarterMeansMV"]) == 4 and max(lanes)-min(lanes) < 6 and
+                all(near(x, y) for x, y in zip(lanes, pt["quarterMeansMV"])), "quad core readings")
+    else:
+        require("quarterMeansMV" not in pt and near(t["peerMeanMV"], pt["peerMV"]) and
+                abs(t["peerMeanMV"]) < 15, "peer reading")
     mean = t["nearRefMV"]
     require(near(a, pt["evenMV"]) and near(b, pt["oddMV"]) and near(t["tripMV"], pt["tableMV"]) and
-            all(near(t[k], pt[k]) for k in ("beforeMV", "afterMV")) and near(t["peerMeanMV"], pt["peerMV"]) and
+            all(near(t[k], pt[k]) for k in ("beforeMV", "afterMV")) and
             abs(t["tripMV"]-level) < 1 and
             (-30 <= t["differenceMV"] <= 48 if "slewMVPerNS" in pt.get("internalSample", {}) else
              abs(t["differenceMV"]) <= 30) and
-            abs(a-b) < 6 and abs(t["peerMeanMV"]) < 15 and
+            abs(a-b) < 6 and
             max(abs(t["beforeMV"]), abs(t["afterMV"])) < 160 and
             (mean-t["beforeMV"])*sign > 4 and (t["afterMV"]-mean)*sign > 4, "alignment waveform")
     return t, inputs
@@ -1134,7 +1166,8 @@ def alignment(d):
     require(shift == correction["deltaSteps"] and near(bias, correction["biasMV"]) and
             near(worst, correction["maximumMedianErrorMV"]) and worst <= 3.75 and
             (abs(bias) < 5 or worst < abs(bias)*0.75), "reported correction")
-    return dict(port=d["module"]["port"], channel=channel, rising=rising, bandwidthMHz=band, biasMV=bias, shiftMV=shift*2.5,
+    return dict(port=d["module"]["port"], channel=channel, rising=rising, bandwidthMHz=band,
+                **({"quadInput": channel} if "quadInput" in correction else {}), biasMV=bias, shiftMV=shift*2.5,
                 shiftsMV={int(k*2.5): selection[k]*2.5 for k in targets}, comparisonCount=(passes-1)*len(test),
                 maximumMedianErrorMV=worst, fitCount=len(train), validationCount=len(test),
                 errorsMV={int(k*2.5): v for k, v in validation.items()})
@@ -1208,7 +1241,7 @@ def session(documents):
             for r, point in zip(rows[-count:], d["points"][-count:]):
                 dac = _header(r)[1][5]
                 require(codes.setdefault(point["steps"], dac) == dac, "unstable calibration DAC")
-            source = _source(d["correction"], version)
+            source = (*_source(d["correction"], version), d["correction"].get("quadInput"))
             # A newer full sweep supersedes all earlier single levels on
             # this comparator. A single level supersedes only its target.
             if "exactMV" not in checked:
@@ -1218,7 +1251,7 @@ def session(documents):
             # A successful hardware trigger after a STOP is part of the
             # same journal. Validate the actual hits as strictly as --events.
             _passive(d, any(r["triggered"] is True for r in rows), rolling_stop=stop)
-            known = fits.get((d["input"], d["rising"]), {})
+            known = fits.get((d["input"], d["rising"], None), {})
             fit = known.get(d["levelMV"], known.get(None))
             if fit and d.get("correction") is not None:
                 require(d["correction"] == fit[0], "calibration changed")
@@ -1291,8 +1324,24 @@ def _read(path, kind=None):
     return d
 
 
+def quad_step(d):
+    """Audit the fixed midpoint self-test, never an ordinary held record."""
+    row, source = d["receipt"], d["input"]
+    require(type(source) is int and source in (0, 1) and d["triggered"] is True
+            and d["restoredTwoInput"] is True and d["samples"] == 131072
+            and d["sampleRateHz"] == 5000000000 and d["bandwidthMHz"] == 20
+            and d["provisionalCSVOrder"] == [0, 2, 1, 3] and d["timebaseVerified"] is False
+            and d["voltageVerified"] is False and d["physicalCoreIdentityVerified"] is False, "quad step")
+    rising = not (_header(row)[0][2] & 2)
+    return decode(dict(module=d["module"], diagnostic=True, hold=False, batch=False,
+                       hits=1, verifiedUnmap=True, input=source, rising=rising, levelMV=-40 if rising else 40,
+                       receipts=[row], segmentsPerArm=1, records=1, partialArms=0, incompleteTest=False,
+                       shortPretriggerPercent=50, holdoffUS=0, hysteresisPercent=0), quad=True)
+
+
 def load(filename):
-    return decode(_read(Path(filename), "step"))
+    d = _read(Path(filename), "step")
+    return quad_step(d) if "receipt" in d and "receipts" not in d else decode(d)
 
 
 def main():

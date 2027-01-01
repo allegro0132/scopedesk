@@ -879,6 +879,45 @@ class TestLiveReference(unittest.TestCase):
                 d["points"][-1].update(source=source)
         return d
 
+    def test_quad_comparator_and_single_step(self):
+        from tools.verify_live_reference import quad_step
+        d = self._fit_data(17, 1, False)
+        d["correction"]["quadInput"] = 1
+        for row, pt in zip(d["receipts"], d["points"]):
+            # Same STOP geometry and byte count, four samples per group.
+            row.update(pointsPerInput=131072, pretriggerPoints=65536, preTicks=6148, postTicks=6161)
+            h = row["proof"]
+            h[2] = hex(int(h[2], 16) + (2 << 53))
+            h[20] = hex((4 << 61) + 280000 + 6163)
+            h[28] = hex((0xd0050001 << 32) + 20)
+            row["signals"] = row["signals"][1:]
+            row["diagnosticScales"][1]["columns"] = [0, 2, 1, 3]
+            raw = b"".join(struct.pack("<h", pt[k]*64)*65536 for k in ("beforeMV", "afterMV"))
+            row["diagnosticSamples"] = base64.b64encode(raw).decode()
+            pt.pop("peerMV")
+            pt["quarterMeansMV"] = [pt["evenMV"]]*4
+        self.assertEqual(alignment(d)["quadInput"], 1)
+        d["points"][0]["quarterMeansMV"][1] += 1
+        with self.assertRaisesRegex(ValueError, "quad core readings"):
+            alignment(d)
+        # The fixed +40 mV check has its own selector and timing bounds.
+        row = d["receipts"][2]
+        h = row["proof"]
+        h[2] = hex((int(h[2], 16) & ((1 << 56)-1)) | (0x53 << 56))
+        h[27], h[31] = hex(80 << 32 | 35), hex(255100 << 32 | 1030)
+        doc = dict(receipt=row, module=d["module"], input=1, triggered=True, restoredTwoInput=True,
+                   samples=131072, sampleRateHz=5000000000, bandwidthMHz=20, provisionalCSVOrder=[0, 2, 1, 3],
+                   timebaseVerified=False, voltageVerified=False, physicalCoreIdentityVerified=False)
+        summary, samples = quad_step(doc)
+        self.assertEqual((len(samples[0]), len(samples[1]), summary["nearRefMV"]), (0, 131072, 30))
+        for change in (dict(input=0), dict(samples=65536), dict(restoredTwoInput=False),
+                       dict(provisionalCSVOrder=[0, 1, 2, 3])):
+            with self.assertRaises(ValueError):
+                quad_step(dict(doc, **change))
+        row["diagnosticScales"][1]["columns"] = [2, 3]
+        with self.assertRaisesRegex(ValueError, "ADC layout"):
+            quad_step(doc)
+
     def test_slew_at_fractional_adc_pair(self):
         from tools.verify_live_reference import _timed_window
         for offset in (0., 40., 400., 750.):
