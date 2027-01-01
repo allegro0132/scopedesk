@@ -76,6 +76,7 @@ extension Chassis {
                 result.recordGroups=result.recordDepths && p["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol)
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
+                result.supportsOneRecord=result.liveRefAvailable && OneChannel.supportsRing(p)
                 result.passiveSquare=result.liveRefAvailable && SD200Target.passivePFI(p)
                 result.liveRefPending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
                 result.supportsLiveIO2=result.liveRefAvailable && p["LiveIOProtocol"]==2
@@ -134,6 +135,8 @@ extension Chassis {
                 result.supportsClockCheck=result.livePhaseStep==0 && p["ClockInputProtocol"]==2 && preset.field==PXIeRollingFront
                 result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==2
                 result.supportsOneChannel=refFront && result.livePhaseStep==0 && OneChannel.supported(p)
+                result.supportsOneRecord=refFront && result.livePhaseStep==0 && OneChannel.supportsRing(p)
+                if result.supportsOneRecord {result.recordMemory = .mib2048}
                 result.liveAvailable=live && result.livePhaseStep==0
                 result.manualRound=local
                 result.edgeAvailable=edge

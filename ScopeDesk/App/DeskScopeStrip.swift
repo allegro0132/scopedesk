@@ -248,6 +248,7 @@ struct DeskScopeCardStatus:View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(active ? DeskColor.accent:DeskColor.ink)
                 Spacer(minLength:1)
+                if let one=rx.io.oneChannel {Text(verbatim:"CH \(one.input)").font(mono(11))}
                 Text(verbatim:compact(rx.rateHz,"S/s")).font(mono(11))
                 if rx.running {
                     Button {rx.halt()} label:{Image(systemName:"stop.fill")}

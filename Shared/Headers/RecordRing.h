@@ -110,7 +110,10 @@ typedef struct {
     uint32_t policy, total;
     // Append only. The original layout, including status and the two
     // 32-bit low words, is unchanged for compact records.
-    uint32_t depthProtocol, leadHigh, trailHigh, reserved;
+    uint32_t depthProtocol, leadHigh, trailHigh;
+    // Former zero padding. Nonzero only after all four lanes have aligned
+    // and the requested single-input factory trims have been read back.
+    uint32_t converterKey;
     uint64_t progress;
     // Valid only with priorReference. Earlier drivers zero this padding.
     uint64_t priorTrailTicks;

@@ -69,11 +69,23 @@ final class DeskScopeGroup: ObservableObject {
     // Picking a waveform is a display operation. In shared modes, the
     // member driving PXI_Trig0 changes only in the source control.
     @Published private var analysisInputs=[UUID:ScopeInput]()
-    func analysisInput(_ plan:FleetPlan)->ScopeInput? {
-        if let saved=analysisInputs[plan.id],plan.members.contains(where:{$0.id==saved.card}) {
-            return saved
+    func activeInputs(_ plan:FleetPlan,rolling:Bool=false)->[ScopeInput] {
+        let all=ScopeInput.list(plan.members.map(\.id))
+        guard !rolling,mode(plan) == .independent else {return all}
+        return all.filter {input in
+            guard let rx=receivers[input.card] else {return true}
+            // Frozen records keep the configuration that acquired them.
+            let setup=rx.windowedRecord?.arm.settings ?? rx.showing?.settings ?? rx.settings
+            return setup.inputs.contains(input.channel)
         }
-        return focus(plan).map {ScopeInput(card:$0,channel:0)}
+    }
+    func analysisInput(_ plan:FleetPlan,rolling:Bool=false)->ScopeInput? {
+        let available=activeInputs(plan,rolling:rolling)
+        if let saved=analysisInputs[plan.id],plan.members.contains(where:{$0.id==saved.card}) {
+            if available.contains(saved) {return saved}
+            return available.first {$0.card==saved.card}
+        }
+        return available.first {$0.card==focus(plan)}
     }
     func inspect(_ input:ScopeInput,console:DeskFleetConsole) {
         let plan=console.selected
@@ -223,6 +235,8 @@ final class DeskScopeGroup: ObservableObject {
         // Do not invalidate the toolbar on every DMA completion.
         subscriptions[rx.id]=Publishers.MergeMany([
             rx.$stop.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
+            rx.$io.map(\.oneChannel).removeDuplicates().dropFirst().map {_ in ()}.eraseToAnyPublisher(),
+            rx.$history.map {$0.latest?.settings.io.oneChannel}.removeDuplicates().dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$openingRecords.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$message.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$stopping.dropFirst().map {_ in ()}.eraseToAnyPublisher()
@@ -292,6 +306,10 @@ final class DeskScopeGroup: ObservableObject {
         let plan=console.selected
         guard !locked(console),next != mode(plan),plan.members.count>=2,
               next != .phase || plan.members.count==2 else {return}
+        if !rolling,next != .independent,cards(plan).contains(where:{$0.io.oneChannel != nil}) {
+            issue=L("Choose dual input on each module before linking hardware triggers.")
+            return
+        }
         if next != .independent,plan.timing == .independent {
             independent[plan.id]=Dictionary(uniqueKeysWithValues:plan.members.map {($0.id,$0)})
         }
@@ -380,6 +398,9 @@ final class DeskScopeGroup: ObservableObject {
         let plan=console.selected
         guard !plan.members.isEmpty else {return L("Select one or more modules.")}
         guard !locked(console) else {return L("Stop the group before changing its setup.")}
+        if mode(plan) != .independent,cards(plan).contains(where:{$0.io.oneChannel != nil}) {
+            return L("Choose dual input on each module before linking hardware triggers.")
+        }
         if plan.members.count>2 && mode(plan) != .independent {return console.reason(plan)}
         let all=cards(plan)
         guard all.count==plan.members.count else {return L("Driver service disconnected.")}

@@ -14,7 +14,8 @@ enum RecordRing {
         s.batch && s.hold && !s.diagnostic && !s.traverse && !s.incompleteTest &&
             (s.grouped || (!s.dual && s.holdoff == .off && s.io.bus==nil)) &&
             s.quarter>0 && s.io.clockInput==nil &&
-            s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot && s.io.bandwidth==20
+            s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot &&
+            (s.io.oneChannel != nil ? s.io.divider==1 && s.io.key != .max:s.io.bandwidth==20)
     }
     static func supports(_ s:LiveRefSettings)->Bool {
         !s.grouped && passive(s) && PXIeRecordRingCapacity(UInt32(clamping:s.points)) != 0 && s.choice != nil
@@ -199,6 +200,7 @@ enum RecordRing {
     /// and the locked settings instead of trusting the driver's geometry.
     struct Decoder {
         let live:LiveRefDecoder
+        private let quad:QuadCalibration?
         let ordinal:Int
         let ticket:UInt64
         let buffer:Buffer
@@ -218,6 +220,7 @@ enum RecordRing {
                     buffer==Buffer(policy:.fill,limit:s.armRecords)),ordinal>0,prior<1<<61,
                   let total=buffer.total(decoder.settings.points) else {throw RecordRing.invalid}
             live=decoder
+            quad=QuadCalibrationCache.shared.snapshot(decoder,ordinal:ordinal)
             self.ordinal=ordinal
             self.prior=prior
             self.base=base
@@ -236,6 +239,7 @@ enum RecordRing {
                   h.registry==s.id.registryID,h.ticket==ticket,h.points==s.points,h.capacity==capacity,
                   !s.grouped || (h.group.version==PXIeRecordGroupProtocol && Int(h.group.ordinal)==ordinal &&
                     h.group.role==(io.bus?.rawValue ?? 0) && h.group.io==io.key && UInt64(h.group.holdoffTicks)==s.comparatorTicks),
+                  h.converterKey==(io.oneChannel==nil ? 0:io.key),
                   h.boardSlots==slots,h.boardSpan==span,h.divider==io.divider,
                   h.depthProtocol==(s.paged ? UInt32(PXIeRecordRingDepthProtocol):0),
                   UInt64(h.leadHigh)<<32 | UInt64(h.leadTicks)==UInt64(s.leadTicks),
@@ -360,7 +364,8 @@ enum RecordRing {
             header[1]=s.id.registryID
             header[2]=ticket
             header[3]=UInt64(s.points/2)|UInt64(transfers)<<32
-            if s.paged || s.grouped {header[22]=UInt64(written)}
+            if s.io.oneChannel != nil {header[21]=UInt64(s.io.key)}
+            if s.paged || s.grouped || s.io.oneChannel != nil {header[22]=UInt64(written)}
             header[14]=lastReference
             header[15]=ref
             for i in 0..<5 {header[16+i]=words[i]}
@@ -376,7 +381,8 @@ enum RecordRing {
                                    timing:timing,header:header,bytes:bytes)
             frame.tableSHA256=live.tableSHA256
             frame.event=event
-            frame.slotZero=zero
+            frame.quad=quad
+            frame.slotZero=zero.map {$0*Double(s.density)}
             if zero != nil {frame.slotIdentity=UUID()}
             return frame
         }

@@ -11,7 +11,7 @@ protocol RecordSamples:Sendable {
     func summary(_ range:Range<Int>,width:Int)throws->[PXIeRollingTile]
 }
 extension RecordSamples {
-    var place:Int {arm.settings.paged ? arm.settings.visibleBefore:arm.settings.residentBefore}
+    var place:Int {arm.settings.paged ? arm.settings.sampleBefore:arm.settings.residentBefore}
     func frame(first:Int)throws->LiveRefFrame {try frame(first:first,count:RecordStorage.detail)}
 }
 extension DeepBuffer.Capture:RecordSamples {}
@@ -24,20 +24,23 @@ struct MemoryRecord:RecordSamples {
     var points:Int {arm.points}
     var triggerSample:Double {arm.zero}
     init?(_ frame:LiveRefFrame) {
-        guard frame.settings.paged,frame.settings.points==frame.points,frame.slotZero != nil,
+        guard frame.settings.paged,frame.settings.samples==frame.points,frame.slotZero != nil,
               let key=frame.slotIdentity,frame.hit else {return nil}
         identity=key
         arm=frame
     }
     func frame(first:Int,count:Int)throws->LiveRefFrame {
-        guard first>=0,first%2==0,count>0,count%2==0,count<=points,first<=points-count else {throw RecordRing.invalid}
+        guard first>=0,(arm.settings.density==2 || first%2==0),count>0,count%2==0,
+              count<=points,first<=points-count else {throw RecordRing.invalid}
         let s=arm.settings
-        var view=LiveRefSettings(id:s.id,input:s.input,rising:s.rising,steps:s.steps,points:count,
+        let stride=2*s.density
+        let bytes=(first/stride*8)..<((first+count+stride-1)/stride*8)
+        var view=LiveRefSettings(id:s.id,input:s.input,rising:s.rising,steps:s.steps,points:count/s.density,
             hold:true,batch:true,correction:s.correction,quarter:s.quarter,permille:s.permille,hysteresis:s.hysteresis,io:s.io)
         view.residentPoints=points
         return LiveRefFrame(settings:view,ordinal:arm.ordinal,scales:arm.scales,activeMV:arm.activeMV,rearmMV:arm.rearmMV,
-            timing:arm.timing,header:arm.header,bytes:arm.bytes.subdata(in:first*4..<(first+count)*4),
-            tableSHA256:arm.tableSHA256,event:arm.event,deepWindow:(first,triggerSample-Double(first)))
+            timing:arm.timing,header:arm.header,bytes:arm.bytes.subdata(in:bytes),
+            tableSHA256:arm.tableSHA256,event:arm.event,quad:arm.quad,deepWindow:(first,triggerSample-Double(first)))
     }
     func summary(_ range:Range<Int>,width:Int)throws->[PXIeRollingTile] {
         guard width>=2,width.nonzeroBitCount==1,range.lowerBound>=0,range.upperBound<=points,
@@ -51,14 +54,23 @@ struct MemoryRecord:RecordSamples {
         let tail=range.count%step
         var tiles=[PXIeRollingTile](repeating:.init(),count:n+(tail>0 ? 1:0))
         arm.bytes.withUnsafeBytes {raw in
-            let src=(raw.baseAddress!+range.lowerBound*4).assumingMemoryBound(to:Int16.self)
+            let src=raw.baseAddress!.assumingMemoryBound(to:Int16.self)
+            let input=arm.settings.io.oneChannel?.input,order=arm.packedOrder
             tiles.withUnsafeMutableBufferPointer {list in
                 let dst=list.baseAddress!
+                func scan(_ at:Int,_ count:Int,_ width:Int) {
+                    let first=range.lowerBound+at*step
+                    if let input {
+                        PXIeQuadEnvelope(src,dst+at,UInt32(first),UInt32(count),UInt32(width),UInt32(input),order)
+                    } else {
+                        _=PXIeDeepEnvelope(src+first*2,dst+at,UInt32(count),UInt32(width),divided)
+                    }
+                }
                 DispatchQueue.concurrentPerform(iterations:(n+block-1)/block) {i in
                     let at=i*block
-                    _=PXIeDeepEnvelope(src+at*step*2,dst+at,UInt32(min(block,n-at)),UInt32(step),divided)
+                    scan(at,min(block,n-at),step)
                 }
-                if tail>0 {_=PXIeDeepEnvelope(src+n*step*2,dst+n,1,UInt32(tail),divided)}
+                if tail>0 {scan(n,1,tail)}
             }
         }
         guard width>step else {return tiles}
@@ -109,7 +121,7 @@ struct RecordWindow:Equatable,Sendable {
     }
     /// Corrected samples end before the edge of a record.
     func range(_ display:LiveRefDisplay)->Range<Int> {
-        let place=display.frame.settings.visibleBefore
+        let place=display.frame.settings.sampleBefore
         return range(display.frame.points,place:place,trigger:place,within:display.common)
     }
 }
@@ -134,10 +146,21 @@ enum RecordEnvelope {
         if let record=MemoryRecord(frame) {return (try? tiles(record)) ?? []}
         let points=frame.points,width=max(2,points/columns)
         guard frame.hit,points>0,points%width==0 else {return []}
+        if let one=frame.settings.io.oneChannel {return quad(frame,one,0..<points,width)}
         var list=[PXIeRollingTile](repeating:.init(),count:points/width)
         frame.bytes.withUnsafeBytes {raw in
             _=PXIeDeepEnvelope(raw.baseAddress!.assumingMemoryBound(to:Int16.self),&list,
                                UInt32(list.count),UInt32(width),frame.settings.io.divider>1)
+        }
+        return list
+    }
+    static func quad(_ frame:LiveRefFrame,_ input:OneChannel,_ range:Range<Int>,_ width:Int)->[PXIeRollingTile] {
+        let count=range.count/width
+        var list=[PXIeRollingTile](repeating:.init(),count:count)
+        frame.bytes.withUnsafeBytes {raw in
+            PXIeQuadEnvelope(raw.baseAddress!.assumingMemoryBound(to:Int16.self),&list,
+                             UInt32(range.lowerBound+frame.firstPhase),UInt32(count),UInt32(width),
+                             UInt32(input.input),frame.packedOrder)
         }
         return list
     }
@@ -162,7 +185,7 @@ struct RecordShape:Equatable,Sendable {
     let points,place:Int
     let trigger,sampleNS:Double
     init(_ s:LiveRefSettings,trigger captured:Double?=nil) {
-        points=s.points;place=s.visibleBefore;trigger=captured ?? Double(place);sampleNS=s.io.sampleNS
+        points=s.samples;place=s.sampleBefore;trigger=captured ?? Double(place);sampleNS=s.io.sampleNS
     }
     init(deep s:LiveRefSettings,trigger captured:Double?=nil) {
         points=s.residentPoints;place=s.residentBefore;trigger=captured ?? Double(place);sampleNS=s.io.sampleNS
@@ -200,6 +223,7 @@ actor HistorySampler {
     }
 
     private func samples(_ frame:LiveRefFrame,_ range:Range<Int>,_ width:Int)->[PXIeRollingTile] {
+        if let one=frame.settings.io.oneChannel {return RecordEnvelope.quad(frame,one,range,width)}
         let divided=frame.settings.io.divider>1
         return frame.bytes.withUnsafeBytes {raw in
             if width>1 {
@@ -248,7 +272,8 @@ actor HistorySampler {
         }
         let span=width==1 ? max(1,visible.count-1):visible.count
         let x=(trigger-Double(first))/Double(span)
-        let progress=RollingMemory.Progress(bytes:UInt64(points*4),retained:points*4,capacity:points*4,frames:1,
+        let bytes=points*4/frame.settings.density
+        let progress=RollingMemory.Progress(bytes:UInt64(bytes),retained:bytes,capacity:bytes,frames:1,
                                             highWater:0,backlog:nil,elapsedUS:0,stopping:false)
         return RollingMemory.View(progress:progress,firstSample:UInt64(first),endSample:UInt64(end),columns:tiles,
                                   detail:width==1 ? RollingDetail(samples:tiles.count):nil,

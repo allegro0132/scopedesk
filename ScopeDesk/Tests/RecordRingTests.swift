@@ -143,7 +143,10 @@ enum RecordRingTests {
             s.dual=v[15]==1;s.holdoff=InputHoldoff(rawValue:Int(v[16]))!
             s.io.bus=bus
             s.compactGroup = !s.paged && (s.dual || bus != nil)
-            if v[6] != 0 && bus==nil {s.io.source = .pfi1}
+            if pxieLiveOneInput(UInt32(v[6])) != 0 {
+                s.io.oneChannel=OneChannel(Int(v[6]&1))
+                s.compactGroup=false
+            } else if v[6] != 0 && bus==nil {s.io.source = .pfi1}
             precondition(s.io.key==UInt32(v[6]) && (s.grouped || RecordRing.supports(s)))
             let reply=words(Int(PXIeRecordRingWords)),head=take(Int(PXIeRecordRingReceiptOffset))
             let stride=256+(s.paged ? Int(PXIeRecordRingPacketBytes):s.points*4),count=Int(v[9])
@@ -444,9 +447,128 @@ enum RecordRingTests {
         print("Records: local / PXI paired MR replay, whole-group retention, shared timing, missing files and short STOP passed")
     }
 
+    static func quad(_ shots:[Shot])throws {
+        precondition(shots.count==8)
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:root)}
+        for shot in shots {
+            let s=shot.decoder.settings
+            let ch=s.io.oneChannel!.input
+            precondition(s.input==1-ch && s.samples==s.points*2 && s.io.sampleNS==0.2)
+            if s.points==65536 {
+                var rows=[LiveRefFrame]()
+                _=try replay(shot,each:{f,_ in rows.append(f)})
+                let f=rows[0]
+                precondition(f.quad==nil && f.measuredAtRef==nil)
+                // Use an independently ordered calibration page with the
+                // same binding. No real or simulated capture is modified.
+                let order=[2,3,1,0]
+                var data=[Int16](repeating:0,count:s.samples)
+                for k in 0..<(s.samples/4) {
+                    for (phase,column) in order.enumerated() {
+                        let time=Double(k*800+phase*200+3*column)
+                        let v=(241+Double(column))*cos(time*2*Double.pi*193.7e-6)
+                        data[k*4+column]=Int16(v.rounded())<<6
+                    }
+                }
+                let ref=LiveRefFrame(settings:s,ordinal:f.ordinal-1,scales:f.scales,activeMV:f.activeMV,
+                    rearmMV:f.rearmMV,timing:f.timing,header:f.header,bytes:data.withUnsafeBytes {Data($0)},
+                    tableSHA256:f.tableSHA256)
+                let profile=try QuadCalibration(reference:ref,near:193.7e6)
+                precondition(profile.order==order)
+                let cache=QuadCalibrationCache.shared
+                cache.install(profile)
+                precondition(cache.snapshot(shot.decoder,ordinal:ref.ordinal)==nil)
+                precondition(cache.snapshot(shot.decoder,ordinal:f.ordinal)==profile)
+                var other=s;other.io.oneChannel=OneChannel(1-ch)
+                precondition(cache.current(other) != profile)
+                precondition(!profile.matches(other,digest:f.tableSHA256,ordinal:f.ordinal,scales:f.scales))
+                if ch==1 {precondition(cache.current(other)?.key==other.io.key)}
+                other=s;other.io.bandMHz=175
+                precondition(cache.current(other)==nil)
+                precondition(!profile.matches(s,digest:"bad",ordinal:f.ordinal,scales:f.scales))
+                var selected=ref;selected.quad=profile
+                let corrected=try LiveRefDisplay(selected,enabled:true)
+                precondition(corrected.common==160..<(s.samples-160) && corrected.tracks[ch].usedQuad)
+                let canvas=try corrected.canvasFrame()
+                precondition(canvas.channels==[ScopeFrame.pairNames[ch]] && canvas.metadata.details["quadCorrection"]=="true")
+                precondition(corrected.csv().hasPrefix("time_ns,CH\(ch)_mV,code,dma_column,order_verified,CH\(ch)_quad_mV"))
+            }
+            var history=LiveRefHistory(capacity:2,policy:.fill)
+            if s.grouped {
+                let member=try collect(shot)
+                try history.appendGroup(member,partial:false,seconds:1)
+            } else {
+                var frames=[LiveRefFrame]()
+                let (_,_,counts,_)=try replay(shot,each:{f,_ in frames.append(f)})
+                try history.append(frames,counts,seconds:1)
+            }
+            rejects {_=try replay(shot,prepare:{$0.header={$0.converterKey=0}})}
+            rejects {_=try replay(shot,prepare:{$0.header={$0.converterKey^=1}})}
+            let folder=try RecordFile.save(history,in:root)
+            let saved=try RecordFile.open(folder)
+            let verify=Process()
+            verify.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+            verify.arguments=["-B","tools/verify_multi_record.py",folder.path]
+            try verify.run();verify.waitUntilExit()
+            precondition(verify.terminationStatus==0)
+            precondition(saved.frames.count==2)
+            for (f,replay) in zip(history.frames,saved.frames) {
+                precondition(f.inputs==[ch] && f.points==s.samples && f.bytes==replay.bytes && f.zero==replay.zero)
+                precondition(f.quad != nil && f.quad==replay.quad && f.settings==replay.settings)
+                precondition(abs(f.zero-(Double(s.sampleBefore)+4*f.timing!.groupFraction))<1e-8)
+                let shape=RecordShape(s,trigger:f.zero)
+                precondition(shape.points==s.samples && shape.place==s.sampleBefore && shape.sampleNS==0.2)
+                let tiles=RecordEnvelope.tiles(replay)
+                precondition(tiles.count==RecordEnvelope.columns)
+                if let deep=MemoryRecord(replay) {
+                    for start in [0,1,2,3,1023,s.samples-8192] {
+                        let piece=try deep.frame(first:start,count:8192)
+                        let raw=try LiveRefDisplay(piece,enabled:false)
+                        let filtered=try LiveRefDisplay(piece,enabled:true)
+                        precondition(raw.common==0..<8192 && filtered.tracks[ch].usedQuad)
+                        precondition(piece.zero==f.zero-Double(start) && raw.tracks[1-ch].mv.isEmpty)
+                        for i in stride(from:0,to:8192,by:53) {
+                            precondition(piece.value(i,input:ch)==f.value(start+i,input:ch))
+                            precondition(piece.timeNS(i)==f.timeNS(start+i))
+                        }
+                    }
+                    for width in [2,4,8,4096] {
+                        let tiles=try deep.summary(0..<8192,width:width)
+                        let scale=f.scales[ch]
+                        for (index,tile) in tiles.enumerated() {
+                            let a=(0..<width).map {j in
+                                Int(((f.value(index*width+j,input:ch)-scale.zeroMV)/scale.mvPerCode).rounded())
+                            }
+                            precondition(Int(ch==0 ? tile.first0:tile.first1)==a[0])
+                            precondition(Int(ch==0 ? tile.lo0:tile.lo1)==a.min()!)
+                            precondition(Int(ch==0 ? tile.hi0:tile.hi1)==a.max()!)
+                            precondition(Int(ch==0 ? tile.sum0:tile.sum1)==a.reduce(0,+))
+                            precondition(Int(ch==0 ? tile.squares0:tile.squares1)==a.reduce(0){$0+$1*$1})
+                        }
+                    }
+                }
+            }
+            let manifest=folder.appendingPathComponent(RecordFile.manifest)
+            var json=try JSONSerialization.jsonObject(with:Data(contentsOf:manifest)) as! [String:Any]
+            for (field,value) in ["sampleRateHz":2_500_000_000,"layout":"paired","format":RecordFile.groups] as [String:Any] {
+                var bad=json;bad[field]=value
+                try JSONSerialization.data(withJSONObject:bad).write(to:manifest)
+                rejects {_=try RecordFile.open(folder)}
+            }
+            var setup=json["setup"] as! [String:Any]
+            setup["sampledInput"]=1-ch
+            json["setup"]=setup
+            try JSONSerialization.data(withJSONObject:json).write(to:manifest)
+            rejects {_=try RecordFile.open(folder)}
+        }
+        print("5 GS/s DMA → ScopeDesk: both inputs, 16 records, dual, holdoff, full slots, 4 detail phases, moments and replay passed")
+    }
+
     static func main() throws {
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         let all=try load(CommandLine.arguments[1],id)
+        if CommandLine.arguments.last=="--quad" {try quad(all);return}
         for paged in [false,true] {
             try groups(all.filter {$0.decoder.settings.grouped && $0.decoder.settings.paged==paged})
         }

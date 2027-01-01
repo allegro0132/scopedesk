@@ -3821,7 +3821,7 @@ extension TopazClient {
             if !restarts.permits(received:totals.received-before,at:ProcessInfo.processInfo.systemUptime) {
                 // Retain the short circular history through a change of
                 // rearm method. A nonempty fill stays on its original arm.
-                guard !settings.paged && (buffer.policy == .circular || totals.received==0) else {
+                guard !settings.paged && settings.io.oneChannel==nil && (buffer.policy == .circular || totals.received==0) else {
                     throw ScopeError("The trigger engine stopped after \(totals.received) records and could not be restarted (\(end.summary.code)). The captured records were kept")
                 }
                 guard try receive(.softwareRearm(end.summary.code)) else {return}
@@ -3829,6 +3829,8 @@ extension TopazClient {
             }
         }
         guard !stop.requested,!lease.cancelled(settings.id) else {return}
+        // A two-input Live session cannot take over a four-core ring.
+        guard settings.io.oneChannel==nil else {throw SD200Plan.changed}
         guard !settings.paged else {throw ScopeError("Long records require a driver with multi-record depth support")}
         var held=0
         let capacity=buffer.capacity(settings.points)
@@ -3855,7 +3857,8 @@ extension TopazClient {
               !settings.paged || (memory == .mib2048 &&
                   p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol) &&
                   p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol)) else {return nil}
-        guard SD200Target.passiveReady(p),settings.matchesFront(p),memory==buffer.memory,
+        let passive=SD200Target.passiveReady(p)
+        guard (passive || settings.io.oneChannel != nil),settings.matchesFront(p),memory==buffer.memory,
               settings.io.divider==1 || p["PassiveRateProtocol"]==1,
               !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
               !settings.io.needsIO2 || p["LiveIOProtocol"]==2,
@@ -3867,9 +3870,15 @@ extension TopazClient {
         guard (0..<Int(UInt32.max)-1).contains(ordinal),
               ordinal==0 ? prior==0:(p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 && p["LiveRefRetained"]==0 &&
                 p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
-        let (table,trim)=try passiveCalibration(card,binding:module.serviceID)
-        guard let profile=StreamPreviewScale.passiveProfile(table,trim:trim,binding:module.serviceID,row:p)
-        else {throw StreamFrontPlan.invalid}
+        let profile:TomicProfile
+        if passive {
+            let (table,trim)=try passiveCalibration(card,binding:module.serviceID)
+            guard let resolved=StreamPreviewScale.passiveProfile(table,trim:trim,binding:module.serviceID,row:p)
+            else {throw StreamFrontPlan.invalid}
+            profile=resolved
+        } else {
+            profile=try captureFront(card,binding:module.serviceID).qualified()
+        }
         if let correction=settings.correction {
             guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,bandMHz:settings.io.bandMHz,
                                              steps:settings.steps)==correction
@@ -3911,6 +3920,8 @@ extension TopazClient {
                   after["MultiRecordGroupHoldoff"]==Int(settings.comparatorTicks) else {throw SD200Plan.changed}
         }
         guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
+              settings.io.oneChannel?.verifiedCapture(after,settings.io.key,streaming:true) ?? true,
+              settings.io.oneChannel==nil || settings.matchesFront(after),
               !settings.paged || (after["MultiRecordPoints"]==settings.points &&
                   after["MultiRecordSlots"]==decoder.slots && after["MultiRecordRequested"]==decoder.total),
               try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}

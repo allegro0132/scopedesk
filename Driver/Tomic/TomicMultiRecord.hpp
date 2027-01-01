@@ -51,7 +51,7 @@ struct Geometry {
     }
     bool make(const liveRef::Choice &c,uint32_t total) {
         grouped=c.groupInput();
-        if (!c.quarter || (!grouped && (!c.passiveInput() || c.dual || c.holdoff))) return false;
+        if (!c.quarter || (!grouped && (!c.recordInput() || c.dual || c.holdoff))) return false;
         role=pxieLiveBusRole(c.io);
         if (grouped && total!=PXIeRecordGroupCount(length(c),c.dual)) return false;
         // The listener takes REF directly. Only the source comparator
@@ -81,7 +81,7 @@ inline bool selectDepth(liveRef::Choice &choice,uint64_t points) {
     if (choice.resident || points>UINT32_MAX || !PXIeRecordRingPaged(uint32_t(points)) || choice.tiles!=4) return false;
     choice.resident=true;
     choice.residentGroups=uint32_t(points/2);
-    return choice.groupInput() || choice.passiveInput();
+    return choice.groupInput() || choice.recordInput();
 }
 
 // NI k8844 stores each timestamp word by the occurrence of its tag. The
@@ -934,7 +934,11 @@ public:
         out.filling=policy==PXIeRecordRingFill;
         const uint32_t records=PXIeRecordRingTotal(Geometry::length(choice),policy,limit);
         // Tests shorten a circular run. The FPGA count of Fill is the limit.
+        const uint32_t expectedMode=choice.oneRecord ? pxieLiveOneMode(choice.io):uint32_t(PXIeADCMode);
         if (!ring || !control || !c.online || !cal || !cal->ok() || !records ||
+            dma::converterMode(c.timer,0)!=expectedMode ||
+            (choice.oneRecord && (!pxieTomicOneCalibrated(cal->image,sizeof cal->image,expectedMode) ||
+                (!sweep && choice.presetKey()!=PXIeRollingFront))) ||
             !RecordGroup::accepts(choice,control,host,records,allowProbe) ||
             !out.geometry.make(choice,out.filling || run==maxRun ? records:run) ||
             !r.begin() || PXIeRecordRingConsumed(host)) {
@@ -963,6 +967,7 @@ public:
         const auto &g=out.geometry;
         const auto &p=e.profile;
         h.registry=registry;
+        h.converterKey=choice.oneRecord ? choice.io:0;
         h.ticket=choice.token();
         h.points=g.points;
         h.capacity=g.capacity;

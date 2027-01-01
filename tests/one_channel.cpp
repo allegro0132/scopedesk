@@ -123,7 +123,7 @@ static Row factoryRow(const AnalogCal &cal,unsigned mode) {
 
 struct Outcome {one::Report r;unsigned armed=0;Row active,home;std::vector<Word> serial;unsigned cmd=0;};
 template<class Setup> Outcome drive(const AnalogCal &cal,const TrimProof &trim,unsigned input,Setup setup,
-                                    bool accept=true,uint64_t captureUS=4000) {
+                                    bool accept=true,uint64_t captureUS=4000,bool ring=false) {
     ScopeBus d;
     Outcome out;
     out.r.key=pxieLiveOneKey(input,300);
@@ -137,7 +137,7 @@ template<class Setup> Outcome drive(const AnalogCal &cal,const TrimProof &trim,u
         out.active=loaded(*d.bank);
         d.spent+=captureUS;
         return accept;
-    });
+    },ring);
     assert(good==out.r.captured());
     // The same report can never drive a second acquisition.
     const auto opens=d.opens;
@@ -193,6 +193,17 @@ int main() {
     {
         const auto o=drive(cal,trim,0,[&](ScopeBus &d,one::Report&){d.skewed=true;});
         assert(o.r.captured() && o.r.enter.lanes==0x02050800u);
+    }
+
+    // A long MR session incurs one pair of alignments, independent of the
+    // number of records. The diagnostic path can report skew, MR cannot arm.
+    for (unsigned input=0;input<2;++input) {
+        auto ok=drive(cal,trim,input,none,true,60000000,true);
+        assert(ok.r.streaming && ok.r.captured() && ok.armed==1 && ok.r.captureUS==60000000);
+        auto skew=drive(cal,trim,input,[](ScopeBus &d,one::Report&){d.skewed=true;},true,1,true);
+        assert(skew.r.clean() && !skew.armed && !skew.r.captured() && !skew.r.sameGroup());
+        auto fail=drive(cal,trim,input,none,false,70000000,true);
+        assert(fail.r.clean() && fail.armed==1 && !fail.r.captured());
     }
 
     // A refused alignment must not arm, and must still return home.

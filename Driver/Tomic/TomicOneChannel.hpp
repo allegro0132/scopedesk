@@ -2,8 +2,8 @@
 #include "TomicClockInput.hpp"
 #include "../../Shared/Headers/TomicLiveIO.h"
 
-// All four converter cores on one input, 90 degrees apart, for exactly one
-// held acquisition. The converter needs a full SYNC and alignment after any
+// All four converter cores on one input, 90 degrees apart, for one held
+// acquisition or a complete hardware Multi-Record session. The converter needs a full SYNC and alignment after any
 // mode change, plus the factory adjustment belonging to that mode. Every
 // other path on the card assumes the two-input mode, so it is brought back,
 // realigned and read back before the method returns. The FPGA, the clock,
@@ -29,20 +29,28 @@ struct Report {
     uint32_t key=0;
     Fault fault=Fault::none;
     Alignment enter{},leave{};
-    bool entered=false,completed=false,restored=false;
+    bool entered=false,completed=false,restored=false,streaming=false,unsafe=false;
+    bool sameGroup() const {
+        return (enter.lanes&255u)<11 && enter.lanes==(enter.lanes&255u)*0x01010101u;
+    }
+    // The ring has its own heartbeat, DMA deadlines and STOP protocol.
+    // Bound both mode changes without imposing a time limit on Live.
+    bool inTime() const {
+        return elapsed && elapsed>=captureUS && elapsed-(streaming ? captureUS:0)<limitUS;
+    }
     uint32_t reads=0,at=0,last=0;
     uint64_t captureUS=0,elapsed=0;
     uint32_t mode() const {return pxieLiveOneMode(key);}
     bool fail(Fault e) {if (fault==Fault::none) fault=e;return false;}
     // The card is back in the state in which every other method expects it.
     bool clean() const {
-        return mode() && restored && leave.ok() && elapsed && elapsed<limitUS;
+        return mode() && restored && leave.ok() && inTime();
     }
     // Lane phases are reported and not judged here. The host only weaves
     // a record whose four lanes flash in the same transfer group.
     bool captured() const {
         return clean() && fault==Fault::none && enter.ok() && entered && completed &&
-            captureUS && captureUS<captureLimitUS;
+            captureUS && (streaming ? sameGroup():captureUS<captureLimitUS);
     }
     void encode(uint64_t *v,uint64_t id) const {
         v[0]=PXIeStampAPI;v[1]=id;
@@ -123,26 +131,27 @@ template<class PCI,class Timer,class Aligner> struct Scope {
     }
     // The callback owns one complete acquisition, including its waveform
     // reads and its own PCI restore. A failed first alignment never arms.
-    template<class Capture> bool acquire(Capture fn) {
+    template<class Capture> bool acquire(Capture fn,bool ring=false) {
         // A used report stays as it is. It is the evidence of that one record.
         if (r.reads || r.elapsed || r.fault!=Fault::none) return false;
         if (!pci || PXIeADCMode!=twoInput || !r.mode()) return r.fail(Fault::request);
         // Nothing has been changed yet, so there is nothing to bring back.
         if (!command(0)) return false;
         const auto start=timer.nowUS();
-        if (align(r.mode(),r.enter)) {
+        r.streaming=ring;
+        if (align(r.mode(),r.enter) && (!ring || r.sameGroup())) {
             r.entered=true;
             const auto at=timer.nowUS();
             const bool good=fn(r.mode());
             r.captureUS=timer.nowUS()-at;
-            r.completed=good && command(0) && r.captureUS && r.captureUS<captureLimitUS;
+            r.completed=good && command(0) && r.captureUS && (ring || r.captureUS<captureLimitUS);
             if (!r.completed) r.fail(Fault::capture);
-        }
+        } else if (ring && r.enter.ok() && !r.sameGroup()) r.fail(Fault::adc);
         // Also after a timeout, a cancelled wait or a refused alignment.
         // Only a missing device or an unexpected PCI state prevents it.
-        r.restored=!gone && align(twoInput,r.leave);
+        r.restored=!gone && !r.unsafe && align(twoInput,r.leave);
         r.elapsed=timer.nowUS()-start;
-        if (r.elapsed>=limitUS) r.fail(Fault::timeout);
+        if (!r.inTime()) r.fail(Fault::timeout);
         if (!r.clean()) {
             r.restored=false;
             return r.fail(Fault::restore);

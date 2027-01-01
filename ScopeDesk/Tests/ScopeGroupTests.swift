@@ -28,7 +28,76 @@ import SwiftUI
         await result.refresh()
         return result
     }
+    static func quadReceiver()async throws {
+        var devices=rows([2,7])
+        devices[0].supportsOneRecord=true
+        let panel=await console(devices),scope=DeskScopeGroup()
+        scope.reconcile(panel)
+        let row=devices[0],peer=devices[1],rx=scope.receivers[row.id]!
+        let ordinary=scope.receivers[peer.id]!
+        precondition(!ordinary.selectSampling(OneChannel(0),on:peer))
+        precondition(!rx.selectSampling(OneChannel(0),on:peer))
+        rx.io.divider=RollingRate.mb80.divisor
+        rx.selectConnector(3)
+        precondition(!rx.selectSampling(OneChannel(0),on:row))
+        rx.selectConnector(0)
+        rx.io.clockOut=true
+        precondition(!rx.selectSampling(OneChannel(0),on:row))
+        rx.io.clockOut=false
+        for input in [1,0,1] {
+            precondition(rx.selectSampling(OneChannel(input),on:row))
+            precondition(rx.io.divider==1 && rx.settings.inputs==[input] && rx.rateHz==5e9)
+            rx.selectConnector(1-input)
+            rx.selectConnector(2)
+            precondition(rx.input==1-input && rx.io.oneChannel?.input==input && rx.io.source == .local)
+            for points in LiveRefSettings.recordSizes {
+                rx.selectPoints(points)
+                for paired in [false,true] {
+                    rx.dual=paired
+                    rx.pairHoldoff = .us5000
+                    precondition(rx.canArm(panel) && scope.reason(panel)==nil)
+                    precondition(rx.recordShape.points==points*2 && rx.settings.grouped==paired)
+                    precondition(abs(rx.recordSeconds-Double(points)/2.5e9)<1e-14)
+                }
+            }
+        }
+        let key=ScopeInput(card:row.id,channel:1)
+        scope.select(row.id,console:panel)
+        precondition(scope.activeInputs(panel.selected).count==3 && scope.analysisInput(panel.selected)==key)
+        precondition(scope.activeInputs(panel.selected,rolling:true).count==4)
+        scope.choose(.shared,console:panel)
+        precondition(scope.mode(panel.selected) == .independent)
+        ordinary.selectPoints(4096)
+        ordinary.history=try RecordWindowTests.run(ordinary.settings,1...1,capacity:4)
+        rx.dual=false
+        for depth in [16384,262144] {
+            rx.selectPoints(depth)
+            rx.history=try RecordWindowTests.run(rx.settings,1...2,capacity:4)
+            try await FleetDesktopTests.awaitState {ordinary.preview != nil && (rx.fullSlot || rx.preview?.frame.settings==rx.settings)}
+            let scene=scope.scene(panel.selected),sampler=ScopeSampler()
+            let lines=try await sampler.read(scene,window:.init(lower:-6,upper:6))
+            precondition(lines.count==3 && lines[key]?.clock.stepNS==0.2 && lines[key]?.clock.samples==depth*2)
+            precondition(lines[ScopeInput(card:row.id,channel:0)]==nil)
+            if let record=rx.windowedRecord {
+                let v=try DeepBufferView(record,view:ScopeViewport(0..<record.points),corrected:false)
+                let page=try DeskPage(v.window.frame,bins:v.window.bins,scales:record.arm.scales)
+                let name=ScopeFrame.pairNames[1]
+                precondition(page.frame.channels==[name] && page.moments[name]?.second==true)
+                precondition(page.moments[name]?.zero==3 && v.guide.band==nil)
+            } else {
+                let clip=try DeskFeed.Clip(reference:rx.preview!)
+                precondition(clip.reference?.band==nil && clip.scales?.first?.input==1 && clip.frame.channels==[ScopeFrame.pairNames[1]])
+                precondition(clip.frame.intervalS==rx.settings.io.sampleNS*1e-9)
+            }
+        }
+        precondition(rx.selectSampling(nil,on:row))
+        precondition(rx.io.divider==RollingRate.mb80.divisor && rx.settings.inputs==[0,1])
+        precondition(scope.activeInputs(panel.selected).count==3) // the display is still frozen on CH 1
+        print("Scope group: four-core ADC selection, rate restore, all depths, mixed cards and CH 1 only passed")
+    }
+
     static func run()async throws {
+        try await quadReceiver()
         let list=rows([9,2,12,7]),a=list[0].id,b=list[1].id,c=list[2].id,d=list[3].id
         let solo=await console([list[0]]),scope=DeskScopeGroup()
         scope.reconcile(solo)
@@ -1007,13 +1076,16 @@ import SwiftUI
             try await groupedBuffer(URL(fileURLWithPath:fixture).standardizedFileURL,folder:folder)
         }
         for (name,ports) in [("scope-pair",[2,3]),("scope-independent",[2,3]),("scope-phase",[2,3]),
-                             ("scope-solo",[9]),("scope-stream",[2,3,7]),("scope-joint",[2,3,7]),
+                             ("scope-quad",[9]),("scope-solo",[9]),("scope-stream",[2,3,7]),("scope-joint",[2,3,7]),
                              ("scope-recordings",[2,3]),("scope-many",[0,1,2,3,5,6,7,8,9])] {
             let desk=DeskModel(),scope=desk.scopeGroup
             let panel:DeskFleetConsole
             if name=="scope-recordings" {
                 panel=try await recordedPanel()
                 try await FleetDesktopTests.render(panel,name:"scope-library",size:NSSize(width:1130,height:735),folder:folder)
+            } else if name=="scope-quad" {
+                var list=rows(ports);list[0].supportsOneRecord=true
+                panel=await console(list)
             } else {panel=await console(rows(ports))}
             scope.reconcile(panel)
             desk.hardwareCanvas = !["scope-stream","scope-recordings","scope-many"].contains(name)
@@ -1028,6 +1100,12 @@ import SwiftUI
                     rx.publish(history)
                     try await FleetDesktopTests.awaitState {rx.presentation?.listener != nil}
                 }
+            } else if name=="scope-quad",let rx=scope.selected(panel.selected) {
+                precondition(rx.selectSampling(OneChannel(1),on:panel.rows[0]))
+                rx.selectConnector(1)
+                rx.selectPoints(16384)
+                rx.history=try RecordWindowTests.run(rx.settings,1...2,capacity:8)
+                try await FleetDesktopTests.awaitState {rx.preview != nil}
             } else if name=="scope-independent" || name=="scope-solo" {
                 for (i,rx) in scope.cards(panel.selected).enumerated() {
                     rx.selectPoints(i==0 ? 262144:65536)
@@ -1055,11 +1133,14 @@ import SwiftUI
             let plots=receivers(host)
             guard plots.count==1,let plot=plots.first else {fatalError("Expected one group time axis for \(name)")}
             guard let analysis=plot.desk,plot.history==nil else {fatalError("Separate group chart for \(name)")}
-            if ["scope-pair","scope-solo","scope-independent","scope-recordings"].contains(name) {
+            if ["scope-pair","scope-solo","scope-independent","scope-recordings","scope-quad"].contains(name) {
                 try await FleetDesktopTests.awaitState {analysis.serial>1 || scope.selected(panel.selected)?.message != nil}
                 precondition(analysis.serial>1 && analysis.livePort==scope.analysisInput(panel.selected)?.card.port,
                              "The regular analysis workspace did not receive \(name)")
-                precondition(DeskPlot.allCases.allSatisfy(analysis.canSelectPlot))
+                if name=="scope-quad" {
+                    precondition(analysis.frame.channels==[ScopeFrame.pairNames[1]])
+                    precondition(analysis.primary==analysis.frame.channels[0] && analysis.liveReferenceGuide?.band != nil)
+                } else {precondition(DeskPlot.allCases.allSatisfy(analysis.canSelectPlot))}
                 if name=="scope-recordings" {
                     precondition(analysis.frame.metadata.details["physicalPort"]==analysis.livePort.map(String.init))
                 }

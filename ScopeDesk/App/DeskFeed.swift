@@ -90,20 +90,18 @@ enum DeskFeed: Sendable {
             let raw=display.frame,s=raw.settings,range=window.range(display)
             let frame=try display.canvasFrame(range)
             let first=range.lowerBound
-            guard raw.hit,raw.zero.isFinite,frame.channels.indices.contains(s.input) else {throw LiveRefFrame.invalid}
-            var band:SD200Recording.HardwareGuide.Band?
-            if s.io.localComparator {
-                band = .init(channel:frame.channels[s.input],activeMV:raw.activeMV,rearmMV:raw.rearmMV,rising:s.rising)
-                guard band != nil else {throw LiveRefFrame.invalid}
-            }
+            guard raw.hit,raw.zero.isFinite else {throw LiveRefFrame.invalid}
+            let band=try raw.guideBand(frame.channels)
             self.frame=frame
-            scales=raw.scales
+            scales=raw.inputs.map {raw.scales[$0]}
             reference = .init(input:s.io.label(s.input),rising:s.rising,edge:raw.zero-Double(first),band:band,
-                              pretrigger:.init(fraction:Double(s.visibleBefore)/Double(s.points),length:Double(s.points)))
+                              pretrigger:.init(fraction:Double(s.sampleBefore)/Double(s.samples),length:Double(s.samples)))
         }
         init(deep view:DeepBufferView,scales:[CenteredLevels.Scale]) {
             frame=view.window.frame
-            self.scales=scales
+            if let text=frame.metadata.details["sampledInput"],let ch=Int(text),scales.indices.contains(ch) {
+                self.scales=[scales[ch]]
+            } else {self.scales=scales}
             reference=view.guide
         }
     }

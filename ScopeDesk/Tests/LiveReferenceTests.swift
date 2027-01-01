@@ -854,7 +854,11 @@ import Foundation
             let axis=LiveRefAxis(s,frame:row,zoom:1)
             precondition(axis.width==Double(2*points) && abs(axis.timeNS(axis.marker))<1e-8)
             precondition((row.measuredAtRef != nil)==(input==trigger))
-            reject {_=try LiveRefDisplay(row,enabled:true)}
+            let display=try LiveRefDisplay(row,enabled:true)
+            let canvas=try display.canvasFrame()
+            precondition(display.common==0..<row.points && display.tracks[1-input].mv.isEmpty)
+            precondition(canvas.channels==[ScopeFrame.pairNames[input]] && canvas.count==row.points)
+            precondition(canvas.metadata.details["adcOrderVerified"]=="false")
 
             // Cores A, C, B, D at 0, 200, 400 and 600 ps.
             func record(_ late:[Double])->LiveRefFrame {
@@ -924,7 +928,7 @@ import Foundation
             for k in 0...8 {
                 var bad=s
                 switch k {
-                case 0:bad.batch=true
+                case 0:bad.batch=true;bad.diagnostic=true
                 case 1:bad.hold=false
                 case 2:bad.quarter=0
                 case 3:bad.io.clockOut=true
@@ -943,6 +947,19 @@ import Foundation
                 "OneChannelError":0,"OneChannelHomeError":0,"OneChannelStatus":0,"OneChannelCaptureUS":52000,
                 "OneChannelElapsed":1800000,"OneChannelRestored":1,"OneChannelVerified":1]
             precondition(OneChannel.supported(proof) && one.verifiedCapture(proof,io.key))
+            var multi=s
+            multi.batch=true
+            precondition(RecordRing.supports(multi) && multi.samples==s.points*2 && multi.inputs==[input])
+            reject {_=try multi.request(1)}
+            _=try multi.request(1,multiRecord:true)
+            var long=proof
+            long["OneChannelStreaming"]=1;long["MultiRecordIO"]=Int(io.key)
+            long["OneChannelCaptureUS"]=7_000_000_000;long["OneChannelElapsed"]=7_001_800_000
+            precondition(one.verifiedCapture(long,io.key,streaming:true) && !one.verifiedCapture(long,io.key))
+            for key in ["OneChannelLanes","OneChannelStreaming","MultiRecordIO","OneChannelElapsed"] {
+                var bad=long;bad[key]=Int.min
+                precondition(!one.verifiedCapture(bad,io.key,streaming:true))
+            }
             precondition(!one.verifiedCapture(proof,OneChannel(1-input)!.key(UInt32(band))) && !OneChannel(1-input)!.verifiedCapture(proof,io.key))
             for key in proof.keys where key != "OneChannelProtocol" {
                 var bad=proof;bad[key]=Int.min;precondition(!one.verifiedCapture(bad,io.key))

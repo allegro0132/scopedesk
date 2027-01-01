@@ -1,13 +1,13 @@
 import Foundation
 
-/// All four converter cores on one input, 200 ps apart, for one held
-/// record. The driver switches the converter, loads the factory adjustment
+/// All four converter cores on one input, nominally 200 ps apart, for
+/// one held record or one bounded Multi-Record session. The driver switches the converter, loads the factory adjustment
 /// of that mode and always realigns the two-input mode before it returns.
 /// NI specifies 2.5 GS/s for the 5160. The input filter limits bandwidth.
 struct OneChannel:Equatable,Sendable,Encodable {
     static let hz=5_000_000_000.0,sampleNS=0.2
-    // Transfer columns hold cores A, B, C, D. The converter samples them
-    // in the order A, C, B, D (EV10AQ190A, one-channel mode).
+    // Provisional DMA column order. A converter timing diagram alone
+    // cannot prove the order delivered by a particular FPGA image.
     static let order=[0,2,1,3]
     let input:Int
     init?(_ input:Int) {
@@ -28,17 +28,25 @@ struct OneChannel:Equatable,Sendable,Encodable {
     static func supported(_ p:[String:Int])->Bool {
         p["OneChannelProtocol"]==Int(PXIeLiveOneProtocol) && (p["LivePhaseActive"] ?? 0)==0
     }
-    private func receipt(_ p:[String:Int],_ key:UInt32)->Bool {
-        p["OneChannelKey"]==Int(key) && p["OneChannelMode"]==mode && p["PCICommand"]==0 &&
-            p["OneChannelRestored"]==1 && ClockCheck.Realignment.valid(p,"OneChannelPost") &&
-            (1..<12_000_000).contains(p["OneChannelElapsed"] ?? 0)
+    static func supportsRing(_ p:[String:Int])->Bool {
+        supported(p) && p["OneRecordProtocol"]==Int(PXIeOneRecordProtocol) &&
+            p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol) &&
+            p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol) &&
+            p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol) &&
+            p["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol) &&
+            RecordRing.Memory(p) == .mib2048
     }
-    func verifiedCapture(_ p:[String:Int],_ key:UInt32)->Bool {
-        receipt(p,key) && p["OneChannelVerified"]==1 && p["OneChannelStatus"]==0 &&
+    func verifiedCapture(_ p:[String:Int],_ key:UInt32,streaming:Bool=false)->Bool {
+        guard let elapsed=p["OneChannelElapsed"],let capture=p["OneChannelCaptureUS"],
+              capture>0,elapsed>=capture,(p["OneChannelStreaming"] ?? 0)==(streaming ? 1:0),
+              streaming ? (elapsed-capture<12_000_000 && p["MultiRecordIO"]==Int(key)):
+                  (elapsed<12_000_000 && capture<6_500_000) else {return false}
+        return p["OneChannelKey"]==Int(key) && p["OneChannelMode"]==mode && p["PCICommand"]==0 &&
+            p["OneChannelRestored"]==1 && ClockCheck.Realignment.valid(p,"OneChannelPost") &&
+            p["OneChannelVerified"]==1 && p["OneChannelStatus"]==0 &&
             ClockCheck.Realignment.valid(p,"OneChannelPre") &&
             p["OneChannelStage"]==4 && p["OneChannelHomeStage"]==4 &&
             p["OneChannelError"]==0 && p["OneChannelHomeError"]==0 &&
-            (1..<6_500_000).contains(p["OneChannelCaptureUS"] ?? 0) &&
             Self.aligned(p["OneChannelLanes"] ?? -1)
     }
 
@@ -77,7 +85,7 @@ struct OneChannel:Equatable,Sendable,Encodable {
         text.reserveCapacity(40*mv.count)
         for (i,v) in mv.enumerated() {
             let code=Int(((v-scale.zeroMV)/scale.mvPerCode).rounded())
-            text+=String(format:"%.4f,%.4f,%d,",frame.timeNS(i),v,code)+Cores.names[Self.order[i%4]]+"\n"
+            text+=String(format:"%.4f,%.4f,%d,",frame.timeNS(i),v,code)+Cores.names[frame.columnOrder[(frame.firstPhase+i)%4]]+"\n"
         }
         return text
     }

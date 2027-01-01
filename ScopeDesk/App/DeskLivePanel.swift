@@ -1329,6 +1329,7 @@ struct DeskLivePlot:View {
     var peer="B"
     var vertical:[Int:DeskModel.Vertical]=[:]
     var selectable:Bool=false
+    var sampledInput:Int?=nil
     @State private var hover:CGFloat?
 
     private func grid(_ context:inout GraphicsContext,_ w:CGFloat,_ h:CGFloat) {
@@ -1357,8 +1358,8 @@ struct DeskLivePlot:View {
         let center=vertical[i+(peer ? 2:0)]?.center ?? (automatic ? CGFloat(Int(high)+Int(low))/2:0)
         let range=automatic ? CGFloat(max(16,Int(high)-Int(low))):1024
         let color=DeskColor.trace((["A","B"].contains(board) ? board:peer ? "B":"A")+String(i))
-        let height=h/(view.other==nil ? 2:4)
-        let origin=CGFloat(i+(peer ? 2:0))*height,row=origin+height/2+8
+        let height=sampledInput != nil ? h:h/(view.other==nil ? 2:4)
+        let origin=sampledInput != nil ? 0:CGFloat(i+(peer ? 2:0))*height,row=origin+height/2+8
         let style=vertical[i+(peer ? 2:0)]
         let gain=max(1,height-(view.other==nil ? 38:29))/CGFloat(style?.baseDivision ?? Double(range))*CGFloat(style?.gain ?? 1)
         let original=canvas
@@ -1447,7 +1448,7 @@ struct DeskLivePlot:View {
         }
         if let crossing=view.crossing {bar(crossing,DeskColor.amber.opacity(0.66))}
         if let hit {bar(Double(hit),DeskColor.ink.opacity(0.48))}
-        for i in 0...1 {
+        for i in 0...1 where sampledInput==nil || sampledInput==i {
             channel(i,view,&canvas,w,h,hit:hit)
             if view.other != nil {channel(i,view,&canvas,w,h,hit:hit,peer:true)}
         }

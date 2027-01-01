@@ -54,7 +54,7 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
         }
         let io=pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)
         if let oneChannel {
-            return io==0 && dcSlot==nil && clockInput==nil && Self.calibrationBand(bandMHz) ?
+            return divider==1 && io==0 && dcSlot==nil && clockInput==nil && Self.calibrationBand(bandMHz) ?
                 oneChannel.key(bandMHz ?? 20):UInt32.max
         }
         if let clockInput {return io==0 && dcSlot==nil && bandwidth==20 ? clockInput.key:UInt32.max}
@@ -101,8 +101,11 @@ struct LiveRefSettings: Equatable, Sendable {
     }
     // Check the same input path before arming and after the final DMA receipt.
     func matchesFront(_ row:[String:Int])->Bool {
-        guard let preset=io.frontPreset,!grouped || (row["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol) &&
-            row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row)) else {return false}
+        guard let preset=io.frontPreset else {return false}
+        let single=io.oneChannel != nil && batch
+        if single && (!OneChannel.supportsRing(row) || !RecordRing.passive(self) || choice==nil) {return false}
+        guard !grouped || (row["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol) &&
+            (single || (row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row)))) else {return false}
         if row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row) {
             return preset.field==PXIeRollingFront && !diagnostic && hold && batch &&
                 !io.drives && io.dcSlot==nil && io.clockInput==nil && !io.clockPilot && !io.stepPilot &&
@@ -210,7 +213,7 @@ struct LiveRefSettings: Equatable, Sendable {
     /// Short captures retain the optimized Live receiver unless a grouped
     /// multi-record arm is explicitly requested.
     var compactGroup=false
-    var grouped:Bool {(paged || compactGroup) && (dual || io.bus != nil)}
+    var grouped:Bool {(paged || compactGroup || (batch && io.oneChannel != nil)) && (dual || io.bus != nil)}
     var armRecords:Int {grouped ? Int(PXIeRecordGroupCount(UInt32(points),dual ? 1:0)):segments}
     var splitPair:Bool {grouped && dual && armRecords==1}
     /// Only the source comparator can suppress REF. No second onboard slot
@@ -227,6 +230,11 @@ struct LiveRefSettings: Equatable, Sendable {
     // points and visibleBefore count the two-input layout. With all cores
     // on one input the same transfer holds twice as many of its samples.
     var density:Int {io.oneChannel==nil ? 1:2}
+    /// Display, seek and measure in physical samples. Wire fields and slot
+    /// allocation remain in the two-input units of the FPGA.
+    var samples:Int {points*density}
+    var sampleBefore:Int {visibleBefore*density}
+    var inputs:[Int] {io.oneChannel.map {[$0.input]} ?? [0,1]}
     var transferGroups:Int {points==4096 ? PXIeStreamWindowBytes/8:points/2+PXIeStreamOverlap/8}
     /// First group of the independent second read, from the start of the
     /// frame. Longer records read again around the trigger, or at the nearer
@@ -253,7 +261,8 @@ struct LiveRefSettings: Equatable, Sendable {
               io.dcSlot==nil || (diagnostic && !dual && quarter==2 && points==65536 && !traverse &&
                                 hysteresis == .automatic && !hold && batch),
               io.clockInput != nil || io.oneChannel != nil ?
-                 (hold && !batch && !dual && !incompleteTest && !diagnostic && !traverse && quarter>0):
+                 (hold && (!batch ? !dual : io.oneChannel != nil && RecordRing.passive(self)) &&
+                  !incompleteTest && !diagnostic && !traverse && quarter>0):
                  (io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.localComparator)) ||
                     (traverse && io.wideSweep && !batch && !hold && !dual && quarter==0 &&
                      points==65536 && hysteresis == .automatic)),
@@ -280,7 +289,7 @@ struct LiveRefSettings: Equatable, Sendable {
                                    steps:steps+(correction?.shift(steps) ?? 0),hysteresis:hysteresis,preset:preset)
     }
     func request(_ ordinal:Int,multiRecord:Bool=false) throws -> UInt64 {
-        guard (!paged && !grouped) || multiRecord,let number=UInt32(exactly:ordinal),let key=choice?.key else {throw LiveRefFrame.invalid}
+        guard (!paged && !grouped && (!batch || io.oneChannel==nil)) || multiRecord,let number=UInt32(exactly:ordinal),let key=choice?.key else {throw LiveRefFrame.invalid}
         let token=batch ? PXIeLiveRefBatch(number,UInt32(key),paged ? 4:UInt32(points/4096),diagnostic ? 1:0) :
             traverse ? PXIeLiveRefSpan(number,UInt32(key),UInt32(points/4096)) :
             hold ? PXIeLiveRefHold(number,UInt32(key),UInt32(points/4096)) :
@@ -803,6 +812,14 @@ struct LiveRefFrame: Sendable, Identifiable {
     // One of many records of a single ARM. The number counts triggers.
     var event:RecordRing.Event?=nil
     var recordArm:RecordArm?=nil
+    var quad:QuadCalibration?=nil
+    /// The stored bytes always start and end on an eight-byte transfer.
+    var firstPhase:Int {settings.io.oneChannel==nil ? 0:(deepWindow?.first ?? 0)&3}
+    var columnOrder:[Int] {quad?.order ?? OneChannel.order}
+    var fourCoreOrderMeasured:Bool {quad != nil}
+    var packedOrder:UInt32 {
+        columnOrder.enumerated().reduce(0) {$0 | UInt32($1.element) << (2*$1.offset)}
+    }
     // A short circular run may fall back to individual hardware arms.
     // Its display sequence continues, but the actual ARM ordinal, receipt
     // and optional DMA event always belong to the original producer.
@@ -838,8 +855,11 @@ struct LiveRefFrame: Sendable, Identifiable {
     var elapsedUS:Int {Int(header[4]>>32)}
     var transfers:Int {Int(header[3]>>32)}
     // Samples of one input. The other input has none in one-channel mode.
-    var points:Int {bytes.count/4*settings.density}
-    var inputs:[Int] {settings.io.oneChannel.map {[$0.input]} ?? [0,1]}
+    var points:Int {
+        if deepWindow != nil,settings.io.oneChannel != nil {return settings.samples}
+        return bytes.count/4*settings.density
+    }
+    var inputs:[Int] {settings.inputs}
     // ActiveMV and rearmMV always remain the two raw table predictions.
     var estimatedTripMV:Double {activeMV+(settings.correction?.bias(settings.steps) ?? 0)}
     // A deep-record detail window can be anywhere in the stopped ring.
@@ -873,7 +893,10 @@ struct LiveRefFrame: Sendable, Identifiable {
     }
 
     private func offset(_ i:Int,_ input:Int)->Int {
-        if settings.io.oneChannel != nil {return OneChannel.offset(i)}
+        if settings.io.oneChannel != nil {
+            let n=i+firstPhase
+            return n/4*8+columnOrder[n%4]*2
+        }
         return 8*(i/2)+(settings.io.divider==1 ? 4*input+2*(i%2):2*input+4*(i%2))
     }
 

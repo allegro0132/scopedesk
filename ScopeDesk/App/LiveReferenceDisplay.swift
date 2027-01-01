@@ -22,6 +22,7 @@ struct LiveRefDisplay:Sendable {
         var reason:LiveInterleave.Failure?
 
         var usedPrevious=false
+        var usedQuad=false
 
         private static func lanes(_ frame:LiveRefFrame,_ input:Int)->([Double],[Double]) {
             frame.bytes.withUnsafeBytes { (data:UnsafeRawBufferPointer)->([Double],[Double]) in
@@ -39,7 +40,15 @@ struct LiveRefDisplay:Sendable {
              prior:[LiveRefFrame])throws {
             try Task.checkCancellation()
             raw=frame.millivolts(input)
-            guard enabled,frame.settings.io.divider==1 else {mv=raw[...];return}
+            guard enabled,frame.settings.io.divider==1,!raw.isEmpty else {mv=raw[...];return}
+            if frame.settings.io.oneChannel != nil {
+                guard let model=frame.quad,frame.bytes.count/8>2*InterleaveDSP.radius else {
+                    mv=raw[...];return
+                }
+                mv=try model.corrected(frame,raw:raw)
+                usedQuad=true
+                return
+            }
             let scale=frame.scales[input]
             let (x,y)=Self.lanes(frame,input)
             do {
@@ -71,6 +80,7 @@ struct LiveRefDisplay:Sendable {
 
     /// Only the common valid samples are suitable for cross-channel math.
     var common:Range<Int> {
+        if let input=frame.settings.io.oneChannel?.input {return tracks[input].mv.indices}
         let first=max(tracks[0].mv.startIndex,tracks[1].mv.startIndex)
         return first..<max(first,min(tracks[0].mv.endIndex,tracks[1].mv.endIndex))
     }
@@ -79,7 +89,7 @@ struct LiveRefDisplay:Sendable {
     }
     static func canvasChannels(_ frame:LiveRefFrame)->[String] {
         let d=frame.settings.io.divider
-        return d==1 ? ScopeFrame.pairNames:ScopeFrame.streamPairLabels(d)
+        return d==1 ? frame.inputs.map {ScopeFrame.pairNames[$0]}:ScopeFrame.streamPairLabels(d)
     }
     static func canvasDetails(_ frame:LiveRefFrame,trigger:Double)->[String:String] {
         let id=frame.settings.id,d=frame.settings.io.divider
@@ -87,6 +97,13 @@ struct LiveRefDisplay:Sendable {
                 "triggerRecord":frame.label,
                 "timebaseVerified":"false","voltageVerified":"false",
                 "physicalChannelsVerified":"false","calibrated":"false"]
+        if let one=frame.settings.io.oneChannel {
+            details["sampledInput"]=String(one.input)
+            details["adcMode"]=String(one.mode)
+            details["adcOrder"]=frame.columnOrder.map(String.init).joined(separator:",")
+            details["adcOrderVerified"]=String(frame.fourCoreOrderMeasured)
+            details["timingMode"]="nominal"
+        }
         if d != 1 {
             ScopeFrame.describeStreamPairs(d,in:&details)
             details["timingMode"]="nominal"
@@ -100,10 +117,11 @@ struct LiveRefDisplay:Sendable {
         guard !range.isEmpty,range.clamped(to:common)==range else {throw LiveRefFrame.invalid}
         let first=range.lowerBound,end=range.upperBound
         let channels=Self.canvasChannels(frame)
-        let values=Dictionary(uniqueKeysWithValues:zip(channels,tracks.map {Array($0.mv[first..<end])}))
+        let values=Dictionary(uniqueKeysWithValues:zip(channels,frame.inputs.map {Array(tracks[$0].mv[first..<end])}))
         // Index a slice of an onboard record from the start of that record.
         let base=frame.deepWindow.map {$0.first+first} ?? 0
         var details=Self.canvasDetails(frame,trigger:frame.zero-Double(first)+Double(base))
+        if frame.settings.io.oneChannel != nil {details["quadCorrection"]=String(tracks.contains {$0.usedQuad})}
         if let window=frame.deepWindow {
             details["onboardSamplesPerInput"]=String(frame.settings.residentPoints)
             details["onboardFirstSample"]=String(window.first+first)
@@ -155,10 +173,13 @@ struct LiveRefDisplay:Sendable {
     }
 
     init(_ frame:LiveRefFrame,enabled:Bool,calibration:LiveRefDC.Checked?=nil,prior:[LiveRefFrame]=[])throws {
-        // The pair fit below describes two cores per input, never four.
-        guard frame.hit,frame.settings.io.oneChannel==nil,
-              frame.bytes.count==4*frame.settings.points,frame.settings.points>0,
-              frame.bytes.count%8==0,frame.scales.count==2 else {throw LiveRefFrame.invalid}
+        let s=frame.settings
+        let groups=(frame.firstPhase+s.samples+3)/4
+        let bytes=s.io.oneChannel==nil ? 4*s.points:groups*8
+        guard frame.hit,frame.bytes.count==bytes,s.points>0,(!s.paged || frame.deepWindow != nil),
+              frame.bytes.count%8==0,frame.scales.count==2,
+              frame.quad?.matches(s,digest:frame.tableSHA256,ordinal:frame.ordinal,scales:frame.scales) ?? true
+        else {throw LiveRefFrame.invalid}
         self.frame=frame
         self.enabled=enabled
         let active=calibration.flatMap { c in
@@ -170,7 +191,8 @@ struct LiveRefDisplay:Sendable {
         tracks=try (0...1).map {try Track(frame,$0,enabled:enabled,calibration:active?[$0],prior:recent)}
     }
     var measuredAtRef:Double? {
-        guard frame.settings.io.localComparator else {return nil}
+        guard frame.settings.io.localComparator || frame.settings.io.oneChannel?.input==frame.settings.input
+        else {return nil}
         let x=tracks[frame.settings.input],i=Int(frame.zero)
         guard let a=x.value(i),let b=x.value(i+1) else {return nil}
         return a+(b-a)*(frame.zero-Double(i))
@@ -179,6 +201,21 @@ struct LiveRefDisplay:Sendable {
     /// Every raw word is exported. Corrected fields are blank where the
     /// filter lacks support. Never fill a missing result with the raw trace.
     func csv()->String {
+        if let one=frame.settings.io.oneChannel {
+            let input=one.input,x=tracks[input]
+            var text="time_ns,CH\(input)_mV,code,dma_column,order_verified"
+            if x.usedQuad {text+=",CH\(input)_quad_mV"}
+            text+="\n"
+            let scale=frame.scales[input],columns=frame.columnOrder
+            for k in x.raw.indices {
+                let code=Int(((x.raw[k]-scale.zeroMV)/scale.mvPerCode).rounded())
+                let column=columns[(frame.firstPhase+k)%4]
+                text+="\(frame.timeNS(k)),\(x.raw[k]),\(code),\(column),\(frame.fourCoreOrderMeasured)"
+                if x.usedQuad {text+=","+(x.value(k).map {String($0)} ?? "")}
+                text+="\n"
+            }
+            return text
+        }
         let used=tracks.indices.filter {tracks[$0].fit != nil || tracks[$0].dc != nil}
         var text="time_ns,CH0_mV,CH1_mV"
         for i in used {

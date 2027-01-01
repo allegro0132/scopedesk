@@ -18,6 +18,7 @@ struct Setup {
     lr::Choice choice(uint32_t ordinal) const {
         lr::Choice c{ordinal,pxieInputSetpoint(1000,int(level),input,rising,PXIeStampAPI),tiles,false,true,true,false,quarter};
         c.io=io;
+        c.oneRecord=c.oneInput()!=0;
         c.divider=divider;
         c.permille=permille;
         c.dual=dual;
@@ -71,7 +72,8 @@ struct Run {
 
     explicit Run(Setup s,uint32_t ordinal=1):setup(s),choice(s.choice(ordinal)) {
         multi::Geometry g;
-        assert((choice.passiveInput() || choice.groupInput()) && g.make(choice));
+        assert((choice.recordInput() || choice.groupInput()) && g.make(choice));
+        if (choice.oneRecord) bus.converter=pxieLiveOneMode(s.io);
         bus.divider=s.divider;
         bus.fullSlot=choice.resident;
         total=g.board.total;
@@ -200,6 +202,7 @@ struct Run {
         bus.host=nullptr;
         if (header()->signature!=PXIeRecordRingSignature) explain();
         assert(header()->signature==PXIeRecordRingSignature);
+        assert(header()->converterKey==(choice.oneRecord ? choice.io:0));
         if (bus.live && !bus.gone) while (packets!=PXIeRecordRingProduced(header())) take(packets++);
         assert(out->finished);
         if (out->retained) for (auto *m:bus.maps) m->prepared=false; // kept by the driver object
@@ -383,7 +386,8 @@ static AnalogCal calibration() {
 
 // Header, receipts, samples and reply exactly as the driver leaves them, in
 // the order of publication. The Swift test plays them back through a ring.
-static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false) {
+static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false,bool quad=false) {
+    if (quad) oneChannelRows(cal);
     cal.elapsed=7011;
     std::ofstream file(path,std::ios::binary);
     const auto write=[&](const auto &x) {file.write(reinterpret_cast<const char*>(&x),sizeof x);};
@@ -437,6 +441,14 @@ static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false) {
         tx.level=60;
         selected.push_back({rx,80000,0,400,0,true,2});
         selected.push_back({tx,80000,0,400,0,true,2});
+    }
+    if (quad) {
+        selected.clear();
+        for (unsigned input:{0u,1u}) for (auto s:{c,compact,full,pair}) {
+            s.io=pxieLiveOneKey(input,20);
+            s.input=1-input;
+            selected.push_back({s,2000,0,400,0,true,2});
+        }
     }
     write(uint64_t(selected.size()));
     uint32_t ordinal=7;
@@ -870,13 +882,62 @@ static void groups(const AnalogCal &cal) {
     std::printf("Multi-record: %u finite groups, both pulse routes and all holdoffs passed\n",tested);
 }
 
+static void oneRecords(AnalogCal cal) {
+    oneChannelRows(cal);
+    unsigned cases=0;
+    for (unsigned input:{0u,1u}) for (unsigned mhz:{20u,175u,300u}) {
+        for (unsigned k=0;k<16;++k) for (bool dual:{false,true}) {
+            Setup s;
+            s.input=1-input; // comparator and ADC source are independent
+            s.io=pxieLiveOneKey(input,mhz);
+            s.dual=dual;s.holdoff=dual ? 1+k%3:0;
+            s.quarter=k%2 ? PXIeFreePosition:2;
+            s.permille=k%2 ? 317:0;
+            s.tiles=k<3 ? 1u<<(k*2):4;
+            s.points=k<3 ? 0:k==14 ? uint32_t(PXIeRecordMaxPoints):k==15 ? uint32_t(PXIeRecordPairPoints):1u<<(k+15);
+            auto c=s.choice(1);
+            lr::Choice d{};
+            multi::Geometry g;
+            assert(c.recordInput() && !c.passiveInput() && c.groupInput()==dual);
+            assert(!lr::Journal{}.select(c.token(),false,d,c.route(),s.points));
+            assert(lr::Journal{}.select(c.token(),false,d,c.route(),s.points,true));
+            assert(d.oneRecord && d.io==s.io && d.presetKey()==c.presetKey() && d.dual==dual);
+            assert(g.make(d) && g.grouped==dual);
+            d.divider=2;
+            assert(!d.valid());
+            ++cases;
+            if (mhz!=20 || k>3) continue;
+            Run r(s);
+            r.bus.periodUS=1000;
+            if (!dual) r.fill(3);
+            r.run(cal);r.finished(End::full);
+            assert(r.taken==(dual ? 2u:3u) && r.header()->converterKey==s.io);
+        }
+        if (mhz==20) {
+            Setup s;
+            s.io=pxieLiveOneKey(input,20);
+            Run live(s);
+            live.stopAfter=16;live.stopAction=PXIeRecordRingKeepClosed;
+            live.run(cal);live.finished();
+            assert(live.taken>=16 && !live.totals().discarded);
+        }
+    }
+    std::printf("One-channel Multi-Record: %u plans, compact/full DMA, dual, fill and circular STOP passed\n",cases);
+}
+
 int main(int argc,char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--compare")) return compare() ? 0:1;
     const auto cal=calibration();
+    if (argc==3 && !std::strcmp(argv[1],"--quad-fixture")) {
+        fixture(cal,argv[2],false,true);
+        return 0;
+    }
     if (argc==3 && !std::strcmp(argv[1],"--scope-fixture")) {
         fixture(cal,argv[2],true);
         return 0;
     }
+    oneRecords(cal);
+    if (argc==2 && !std::strcmp(argv[1],"--one")) return 0;
     groups(cal);
     if (argc==2 && !std::strcmp(argv[1],"--groups")) return 0;
     if (argc==2 && !std::strcmp(argv[1],"--full")) {fullSlots(cal,true);return 0;}

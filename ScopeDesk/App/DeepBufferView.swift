@@ -78,7 +78,7 @@ struct DeepBufferView:Sendable {
         }
     }
     private static let grid=8192
-    static let margin=2*LiveInterleave.radius
+    static let margin=max(2*LiveInterleave.radius,4*InterleaveDSP.radius)
     // The widest view that always fits within one corrected context.
     static let detailLimit=RecordStorage.detail-grid-2*margin
     static let budget=1<<18
@@ -96,7 +96,7 @@ struct DeepBufferView:Sendable {
          reusing prior:Detail?=nil)throws {
         let origin=Origin(record,part),points=record.points,n=view.range.count
         let end=origin.first+origin.points
-        // As for short records, the interleaving fit applies to 2.5 GS/s only.
+        // Decimated modes have no raw converter phase information.
         let corrected=corrected && record.arm.settings.io.divider==1
         guard view.bounds==0..<origin.points else {throw LiveRefFrame.invalid}
         let place=origin.samples(view)
@@ -136,10 +136,7 @@ struct DeepBufferView:Sendable {
         }
         window=DeskFeed.Window(frame:frame,bins:bins,span:range.count,behind:end-range.upperBound)
         let s=record.arm.settings
-        guard frame.channels.indices.contains(s.input) else {throw LiveRefFrame.invalid}
-        let band=s.io.localComparator ? SD200Recording.HardwareGuide.Band(channel:frame.channels[s.input],
-            activeMV:record.arm.activeMV,rearmMV:record.arm.rearmMV,rising:s.rising):nil
-        guard !s.io.localComparator || band != nil else {throw LiveRefFrame.invalid}
+        let band=try record.arm.guideBand(frame.channels)
         guide=SD200Recording.HardwareGuide(input:s.io.label(s.input),rising:s.rising,
             edge:(record.triggerSample-Double(range.lowerBound))/Double(width),band:band,
             pretrigger:.init(fraction:Double(record.place)/Double(points),length:Double(points)/Double(width)))
@@ -150,7 +147,7 @@ struct DeepBufferView:Sendable {
         let arm=record.arm,names=LiveRefDisplay.canvasChannels(arm)
         guard arm.scales.count==2 else {throw LiveRefFrame.invalid}
         var values=[String:[Double]]()
-        for (i,name) in names.enumerated() {
+        for (i,name) in zip(arm.inputs,names) {
             let gain=arm.scales[i].mvPerCode,zero=arm.scales[i].zeroMV
             values[name]=tiles.map {Double(i==0 ? $0.first0:$0.first1)*gain+zero}
         }
@@ -171,12 +168,23 @@ struct DeepBufferView:Sendable {
         let origin=Origin(record,window),range=origin.first..<(origin.first+origin.points)
         let tiles=try record.summary(range,width:RecordEnvelope.columnWidth(origin.points,columns:4096))
         var traces=[String:PeakIndex]()
-        for (i,name) in LiveRefDisplay.canvasChannels(record.arm).enumerated() {
+        for (i,name) in zip(record.arm.inputs,LiveRefDisplay.canvasChannels(record.arm)) {
             let gain=record.arm.scales[i].mvPerCode,zero=record.arm.scales[i].zeroMV
             traces[name]=PeakIndex(tiles.flatMap { tile in
                 [i==0 ? tile.lo0:tile.lo1,i==0 ? tile.hi0:tile.hi1].map {Double($0)*gain+zero}
             })
         }
         return DeskFeed.History(span:origin.points,traces:traces)
+    }
+}
+
+extension LiveRefFrame {
+    func guideBand(_ channels:[String])throws->SD200Recording.HardwareGuide.Band? {
+        let s=settings
+        guard s.io.localComparator || s.io.oneChannel?.input==s.input else {return nil}
+        guard let i=inputs.firstIndex(of:s.input),channels.indices.contains(i),
+              let band=SD200Recording.HardwareGuide.Band(channel:channels[i],activeMV:activeMV,rearmMV:rearmMV,rising:s.rising)
+        else {throw LiveRefFrame.invalid}
+        return band
     }
 }

@@ -179,6 +179,9 @@ struct Choice {
     unsigned permille=0;
     // Only the MR selector can request a grouped compact record.
     bool compactGroup=false;
+    // Only the Multi-Record selector may hold this converter mode open.
+    bool oneRecord=false;
+    bool recordInput() const {return oneRecord ? oneInput() && valid():passiveInput();}
     bool freePosition() const {return quarter==PXIeFreePosition;}
     uint64_t route() const {return uint64_t(PXIeLiveRefRate(divider,quarter,permille))<<32|io;}
     // A local or multi-record arm may only listen. The two-ended
@@ -197,8 +200,8 @@ struct Choice {
     // high-Z front. No pilot, calibration, DC, clock or event output.
     bool groupInput() const {
         if ((!resident && !compactGroup) || (!dual && !pxieLiveBusRole(io)) || !valid() ||
-            presetKey()!=PXIeRollingFront || !hold || !batch || test || traverse || incomplete || !quarter) return false;
-        if (!pxieLiveBusRole(io)) return passiveInput();
+            (!oneRecord && presetKey()!=PXIeRollingFront) || !hold || !batch || test || traverse || incomplete || !quarter) return false;
+        if (!pxieLiveBusRole(io)) return recordInput();
         PXIeLiveIOPlan route{};
         return PXIeSharedClock && ((io>>16)==0x53ac || (io>>16)==0x53ca) &&
             pxieLiveIOSetting(io,key,&route) && !route.pin && !route.event && !route.clockOut &&
@@ -247,9 +250,10 @@ struct Choice {
     bool valid() const {
         PXIeSenseChoice p{};
         PXIeTomicPosition pos{};
+        if (oneRecord && (!oneInput() || !batch)) return false;
         if (resident && (!quarter || !depth().valid() || !hold || !batch || test ||
             traverse || incomplete || clockSource() || (pxieLiveBusRole(io) && ((io>>16)!=0x53ac && (io>>16)!=0x53ca)) ||
-            io==PXIeLivePilotRoute || pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
+            io==PXIeLivePilotRoute || pxieLiveStepPilot(io) || (!oneRecord && presetKey()!=PXIeRollingFront))) return false;
         if (divider!=1 && (!quarter || !depth().valid() || !hold || !batch || test ||
             traverse || incomplete || clockSource() || oneInput() || (!resident && !compactGroup && pxieLiveBusRole(io)) || io==PXIeLivePilotRoute ||
             pxieLiveStepPilot(io) || !presetKey())) return false;
@@ -270,10 +274,12 @@ struct Choice {
             if (test || !hold || batch || dual || !quarter || incomplete || traverse ||
                 pxieLiveClockKey(clockSource(),pxieLiveClockHz(io))!=io) return false;
         } else if (oneInput()) {
-            // One record per call. The comparators are ahead of the ADC,
-            // so the input that is not converted may still trigger it.
+            // Comparator input and sampled input are independent. Every
+            // batched request must use the guarded Multi-Record session.
             PXIeLiveIOPlan extra{};
-            if (test || !hold || batch || dual || !quarter || incomplete || traverse || holdoff ||
+            if (test || !hold || batch!=oneRecord || !quarter || incomplete || traverse ||
+                (!oneRecord && (dual || holdoff || resident || compactGroup)) ||
+                (dual && !resident && !compactGroup) ||
                 (frontCode() && !pxieLiveIOSetting(frontCode(),key,&extra))) return false;
         } else if (io) {
             PXIeLiveIOPlan extra{};
@@ -350,6 +356,7 @@ struct Journal {
         Choice c{uint32_t(value>>16),uint32_t(value&65535u),uint32_t((value>>48)&31u),test,
                  tag==0x54 || tag==0x59 || tag==0x5a, tag==0x59 || tag==0x58 || dual,
                  tag==0x56,position-3,dual,tag==0x5c,holdoff,uint32_t(io)};
+        c.oneRecord=multi && c.oneInput();
         c.compactGroup=multi && !points && (dual || pxieLiveBusRole(c.io));
         if (points) {
             if (points>UINT32_MAX || !pxieRecordLength(uint32_t(points)) || c.tiles!=4) return false;

@@ -183,13 +183,13 @@ struct HistoryMotion {
         if ended {pinch=nil}
     }
     mutating func scroll(_ points:Int,view:RollingMemory.View,automatic:Bool,location:CGPoint,size:CGSize,
-                         dx:Double,dy:Double,began:Bool,momentum:Bool) {
+                         dx:Double,dy:Double,began:Bool,momentum:Bool,sampledInput:Int?=nil) {
         if began {pan=ScopePan();axis=nil}
         guard dx != 0 || dy != 0 else {return}
         if axis==nil {
             guard !momentum else {return}
             let count=view.other==nil ? 2:4
-            let lane=min(count-1,max(0,Int(location.y/size.height*Double(count))))
+            let lane=sampledInput ?? min(count-1,max(0,Int(location.y/size.height*Double(count))))
             axis=abs(dx)>abs(dy) ? .time:.channel(lane)
         }
         switch axis {
@@ -222,6 +222,7 @@ struct DeskRecordHistory:View {
         let view:RollingMemory.View
         let scales:[CenteredLevels.Scale]
         let card,peer:String
+        let sampledInput:Int?
     }
     @ObservedObject var rx:DeskLiveReceiver
     let navigation:AnyView
@@ -265,7 +266,7 @@ struct DeskRecordHistory:View {
             let momentum = !event.momentumPhase.isEmpty
             motion.scroll(points,view:view,automatic:automatic,location:point,size:size,dx:event.scrollingDeltaX,
                           dy:event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY:event.scrollingDeltaY,
-                          began:event.phase.contains(.began) || (event.phase.isEmpty && !momentum),momentum:momentum)
+                          began:event.phase.contains(.began) || (event.phase.isEmpty && !momentum),momentum:momentum,sampledInput:wave?.sampledInput)
         default:return false
         }
         return true
@@ -280,7 +281,7 @@ struct DeskRecordHistory:View {
             let view=try await sampler.read(frame,deep:deep,other:other,range:request.range)
             guard !Task.isCancelled else {return}
             wave=Wave(view:view,scales:frame.scales+(other?.scales ?? []),card:Self.name(frame.settings.id),
-                      peer:other.map {Self.name($0.settings.id)} ?? "")
+                      peer:other.map {Self.name($0.settings.id)} ?? "",sampledInput:frame.settings.io.oneChannel?.input)
             failure=nil
         } catch {if !Task.isCancelled {failure=error.scopeDescription}}
     }
@@ -351,7 +352,8 @@ struct DeskRecordHistory:View {
                                  marker:linked || wave==nil || selection.isEmpty ? nil:start...end,
                                  choose:{fraction in
                                      rx.moveWindow(to:(Double(shown.lowerBound)+fraction*Double(shown.count))/Double(shape.points))
-                                 },peer:wave?.peer ?? "B",vertical:motion.vertical,selectable:!linked && wave != nil)
+                                 },peer:wave?.peer ?? "B",vertical:motion.vertical,selectable:!linked && wave != nil,
+                                 sampledInput:wave?.sampledInput)
                         .background(PlotTrackpad(history:track))
                         .frame(minHeight:224)
                     times

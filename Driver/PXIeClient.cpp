@@ -820,7 +820,7 @@ static bool publishClockInput(PXIeProbe *probe,const topaz::clockInput::Report &
 // Evidence for one 5 GS/s record. The lane words are four flash groups,
 // one byte per transfer column. The host must find them equal to weave.
 static bool putOneChannel(OSDictionary *m,const topaz::oneChannel::Report &r) {
-    return put(m,"PXIeOneChannelKey",r.key) && put(m,"PXIeOneChannelMode",r.mode()) &&
+    return put(m,"PXIeOneChannelStreaming",r.streaming) && put(m,"PXIeOneChannelKey",r.key) && put(m,"PXIeOneChannelMode",r.mode()) &&
         put(m,"PXIeOneChannelLanes",r.enter.lanes) && put(m,"PXIeOneChannelHomeLanes",r.leave.lanes) &&
         put(m,"PXIeOneChannelPreAlignment",r.enter.summary()) &&
         put(m,"PXIeOneChannelPostAlignment",r.leave.summary()) &&
@@ -1789,9 +1789,14 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (!count || !multi::RecordGroup::accepts(choice,client->refStop,wish,count,probeOutput) ||
         (geometry.grouped && count!=geometry.board.total)) return kIOReturnBadArgument;
     if (s->livePhase.active()) return kIOReturnBusy;
-    // The same conditions as a passive batch. No front setting is changed
-    // apart from the trigger route, and that one is returned at the end.
-    if (s->analog || !s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,true) ||
+    // A prepared front is eligible only for the same four-core, high-Z
+    // preset selected by the request. The ordinary ring remains passive.
+    const bool passive=!s->analog;
+    if (choice.oneRecord && (!s->calibration || !pxieTomicOneCalibrated(s->calibration->image,
+        sizeof s->calibration->image,pxieLiveOneMode(choice.io)))) return kIOReturnBadArgument;
+    if ((passive ? choice.presetKey()!=PXIeRollingFront : (!choice.oneRecord ||
+            s->analog->profile.key()!=choice.presetKey() || s->analog->profile.acMask || s->analog->profile.loadMask)) ||
+        !s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,passive) ||
         s->fullPhase!=fast::Phase::fresh || s->comparator || s->jointGate || s->tick || s->launch || s->sense ||
         !client->fullMemory || !client->refPage || client->fullPage || client->pairPage || client->full ||
         client->jointMemory || client->controlMemory || client->ringMemory || s->quarantine || s->quarantineStamps)
@@ -1835,11 +1840,28 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     }
     auto &r=*report;
     const bool present=validTarget(pci,port.bar,s);
+    topaz::oneChannel::Report single{};
     if (present) {
+        Port active=port;
         auto *session=new multi::Session<IOPCIDevice,Port,Backend,Backend>(
-            pci,port.bar,port,&s->online,r,*waves,*stamps,client->recordRing,client->refStop);
-        if (session) session->run(s->calibration,nullptr,choice,s->liveRef,s->recordings.rollingStop,
-                                  s->attachment.entry,PXIeRecordRingRun,probeOutput);
+            pci,port.bar,active,&s->online,r,*waves,*stamps,client->recordRing,client->refStop);
+        auto run=[&]() {
+            session->run(s->calibration,s->analog,choice,s->liveRef,s->recordings.rollingStop,
+                         s->attachment.entry,PXIeRecordRingRun,probeOutput);
+        };
+        if (session && choice.oneRecord) {
+            single.key=choice.io;
+            topaz::oneChannel::Scope<IOPCIDevice,Port,topaz::clockInput::Relock>
+                gate{pci,port.bar,port,&s->online,single,{s->calibration,s->trim}};
+            // A single alignment covers all hardware rearms. Never stop
+            // converter clocks under a DMA engine of unknown ownership.
+            gate.acquire([&](uint32_t mode) {
+                active.converter=mode;
+                run();
+                single.unsafe=!r.restored();
+                return r.restored();
+            },true);
+        } else if (session) run();
         delete session;
     }
     pci->Close(probe);
@@ -1850,13 +1872,16 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
         waves=stamps=nullptr;
     }
     auto journal=s->liveRef;
-    const bool clean=present && r.restored() && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
+    const bool refused=choice.oneRecord && !single.entered && single.clean() && !r.attempted;
+    const bool clean=present && (refused || (r.restored() && (!choice.oneRecord || single.captured()))) &&
+        __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
     const bool committed=clean && multi::commit(journal,choice,r);
     bool published=false;
-    if (auto m=OSDictionary::withCapacity(64)) {
+    if (auto m=OSDictionary::withCapacity(choice.oneRecord ? 92:64)) {
         const auto &t=r.totals;
         const auto &io=r.front.edge.io;
         published=put(m,"PXIeLiveRefInFlight",0) && put(m,"PXIeMultiRecordInFlight",0) &&
+            (!choice.oneRecord || putOneChannel(m,single)) &&
             put(m,"PXIeMultiRecordOrdinal",choice.ordinal) &&
             put(m,"PXIeMultiRecordFault",uint32_t(r.fault)) &&
             put(m,"PXIeMultiRecordStep",uint32_t(r.failedStep)) &&
@@ -1916,6 +1941,9 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
         // The card was not proved idle. Require a new load before any use.
         s->verified=s->compatible=false;
         status=kIOReturnError;
+    } else if (refused) {
+        // No ARM or ordinal was consumed. Do not return an empty ring.
+        status=kIOReturnNotReady;
     } else {
         // A stopped run with a fault is still a complete answer: the words
         // say which check failed and whether the ordinal was used.
@@ -2902,7 +2930,10 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         // DMA target. Only the owner of both passive Live mappings adds it.
         if (!localMemory || !ivars->refMemory || !ivars->refPage || !ivars->fullMemory) return kIOReturnBusy;
         if (!ivars->recordMemory) {
-            if (state->quarantine || state->analog || !state->verified || !state->compatible ||
+            // Only receiveRecords can use this CPU buffer. A prepared
+            // front still has to pass the four-core checks in that method.
+            if (state->quarantine || (state->analog && (!state->analog->ok() || state->analog->profile.split() ||
+                state->analog->profile.acMask || state->analog->profile.loadMask)) || !state->verified || !state->compatible ||
                 !state->inputLease.fresh() || state->fullPhase!=fast::Phase::fresh) return kIOReturnNotReady;
             IOBufferMemoryDescriptor *d=nullptr;
             auto rc=IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut,PXIeRecordRingBytes,0,&d);

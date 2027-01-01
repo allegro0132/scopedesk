@@ -41,3 +41,33 @@ static inline __attribute__((always_inline)) uint16_t PXIeDeepTiles(const int16_
 static inline uint16_t PXIeDeepEnvelope(const int16_t *src,PXIeRollingTile *tiles,uint32_t count,uint32_t width,bool divided) {
     return divided ? PXIeDeepTiles(src,tiles,count,width,1):PXIeDeepTiles(src,tiles,count,width,0);
 }
+
+// One physical input at a nominal 5 GS/s. The low two bits of order
+// name the first raw DMA column, then two bits per successive sample.
+// first can begin midway through a transfer. A full group's extrema and
+// moments are invariant under permutation, so long spans scan linearly.
+static inline void PXIeQuadEnvelope(const int16_t *src,PXIeRollingTile *tiles,
+                                    uint32_t first,uint32_t count,uint32_t width,uint32_t input,uint32_t order) {
+    if (!width || width>4096 || input>1) return;
+    const bool complete=((first|width)&3u)==0;
+    for (uint32_t i=0;i<count;++i,first+=width) {
+        int32_t sum=0,power=0;
+        int16_t lo=INT16_MAX,hi=INT16_MIN;
+        const int16_t head=src[(first&~3u)+((order>>(2*(first&3u)))&3u)]>>6;
+        for (uint32_t j=0;j<width;++j) {
+            const uint32_t t=first+j;
+            const uint32_t col=complete ? t:(t&~3u)+((order>>(2*(t&3u)))&3u);
+            const int16_t x=src[col]>>6;
+            sum+=x;power+=x*x;
+            if (x<lo) lo=x;
+            if (x>hi) hi=x;
+        }
+        PXIeRollingTile tile={0,0,0,0,0,0,0,0,0,0};
+        if (input) {
+            tile.lo1=lo;tile.hi1=hi;tile.first1=head;tile.sum1=sum;tile.squares1=power;
+        } else {
+            tile.lo0=lo;tile.hi0=hi;tile.first0=head;tile.sum0=sum;tile.squares0=power;
+        }
+        tiles[i]=tile;
+    }
+}

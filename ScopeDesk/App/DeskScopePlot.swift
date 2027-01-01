@@ -24,8 +24,8 @@ extension ScopeInput {
     var spanMV:Double?=nil
     let scene:()->ScopeScene?
     var plan:FleetPlan {console.selected}
-    var input:ScopeInput? {scope.analysisInput(plan)}
-    var inputs:[ScopeInput] {ScopeInput.list(plan.members.map(\.id))}
+    var input:ScopeInput? {scope.analysisInput(plan,rolling:rolling)}
+    var inputs:[ScopeInput] {scope.activeInputs(plan,rolling:rolling)}
     var focus:FleetBinding? {input?.card}
     var rollingGroup:[RollingMemory] {
         guard rolling,plan.timing == .sharedStart,let run=console.running[plan.id] else {return []}
@@ -35,7 +35,10 @@ extension ScopeInput {
     var shown:[ScopeInput] {layout.shown(inputs)}
 
     func select(_ key:ScopeInput,_ desk:DeskModel) {
-        if desk.serial>1,key.card==focus,desk.frame.channels.indices.contains(key.channel) {
+        if desk.serial>1,key.card==focus,desk.frame.channels.count==1,
+           desk.frame.metadata.details["sampledInput"]==String(key.channel) {
+            desk.selectInput(desk.frame.channels[0])
+        } else if desk.serial>1,key.card==focus,desk.frame.channels.count==2,desk.frame.channels.indices.contains(key.channel) {
             desk.selectInput(desk.frame.channels[key.channel])
         }
         if key.card != focus,desk.serial>1,let saved=desk.liveGrid,saved.page==desk.page.id {
@@ -89,7 +92,12 @@ extension ScopeInput {
         guard let input else {return}
         desk.livePort=input.card.port
         if desk.stacked==layout.overlay {desk.stacked = !layout.overlay}
-        guard desk.serial>1,desk.frame.channels.count==2,!desk.hasDDC,desk.pcmBus==nil else {return}
+        guard desk.serial>1,!desk.hasDDC,desk.pcmBus==nil else {return}
+        if desk.frame.channels.count==1,desk.frame.metadata.details["sampledInput"]==String(input.channel) {
+            desk.liveProbes([layout.probe10.contains(input) ? 10:1])
+            return
+        }
+        guard desk.frame.channels.count==2 else {return}
         desk.liveProbes((0...1).map {layout.probe10.contains(.init(card:input.card,channel:$0)) ? 10:1})
         if force {
             let name=desk.frame.channels[input.channel]
@@ -205,7 +213,11 @@ struct ScopePeers {
     let ready:Bool
     var inputs:[ScopeInput] {link.inputs}
     func localName(_ key:ScopeInput,_ desk:DeskModel)->String? {
-        guard ready,key.card==link.focus,desk.frame.channels.indices.contains(key.channel) else {return nil}
+        guard ready,key.card==link.focus else {return nil}
+        if let physical=desk.frame.metadata.details["sampledInput"] {
+            return physical==String(key.channel) ? desk.frame.channels.first:nil
+        }
+        guard desk.frame.channels.indices.contains(key.channel) else {return nil}
         return desk.frame.channels[key.channel]
     }
     func name(_ key:ScopeInput,_ desk:DeskModel)->String {localName(key,desk) ?? key.short}

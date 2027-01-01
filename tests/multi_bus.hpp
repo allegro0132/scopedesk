@@ -16,6 +16,8 @@ namespace multi=topaz::analog::multi;
 namespace lr=topaz::analog::liveRef;
 
 struct MultiBus {
+    uint32_t converter=PXIeADCMode;
+    uint32_t converterMode() const {return converter;}
     using Bytes=std::vector<uint8_t>;
     static constexpr uint64_t tickOrigin=70000000;
     std::vector<uint32_t> mem=std::vector<uint32_t>(0x40000/4);

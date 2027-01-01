@@ -398,6 +398,12 @@ struct DeskFleetPanel:View {
                     }
                 }.disabled(running)
             }
+            #if PXIE_NATIVE_DESK
+            if let rx=desk.scopeGroup.receivers[id],member != nil,row.supportsOneRecord {
+                DeskQuadPicker(rx:rx,row:row,shared:desk.scopeGroup.mode(draft) != .independent)
+                    .disabled(running || occupied || desk.devicesSleeping || desk.replacingDriver)
+            }
+            #endif
             if !row.detail.isEmpty {
                 Text(row.detail).font(.caption).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
