@@ -4,18 +4,29 @@ import Foundation
 /// views hold every sample. Wider ones hold one sample per interval with
 /// exact extrema and moments, exactly like a wide view of Live history.
 struct DeepBufferView:Sendable {
-    /// Place of a record on the time axis of the canvas.
+    /// Place of a record on the time axis of the canvas. All samples count
+    /// from the start of the selected window, and the trigger can be outside.
     struct Origin:Equatable,Sendable {
         let identity:UUID
-        let points:Int
+        /// First sample of the window in the record, and its length.
+        let first,points:Int
         let trigger:Double
         /// Sample that the trigger was requested at.
         let place:Int
-        init(_ record:DeepBuffer.Capture) {
+        init(_ record:DeepBuffer.Capture,_ window:RecordWindow = .whole) {
+            let total=record.points,n=window.count(total),place=record.arm.settings.residentBefore
+            // A window starts on a column of its overview. A short one also
+            // leaves out the samples at both ends that have no correction.
+            let step=n<total ? max(2,n/4096):1
+            let edge=n<total && n<=DeepBufferView.detailLimit ? DeepBufferView.margin:0
+            func first(_ trigger:Int)->Int {
+                window.range(total,place:place,trigger:trigger,within:edge..<(total-edge),step:step).lowerBound
+            }
             identity=record.identity
-            points=record.points
-            trigger=record.triggerSample
-            place=record.arm.settings.residentBefore
+            points=n
+            self.first=n<total ? first(Int(record.triggerSample.rounded())):0
+            trigger=record.triggerSample-Double(self.first)
+            self.place=place-(n<total ? first(place):0)
         }
         // The card stops on a whole DRAM line, so the trigger is up to 148
         // samples away from the requested place. Show it at the same place in
@@ -66,7 +77,8 @@ struct DeepBufferView:Sendable {
             identity==record.identity && self.first==first && display.enabled==corrected
         }
     }
-    private static let grid=8192,margin=2*LiveInterleave.radius
+    private static let grid=8192
+    static let margin=2*LiveInterleave.radius
     // The widest view that always fits within one corrected context.
     static let detailLimit=DeepBuffer.detail-grid-2*margin
     static let budget=1<<18
@@ -80,12 +92,16 @@ struct DeepBufferView:Sendable {
     let guide:SD200Recording.HardwareGuide
     let detail:Detail?
 
-    init(_ record:DeepBuffer.Capture,view:ScopeViewport,corrected:Bool,reusing prior:Detail?=nil)throws {
-        let origin=Origin(record),points=record.points,n=view.range.count
+    init(_ record:DeepBuffer.Capture,window part:RecordWindow = .whole,view:ScopeViewport,corrected:Bool,
+         reusing prior:Detail?=nil)throws {
+        let origin=Origin(record,part),points=record.points,n=view.range.count
+        let end=origin.first+origin.points
         // As for short records, the interleaving fit applies to 2.5 GS/s only.
         let corrected=corrected && record.arm.settings.io.divider==1
-        guard view.bounds==0..<points else {throw LiveRefFrame.invalid}
-        var range=origin.samples(view)
+        guard view.bounds==0..<origin.points else {throw LiveRefFrame.invalid}
+        let place=origin.samples(view)
+        // From here on, samples count from the start of the record.
+        var range=(origin.first+place.lowerBound)..<(origin.first+place.upperBound)
         let width=Self.width(n)
         let frame:ScopeFrame
         var bins=[[PXIeRollingTile]]()
@@ -112,20 +128,20 @@ struct DeepBufferView:Sendable {
             frame=try raw.canvasFrame((range.lowerBound-first)..<(range.upperBound-first))
             detail=nil
         } else {
-            range=(range.lowerBound/width*width)..<min(points,(range.upperBound+width-1)/width*width)
+            range=(range.lowerBound/width*width)..<min(end,(range.upperBound+width-1)/width*width)
             let tiles=try record.summary(range,width:width)
             bins=[tiles]
             frame=try Self.reduced(record,range,width,tiles)
             detail=nil
         }
-        window=DeskFeed.Window(frame:frame,bins:bins,span:range.count,behind:points-range.upperBound)
+        window=DeskFeed.Window(frame:frame,bins:bins,span:range.count,behind:end-range.upperBound)
         let s=record.arm.settings
         guard frame.channels.indices.contains(s.input),
               let band=SD200Recording.HardwareGuide.Band(channel:frame.channels[s.input],
                 activeMV:record.arm.activeMV,rearmMV:record.arm.rearmMV,rising:s.rising) else {throw LiveRefFrame.invalid}
         guide=SD200Recording.HardwareGuide(input:s.io.label(s.input),rising:s.rising,
-            edge:(origin.trigger-Double(range.lowerBound))/Double(width),band:band,
-            pretrigger:.init(fraction:Double(origin.place)/Double(points),length:Double(points)/Double(width)))
+            edge:(record.triggerSample-Double(range.lowerBound))/Double(width),band:band,
+            pretrigger:.init(fraction:Double(s.residentBefore)/Double(points),length:Double(points)/Double(width)))
     }
 
     private static func reduced(_ record:DeepBuffer.Capture,_ range:Range<Int>,_ width:Int,
@@ -149,9 +165,10 @@ struct DeepBufferView:Sendable {
             metadata:.init(format:"buffer",origin:"SD200",totalSamples:record.points/width,details:details))
     }
 
-    /// Extrema of the complete record for the strip below the canvas.
-    static func overview(_ record:DeepBuffer.Capture)throws->DeskFeed.History {
-        let tiles=try record.summary(0..<record.points,width:record.points/4096)
+    /// Extrema of the complete window for the strip below the canvas.
+    static func overview(_ record:DeepBuffer.Capture,_ window:RecordWindow = .whole)throws->DeskFeed.History {
+        let origin=Origin(record,window),range=origin.first..<(origin.first+origin.points)
+        let tiles=try record.summary(range,width:max(2,origin.points/4096))
         var traces=[String:PeakIndex]()
         for (i,name) in LiveRefDisplay.canvasChannels(record.arm).enumerated() {
             let gain=record.arm.scales[i].mvPerCode,zero=record.arm.scales[i].zeroMV
@@ -159,6 +176,6 @@ struct DeepBufferView:Sendable {
                 [i==0 ? tile.lo0:tile.lo1,i==0 ? tile.hi0:tile.hi1].map {Double($0)*gain+zero}
             })
         }
-        return DeskFeed.History(span:record.points,traces:traces)
+        return DeskFeed.History(span:origin.points,traces:traces)
     }
 }

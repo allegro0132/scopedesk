@@ -75,7 +75,7 @@ enum RecordRing {
     }
 
     /// Facts about one received record that a single-record arm does not have.
-    struct Event:Equatable,Sendable {
+    struct Event:Equatable,Codable,Sendable {
         let number,missed:Int
         let run,record:Int
         let armedUS,observedUS,readUS,publishedUS:UInt64
@@ -84,7 +84,7 @@ enum RecordRing {
     }
 
     /// Totals of a session. Every hardware trigger is in one of the groups.
-    struct Counters:Equatable,Sendable {
+    struct Counters:Equatable,Codable,Sendable {
         var triggers=0,received=0,overwritten=0,discarded=0
         var armedUS:UInt64=0,gapUS:UInt64=0
         var arms=0,backlog=0,restarts=0

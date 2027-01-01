@@ -212,6 +212,8 @@ struct DeskClipWorkspace:View {
     let plot:DeskPlot
     @Binding var showClip:Bool
     var navigation:AnyView?=nil
+    /// A hardware trigger run that continues behind this page.
+    var stop:(()->Void)?=nil
     @StateObject private var analysis=DeskModel()
 
     private var actions:some View {
@@ -223,6 +225,8 @@ struct DeskClipWorkspace:View {
             }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
             if desk.liveActive != nil {
                 Button(L("Stop Live")) {desk.stop()}.disabled(desk.sdStopping)
+            } else if let stop {
+                Button(L("Stop"),action:stop)
             }
         }
     }
@@ -231,7 +235,7 @@ struct DeskClipWorkspace:View {
             Text(L("History clip")).font(.headline)
             Text(sampleCountText(clip.frame.count))
             if let dt=clip.frame.intervalS {Text(compact(Double(clip.frame.count)*dt,"s"))}
-            Text(desk.liveActive != nil ? L("Live continues in the background."):L("Live stopped · history held in RAM"))
+            Text(desk.liveActive != nil || stop != nil ? L("Live continues in the background."):L("Live stopped · history held in RAM"))
             Text(L("The next clip replaces this one. Save it to keep a copy."))
                 .foregroundStyle(DeskColor.muted)
         }

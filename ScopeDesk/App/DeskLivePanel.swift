@@ -1109,7 +1109,8 @@ struct DeskLivePanel:View {
     }
 }
 
-private struct DeskLivePlot:View {
+/// A complete memory or record as extrema, with the part to analyze marked.
+struct DeskLivePlot:View {
     @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     let view:RollingMemory.View?
     let automatic:Bool
@@ -1118,6 +1119,8 @@ private struct DeskLivePlot:View {
     let sine:RollingSine.Answer?
     let marker:ClosedRange<Double>?
     let choose:(Double)->Void
+    /// Label and colors of the second card.
+    var peer="B"
     @State private var hover:CGFloat?
 
     private func grid(_ context:inout GraphicsContext,_ w:CGFloat,_ h:CGFloat) {
@@ -1136,7 +1139,7 @@ private struct DeskLivePlot:View {
     private func channel(_ i:Int,_ view:RollingMemory.View,_ canvas:inout GraphicsContext,
                          _ w:CGFloat,_ h:CGFloat,hit:Int?,peer:Bool=false) {
         let columns=peer ? (view.other ?? []):view.columns,exact=view.detail != nil
-        let board=peer ? "B":card
+        let board=peer ? self.peer:card
         let scale=scales?[(peer ? 2:0)+i]
         var low:Int16=511,high:Int16 = -512
         for c in columns {
@@ -1145,7 +1148,7 @@ private struct DeskLivePlot:View {
         }
         let center=automatic ? CGFloat(Int(high)+Int(low))/2:0
         let range=automatic ? CGFloat(max(16,Int(high)-Int(low))):1024
-        let color=DeskColor.trace(board+String(i))
+        let color=DeskColor.trace((["A","B"].contains(board) ? board:peer ? "B":"A")+String(i))
         let height=h/(view.other==nil ? 2:4)
         let origin=CGFloat(i+(peer ? 2:0))*height,row=origin+height/2+8
         let gain=max(1,height-(view.other==nil ? 38:29))/range

@@ -531,6 +531,7 @@ enum FleetDesktopTests {
     static func main() async throws {
         let testID=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         try await DeepViewTests.run()
+        try await RecordWindowTests.run()
         try sharedBus(testID)
         try await desktopPairLaunch(testID)
         let sharedPanel=try await sharedConsole(testID)
@@ -1093,6 +1094,7 @@ enum FleetDesktopTests {
             let depth=DeskFleetConsole(inventory:{_ in depthRows},prepare:{_ in fatalError("No hardware operation")})
             await depth.refresh()
             try await DeepViewTests.render(folder)
+            try await RecordWindowTests.render(folder)
             var slow=DeskLiveReceiver(depthRows[0].id).deepRequest
             slow.io.divider=RollingRate.mb4.divisor
             try await renderStages(folder,slow)

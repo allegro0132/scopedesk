@@ -86,10 +86,10 @@ enum DeskFeed: Sendable {
 
         // Only a decoded hardware record may supply the overlay. A file
         // imported with similar metadata cannot turn a software marker into REF.
-        init(reference display:LiveRefDisplay)throws {
-            let raw=display.frame,s=raw.settings
-            let frame=try display.canvasFrame()
-            let first=max(display.tracks[0].mv.startIndex,display.tracks[1].mv.startIndex)
+        init(reference display:LiveRefDisplay,window:RecordWindow = .whole)throws {
+            let raw=display.frame,s=raw.settings,range=window.range(display)
+            let frame=try display.canvasFrame(range)
+            let first=range.lowerBound
             guard raw.hit,raw.zero.isFinite,frame.channels.indices.contains(s.input) else {throw LiveRefFrame.invalid}
             var band:SD200Recording.HardwareGuide.Band?
             if s.io.localComparator {

@@ -5,7 +5,7 @@ import Foundation
 /// the DMA address. The synchronized reference supplies the coarse tick, even
 /// for the observed -19 tick offset in the TDC word. No cable delay or sample
 /// phase is inferred. One coarse tick spans 16 phases, a group spans 2*D.
-struct AnalogTiming: Equatable, Encodable {
+struct AnalogTiming: Equatable, Codable {
     let referenceTicks: UInt64
     let referenceGroup, divisor, phase, rawCode, clampedCode, minCode, maxCode: Int
     let groupNumerator, groupDenominator: Int

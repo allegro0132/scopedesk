@@ -577,11 +577,19 @@ final class DeskModel: ObservableObject {
         let first,width:Int
     }
     private var deepPage:DeepPage?
+    /// Moves the analysis window back to the trigger.
+    var showTriggerWindow:(()->Void)?
+    /// The measurement range in samples of the complete onboard record.
+    var deepSelection:Range<Int>? {
+        guard let origin=deepOrigin,let shown=deepPage,shown.id==page.id else {return nil}
+        let first=origin.first+shown.first
+        return (first+gateRange.lowerBound*shown.width)..<(first+gateRange.upperBound*shown.width)
+    }
     // Cursors stay on their samples, even while those are out of view.
     private var deepCursors:(a:Int,b:Int,shown:(Int,Int))?
     private var deepResume:DeepBufferView.Shown?
     private var deepReplaced:UUID?
-    private var deepFailure:(record:UUID,view:ScopeViewport,page:UUID)?
+    private var deepFailure:(origin:DeepBufferView.Origin,view:ScopeViewport,page:UUID)?
     private var deepScalePending=false
     /// The interleaving fit behind the samples on screen, if they have one.
     var deepFit:LiveRefDisplay? {
@@ -946,16 +954,24 @@ final class DeskModel: ObservableObject {
     /// Load what the current zoom needs from an onboard record. A capture
     /// that rearms keeps the zoom and the distance to the trigger. Returns
     /// false if the canvas already shows this view, or shows another page.
-    func refreshDeep(_ record:DeepBuffer.Capture,corrected:Bool) async throws -> Bool {
+    func refreshDeep(_ record:DeepBuffer.Capture,window:RecordWindow = .whole,corrected:Bool) async throws -> Bool {
         guard !locked,triggerPreview==nil,record.identity != deepReplaced else {return false}
-        let origin=DeepBufferView.Origin(record),previous=deepOrigin
+        let origin=DeepBufferView.Origin(record,window),previous=deepOrigin
         let fresh=origin != previous
-        let request=fresh ? origin.carry(previous.map {$0.shown(historyView)} ?? deepResume):horizontalView
+        // Another window of the same record shows all of it, or keeps the
+        // zoom if it only moved.
+        func resumed()->ScopeViewport {
+            guard let previous,previous.identity==origin.identity,let view=historyView else {
+                return origin.carry(previous.map {$0.shown(historyView)} ?? deepResume)
+            }
+            return previous.points==origin.points ? view:ScopeViewport(0..<origin.points)
+        }
+        let request=fresh ? resumed():horizontalView
         guard inputs.isEmpty else {
             // DDC needs consecutive samples. Feed it the part in view.
             let view=origin.detail(request)
             let clip=try await Task.detached(priority:.userInitiated) {
-                try DeskFeed.Clip(deep:DeepBufferView(record,view:view,corrected:corrected),scales:record.arm.scales)
+                try DeskFeed.Clip(deep:DeepBufferView(record,window:window,view:view,corrected:corrected),scales:record.arm.scales)
             }.value
             guard try await updateFeed(.clip(clip),samples:clip.frame.count,estimate:true,after:nil) != nil else {return false}
             deepReplaced=record.identity
@@ -967,7 +983,7 @@ final class DeskModel: ObservableObject {
         let math=appliedMath
         if !fresh,let shown=deepPage,shown.id==page.id,shown.math==math,view==loadedWindow,
            shown.corrected==corrected || view.range.count>DeepBufferView.detailLimit {return false}
-        if let failed=deepFailure,failed.record==record.identity,failed.view==view,failed.page==page.id {return false}
+        if let failed=deepFailure,failed.origin==origin,failed.view==view,failed.page==page.id {return false}
 
         let prior=page.id,shownPlot=plot,settings=corrected,reusable=deepDetail
         // Remember every record by the samples around its trigger, as the
@@ -976,20 +992,20 @@ final class DeskModel: ObservableObject {
         let result:(DeepBufferView,DeskPage,Fresh?)
         do {
             result=try await Task.detached(priority:.userInitiated) {
-                let part=try DeepBufferView(record,view:view,corrected:settings,reusing:reusable)
-                let next=try DeskPage(part.window.frame,math:math,bins:part.window.bins,scales:record.arm.scales)
-                guard fresh else {return (part,next,nil)}
-                let close=try DeepBufferView(record,view:origin.detail(ScopeViewport(0..<record.points)),
-                                             corrected:settings,reusing:part.detail)
-                return (part,next,(try DeepBufferView.overview(record),close.window.frame,close.detail))
+                let shown=try DeepBufferView(record,window:window,view:view,corrected:settings,reusing:reusable)
+                let next=try DeskPage(shown.window.frame,math:math,bins:shown.window.bins,scales:record.arm.scales)
+                guard fresh else {return (shown,next,nil)}
+                let close=try DeepBufferView(record,window:window,view:origin.detail(ScopeViewport(0..<origin.points)),
+                                             corrected:settings,reusing:shown.detail)
+                return (shown,next,(try DeepBufferView.overview(record,window),close.window.frame,close.detail))
             }.value
         } catch {
-            if !(error is CancellationError) {deepFailure=(record.identity,view,prior)}
+            if !(error is CancellationError) {deepFailure=(origin,view,prior)}
             throw error
         }
         let (part,next,first)=result
         let step=part.window.bins.isEmpty ? 1:part.window.span/part.window.frame.count
-        let base=record.points-part.window.behind-part.window.span
+        let base=origin.points-part.window.behind-part.window.span
         // Zoom and pan may continue during the read. The plot projects the
         // part it has onto the requested time axis until the next one.
         func valid()->Bool {
@@ -1018,7 +1034,7 @@ final class DeskModel: ObservableObject {
             self.request.source = .device
         }
         if let first {
-            let resume=previous.map {origin.carry($0.shown(historyView))} ?? request
+            let resume=previous==nil ? request:resumed()
             // Follow the signal, but not the noise of its extrema.
             let levels=liveLevels.filter { name,old in
                 guard let span=first.overview.levels(name) else {return false}
@@ -1029,8 +1045,8 @@ final class DeskModel: ObservableObject {
             deepOrigin=origin
             deepResume=nil
             deepReplaced=nil
-            historyEnd=UInt64(record.points)
-            retainedSamples=record.points
+            historyEnd=UInt64(origin.first+origin.points)
+            retainedSamples=origin.points
             historyView=resume
             armed=false
         }
@@ -1050,7 +1066,8 @@ final class DeskModel: ObservableObject {
         b=nextB
         deepCursors=anchors.map {($0.a,$0.b,(nextA,nextB))}
         lastRequest=self.request
-        if let first {rememberInput(first.saved)}
+        // Moving the window does not make another record.
+        if let first,previous?.identity != origin.identity {rememberInput(first.saved)}
         if pending==key {publishAnalysis(prepared,pending)}
         else {
             liveQuery=key
@@ -1081,11 +1098,16 @@ final class DeskModel: ObservableObject {
         deepReplaced=deepOrigin.identity
         resetHistory()
     }
+    /// Another analysis window is an explicit return to the record. With a
+    /// DDC, that part goes through it.
+    func returnToDeep() {deepReplaced=nil}
     func showDeepTrigger() {
         guard let origin=deepOrigin else {
             if inputs.isEmpty {deepReplaced=nil}
             return
         }
+        // The selected window may not include the trigger.
+        guard (0..<origin.points).contains(origin.place) else {showTriggerWindow?();return}
         var view=horizontalView
         let count=view.travel==0 ? DeepBufferView.detailLimit:view.range.count
         view.set(first:origin.place-count/2,count:count)

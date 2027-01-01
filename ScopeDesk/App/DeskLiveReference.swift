@@ -187,6 +187,7 @@ struct DeskLiveReferenceButton:View {
         let cancel=StreamStop(),generation=FleetNative.coordinator.generation
         stop=cancel
         single=once
+        deepHeld=false
         deepHits=0
         deepHz=0
         stopping=false
@@ -209,8 +210,12 @@ struct DeskLiveReferenceButton:View {
                     }
                     for await step in stream {deepProgress=step}
                     if let capture=try await worker.value {
-                        replayingDeep=directory != nil
-                        deepCapture=capture
+                        // A held display keeps its record. Another copy in
+                        // memory could take 2 GiB.
+                        if !deepHeld {
+                            replayingDeep=directory != nil
+                            deepCapture=capture
+                        }
                         deepHits+=1
                         deepHz=Double(deepHits)/max(0.000001,ProcessInfo.processInfo.systemUptime-began)
                     } else if once && !cancel.requested {
@@ -222,6 +227,7 @@ struct DeskLiveReferenceButton:View {
             } catch {message=error.scopeDescription}
             await console?.endReference(id,stop:cancel)
             deepProgress=nil
+            deepHeld=false
             stopping=false
             stop=nil
         }
@@ -248,7 +254,47 @@ struct DeskLiveReferenceButton:View {
     var timingShift:Double? {presentation?.timing?.offset(timeAxis)}
     @Published var span=1000
     @Published var history=LiveRefHistory() {didSet {scheduleDisplay()}}
-    @Published var position:Int? {didSet {scheduleDisplay()}}
+    /// The selected record, or nil for the latest one. The selected one stays
+    /// available after the buffer has overwritten its slot.
+    @Published var position:Int? {
+        didSet {
+            pinned=position.flatMap {id in history.frames.index(of:id).map {history.frames[$0]}}
+            scheduleDisplay()
+        }
+    }
+    private var pinned:LiveRefFrame?
+    /// The History page instead of the canvas.
+    @Published var showsHistory=false
+    /// The part of a record on the canvas, for every depth.
+    @Published var window=RecordWindow()
+    @Published private(set) var deepHeld=false
+    /// The records come from a file.
+    @Published private(set) var replayingRecords=false
+    @Published private(set) var openingRecords=false
+    @Published private(set) var savingRecords=false
+    @Published private(set) var savedRecords:URL?
+    var held:Bool {deepMode ? deepHeld:position != nil}
+    /// Acquisition continues behind a held display.
+    func hold(_ on:Bool) {
+        if deepMode {deepHeld=on && running && deepCapture != nil}
+        else {position=on ? (preview?.frame ?? showing)?.id:nil}
+    }
+    /// Place of the record on the canvas among those in memory.
+    var recordIndex:Int? {showing.flatMap {history.frames.index(of:$0.id)}}
+    /// Linked cards show a record only while both of them still have it.
+    var canSelectRecord:Bool {!deepMode && history.frames.count>1 && (!running || busHistory==nil)}
+    func selectRecord(_ index:Int) {
+        guard canSelectRecord else {return}
+        position=history.frames[min(max(0,index),history.frames.count-1)].id
+    }
+    /// The record on the canvas, or the next one before the first arrives.
+    var recordShape:RecordShape {
+        if deepMode {
+            guard let record=deepCapture else {return RecordShape(deep:deepRequest)}
+            return RecordShape(deep:record.arm.settings,trigger:record.triggerSample)
+        }
+        return RecordShape((preview?.frame ?? showing)?.settings ?? settings)
+    }
     @Published var compensateADC=true {didSet {scheduleDisplay()}}
     @Published var usePrevious=false {
         didSet {
@@ -356,7 +402,8 @@ struct DeskLiveReferenceButton:View {
     }
     var showing:LiveRefFrame? {
         if deepMode {return nil}
-        if let position,let f=history.frames.first(where:{$0.id==position}) {return f}
+        // Linked cards need the matching record of the other card, too.
+        if let pinned,busHistory==nil || history.frames.index(of:pinned.id) != nil {return pinned}
         return history.frames.last
     }
     private func matches(_ frame:LiveRefFrame)->Bool {
@@ -369,7 +416,7 @@ struct DeskLiveReferenceButton:View {
         return current.enabled==compensateADC && current.frame.id==frame.id &&
                current.frame.reference==frame.reference && current.frame.settings==frame.settings
     }
-    var canExport:Bool {!running && showing.map(matches)==true}
+    var canExport:Bool {(!running || pinned != nil) && showing.map(matches)==true}
     // Never delay ACK/rearm on a fit or a redraw. At most one fit is in
     // progress, and the next item always comes from the current selection.
     private func scheduleDisplay() {
@@ -380,7 +427,8 @@ struct DeskLiveReferenceButton:View {
         }
         guard !matches(frame),!preparing else {return}
         preparing=true
-        let enabled=compensateADC,epoch=presentationEpoch,checked=adc
+        // Today's self-calibration does not belong to records from a file.
+        let enabled=compensateADC,epoch=presentationEpoch,checked=replayingRecords ? nil:adc
         let train=enabled && usePrevious
         let prior=train ? history.training(for:frame):[]
         let pair=busHistory,peerCal=listenerCalibration
@@ -573,6 +621,7 @@ struct DeskLiveReferenceButton:View {
             return single ? L("Single · waiting for edge"):L("Normal · waiting for edge")
         }
         if message != nil {return L("Stopped")}
+        if replayingRecords {return L("Replay")}
         if bufferFull {return L("Buffer full")}
         if history.attempts>0 {return history.hits>0 ? L("Hold"):L("Stopped")}
         return L("Ready")
@@ -761,7 +810,9 @@ struct DeskLiveReferenceButton:View {
         stopping=true
         stop.request()
     }
-    func start(_ console:DeskFleetConsole,once:Bool,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
+    /// A `limit` ends the run after that many records.
+    func start(_ console:DeskFleetConsole,once:Bool,limit:Int?=nil,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
+        if limit != nil {guard !once,clock==nil,requiredPhase==nil,listenerID==nil else {return}}
         if let requiredPhase {
             guard !once,clock==nil,listenerID != nil,requiredPhase==pilotReport?.sessionUS,
                   pilotReport?.detector?.held==true else {return}
@@ -787,8 +838,12 @@ struct DeskLiveReferenceButton:View {
         if clock != nil {clockReport=nil}
         stopping=false
         position=nil
+        replayingRecords=false
+        savedRecords=nil
         message=nil
-        let buffer=self.buffer(once:once),policy=bufferPolicy
+        let buffer=limit.map {RecordRing.Buffer(policy:.fill,limit:min(max(request.segments,$0),recordMemory.slots(request.points)),memory:recordMemory)}
+            ?? self.buffer(once:once)
+        let policy=bufferPolicy
         // One acquisition engine for every policy. CLK IN and panel outputs
         // need a new arm per event.
         let stream=clock==nil && !request.io.drives
@@ -891,6 +946,59 @@ struct DeskLiveReferenceButton:View {
         do {
             try presentation.csv().write(to:url,atomically:true,encoding:.utf8)
         } catch {message=error.scopeDescription}
+    }
+    /// All records in memory. A run that continues is not interrupted.
+    var canSaveRecords:Bool {
+        !deepMode && !savingRecords && !replayingRecords && busHistory==nil && !history.frames.isEmpty &&
+            history.frames.last?.settings.io.clockInput==nil
+    }
+    func saveRecords(in folder:URL) {
+        guard canSaveRecords else {return}
+        let list=history
+        savingRecords=true
+        savedRecords=nil
+        message=nil
+        Task {
+            defer {savingRecords=false}
+            do {savedRecords=try await Task.detached(priority:.utility) {try RecordFile.save(list,in:folder)}.value}
+            catch {message=error.scopeDescription}
+        }
+    }
+    func saveDeep(in folder:URL) {
+        guard let record=deepCapture,record.directory==nil,!savingRecords else {return}
+        savingRecords=true
+        savedRecords=nil
+        message=nil
+        Task {
+            defer {savingRecords=false}
+            do {savedRecords=try await Task.detached(priority:.utility) {try record.save(in:folder)}.value}
+            catch {message=error.scopeDescription}
+        }
+    }
+    /// A folder with one onboard record, or with all short ones of a run.
+    func openRecords(_ folder:URL) {
+        guard !running,!openingRecords else {return}
+        if FileManager.default.fileExists(atPath:folder.appendingPathComponent("capture.json").path) {
+            if !deepMode {selectPoints(DeepBuffer.points)}
+            openDeep(folder)
+            return
+        }
+        openingRecords=true
+        message=nil
+        Task {
+            defer {openingRecords=false}
+            do {
+                let list=try await Task.detached(priority:.userInitiated) {try RecordFile.open(folder)}.value
+                guard !running else {return}
+                if deepMode {residentDepth=nil}
+                position=nil
+                busHistory=nil
+                single=false
+                savedRecords=nil
+                replayingRecords=true
+                history=list
+            } catch {message=error.scopeDescription}
+        }
     }
 }
 
@@ -1423,6 +1531,8 @@ struct DeskLiveRefDetails:View {
     @StateObject private var analysis=DeskModel()
     @State private var frozen=false
     @State private var displayed:UUID?
+    @State private var showClip=false
+    @State private var copying=false
     private var canvasReady:Bool {analysis.serial>1}
     private var showsCanvas:Bool {canvasReady && (rx.deepMode || rx.busHistory==nil)}
 
@@ -1476,6 +1586,10 @@ struct DeskLiveRefDetails:View {
     }
     private var toolbarActions:some View {
         HStack(spacing:10) {
+            if owner != nil {recordMenu}
+            Button {rx.showsHistory=true} label:{
+                Label(L("History"),systemImage:"waveform").labelStyle(ToolbarLabelStyle())
+            }.help(L("Show the whole record")).accessibilityIdentifier("desk.liveRef.history")
             if let softwareTrigger {
                 DeskTriggerModePicker(hardware:true) {
                     owner?.triggerPlot=analysis.plot
@@ -1501,10 +1615,88 @@ struct DeskLiveRefDetails:View {
             .frame(minWidth:owner?.liveActionsWidth ?? 0,alignment:.trailing)
     }
 
+    // Memory for this many records of the selected length, below the buffer.
+    private var recordCounts:[Int] {
+        [10,20,50,100,200,500,1000,2000,5000].filter {$0<rx.bufferCapacity}
+    }
+    private func chooseFolder(_ message:String,creating:Bool)->URL? {
+        let panel=NSOpenPanel()
+        panel.canChooseDirectories=true
+        panel.canChooseFiles=false
+        panel.canCreateDirectories=creating
+        panel.allowsMultipleSelection=false
+        panel.message=message
+        return panel.runModal() == .OK ? panel.url:nil
+    }
+    private var recordMenu:some View {
+        Menu {
+            Button(L("Capture history"),action:captureClip).disabled(copying || !canvasReady || rx.busHistory != nil && !rx.deepMode)
+            Menu(L("Record by trigger count")) {
+                Text(L("Keep every record, then stop."))
+                Divider()
+                ForEach(recordCounts,id:\.self) {n in
+                    Button(L("{0} records",n)+" · "+DeskStreamPlan.storage(n*rx.points*4)) {
+                        if recordReady {rx.start(console,once:false,limit:n)}
+                    }
+                }
+            }.disabled(rx.running || rx.deepMode || rx.listenerID != nil || !recordReady || !controlsEnabled)
+            Divider()
+            if rx.deepMode {
+                Button(L("Save full record…")) {
+                    if let folder=chooseFolder(L("Choose a folder for the full two-channel record."),creating:true) {rx.saveDeep(in:folder)}
+                }.disabled(rx.savingRecords || rx.deepCapture==nil || rx.deepCapture?.directory != nil)
+            } else {
+                Button(L("Save this record as CSV…")) {rx.save()}.disabled(!rx.canExport)
+                Button(L("Save all {0} records…",rx.history.frames.count)) {
+                    if let folder=chooseFolder(L("Choose a folder for these records."),creating:true) {rx.saveRecords(in:folder)}
+                }.disabled(!rx.canSaveRecords)
+            }
+            Button(L("Open saved records…")) {
+                if let folder=chooseFolder(L("Choose a folder that contains records.json or capture.json."),creating:false) {rx.openRecords(folder)}
+            }.disabled(rx.running || rx.openingRecords)
+            if owner?.streamClip != nil {
+                Divider()
+                Button(L("Last clip")) {showClip=true}
+            }
+        } label:{
+            Label(L("Record Live"),systemImage:"record.circle").labelStyle(ToolbarLabelStyle())
+        }.help(L("Record Live")).fixedSize().accessibilityIdentifier("desk.liveRef.record")
+    }
+    /// The measurement range as a page of its own, while triggers continue.
+    private func captureClip() {
+        guard let owner,!copying,canvasReady else {return}
+        let frame=analysis.frame,range=analysis.gateRange
+        var source:(record:DeepBuffer.Capture,range:Range<Int>)?
+        if analysis.deepOrigin != nil,frame.metadata.details["liveStride"] != nil {
+            // A wide view skips samples. A clip gets all of them.
+            guard let record=rx.deepCapture,record.identity==analysis.deepOrigin?.identity,
+                  let part=analysis.deepSelection else {return}
+            guard part.count<=Waveform.maxSamples else {
+                rx.message=L("Select {0} samples or fewer for a clip.",Waveform.maxSamples)
+                return
+            }
+            source=(record,(part.lowerBound & ~1)..<min(record.points,(part.upperBound+1) & ~1))
+        }
+        let whole=source
+        copying=true
+        Task {
+            defer {copying=false}
+            do {
+                let clip=try await Task.detached(priority:.userInitiated) {
+                    guard let (record,range)=whole else {return try DeskFeed.Clip(frame.slice(range))}
+                    let raw=try LiveRefDisplay(record.frame(first:range.lowerBound,count:range.count),enabled:false)
+                    return DeskFeed.Clip(try raw.canvasFrame(),scales:record.arm.scales)
+                }.value
+                owner.streamClip=clip
+                showClip=true
+            } catch {rx.message=error.scopeDescription}
+        }
+    }
+
     @ViewBuilder private var navigation:some View {
         if let owner {
             DeskNavigation(desk:owner,hardware:{owner.hardwareCanvas=false;owner.openHardwareSettings()},
-                live:{analysis.showAcquisition()},navigationLocked:console.usingHardware || !controlsEnabled,
+                live:{rx.showsHistory=false;showClip=false;analysis.showAcquisition()},navigationLocked:console.usingHardware || !controlsEnabled,
                 hardwareOptions:AnyView(hardwareMenu))
         }
     }
@@ -1530,9 +1722,59 @@ struct DeskLiveRefDetails:View {
             setPosition:editable && positionAdjustable ? {rx.adjustAxes(position:$0)}:nil)
     }
 
+    /// The canvas row shows one record and the part of it to analyze.
+    private var canvasMenus:some View {
+        HStack(spacing:9) {
+            triggerPointMenu
+            if !frozen && (rx.deepMode || rx.busHistory==nil) {DeskRecordWindowMenu(rx:rx)}
+            recordSelector
+        }
+    }
+    @ViewBuilder private var recordSelector:some View {
+        if !rx.deepMode && rx.history.frames.count>1 {DeskRecordSelector(rx:rx)}
+    }
+    /// Keep a frame from the recent list on screen while triggers continue.
+    private var hold:Binding<Bool>? {
+        guard rx.running,!rx.deepMode,rx.busHistory==nil else {return nil}
+        return Binding(get:{rx.held},set:{rx.hold($0)})
+    }
+
     var body:some View {
+        // One container for all pages. The canvas follows the records and
+        // keeps its zoom while another page is open.
+        ZStack {
+            if showClip,let owner,let clip=owner.streamClip {
+                DeskClipWorkspace(desk:owner,language:language,clip:clip,plot:analysis.plot,showClip:$showClip,
+                                  navigation:AnyView(navigation),stop:rx.running ? {rx.halt()}:nil)
+            } else if rx.showsHistory {
+                DeskRecordHistory(rx:rx,navigation:AnyView(navigation),
+                                  recordMenu:AnyView(Group {if owner != nil {recordMenu}}),
+                                  actions:AnyView(actions.disabled(!controlsEnabled)),progress:deepProgress,
+                                  analyze:{rx.showsHistory=false})
+            } else {canvasPage}
+        }
+        .onAppear {
+            if let plot=owner?.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
+            analysis.inspector=owner?.triggerTab ?? 1
+            rx.showsHistory=false
+            let receiver=rx
+            analysis.showTriggerWindow={[weak receiver] in receiver?.window.start=nil}
+            syncRate()
+        }
+        .sheet(item:$hardwarePane) { pane in hardwarePanel(pane) }
+        .onChange(of:rateAvailable) {_ in syncRate()}
+        .onChange(of:owner?.liveRate) {_ in syncRate()}
+        .onChange(of:rx.deepMode) {_ in syncRate();frozen=canvasReady}
+        .onChange(of:rx.window) {_ in if rx.deepMode {analysis.returnToDeep()}}
+        .task(id:rx.deepMode) {await followFrames()}
+        .task(id:analysis.key) {
+            if analysis.serial>1 && analysis.current==nil {await analysis.refreshForView()}
+        }
+    }
+
+    private var canvasPage:some View {
         let workspace=DeskWorkspace(desk:analysis,language:language)
-        VStack(spacing:0) {
+        return VStack(spacing:0) {
             GeometryReader {size in
                 Group {
                     if canvasReady || owner?.liveRecording != nil {
@@ -1551,8 +1793,8 @@ struct DeskLiveRefDetails:View {
             DeskDivider()
             HStack(spacing:0) {
                 if showsCanvas {
-                    workspace.signalWorkspace(receiving:rx.running && !frozen,hardwareAxes:hardwareAxes,
-                                              analysisMenu:AnyView(triggerPointMenu),
+                    workspace.signalWorkspace(receiving:rx.running && !frozen && !rx.held,hardwareAxes:hardwareAxes,
+                                              hold:hold,analysisMenu:AnyView(canvasMenus),
                                               sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil,
                                               progress:deepProgress)
                 } else {
@@ -1560,6 +1802,7 @@ struct DeskLiveRefDetails:View {
                     VStack(spacing:8) {
                         HStack {
                             triggerPointMenu
+                            recordSelector
                             Spacer()
                             deepProgress
                         }.frame(height:25).padding(.horizontal,17)
@@ -1571,19 +1814,6 @@ struct DeskLiveRefDetails:View {
                               hardwareControls:AnyView(triggerSettings.disabled(!controlsEnabled)))
                     .frame(width:322).background(DeskColor.panel)
             }
-        }
-        .onAppear {
-            if let plot=owner?.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
-            analysis.inspector=owner?.triggerTab ?? 1
-            syncRate()
-        }
-        .sheet(item:$hardwarePane) { pane in hardwarePanel(pane) }
-        .onChange(of:rateAvailable) {_ in syncRate()}
-        .onChange(of:owner?.liveRate) {_ in syncRate()}
-        .onChange(of:rx.deepMode) {_ in syncRate();frozen=canvasReady}
-        .task(id:rx.deepMode) {await followFrames()}
-        .task(id:analysis.key) {
-            if analysis.serial>1 && analysis.current==nil {await analysis.refreshForView()}
         }
     }
 
@@ -1598,7 +1828,7 @@ struct DeskLiveRefDetails:View {
                 if frozen {displayed=nil}
             }
         } catch {rx.message=error.scopeDescription}
-        var prepared=false
+        var prepared=false,shown:RecordWindow?
         while !Task.isCancelled {
             // The canvas reads an onboard record like Live history: zoom,
             // pan and the overview ask for a view, and this loads it.
@@ -1606,7 +1836,7 @@ struct DeskLiveRefDetails:View {
                 var loaded=false
                 if let record=rx.deepCapture {
                     do {
-                        loaded=try await analysis.refreshDeep(record,corrected:rx.compensateADC)
+                        loaded=try await analysis.refreshDeep(record,window:rx.window,corrected:rx.compensateADC)
                         if loaded {frozen=false;displayed=nil}
                     } catch is CancellationError {return}
                     catch {rx.message=error.scopeDescription}
@@ -1614,14 +1844,16 @@ struct DeskLiveRefDetails:View {
                 try? await Task.sleep(nanoseconds:loaded ? 8_000_000:30_000_000)
                 continue
             }
-            if let item=rx.presentation,item.revision != displayed,rx.busHistory==nil {
+            let window=rx.window
+            if let item=rx.presentation,item.revision != displayed || shown != window,rx.busHistory==nil {
                 do {
-                    let clip=try await Task.detached(priority:.userInitiated) {try DeskFeed.Clip(reference:item.source)}.value
+                    let clip=try await Task.detached(priority:.userInitiated) {try DeskFeed.Clip(reference:item.source,window:window)}.value
                     try Task.checkCancellation()
                     let source=DeskFeed.clip(clip)
                     if !prepared {analysis.prepareHistory(source);prepared=true}
                     if try await analysis.updateFeed(source,samples:clip.frame.count,estimate:true,after:nil) != nil {
                         displayed=item.revision
+                        shown=window
                         frozen=false
                     }
                 } catch is CancellationError {return}
@@ -2047,9 +2279,10 @@ struct DeskLiveRefDetails:View {
         return n<=DeepBuffer.detail ? count:count+" · "+DeepBuffer.capacity(n)
     }
     private var triggerPointMenu:some View {
-        let displayedCount = !showsCanvas ? rx.recordPoints:
+        // The window can hide a part of the record. Show its full length.
+        let displayedCount = !showsCanvas ? rx.recordPoints:frozen ?
             analysis.frame.metadata.details["onboardSamplesPerInput"].flatMap(Int.init)
-            ?? analysis.historyTrace?.span ?? analysis.frame.count
+            ?? analysis.historyTrace?.span ?? analysis.frame.count:rx.recordShape.points
         return HStack(spacing:6) {
             if displayedCount != rx.recordPoints {Text(sampleCountText(displayedCount)).font(mono())}
             Menu {
@@ -2421,12 +2654,21 @@ struct DeskLiveRefDetails:View {
     }
     @ViewBuilder private var actions:some View {
         if rx.running {
+            HStack(spacing:10) {
+            if rx.deepMode ? rx.deepCapture != nil:rx.preview != nil && rx.busHistory==nil {
+                Button {rx.hold(!rx.held)} label:{
+                    Label(rx.held ? L("Resume display"):L("Hold display"),systemImage:rx.held ? "play":"pause")
+                        .labelStyle(ToolbarLabelStyle())
+                }.help(rx.held ? L("Resume display"):L("Hold display")).disabled(rx.stopping)
+                    .accessibilityIdentifier("desk.liveRef.hold")
+            }
             Button {rx.halt()} label:{
                 Label(console.liveSources.values.contains(rx.id) ? L("Stop both modules"):L("Stop"),systemImage:"stop.fill")
             }
                 .buttonStyle(.borderedProminent).tint(.red).disabled(rx.stopping)
                 .keyboardShortcut(.space,modifiers:[]).controlSize(.regular)
                 .accessibilityIdentifier("desk.liveRef.stop")
+            }
         } else {
             HStack {
                 Button(L("Single")) {startRecord(once:true)}
@@ -2616,22 +2858,7 @@ struct DeskLiveRefDetails:View {
                     Text(verbatim:String(format:"T  %+.1f mV",level)).font(mono(11))
                         .help(L("Measured at the hardware timestamp. The calibrated trip setting can differ."))
                 }
-                if rx.history.frames.count>1 {
-                    let list=rx.history.frames,at=list.firstIndex(where:{$0.id==frame.id}) ?? 0
-                    HStack(spacing:6) {
-                        Button {rx.position=list[at-1].id} label:{Image(systemName:"chevron.left")}
-                            .disabled(at==0).accessibilityLabel(L("Previous record")).help(L("Previous record"))
-                        // Without `step`: thousands of tick marks hide the track.
-                        Slider(value:Binding(get:{Double(at)},
-                                             set:{rx.position=list[min(max(0,Int($0.rounded())),list.count-1)].id}),
-                               in:0...Double(list.count-1))
-                            .accessibilityLabel(L("Trigger history"))
-                            .accessibilityValue(L("{0} of {1}",at+1,list.count))
-                            .help(L("{0} of {1}",at+1,list.count))
-                        Button {rx.position=list[at+1].id} label:{Image(systemName:"chevron.right")}
-                            .disabled(at>=list.count-1).accessibilityLabel(L("Next record")).help(L("Next record"))
-                    }.disabled(rx.running).controlSize(.small)
-                }
+                if rx.history.frames.count>1 {DeskRecordSlider(rx:rx)}
             }
             Button {rx.save()} label:{
                 Label(L("Export CSV…"),systemImage:"square.and.arrow.up")

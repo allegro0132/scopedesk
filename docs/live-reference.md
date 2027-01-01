@@ -760,3 +760,18 @@ python3 -B tools/verify_live_reference.py --session partial.json rolling.json qu
 | `live-ref-bench-disconnected port entry service 1 falling 40 16384 1 pre50 incomplete` | 双段仅发起一次阶跃，检查约 200 ms 超时和未满组收尾，仅限一轮 | `--bench` |
 
 `live-ref-test-disconnected` 是独立的维护命令，仅限所有外线断开时使用。每次仅允许一轮，使用本卡该通道的内部偏置码使模拟信号朝中点变化。只接受上升沿 −40 mV 或下降沿 +40 mV。触发源仍是硬件比较器。此命令会在标准输出附带本次两路原始 ADC 码和比例。已主动保留的诊断 JSON 可用 `python3 -B tools/verify_live_reference.py 文件名` 独立复算时间戳、DMA 分片数、通道排列、触发前后均值与参考点电平。工具使用记录附带的电压系数，不验证外部绝对电平精度。
+
+### 分析窗、历史与多记录文件
+
+`RecordWindow`（`ScopeDesk/App/RecordWindow.swift`）只保存长度和相对触发点的起点，短记录与深存储共用。默认 65,536 点，触发点在窗内的相对位置与整段记录一致。`DeepBufferView.Origin` 将窗换算到记录坐标：窗内的 0 对应 `first`，`trigger` 与 `place` 可以落在窗外。不超过 57,184 点的窗避开记录两端各 80 点，因为这些点没有交织补偿。
+
+「历史」页的波形来自 `RecordEnvelope`，每列都是该区间全部原始码的极值，最多 2,048 列。
+
+「保存全部记录」写入一个文件夹，先写到 `.partial-` 目录，完成后整体改名：
+
+| 文件 | 内容 |
+| --- | --- |
+| `records.json` | 格式 `ScopeDesk.Records.1`、触发设置、换算系数、每条记录的序号、时间码、回执头和触发点，以及波形文件的 SHA-256 |
+| `samples.i16le` | 按到达顺序连接的原始 DMA 字，每条 `points × 4` 字节，字序见 `layout` |
+
+重新打开时核对长度、SHA-256、设置和触发坐标，不访问板卡，也不套用当前的机内校准。双卡共用触发和 CLK IN 的记录不写入此格式。

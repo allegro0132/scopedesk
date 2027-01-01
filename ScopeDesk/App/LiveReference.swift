@@ -928,6 +928,17 @@ struct LiveRefHistory:Sendable {
         frames=LiveRefRecords(capacity:capacity)
         self.policy=policy
     }
+    /// Records from a file, in the order in which they arrived.
+    init(saved:[LiveRefFrame],counters:RecordRing.Counters?) throws {
+        guard let last=saved.last,saved.allSatisfy({$0.hit && $0.settings==last.settings}),
+              zip(saved,saved.dropFirst()).allSatisfy({$0.id<$1.id && $0.reference<$1.reference}) else {throw LiveRefFrame.invalid}
+        self.init(capacity:saved.count,policy:.fill)
+        frames.append(contentsOf:saved)
+        latest=last
+        hits=saved.count
+        attempts=counters?.arms ?? saved.count/last.settings.segments
+        stream=counters
+    }
     /// Every requested record is here, and nothing was replaced.
     var full:Bool {policy == .fill && hits>=capacity}
     private(set) var latest:LiveRefFrame?
