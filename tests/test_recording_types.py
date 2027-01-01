@@ -131,15 +131,15 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "425")
+                self.assertEqual(desk["CFBundleVersion"], override or "428")
                 self.assertEqual(driver["CFBundleVersion"], override or "420")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
 
-                # Upgrade stock hosts 420 through 424 with the unchanged extension.
+                # Upgrade stock hosts 420 through 427 with the unchanged extension.
                 # Preserve custom builds where host and extension advanced together.
                 prior = probe.read_bytes()
-                for old in ([override] if override else ["420", "421", "422", "423", "424", "425"]):
+                for old in ([override] if override else ["420", "421", "422", "423", "424", "425", "426", "427", "428"]):
                     desk["CFBundleVersion"] = old
                     (app / "Info.plist").write_bytes(plistlib.dumps(desk))
                     subprocess.run([sys.executable, "-B", "-c",
@@ -147,7 +147,7 @@ class RecordingTypes(unittest.TestCase):
                                     "import bundle; bundle.refresh_desk(pathlib.Path(sys.argv[2]))",
                                     str(ROOT), str(app.parent)], cwd=base, env=env, check=True)
                     updated = plistlib.loads((app / "Info.plist").read_bytes())
-                    self.assertEqual(updated["CFBundleVersion"], override or "425")
+                    self.assertEqual(updated["CFBundleVersion"], override or "428")
                     self.assertEqual(prior, probe.read_bytes())
 
 

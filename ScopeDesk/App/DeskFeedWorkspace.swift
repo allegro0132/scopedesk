@@ -87,6 +87,13 @@ struct DeskFeedWorkspace:View {
             #endif
             await reader.follow(analysis,wiring:fixed || link != nil ? nil:liveOwner?.devices.liveConnections) {failure=$0}
         }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        .onChange(of:analysis.page.id) { _ in
+            if case .rolling(let memory,_)=source,let link,let card=link.focus,analysis.serial>1 {
+                link.console.displayed(analysis.frame,card:card,memory:memory)
+            }
+        }
+        #endif
         .onChange(of:query) { _ in setupTask?.cancel() }
         .onDisappear { setupTask?.cancel() }
         .task(id:analysis.key) {
@@ -440,7 +447,7 @@ struct DeskLiveStage:View {
                             continue
                         }
                     }
-                    let available=scene.traces.filter {$0.streaming != nil || $0.frame != nil || $0.finite != nil || $0.deep != nil}
+                    let available=scene.traces.filter {$0.streaming != nil || $0.frozen != nil || $0.frame != nil || $0.finite != nil || $0.deep != nil}
                     let window=grid?.display ?? (available.isEmpty ? scene.full:
                         ScopeScene(traces:available,timing:scene.timing).full)
                     let range=analysis.gateRange

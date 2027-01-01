@@ -76,7 +76,8 @@ final class DeskModel: ObservableObject {
         guard let status=devices.observation.status,!status.cards.isEmpty else {return false}
         return status.cards.contains {$0.probe["FleetProtocol"]==1}
     }
-    func presentFleet() {
+    private(set) var fleetPage:DeskFleetPage = .devices
+    func presentFleet(_ page:DeskFleetPage = .devices) {
         guard !locked,!readingTables else {return}
         #if PXIE_NATIVE_DESK
         guard squareSource==nil,squareLease==nil else {return}
@@ -84,6 +85,7 @@ final class DeskModel: ObservableObject {
         devices.followStartup=false
         playback=nil
         showingLive=false
+        fleetPage=page
         showingFleet=true
     }
     func groupFolder(_ url:URL) -> URL? {
@@ -92,8 +94,8 @@ final class DeskModel: ObservableObject {
         return url.lastPathComponent=="index.json" && folder.pathExtension.lowercased()=="pxgroup" ? folder:nil
     }
     func openGroup(_ folder:URL) {
-        presentFleet()
-        if showingFleet {fleet.open(folder)}
+        presentFleet(.recordings)
+        if showingFleet && fleetPage == .recordings {fleet.open(folder)}
     }
     func inspectGroup(_ recording:FleetRecording,member:FleetBinding,start:Int,estimate:Bool) {
         inspectModule(recording.plan,member:member) {
@@ -123,7 +125,7 @@ final class DeskModel: ObservableObject {
                 showingFleet=false
                 #if PXIE_NATIVE_DESK
                 hardwareCanvas=false
-                scopeGroup.configuring=false
+                scopeGroup.panel=nil
                 #endif
                 let view=value.frame.metadata.details["moduleGroupView"].flatMap(ScopeFrame.GroupView.init(rawValue:))
                 let label=view.map {$0 == .original ? L("Before correction"):
@@ -2726,11 +2728,23 @@ final class DeskModel: ObservableObject {
               }}) else {return nil}
         return DeskLiveGroup(ports:Set(pins.map(\.port))).command
     }
-    @discardableResult func useDirectPlan(_ plan:FleetPlan)->Bool {
-        guard !locked,!readingTables,!fleet.usingHardware,plan==fleet.selected,
+    // A standalone module lease owns only its own card. Legacy chassis-wide
+    // leases, stale services and a PFI handoff in progress cannot be shared.
+    var independentSquareModule:FleetBinding? {
+        guard let name=squareSource,squareActive,squareLease != nil,squareCompatible(name),
+              let hardware,let module=fleet.squareModule,squareModule(name,expected:hardware)==module
+        else {return nil}
+        return module
+    }
+    func readyDirectCommand(_ plan:FleetPlan)->String? {
+        guard !locked,!readingTables,!fleet.usingHardware,liveActive==nil,bufferCapture==nil,plan==fleet.selected,
               let role=directCommand(plan),let first=plan.ordered.first,
               squareCompatible(role),liveTarget?.liveAvailable(card:role,rate:first.rate)==true
-        else {return false}
+        else {return nil}
+        return role
+    }
+    @discardableResult func useDirectPlan(_ plan:FleetPlan)->Bool {
+        guard let role=readyDirectCommand(plan),let first=plan.ordered.first else {return false}
         liveCard=role
         liveRate=first.rate
         liveCapacity=first.windowMiB

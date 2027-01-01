@@ -1661,6 +1661,10 @@ struct DeskLiveRefDetails:View {
             Button(L("Open saved records…")) {
                 if let folder=chooseFolder(L("Choose a folder that contains records.json or capture.json."),creating:false) {rx.openRecords(folder)}
             }.disabled(rx.running || rx.openingRecords)
+            if let scope {
+                Button(L("View recordings…")) {scope.showRecordings(console)}
+                    .disabled(scope.anyRunning || copying || rx.openingRecords)
+            }
             if owner?.streamClip != nil {
                 Divider()
                 Button(L("Last clip")) {showClip=true}
@@ -1926,7 +1930,7 @@ struct DeskLiveRefDetails:View {
                         Button(L("Clock setup…")) {hardwarePane = .clock}
                             .disabled(rx.running).accessibilityIdentifier("scope.clock")
                     } else {
-                        Button(L("Devices…")) {scope.configuring=true}
+                        Button(L("Devices…")) {scope.panel = .devices}
                             .disabled(rx.running).accessibilityIdentifier("scope.prepareClock")
                     }
                 }

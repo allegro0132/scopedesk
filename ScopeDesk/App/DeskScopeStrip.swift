@@ -28,7 +28,7 @@ struct DeskScopeEditing:PreferenceKey {
 }
 
 /// The group bar is anchored below the complete Live workspace. Only maintenance,
-/// profile import/export and the recording library need more room.
+/// and profile import/export need more room.
 struct DeskScopeStrip:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var console:DeskFleetConsole
@@ -68,7 +68,7 @@ struct DeskScopeStrip:View {
                 .disabled(locked || console.selectable.isEmpty)
             Button(L("Rescan")) {Task {_=await scope.discover(console,desk:desk,force:true)}}
                 .disabled(console.showingScan || editingLocked)
-            Button(L("Devices and recordings…")) {scope.configuring=true}
+            Button(L("Devices…")) {scope.panel = .devices}
                 .disabled(editingLocked || scope.anyRunning || console.referenceCount>0)
         } label:{
             Label(plan.name,systemImage:"square.stack.3d.up")
@@ -79,16 +79,19 @@ struct DeskScopeStrip:View {
 
     @ViewBuilder private func chip(_ id:FleetBinding,list:Bool=false)->some View {
         let row=console.rows.first {$0.id==id}
-        let included=plan.members.contains {$0.id==id}
+        let draft=plan
+        let included=draft.members.contains {$0.id==id}
         let stale=row==nil || row?.state == .unavailable || row?.state == .fault
-        let reserved=console.reserved.contains(id)
-        let available=console.selectable.contains {$0.id==id}
+        let reserved=console.reserved.contains(id) ||
+            (included && desk.liveActive != nil && desk.liveGroup.ports.contains(id.port))
+        let available=scope.canAdd(id,console:console,rolling:rolling)
         let warning=stale || scope.receivers[id]?.message != nil
         let binding=Binding<Bool>(get:{included},set:{value in
-            if value != included {scope.toggle(id,console:console,rolling:rolling)}
+            guard !locked,console.selected==draft,value != included else {return}
+            scope.toggle(id,console:console,rolling:rolling)
         })
         if list {
-            Toggle(isOn:binding) {Text(verbatim:id.label+" · "+id.bdf)}
+            Toggle(isOn:binding) {Text(verbatim:id.label+" · 5160 · "+id.bdf+(reserved ? " ●":""))}
                 .disabled(locked || (!included && !available))
         } else {
             let color:Color=warning ? DeskColor.amber:(included ? DeskColor.ink:DeskColor.muted)
@@ -97,10 +100,10 @@ struct DeskScopeStrip:View {
             let detail=console.operations[id] ?? row?.detail ?? L("Driver service disconnected.")
             let label=HStack(spacing:6) {
                 Text(verbatim:id.label).font(mono(12,.semibold))
+                Text(verbatim:"5160").font(mono(11)).foregroundStyle(DeskColor.muted)
                 if stale {Text(row==nil ? L("Offline"):L("Unavailable")).font(.caption)}
                 else if row?.state == .cold {Text(L("Cold")).font(.caption)}
-                else if reserved {Circle().fill(DeskColor.accent).frame(width:6,height:6)}
-                else {Text(verbatim:"5160").font(mono(11)).foregroundStyle(DeskColor.muted)}
+                Circle().fill(DeskColor.accent).frame(width:6,height:6).opacity(reserved ? 1:0)
             }
             Toggle(isOn:binding) {label}
                 .toggleStyle(.checkbox)
@@ -167,17 +170,10 @@ struct DeskScopeStrip:View {
                 if console.showingScan {ProgressView().controlSize(.small)}
                 if devices.count>1 {modePicker}
                 focus
-                Button {scope.configuring=true} label:{
-                    HStack(spacing:5) {
-                        Image(systemName:"slider.horizontal.3")
-                        if console.unsaved>0 {
-                            Text(L("{0} unsaved",console.unsaved)).font(.caption.monospacedDigit())
-                                .foregroundStyle(DeskColor.amber)
-                        }
-                    }
+                Button {scope.panel = .devices} label:{
+                    Image(systemName:"slider.horizontal.3")
                 }.fixedSize()
-                .help(L("Devices and recordings…")).accessibilityLabel(L("Devices and recordings…"))
-                .accessibilityValue(console.records.isEmpty ? "":console.recordingSummary)
+                .help(L("Devices…")).accessibilityLabel(L("Devices…"))
                 .disabled(editingLocked || scope.anyRunning || console.referenceCount>0)
                 .accessibilityIdentifier("scope.devices")
             }.padding(.horizontal,16).frame(height:44).background(DeskColor.panel)
@@ -274,15 +270,19 @@ struct DeskScopeCardStatus:View {
 struct DeskScopeOptions:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var scope:DeskScopeGroup
+    @State private var editingDevices=false
     var body:some View {
         Color.clear.frame(width:0,height:0)
-            .sheet(isPresented:$scope.configuring,onDismiss:{
+            .sheet(item:$scope.panel,onDismiss:{
+                guard editingDevices else {return}
+                editingDevices=false
                 scope.reconcile(desk.fleet)
                 if desk.fleet.inUse(desk.fleet.selected.id),desk.fleet.selected.buffer==nil {
                     desk.openGroupStream()
                 }
-            }) {
-                DeskFleetPanel(desk:desk,console:desk.fleet,close:{scope.configuring=false})
+            }) {page in
+                DeskFleetPanel(desk:desk,console:desk.fleet,pageMode:page,close:{scope.panel=nil})
+                    .onAppear {editingDevices = page == .devices}
                     .frame(minWidth:1040,idealWidth:1140,minHeight:624,idealHeight:680)
                     .foregroundStyle(DeskColor.ink).tint(DeskColor.accent).preferredColorScheme(.dark)
             }

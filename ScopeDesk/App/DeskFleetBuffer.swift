@@ -2,33 +2,6 @@
 import SwiftUI
 
 #if PXIE_NATIVE_DESK
-struct DeskFleetBufferControls:View {
-    @ObservedObject var console:DeskFleetConsole
-    let settings:FleetPlan.Buffer
-    var body:some View {
-        HStack(spacing:16) {
-            Picker(L("Trigger"),selection:Binding(get:{settings.analog},set:{v in
-                console.edit {p in
-                    p.buffer?.analog=v
-                    if !v && settings.segments==1 {p.buffer?.segments=2}
-                }
-            })) {
-                Text(L("Internal reference")).tag(false)
-                Text(L("Analog edge")).tag(true)
-            }.pickerStyle(.segmented).frame(width:270)
-            Picker(L("Record count"),selection:Binding(get:{settings.segments},set:{v in
-                console.edit {$0.buffer?.segments=v}
-            })) {
-                ForEach(settings.analog ? [1,2,4,8,16]:[2,4,8,16],id:\.self) {n in Text(String(n)).tag(n)}
-            }.frame(width:132)
-            Text(verbatim:"2.5 GS/s/ch").monospacedDigit()
-            Spacer()
-            Label(String(format:"≤ %.0f MiB",ceil(Double(console.selected.reservedBytes)/1048576)),
-                  systemImage:"memorychip")
-        }
-    }
-}
-
 struct DeskFleetFrontControls:View {
     @ObservedObject var console:DeskFleetConsole
     let id:FleetBinding

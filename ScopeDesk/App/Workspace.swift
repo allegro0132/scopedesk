@@ -143,7 +143,7 @@ struct DeskWorkspace: View {
         Group {
             #if os(macOS)
             if desk.showingFleet {
-                DeskFleetPanel(desk:desk,console:desk.fleet)
+                DeskFleetPanel(desk:desk,console:desk.fleet,pageMode:desk.fleetPage)
             } else {
                 #if PXIE_NATIVE_DESK
                 if desk.inGroupWorkspace {

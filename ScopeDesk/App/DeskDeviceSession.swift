@@ -986,7 +986,7 @@ extension DeskModel {
     func openLiveSettings() {
         guard !locked,!fleet.usingHardware,!scopeGroup.anyRunning else {return}
         if fleetPreferred && devices.observation.status?.cards.map(\.port) != [2,3] {
-            scopeGroup.configuring=true
+            scopeGroup.panel = .devices
         } else {
             hardwareCanvas=false
             openHardwareSettings()

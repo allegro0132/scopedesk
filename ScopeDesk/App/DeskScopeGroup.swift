@@ -133,7 +133,12 @@ final class DeskScopeGroup: ObservableObject {
             }
         }
     }
-    @Published var configuring=false
+    @Published var panel:DeskFleetPage?
+    var configuring:Bool {panel != nil}
+    func showRecordings(_ console:DeskFleetConsole) {
+        if console.recording==nil {console.shown=console.records.last?.id}
+        panel = .recordings
+    }
     @Published var layout=ScopeLayout()
     var transfer:ScopeTransfer?
     // A draft belongs to a physical input on the current driver binding.
@@ -321,11 +326,18 @@ final class DeskScopeGroup: ObservableObject {
             }
         }
     }
+    // The PFI owner may be selected in the Live draft for a direct handoff.
+    // This never releases its reservation or enables hardware triggering on it.
+    func canAdd(_ id:FleetBinding,console:DeskFleetConsole,rolling:Bool)->Bool {
+        if console.selectable.contains(where:{$0.id==id}) {return true}
+        return rolling && console.squareModule==id && console.operations[id]==nil &&
+            console.usage().owners[id]==nil && console.rows.contains {$0.id==id && $0.state == .ready}
+    }
     func toggle(_ id:FleetBinding,console:DeskFleetConsole,rolling:Bool=false) {
         guard !locked(console) else {return}
         let plan=console.selected
         if !plan.members.contains(where:{$0.id==id}) {
-            guard console.selectable.contains(where:{$0.id==id}) else {return}
+            guard canAdd(id,console:console,rolling:rolling) else {return}
         }
         console.toggle(id)
         if console.selected.members.count<2 && plan.timing == .sharedStart {
@@ -395,7 +407,7 @@ final class DeskScopeGroup: ObservableObject {
         if mode(plan) != .independent {
             if mode(plan) == .phase {
                 guard supportsAlignment(console) else {
-                    return L("Phase sync needs two clock-capable modules initialized with cables disconnected. Use Devices and recordings to prepare them.")
+                    return L("Phase sync needs two clock-capable modules initialized with cables disconnected. Use Devices to prepare them.")
                 }
                 guard selected(plan)?.phaseRecordSupported==true else {
                     return L("Phase sync uses 2.5 GS/s and 4,096, 16,384 or 65,536 points per input.")
