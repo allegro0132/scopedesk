@@ -345,6 +345,61 @@ struct HardwareTriggerAxes {
     }
 }
 
+// Freeze the coordinate transform at mouse-down. A newly published record
+// must not move the grab point or change the distance per hardware step.
+struct TriggerHandleMotion {
+    let origin:CGFloat
+    let value:Double
+    let unitsPerPoint:Double
+    let bounds:ClosedRange<Double>
+
+    func sample(_ delta:CGFloat)->(pixel:CGFloat,setting:Double) {
+        guard delta.isFinite,unitsPerPoint.isFinite,unitsPerPoint != 0 else {return (origin,value)}
+        let next=min(bounds.upperBound,max(bounds.lowerBound,value+delta*unitsPerPoint))
+        return (origin+(next-value)/unitsPerPoint,next)
+    }
+}
+
+// Only this small overlay subscribes to pointer motion. TimePlot itself
+// updates on grab/release and on normal acquisition publications.
+private final class TriggerPointer:ObservableObject {
+    @Published var delta:CGFloat=0
+}
+
+private struct TriggerFeedback:View {
+    @ObservedObject var pointer:TriggerPointer
+    let motion:TriggerHandleMotion
+    let grid:PlotGeometry
+    let axes:HardwareTriggerAxes
+    let verticalRange:ClosedRange<CGFloat>?
+    var body:some View {
+        let sample=motion.sample(pointer.delta)
+        Canvas {context,_ in
+            let g=grid
+            if let verticalRange {
+                let y=min(verticalRange.upperBound,max(verticalRange.lowerBound,sample.pixel))
+                var line=Path()
+                line.move(to:CGPoint(x:g.left,y:y))
+                line.addLine(to:CGPoint(x:g.x(1),y:y))
+                context.stroke(line,with:.color(DeskColor.amber.opacity(0.7)),style:StrokeStyle(lineWidth:1,dash:[5,4]))
+                let box=CGRect(x:g.x(1)-4,y:y-8,width:23,height:16)
+                context.fill(Path(roundedRect:box,cornerRadius:4),with:.color(DeskColor.amber))
+                g.label("↕",box.midX,y,&context,color:DeskColor.background,size:13,weight:.bold)
+                g.label(compact(Double(axes.step(at:sample.setting))*2.5,"mV"),g.x(1)-10,y-11,&context,
+                        anchor:.trailing,color:DeskColor.amber,size:12,weight:.bold)
+            } else {
+                let x=min(g.x(1),max(g.left,sample.pixel))
+                g.rule(x,color:DeskColor.amber,&context,dashed:true)
+                context.fill(Path(roundedRect:CGRect(x:x-15,y:0,width:30,height:16),cornerRadius:4),with:.color(DeskColor.amber))
+                g.label("↔T",x,8,&context,color:DeskColor.background,size:11,weight:.bold)
+                let percent=axes.place(axes.position(at:sample.setting))*100
+                g.label(String(format:"%.1f%%",percent),min(g.x(1)-24,max(g.left+24,x)),g.top+12,&context,
+                        color:DeskColor.amber,size:12,weight:.bold)
+            }
+        }.allowsHitTesting(false)
+    }
+}
+
 struct TimePlot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion:LaneMotion?
@@ -384,10 +439,10 @@ struct TimePlot: View {
     @State private var hover: Double?
     @State private var dragStart: ScopeViewport?
     @State private var cursorA: Bool?
+    #if os(iOS)
     @State private var pinch:TimeZoomMotion?
     @State private var pinchEnded=false
     @State private var pinchView:ScopeViewport?
-    #if os(iOS)
     @GestureState private var pinching=false
     private let dragThreshold:CGFloat=4
 
@@ -422,6 +477,7 @@ struct TimePlot: View {
     private let dragThreshold:CGFloat=0
     #endif
 
+    #if os(iOS)
     private func magnify(_ scale:Double,ended:Bool,anchor:Double?=nil) {
         guard scale.isFinite,scale>0 else {return}
         var zoom=pinchEnded ? nil:pinch
@@ -451,23 +507,25 @@ struct TimePlot: View {
             do {try await Task.sleep(nanoseconds:16_000_000)} catch {return}
         }
     }
+    #endif
     private enum AxisDrag {
-        case hardwareLevel(Lane, Int), hardwarePosition(Int)
+        case hardwareLevel(String, TriggerHandleMotion, ClosedRange<CGFloat>), hardwarePosition(TriggerHandleMotion)
         case level(Lane), position(ScopeViewport), channel(Lane), waveform
     }
     @State private var axisDrag:AxisDrag?
+    @State private var pointer=TriggerPointer()
+    private var movingLevel:Bool {if case .hardwareLevel=axisDrag {return true};return false}
+    private var movingPosition:Bool {if case .hardwarePosition=axisDrag {return true};return false}
     private var axisChannel: String? {
         if let hardware { return hardware.channel }
         return desk.triggerChannel
     }
     private var axisLevel: Double {
-        if case .hardwareLevel(_, let steps) = axisDrag { return Double(steps) * 2.5 }
         if let hardware { return Double(hardware.steps) * 2.5 }
         return desk.trigger.level
     }
     private var axisPosition: Double {
         if let hardware {
-            if case .hardwarePosition(let position) = axisDrag { return hardware.place(position) }
             return hardware.place(hardware.position)
         }
         return desk.bufferTriggerPosition
@@ -528,7 +586,12 @@ struct TimePlot: View {
             // Outside the plot the marker is a label at the nearer edge.
             let u=positionX(view,grid)
             let handle=u<grid.left ? grid.left+16:u>grid.x(1) ? grid.x(1)-16:u
-            if abs(p.x-handle) <= 15 { return .hardwarePosition(hardware.position) }
+            if abs(p.x-handle) <= 15 {
+                let travel=(desk.hardwareTriggerFraction(1)-desk.hardwareTriggerFraction(0))*grid.width
+                let start=hardware.place(hardware.position)
+                return .hardwarePosition(TriggerHandleMotion(origin:u,value:start,
+                    unitsPerPoint:travel>0 ? 1/travel:0,bounds:0...1))
+            }
         }
         if hardware == nil,showAxes,desk.frame.metadata.format=="live",p.y<=grid.top,
            abs(p.x-positionX(view,grid))<=15 {return .position(desk.horizontalView)}
@@ -541,8 +604,12 @@ struct TimePlot: View {
         guard showAxes,let lane=lanes.first(where:{$0.name==axisChannel}) else {return .waveform}
         let y=grid.y(min(lane.position+lane.height/2,max(lane.position-lane.height/2,lane.y(axisLevel))))
         if let hardware {
-            return hardware.setSteps != nil && p.x >= grid.x(1)-4 && abs(p.y-y) <= 12
-                ? .hardwareLevel(lane, hardware.steps) : .waveform
+            guard hardware.setSteps != nil,p.x>=grid.x(1)-4,abs(p.y-y)<=12 else {return .waveform}
+            let slope = -lane.division*Double(lane.divisions)/(lane.height*grid.height)
+            let limits=(Double(hardware.limits.lowerBound)*2.5)...(Double(hardware.limits.upperBound)*2.5)
+            return .hardwareLevel(lane.name,TriggerHandleMotion(origin:y,value:axisLevel,
+                unitsPerPoint:slope,bounds:limits),
+                grid.y(lane.position-lane.height/2)...grid.y(lane.position+lane.height/2))
         }
         if desk.frame.metadata.format=="live" {
             return p.x>=grid.x(1)-4 && abs(p.y-y)<=12 ? .level(lane):.waveform
@@ -585,6 +652,17 @@ struct TimePlot: View {
                         draw(&context, grid, view, displayed, selected)
                     }
                 }
+                .overlay {
+                    if let hardware {
+                        switch axisDrag {
+                        case .hardwareLevel(_,let motion,let range):
+                            TriggerFeedback(pointer:pointer,motion:motion,grid:grid,axes:hardware,verticalRange:range)
+                        case .hardwarePosition(let motion):
+                            TriggerFeedback(pointer:pointer,motion:motion,grid:grid,axes:hardware,verticalRange:nil)
+                        default:EmptyView()
+                        }
+                    }
+                }
                 .task(id:motion?.start) {
                     guard let start=motion?.start else {return}
                     try? await Task.sleep(nanoseconds:UInt64(LaneMotion.duration*1e9))
@@ -592,14 +670,15 @@ struct TimePlot: View {
                 }
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
+                    guard !movingLevel && !movingPosition else {return}
                     if case .active(let point) = phase, grid.rect.contains(point) { hover = grid.fraction(point) }
                     else { hover = nil }
                 }
                 .gesture(DragGesture(minimumDistance: dragThreshold).onChanged { value in
                     #if os(iOS)
                     guard !pinching else {return}
-                    #endif
                     pinch=nil
+                    #endif
                     let target=axisDrag ?? dragTarget(value.startLocation,grid,lanes,view)
                     if axisDrag == nil {axisDrag=target}
                     switch target {
@@ -607,18 +686,13 @@ struct TimePlot: View {
                         guard abs(value.translation.height)>2 || desk.vertical[lane.name]?.shift != nil else {return}
                         move(lane,by:value.translation.height,in:grid)
                         return
-                    case .hardwareLevel(let lane, _):
-                        guard let hardware, lane.name == hardware.channel else { return }
-                        axisDrag = .hardwareLevel(lane, hardware.step(at: lane.level(at:(value.location.y-grid.top)/grid.height)))
+                    case .hardwareLevel:
+                        if hover != nil {hover=nil}
+                        pointer.delta=value.translation.height
                         return
                     case .hardwarePosition:
-                        // Move by the same distance as the pointer. A click
-                        // beside the center of the handle changes nothing.
-                        guard let hardware else { return }
-                        let dx = value.translation.width
-                        let start = desk.hardwareTriggerFraction(hardware.place(hardware.position))
-                        axisDrag = .hardwarePosition(abs(dx) < 1 ? hardware.position :
-                            hardware.position(at: desk.hardwareTriggerPosition(at: start + dx / grid.width)))
+                        if hover != nil {hover=nil}
+                        pointer.delta=value.translation.width
                         return
                     case .level(let lane):
                         guard lane.name==desk.triggerChannel else {return}
@@ -663,10 +737,16 @@ struct TimePlot: View {
                     }
                 }.onEnded { value in
                     switch axisDrag {
-                    case .hardwareLevel(let lane, let steps):
-                        if lane.name == hardware?.channel { hardware?.setSteps?(steps) }
-                    case .hardwarePosition(let position):
-                        if position != hardware?.position { hardware?.setPosition?(position) }
+                    case .hardwareLevel(let name,let motion,_):
+                        if let hardware,name==hardware.channel {
+                            let steps=hardware.step(at:motion.sample(value.translation.height).setting)
+                            if steps != hardware.steps {hardware.setSteps?(steps)}
+                        }
+                    case .hardwarePosition(let motion):
+                        if let hardware,abs(value.translation.width)>=1 {
+                            let position=hardware.position(at:motion.sample(value.translation.width).setting)
+                            if position != hardware.position {hardware.setPosition?(position)}
+                        }
                     case .position(let origin) where desk.frame.metadata.format=="live":
                         desk.previewTriggerPosition(grid.fraction(value.location),handle:origin)
                         desk.finishTriggerPosition()
@@ -685,11 +765,14 @@ struct TimePlot: View {
                     dragStart = nil; cursorA = nil; axisDrag=nil
                 })
                 .onDisappear {
+                    #if os(iOS)
                     pinch=nil
+                    #endif
                     if case .position=axisDrag {desk.finishTriggerPosition(cancel:true)}
+                    axisDrag=nil
                 }
-                .task(id:pinch != nil) {await animatePinch()}
                 #if os(iOS)
+                .task(id:pinch != nil) {await animatePinch()}
                 .simultaneousGesture(MagnifyGesture()
                     .updating($pinching) { _, active, _ in active=true }
                     .onChanged { value in
@@ -703,10 +786,6 @@ struct TimePlot: View {
                 .simultaneousGesture(taps(in:grid,lanes:lanes,view:view))
                 .accessibilityElement()
                 .accessibilityIdentifier("pad.waveform")
-                #else
-                .simultaneousGesture(MagnificationGesture()
-                    .onChanged {magnify($0,ended:false)}
-                    .onEnded {magnify($0,ended:true)})
                 #endif
                 .accessibilityLabel(L("Time waveform, {0} samples", view.range.count))
             }
@@ -867,7 +946,7 @@ struct TimePlot: View {
                     trace.stroke(line,with:.color(tint.opacity(isEdge ? 0.8:0.66)),style:style)
                 }
             }
-            if showAxes && lane.name == axisChannel {
+            if showAxes && !movingLevel && lane.name == axisChannel {
                 let y = min(clip.maxY,max(clip.minY,g.y(lane.y(axisLevel))))
                 var line = Path()
                 line.move(to: CGPoint(x: g.left, y: y))
@@ -876,9 +955,7 @@ struct TimePlot: View {
                 let box=CGRect(x:g.x(1)-4,y:y-8,width:23,height:16)
                 context.fill(Path(roundedRect:box,cornerRadius:4),with:.color(DeskColor.amber))
                 g.label(hardware != nil && hardware?.setSteps == nil ? "T":"↕",box.midX,y,&context,color:DeskColor.background,size:13,weight:.bold)
-                if case .hardwareLevel = axisDrag {
-                    g.label(compact(axisLevel,"mV"),g.x(1)-10,y-11,&context,anchor:.trailing,color:DeskColor.amber,size:12,weight:.bold)
-                } else if case .level = axisDrag {
+                if case .level = axisDrag {
                     g.label(desk.amplitude(desk.trigger.level,lane.name),g.x(1)-10,y-11,&context,anchor:.trailing,color:DeskColor.amber,size:12,weight:.bold)
                 }
             }
@@ -948,7 +1025,7 @@ struct TimePlot: View {
                         color:DeskColor.accent,size:10,weight:.bold)
             }
         }
-        if showAxes {
+        if showAxes && !movingPosition {
             let u=positionX(view,g)
             if (g.left...g.x(1)).contains(u) {
                 g.rule(u,color:DeskColor.amber,&context,dashed:true)
@@ -963,12 +1040,12 @@ struct TimePlot: View {
                 g.label(left ? "← T":"T →",left ? g.left+16:g.x(1)-16,8,&context,color:DeskColor.amber,weight:.bold)
             }
             switch axisDrag {
-            case .hardwarePosition, .position:
+            case .position:
                 g.label(String(format:"%.1f%%",axisPosition*100),min(g.x(1)-24,max(g.left+24,u)),g.top+12,&context,
                         color:DeskColor.amber,size:12,weight:.bold)
             default: break
             }
-        } else if let event=desk.match,range.contains(event.index) {
+        } else if !showAxes,let event=desk.match,range.contains(event.index) {
             g.rule(x(event.index),color:DeskColor.amber,&context,dashed:true)
         }
         if desk.cursors {

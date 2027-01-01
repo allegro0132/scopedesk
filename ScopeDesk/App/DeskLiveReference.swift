@@ -33,11 +33,11 @@ struct DeskGroupPoints:View {
             HStack(spacing:16) {
                 DeskPointPicker(count:Binding(get:{rx.points},set:{
                     scope.setPoints($0,on:id,plan:plan,console:console)
-                }),choices:rx.pointChoices(console,phase:scope.mode(plan) == .phase),dual:rx.dual)
+                }),choices:rx.pointChoices(console,phase:plan.source==rx.id && scope.mode(plan) == .phase),dual:rx.dual)
                     .frame(width:370)
                     .disabled(!scope.canSetPoints(id,console:console))
                     .accessibilityIdentifier("fleet.trigger.points.\(id.port)")
-                if plan.source != nil {
+                if plan.source != nil,plan.members.contains(where:{$0.id==id}) {
                     Text(id==rx.id ? L("Trigger source"):L("Listener")+" · "+rx.id.label)
                         .foregroundStyle(DeskColor.accent)
                 }
@@ -1179,6 +1179,7 @@ struct DeskLiveReference:View {
     @ObservedObject private var group:DeskScopeGroup
     @State private var exiting=false
     @State private var editingLocked=false
+    @State private var footerNotice:DeskLiveNotice?
     var language:DeskLanguage?
 
     init(desk:DeskModel,console:DeskFleetConsole,language:DeskLanguage?=nil) {
@@ -1237,8 +1238,9 @@ struct DeskLiveReference:View {
                 changeMode:{next in
                     group.choose(next,console:console,rolling:!desk.hardwareCanvas)
                     if !desk.hardwareCanvas && next == .phase {transport.switchTrigger()}
-                },editingLocked:direct || editingLocked || desk.continuous != nil)
+                },editingLocked:direct || editingLocked || desk.continuous != nil,notice:footerNotice)
         }
+        .onPreferenceChange(DeskLiveNoticeKey.self) {footerNotice=$0}
         .onPreferenceChange(DeskScopeEditing.self) {editingLocked=$0}
         .foregroundStyle(DeskColor.ink).background(DeskColor.background)
         .tint(DeskColor.accent).preferredColorScheme(.dark)

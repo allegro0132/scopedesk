@@ -47,19 +47,34 @@ import SwiftUI
         precondition(LiveRefSettings.dividers(extended:false).count==16)
         precondition(LiveRefSettings.dividers(extended:true).count==25)
         let allPlan=many.selected
-        let fit=LiveWindowBudget.fit(allPlan,available:24<<30,remaining:12<<30,limit:2048)!
+        let fit=LiveWindowBudget.fit(allPlan,available:24<<30,remaining:12<<30,limit:{_ in 2048})!
         precondition(fit.members.allSatisfy {$0.windowMiB==2048})
-        let capped=LiveWindowBudget.fit(allPlan,available:24<<30,remaining:12<<30,limit:64)!
+        let capped=LiveWindowBudget.fit(allPlan,available:24<<30,remaining:12<<30,limit:{_ in 64})!
         precondition(capped.members.allSatisfy {$0.windowMiB==64})
-        let small=LiveWindowBudget.fit(allPlan,available:2<<30,remaining:12<<30,limit:2048)!
+        let small=LiveWindowBudget.fit(allPlan,available:2<<30,remaining:12<<30,limit:{_ in 2048})!
         precondition(small.reservedBytes<=1<<30 && small.members.allSatisfy {$0.windowMiB<256})
-        precondition(LiveWindowBudget.fit(allPlan,available:0,remaining:12<<30,limit:2048)==nil)
+        precondition(LiveWindowBudget.fit(allPlan,available:0,remaining:12<<30,limit:{_ in 2048})==nil)
+        let mixed=LiveWindowBudget.fit(allPlan,available:24<<30,remaining:12<<30,limit:{$0==c ? 64:512})!
+        precondition(mixed.members.allSatisfy {$0.windowMiB==($0.id==c ? 64:512)})
+        let suite="ScopeTests."+UUID().uuidString
+        let defaults=UserDefaults(suiteName:suite)!
+        defaults.set(256,forKey:LiveWindowBudget.key)
+        defaults.set(32,forKey:LiveWindowBudget.key(for:c))
+        precondition(LiveWindowBudget.limit(for:c,defaults:defaults)==32 && LiveWindowBudget.limit(for:a,defaults:defaults)==256)
+        defaults.removePersistentDomain(forName:suite)
         scope.setPoints(4096,on:d,plan:allPlan,console:many)
         precondition(scope.cards(allPlan).allSatisfy {$0.points==($0.id==d ? 4096:16384)})
         scope.setPoints(16384,on:d,plan:allPlan,console:many)
         scope.toggle(c,console:many)
         scope.setPoints(65536,on:d,plan:allPlan,console:many)
         precondition(scope.cards(many.selected).allSatisfy {$0.points==16384})
+        let withoutC=many.selected
+        scope.setPoints(4096,on:c,plan:withoutC,console:many)
+        precondition(many.selected==withoutC && scope.pointReceiver(c,in:withoutC)?.points==4096)
+        scope.toggle(c,console:many)
+        precondition(scope.pointReceiver(c,in:many.selected)?.points==4096)
+        scope.setPoints(16384,on:c,plan:many.selected,console:many)
+        scope.toggle(c,console:many)
         scope.toggle(b,console:many)
         scope.select(d,console:many)
         many.change(a,rate:.mb4,window:16)
@@ -74,6 +89,9 @@ import SwiftUI
         precondition(many.selected.ordered.map(\.id)==[d,a])
         precondition(scope.armers(many.selected).map(\.id)==[d])
         precondition(rx.listenerID==a && rx.busPlan?.listener.dual==true && scope.reason(many)==nil)
+        let common=LiveWindowBudget.fit(many.selected,available:24<<30,remaining:12<<30,limit:{$0==a ? 32:512})!
+        precondition(common.members.allSatisfy {$0.windowMiB==32})
+        precondition(scope.pointReceiver(c,in:many.selected)?.id==c && scope.canSetPoints(c,console:many))
         for n in LiveRefSettings.recordSizes {
             scope.setPoints(n,on:d,plan:many.selected,console:many)
             precondition(scope.pointReceiver(a,in:many.selected)===rx)
@@ -150,6 +168,8 @@ import SwiftUI
         try ramAndWriter()
         try await rollingBands(a)
         cursorBoundaries(a)
+        triggerMotion()
+        trackpadPinch()
         if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_GROUP_RECEIPTS"] {
             try await groupReceipts(fixture)
         }
@@ -368,9 +388,11 @@ import SwiftUI
         // The first arm replaces the provisional RAM size with the system budget.
         let first=panel.selected
         var expected=initial
-        let size=first.members[0].windowMiB
-        precondition(RollingMemory.sizes.contains(size) && size<=LiveWindowBudget.limit)
-        for i in expected.members.indices {expected.members[i].windowMiB=size}
+        for i in expected.members.indices {
+            let member=first.members[i]
+            precondition(RollingMemory.sizes.contains(member.windowMiB) && member.windowMiB<=LiveWindowBudget.limit(for:member.id))
+            expected.members[i].windowMiB=member.windowMiB
+        }
         precondition(first==expected)
         guard let frozen=panel.frozen,let scene=live.scene(segment:0) else {fatalError("Missing stopped page")}
         precondition(frozen.clips.count==2 && scene.traces.count==2 && live.recording==nil)
@@ -631,6 +653,60 @@ import SwiftUI
         panel.release(b)
         precondition(panel.unsaved==0 && panel.records.first?.number==3)
         print("Group recordings: equal-size duplicates, selection, exact setup, save, release and reopen passed")
+    }
+
+    private static func triggerMotion() {
+        var writes=[Int]()
+        let axes=HardwareTriggerAxes(channel:"CH0",steps:16,limits:-160...160,position:500,
+            place:{Double($0)/1000},setSteps:{writes.append($0)},setPosition:{writes.append($0)})
+        let level=TriggerHandleMotion(origin:160,value:40,unitsPerPoint:-0.5,bounds:-400...400)
+        let time=TriggerHandleMotion(origin:400,value:0.5,unitsPerPoint:1.0/80000,bounds:0...1)
+        for i in -400...400 {
+            let dx=Double(i)/4
+            let v=level.sample(dx),t=time.sample(dx)
+            precondition(abs(v.pixel-160-dx)<1e-8 && abs(t.pixel-400-dx)<1e-8)
+            precondition(axes.step(at:v.setting)==Int(((40-dx/2)/2.5).rounded()))
+            precondition(abs(Double(axes.position(at:t.setting))-t.setting*1000)<=0.500001)
+        }
+        precondition(level.sample(-2000).setting==400 && time.sample(-100000).setting==0)
+        precondition(level.sample(2000).setting == -400 && time.sample(100000).setting==1)
+        precondition(time.sample(.nan).pixel==400 && level.sample(0).pixel==160 && writes.isEmpty)
+        print("Trigger handles: continuous subpixel motion, voltage limits and zoomed positions passed")
+    }
+    private static func trackpadPinch() {
+        var pinch=TrackpadTimePinch()
+        var view=ScopeViewport(0..<(1<<27))
+        view.set(first:50000000,count:1918704)
+        let anchor=view.index(at:0.37)
+        var widths=Set<Int>()
+        func apply(_ delta:Double,_ begin:Bool=false,_ end:Bool=false) {
+            let prior=view
+            if let next=pinch.update(prior,delta:delta,began:begin,ended:end,origin:{
+                TimeZoomMotion(origin:prior,anchor:begin ? 0.37:0.95,triggerAnchor:nil,centered:false,pan:nil)
+            }) {view=next}
+        }
+        apply(0,true)
+        for _ in 0..<240 {
+            let prior=view
+            apply(-0.025)
+            precondition(view.range.count>=prior.range.count)
+            if view.range.lowerBound>0 {precondition(abs(view.index(at:0.37)-anchor)<=1)}
+            widths.insert(DeepBufferView.width(view.range.count))
+            let target=view
+            apply(0.004)
+            precondition(view==target)
+        }
+        precondition(view.travel==0 && widths==[8,16,32,64,128,256,512])
+        apply(1,false,true)
+        precondition(view.travel==0 && !pinch.active)
+        apply(0.1,true)
+        precondition(view.zoom>1)
+        let prior=view
+        apply(-0.3,false,true)
+        precondition(view==prior && !pinch.active)
+        apply(-0.1,true)
+        precondition(view.travel==0)
+        print("Trackpad: 128 Mi samples, 7 strides, anchor, lift jitter, end and new gesture passed")
     }
 
     private static func cursorBoundaries(_ id:FleetBinding) {
@@ -1178,6 +1254,13 @@ import SwiftUI
     }
 
     static func render(_ folder:URL)async throws {
+        let settings=await console(rows([2,3]))
+        settings.toggle(settings.rows[1].id)
+        let before=settings.selected
+        for mode in ["scope-module-live","scope-module-hardware"] {
+            try await FleetDesktopTests.render(settings,name:mode,size:NSSize(width:1040,height:680),folder:folder)
+            precondition(settings.selected==before && before.members.count==1)
+        }
         try await startup(folder,ports:[7])
         try await startup(folder,ports:[2,3])
         if let fixture=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_THREE_BUFFER"] {

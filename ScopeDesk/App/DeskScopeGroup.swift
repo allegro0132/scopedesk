@@ -218,22 +218,22 @@ final class DeskScopeGroup: ObservableObject {
     // A shared listener uses the source geometry. Its independent depth
     // remains intact, including when the source is changed.
     func pointReceiver(_ id:FleetBinding,in plan:FleetPlan)->DeskLiveReceiver? {
-        guard plan.buffer==nil,plan.members.contains(where:{$0.id==id}) else {return nil}
-        if mode(plan) == .independent {return receivers[id]}
+        guard plan.buffer==nil else {return nil}
+        if mode(plan) == .independent || !plan.members.contains(where:{$0.id==id}) {return receivers[id]}
         return armers(plan).first
     }
     func canSetPoints(_ id:FleetBinding,console:DeskFleetConsole)->Bool {
         let plan=console.selected
         guard !locked(console),pointReceiver(id,in:plan)?.id==id else {return false}
         let owners=console.usage().owners
-        let pins=plan.source==nil ? [id]:plan.members.map(\.id)
+        let pins=plan.source==id ? plan.members.map(\.id):[id]
         return pins.allSatisfy {pin in
-            owners[pin]==nil && console.rows.contains {$0.id==pin && $0.adcCheckNotice==nil}
+            owners[pin]==nil && console.operations[pin]==nil && console.rows.contains {$0.id==pin && $0.adcCheckNotice==nil}
         }
     }
     func setPoints(_ n:Int,on id:FleetBinding,plan:FleetPlan,console:DeskFleetConsole) {
         guard plan==console.selected,canSetPoints(id,console:console),let rx=receivers[id],
-              rx.pointChoices(console,phase:mode(plan) == .phase).contains(n) else {return}
+              rx.pointChoices(console,phase:plan.source==id && mode(plan) == .phase).contains(n) else {return}
         rx.selectPoints(n)
     }
     func locked(_ console:DeskFleetConsole)->Bool {

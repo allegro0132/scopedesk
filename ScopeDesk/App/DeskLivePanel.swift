@@ -710,15 +710,17 @@ struct DeskLivePanel:View {
             if let clipError {Text(clipError).foregroundStyle(DeskColor.amber).padding(6)}
             // Finite REF pages and empty groups have no rolling memory.
             // Keep the original Live warnings tied to their own reader.
-            if !finite && (buffer != nil || (capture==nil && desk.liveError != nil)) {
+            if !inlineNotice,let notice=liveNotice {
                 DeskDivider()
-                notices
+                HStack {notice.label(compact:false);Spacer()}
+                    .font(.callout).padding(.horizontal,20).frame(minHeight:36)
             }
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity).foregroundStyle(DeskColor.ink)
         .background(DeskColor.background).preferredColorScheme(.dark)
         .task(id:[segment,page]) {await loadSegment()}
         #if PXIE_NATIVE_DESK && os(macOS)
+        .preference(key:DeskLiveNoticeKey.self,value:inlineNotice ? liveNotice:nil)
         .preference(key:DeskScopeEditing.self,value:copying || resizing || showClip || overview)
         .onChange(of:analysis.plot) {desk.triggerPlot=$0}
         .onChange(of:analysis.inspector) {desk.triggerTab=$0}
@@ -834,43 +836,33 @@ struct DeskLivePanel:View {
         }
     }
 
-    private var notices:some View {
-            HStack(spacing:12) {
-                if capture==nil,let warning=desk.liveError {
-                    Image(systemName:"exclamationmark.triangle").foregroundStyle(DeskColor.amber)
-                    Text(warning).foregroundStyle(DeskColor.amber).textSelection(.enabled).lineLimit(3)
-                } else if lag?.tripped==true && savedHistory==nil {
-                    Image(systemName:"stop.circle").foregroundStyle(DeskColor.amber)
-                    Text(active ? L("Onboard backlog reached 128 MiB. Finishing this window…"):
-                         L("Stopped at the backlog limit. The verified history is available. Try a lower rate."))
-                        .foregroundStyle(DeskColor.amber)
-                } else if active && (lag?.latestBytes ?? 0)>=RollingBacklog.warning {
-                    Image(systemName:"gauge.with.dots.needle.67percent").foregroundStyle(DeskColor.amber)
-                    Text(L("Readout is falling behind. Live requests a stop at 128 MiB to protect history."))
-                        .foregroundStyle(DeskColor.amber)
-                } else if active && held && display.overwritten>0 {
-                    Image(systemName:"clock.arrow.circlepath").foregroundStyle(DeskColor.amber)
-                    Text(L("{0} of the held trace has left RAM. Acquisition continues.",storage(display.overwritten)))
-                        .foregroundStyle(DeskColor.amber)
-                } else if let saved=savedHistory {
-                    Button(L("Show in Finder")) {NSWorkspace.shared.activateFileViewerSelecting([saved])}
-                    Text(saved.lastPathComponent).lineLimit(1)
-                } else {
-                    if buffer != nil {
-                        Circle().fill(active && !held ? DeskColor.accent:DeskColor.amber).frame(width:7,height:7)
-                        Text(title).foregroundStyle(DeskColor.ink)
-                    }
-                    if active {
-                        Image(systemName:"memorychip")
-                        if desk.continuous != nil {
-                            Text(L("Stop recording closes the file and keeps Live running."))
-                        } else {
-                            Text(L("Live overwrites the oldest samples in RAM. Use Record to keep a segment."))
-                        }
-                    }
-                }
-                Spacer()
-            }.font(.callout).foregroundStyle(DeskColor.muted).padding(.horizontal,20).frame(minHeight:36)
+    private var liveNotice:DeskLiveNotice? {
+        guard !finite else {return nil}
+        if capture==nil,let warning=desk.liveError {
+            return .warning("exclamationmark.triangle",warning)
+        }
+        guard buffer != nil else {return nil}
+        if lag?.tripped==true && savedHistory==nil {
+            return .warning("stop.circle",active ? L("Onboard backlog reached 128 MiB. Finishing this window…"):
+                L("Stopped at the backlog limit. The verified history is available. Try a lower rate."))
+        }
+        if active && (lag?.latestBytes ?? 0)>=RollingBacklog.warning {
+            return .warning("gauge.with.dots.needle.67percent",L("Readout is falling behind. Live requests a stop at 128 MiB to protect history."))
+        }
+        if active && held && display.overwritten>0 {
+            return .warning("clock.arrow.circlepath",L("{0} of the held trace has left RAM. Acquisition continues.",storage(display.overwritten)))
+        }
+        if let saved=savedHistory {return .saved(saved)}
+        let hint=desk.continuous != nil ? L("Stop recording closes the file and keeps Live running."):
+            L("Live overwrites the oldest samples in RAM. Use Record to keep a segment.")
+        return .status(title,active && !held,active ? hint:nil)
+    }
+    private var inlineNotice:Bool {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        return capture != nil || desk.inGroupWorkspace
+        #else
+        return false
+        #endif
     }
 
     private var graphHeader:some View {
@@ -1480,5 +1472,42 @@ struct DeskLivePlot:View {
              })
         }.background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
          .clipShape(RoundedRectangle(cornerRadius:9))
+    }
+}
+
+enum DeskLiveNotice:Equatable {
+    case status(String,Bool,String?)
+    case warning(String,String)
+    case saved(URL)
+
+    @MainActor @ViewBuilder func label(compact:Bool)->some View {
+        switch self {
+        case let .status(title,on,hint):
+            HStack(spacing:7) {
+                Circle().fill(on ? DeskColor.accent:DeskColor.amber).frame(width:7,height:7)
+                Text(title).foregroundStyle(DeskColor.ink)
+                if let hint,!compact {
+                    Image(systemName:"memorychip")
+                    Text(hint)
+                }
+            }.foregroundStyle(DeskColor.muted).help(hint ?? title)
+        case let .warning(symbol,text):
+            HStack(spacing:6) {
+                Image(systemName:symbol).accessibilityLabel(text)
+                if !compact {Text(text).textSelection(.enabled)}
+            }.foregroundStyle(DeskColor.amber).help(text)
+        case let .saved(url):
+            HStack(spacing:6) {
+                Button(L("Show in Finder")) {NSWorkspace.shared.activateFileViewerSelecting([url])}
+                if !compact {Text(url.lastPathComponent).foregroundStyle(DeskColor.muted)}
+            }.help(url.lastPathComponent)
+        }
+    }
+}
+
+struct DeskLiveNoticeKey:PreferenceKey {
+    static let defaultValue:DeskLiveNotice?=nil
+    static func reduce(value:inout DeskLiveNotice?,nextValue:()->DeskLiveNotice?) {
+        if let next=nextValue() {value=next}
     }
 }

@@ -1,7 +1,44 @@
 import SwiftUI
 
-/// Observe only the plot under the pointer. SwiftUI still owns clicks and
-/// drags. Only History handles pinch events here.
+/// AppKit delivers signed changes, not an absolute scale. Keep the
+/// original anchor across decimation changes and integrate in log space:
+/// a closing pinch can never cross zero and rebound. End is not a sample.
+struct TrackpadTimePinch {
+    private var motion:TimeZoomMotion?
+    private var logScale=0.0
+    private var direction=0
+    var active:Bool {motion != nil}
+
+    mutating func update(_ current:ScopeViewport,delta:Double,began:Bool,ended:Bool,
+                         origin:()->TimeZoomMotion)->ScopeViewport? {
+        if ended {self=Self();return nil}
+        guard delta.isFinite else {return nil}
+        if began || motion==nil || motion?.origin.bounds != current.bounds {
+            self=Self()
+            motion=origin()
+        }
+        guard let motion,delta != 0 else {return nil}
+        // Finger lift can produce a small opposite movement before ended.
+        // Commit the direction only after the initial contact jitter.
+        if direction==0 {
+            logScale+=delta
+            guard abs(logScale)>=0.005 else {return nil}
+            direction=logScale<0 ? -1:1
+        } else {
+            guard delta*Double(direction)>0 else {return nil}
+            logScale+=delta
+        }
+        let start=motion.origin
+        logScale=min(log(Double(start.range.count)),max(-log(start.zoom),logScale))
+        let target=motion.view(exp(logScale))
+        // Reciprocal gestures may round to one sample short of full view.
+        let next=direction<0 && target.travel<=1 ? ScopeViewport(target.bounds):target
+        guard direction<0 ? next.range.count>current.range.count:next.range.count<current.range.count else {return nil}
+        return next
+    }
+}
+
+/// Observe only the plot under the pointer. SwiftUI still owns clicks and drags.
 struct PlotTrackpad: NSViewRepresentable {
     var desk: DeskModel?=nil
     var history:((NSEvent,CGPoint,CGSize)->Bool)?=nil
@@ -15,6 +52,8 @@ struct PlotTrackpad: NSViewRepresentable {
         var history:((NSEvent,CGPoint,CGSize)->Bool)?
         private var monitor: Any?
         private var pan = ScopePan()
+        private var pinch = TrackpadTimePinch()
+        private var lastPinchTime:TimeInterval=0
         private var scrolling: DeskPlot?
         private var zoomChannel: String?
 
@@ -33,6 +72,7 @@ struct PlotTrackpad: NSViewRepresentable {
         func detach() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+            pinch = TrackpadTimePinch()
             scrolling = nil
             zoomChannel = nil
         }
@@ -47,7 +87,27 @@ struct PlotTrackpad: NSViewRepresentable {
                 guard visibleRect.contains(point),bounds.width>0,bounds.height>0 else {return false}
                 return history(event,CGPoint(x:point.x,y:isFlipped ? point.y:bounds.height-point.y),bounds.size)
             }
-            guard let desk,event.type != .magnify else {return false}
+            guard let desk else {return false}
+            if pinch.active && (event.timestamp-lastPinchTime>0.5 || desk.plot != .time) {
+                pinch=TrackpadTimePinch()
+            }
+            if event.type == .magnify {
+                guard desk.plot == .time else {return false}
+                let point=convert(event.locationInWindow,from:nil)
+                let ended=event.phase.contains(.ended) || event.phase.contains(.cancelled)
+                guard pinch.active || (modifiers.isEmpty && visibleRect.contains(point)) else {return false}
+                scrolling=nil
+                zoomChannel=nil
+                let grid=PlotGeometry(bounds.size)
+                lastPinchTime=event.timestamp
+                let next=pinch.update(desk.horizontalView,delta:event.magnification,
+                                      began:event.phase.contains(.began),ended:ended) {
+                    desk.timeZoomMotion(anchor:grid.fraction(point))
+                }
+                if let next {desk.moveHorizontal(next,panning:false)}
+                return true
+            }
+            if pinch.active && (event.type == .scrollWheel || event.type == .smartMagnify) {return true}
             if event.type == .keyDown {
                 guard modifiers == .option, !(window.firstResponder is NSTextView),
                       event.keyCode == 123 || event.keyCode == 124 else { return false }

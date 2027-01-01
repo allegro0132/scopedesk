@@ -503,6 +503,10 @@ enum FleetDesktopTests {
         } else if name=="comparison",case .live(let group)=console.recording?.capture {
             content=AnyView(DeskFleetPhase(desk:desk,console:console,capture:.live(group)))
         } else {
+            if name.hasPrefix("scope-module-") {
+                desk.scopeGroup.reconcile(console)
+                desk.hardwareCanvas=name=="scope-module-hardware"
+            }
             content=AnyView(DeskFleetPanel(desk:desk,console:console,pageMode:["scope-library","history","partial","buffer-replay"].contains(name) ? .recordings:.devices))
         }
         func sized(_ size:NSSize)->some View {

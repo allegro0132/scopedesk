@@ -19,20 +19,33 @@ enum LiveWindowBudget {
         guard result==KERN_SUCCESS else {return min(FleetCoordinator.capacity,256<<20)}
         return (Int(stats.free_count)+Int(stats.inactive_count))*Int(vm_kernel_page_size)
     }
-    static func fit(_ plan:FleetPlan,available:Int,remaining:Int,limit:Int)->FleetPlan? {
+    static let choices=RollingMemory.sizes.filter {$0>=16}
+    // Keep the old global preference as the default for unconfigured ports.
+    static func key(for id:FleetBinding)->String {"\(key).P\(id.port)"}
+    static func limit(for id:FleetBinding,defaults:UserDefaults = .standard)->Int {
+        for name in [key(for:id),key] {
+            let saved=defaults.integer(forKey:name)
+            if choices.contains(saved) {return saved}
+        }
+        return 2048
+    }
+    static func fit(_ plan:FleetPlan,available:Int,remaining:Int,
+                    limit:(FleetBinding)->Int = {LiveWindowBudget.limit(for:$0)})->FleetPlan? {
         guard plan.buffer==nil,!plan.members.isEmpty else {return plan}
         let budget=min(remaining,available/2)
+        let caps=plan.members.map {limit($0.id)}
+        let shared=plan.timing == .sharedStart ? caps.min():nil
         var result=plan
-        for size in RollingMemory.sizes.reversed() where size<=limit {
-            guard plan.members.allSatisfy({$0.rate.minimumWindowMiB<=size}) else {continue}
-            for i in result.members.indices {result.members[i].windowMiB=size}
+        // Lower the common ceiling under pressure without enlarging small rings.
+        for size in RollingMemory.sizes.reversed() {
+            for i in result.members.indices {
+                let window=min(size,shared ?? caps[i])
+                guard window>=result.members[i].rate.minimumWindowMiB else {return nil}
+                result.members[i].windowMiB=window
+            }
             if result.reservedBytes<=budget {return result}
         }
         return nil
-    }
-    static var limit:Int {
-        let saved=UserDefaults.standard.integer(forKey:key)
-        return saved>=16 && RollingMemory.sizes.contains(saved) ? saved:2048
     }
 }
 
@@ -174,7 +187,7 @@ struct DeskStreamRate:View {
         if !hardware {
             scope.applyRates(console)
             guard let next=LiveWindowBudget.fit(plan,available:LiveWindowBudget.available,
-                remaining:FleetCoordinator.capacity-console.usage().ramBytes,limit:LiveWindowBudget.limit) else {
+                remaining:FleetCoordinator.capacity-console.usage().ramBytes) else {
                 console.message=L("Reduce the total RAM window for the active groups")
                 return
             }

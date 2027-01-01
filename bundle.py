@@ -16,7 +16,7 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
                                                     'com.apple.developer.system-extension.install']])
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
 FLEET = os.getenv('TOPAZ_FLEET') == '1'
-FLEET_BUILDS = {'APPL': '436', 'DEXT': '436'}
+FLEET_BUILDS = {'APPL': '437', 'DEXT': '436'}
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')

@@ -3,13 +3,37 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+private struct DeskModuleRAM:View {
+    let id:FleetBinding
+    let shared:Bool
+    @AppStorage private var limit:Int
+
+    init(id:FleetBinding,shared:Bool) {
+        self.id=id
+        self.shared=shared
+        _limit=AppStorage(wrappedValue:LiveWindowBudget.limit(for:id),LiveWindowBudget.key(for:id))
+    }
+
+    var body:some View {
+        HStack(spacing:12) {
+            Picker(L("Live RAM limit"),selection:$limit) {
+                ForEach(LiveWindowBudget.choices,id:\.self) {size in
+                    Text(verbatim:"\(size) MiB").tag(size)
+                }
+            }.fixedSize().accessibilityIdentifier("fleet.ram.limit.\(id.port)")
+            Text(shared ? L("Shared start uses the lowest RAM limit at the next start."):
+                L("Applied at the next start. Available memory may reduce history."))
+                .foregroundStyle(DeskColor.muted).font(.caption)
+        }
+    }
+}
+
 struct DeskFleetPanel:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var console:DeskFleetConsole
     let pageMode:DeskFleetPage
     var close:(()->Void)?=nil
     @State private var editingName:UUID?
-    @AppStorage(LiveWindowBudget.key) private var windowLimit=2048
     // Browsing settings must never switch the scope or auto-start Live.
     @State private var hardwareTab:Bool?
     private var editingHardware:Bool {hardwareTab ?? desk.hardwareCanvas}
@@ -296,20 +320,6 @@ struct DeskFleetPanel:View {
                     }.pickerStyle(.segmented).labelsHidden().fixedSize()
                         .accessibilityIdentifier("fleet.settings.mode")
                 }
-                if draft.buffer==nil && !editingHardware {
-                    DisclosureGroup(L("Advanced options")) {
-                        HStack {
-                            Picker(L("Live RAM limit per card"),selection:$windowLimit) {
-                                ForEach(RollingMemory.sizes.filter {$0>=16},id:\.self) {size in
-                                    Text(verbatim:"\(size) MiB").tag(size)
-                                }
-                            }.fixedSize().accessibilityIdentifier("fleet.ram.limit")
-                            Text(L("Applied at the next start. Available memory may reduce history."))
-                                .foregroundStyle(DeskColor.muted).font(.caption)
-                            Spacer()
-                        }.padding(.vertical,6)
-                    }.padding(.vertical,4)
-                }
                 if console.rows.isEmpty {
                     Label(L("No PXIe-5160 detected. Connect the chassis to scan automatically."),
                           systemImage:"cable.connector").foregroundStyle(DeskColor.muted).padding(.vertical,20)
@@ -376,9 +386,12 @@ struct DeskFleetPanel:View {
                 } else {
                     DeskFleetEdgeControls(console:console,row:row,member:member).disabled(running)
                 }
-            } else if member != nil,draft.buffer==nil {
+            } else if draft.buffer==nil {
                 if editingHardware {
                     DeskGroupPoints(scope:desk.scopeGroup,console:console,id:id)
+                } else {
+                    DeskModuleRAM(id:id,shared:member != nil && draft.source != nil)
+                        .id(id)
                 }
             }
             if !row.detail.isEmpty {

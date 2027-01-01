@@ -36,6 +36,7 @@ struct DeskScopeStrip:View {
     var rolling=false
     var changeMode:((DeskScopeGroup.Mode)->Void)?
     var editingLocked=false
+    var notice:DeskLiveNotice?
     private var plan:FleetPlan {console.selected}
     private var locked:Bool {editingLocked || scope.locked(console) || desk.devicesSleeping || desk.replacingDriver}
     private var mode:DeskScopeGroup.Mode {scope.mode(plan)}
@@ -117,15 +118,34 @@ struct DeskScopeStrip:View {
         }
     }
 
+    private var chips:some View {
+        HStack(spacing:6) {
+            ForEach(devices) {id in chip(id)}
+            if devices.isEmpty {Text(L("No connected modules")).foregroundStyle(DeskColor.muted)}
+        }
+    }
+
     private var cards:some View {
-        scopeChoiceRow(L("Devices"),id:"scope.members.all") {
-            HStack(spacing:6) {
-                ForEach(devices) {id in chip(id)}
-                if devices.isEmpty {Text(L("No connected modules")).foregroundStyle(DeskColor.muted)}
+        ViewThatFits(in:.horizontal) {
+            if let notice {
+                HStack(spacing:12) {
+                    chips.fixedSize()
+                    Spacer(minLength:0)
+                    notice.label(compact:false).fixedSize().font(.callout)
+                        .accessibilityIdentifier("scope.live.notice")
+                    Spacer(minLength:0)
+                }
             }
-        } choices:{
-            ForEach(devices) {id in chip(id,list:true)}
-        }.frame(height:30)
+            HStack(spacing:8) {
+                scopeChoiceRow(L("Devices"),id:"scope.members.all") {chips} choices:{
+                    ForEach(devices) {id in chip(id,list:true)}
+                }
+                if let notice {
+                    notice.label(compact:true).font(.caption).lineLimit(1)
+                        .accessibilityIdentifier("scope.live.notice")
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).frame(height:30)
     }
     private var modePicker:some View {
         Picker(L("Group timing"),selection:Binding(get:{mode},set:{next in
