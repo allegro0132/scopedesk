@@ -1,0 +1,227 @@
+{
+  "host": 458,
+  "extension": 458,
+  "buildCommit": "aab762725bd5156264ff6d1e784e578bd8257c27",
+  "chassis": "PXIe-8379",
+  "modules": ["P2 PXIe-5160", "P3 PXIe-5160"],
+  "wiring": "Disconnected",
+  "frontEnd": "1 Vpp, DC, 1 MOhm, 20 MHz",
+  "pfiOutput": false,
+  "physicalCoreIdentityVerified": false,
+  "absoluteTimebaseVerified": false,
+  "absoluteVoltageVerified": false,
+  "interleaveGainAndSkewVerified": false,
+  "nominalRecordGSps": 5,
+  "comparator": {
+    "pointsPerRecord": 131072,
+    "internalStepRecords": 432,
+    "eachTest": {"initial": 9, "comparison": 30, "heldOut": 15},
+    "thresholdsMV": [-40, -20, 0, 20, 40],
+    "heldOutCount": 120,
+    "medianAbsoluteErrorMV": 0.995807,
+    "largestAbsoluteErrorMV": 5.650037,
+    "maxNodeMedianErrorMV": 3.653162,
+    "items": [
+      {"port": 2, "input": 0, "edge": "falling", "correctionMV": [2.5, 2.5, 0.0, 2.5, 5.0], "holdoutMedianErrorsMV": [1.117754, 1.030727, -3.622849, 0.271576, 0.644006], "worstAbsoluteMedianMV": 3.622849, "worstSingleReadingMV": 5.650037},
+      {"port": 2, "input": 0, "edge": "rising", "correctionMV": [-2.5, -2.5, -2.5, -2.5, 0.0], "holdoutMedianErrorsMV": [-0.66972, -0.716772, -0.716581, -0.915748, 1.699462], "worstAbsoluteMedianMV": 1.699462, "worstSingleReadingMV": 1.767472},
+      {
+        "port": 2,
+        "input": 1,
+        "edge": "falling",
+        "correctionMV": [7.5, 10.0, 10.0, 10.0, 10.0],
+        "holdoutMedianErrorsMV": [-2.475568, 2.002246, 1.588705, -0.063858, -1.13332],
+        "worstAbsoluteMedianMV": 2.475568,
+        "worstSingleReadingMV": 4.323321,
+        "rearmedAt40MV": {"programmedMV": 50.007151, "waitUS": 4001384, "edges": 0}
+      },
+      {"port": 2, "input": 1, "edge": "rising", "correctionMV": [-5.0, -5.0, -5.0, -5.0, -5.0], "holdoutMedianErrorsMV": [-0.814729, 0.057139, -0.205368, -0.084355, -0.446653], "worstAbsoluteMedianMV": 0.814729, "worstSingleReadingMV": 1.469017},
+      {"port": 3, "input": 0, "edge": "falling", "correctionMV": [-2.5, -2.5, -2.5, 0.0, 0.0], "holdoutMedianErrorsMV": [1.405743, -0.971469, 3.653162, 1.49204, 1.336018], "worstAbsoluteMedianMV": 3.653162, "worstSingleReadingMV": 3.88099},
+      {"port": 3, "input": 0, "edge": "rising", "correctionMV": [-10.0, -12.5, -10.0, -10.0, -10.0], "holdoutMedianErrorsMV": [1.068002, -1.208901, 1.040876, 1.143629, 0.605048], "worstAbsoluteMedianMV": 1.208901, "worstSingleReadingMV": 1.883315},
+      {
+        "port": 3,
+        "input": 1,
+        "edge": "falling",
+        "correctionMV": [20.0, 20.0, 20.0, 20.0, 20.0],
+        "holdoutMedianErrorsMV": [2.063989, 2.128235, -0.523654, -0.930941, -0.883842],
+        "worstAbsoluteMedianMV": 2.128235,
+        "worstSingleReadingMV": 3.563194,
+        "rearmedAt40MV": {"programmedMV": 60.341616, "waitUS": 4004448, "edges": 0}
+      },
+      {"port": 3, "input": 1, "edge": "rising", "correctionMV": [7.5, 7.5, 7.5, 7.5, 7.5], "holdoutMedianErrorsMV": [0.696545, 0.79562, 0.740911, 0.476155, 1.017292], "worstAbsoluteMedianMV": 1.017292, "worstSingleReadingMV": 1.764242}
+    ]
+  },
+  "noExternalEdge": {
+    "waits": [
+      {"port": 2, "sampledInput": 0, "points": 8192, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 1979312, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 3, "sampledInput": 0, "points": 32768, "recordsPerGroup": 2, "holdoffUS": 5000, "armedUS": 1979421, "policy": "fill", "triggers": 0, "received": 0},
+      {"port": 2, "sampledInput": 1, "points": 131072, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 1982698, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 3, "sampledInput": 1, "points": 524288, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 1980204, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 2, "sampledInput": 0, "points": 1048576, "recordsPerGroup": 2, "holdoffUS": 5000, "armedUS": 1977894, "policy": "fill", "triggers": 0, "received": 0},
+      {"port": 3, "sampledInput": 0, "points": 2097152, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 1982704, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 2, "sampledInput": 1, "points": 4194304, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 1976806, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 3, "sampledInput": 1, "points": 8388608, "recordsPerGroup": 2, "holdoffUS": 5000, "armedUS": 1981042, "policy": "fill", "triggers": 0, "received": 0},
+      {"port": 2, "sampledInput": 0, "points": 16777216, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 1980467, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 3, "sampledInput": 0, "points": 33554432, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 1979662, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 2, "sampledInput": 1, "points": 67108864, "recordsPerGroup": 2, "holdoffUS": 5000, "armedUS": 1978995, "policy": "fill", "triggers": 0, "received": 0},
+      {"port": 3, "sampledInput": 1, "points": 134217728, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 3978914, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 2, "sampledInput": 0, "points": 268435456, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 3984341, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 3, "sampledInput": 0, "points": 536870336, "recordsPerGroup": 2, "holdoffUS": 5000, "armedUS": 3979484, "policy": "fill", "triggers": 0, "received": 0},
+      {"port": 2, "sampledInput": 1, "points": 536870912, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 3983188, "policy": "circular", "triggers": 0, "received": 0},
+      {"port": 3, "sampledInput": 1, "points": 1073741248, "recordsPerGroup": 1, "holdoffUS": 0, "armedUS": 3979845, "policy": "circular", "triggers": 0, "received": 0}
+    ],
+    "verifiedTriggeredTransfer": false
+  },
+  "sameBinding": [
+    {
+      "port": 2,
+      "transitions": [
+        {"mode": "hardware", "inputs": [0, 1], "nominalMSps": 2500.0, "pointsPerInput": 4096, "triggers": 0, "softwareArms": 1},
+        {"mode": "hardware", "inputs": [1], "nominalMSps": 5000.0, "pointsPerInput": 8192, "triggers": 0, "softwareArms": 0},
+        {"mode": "software", "inputs": [1], "nominalMSps": 20, "payloadMBs": 39.93713, "samplesPerChannel": 16777216},
+        {"mode": "hardware", "inputs": [0, 1], "nominalMSps": 125.0, "pointsPerInput": 16384, "triggers": 0, "softwareArms": 1},
+        {"mode": "hardware", "inputs": [0, 1], "nominalMSps": 2500.0, "pointsPerInput": 65536, "triggers": 0, "softwareArms": 1}
+      ]
+    },
+    {
+      "port": 3,
+      "transitions": [
+        {"mode": "hardware", "inputs": [0, 1], "nominalMSps": 2500.0, "pointsPerInput": 4096, "triggers": 0, "softwareArms": 1},
+        {"mode": "hardware", "inputs": [0], "nominalMSps": 5000.0, "pointsPerInput": 8192, "triggers": 0, "softwareArms": 0},
+        {"mode": "software", "inputs": [0], "nominalMSps": 20, "payloadMBs": 39.93722, "samplesPerChannel": 16777216},
+        {"mode": "hardware", "inputs": [0, 1], "nominalMSps": 125.0, "pointsPerInput": 16384, "triggers": 0, "softwareArms": 1},
+        {"mode": "hardware", "inputs": [0, 1], "nominalMSps": 2500.0, "pointsPerInput": 65536, "triggers": 0, "softwareArms": 1}
+      ]
+    }
+  ],
+  "rawStepOrder": {
+    "v454": {"candidate": [0, 2, 1, 3], "records": 432, "quarterWindows": 1728, "minimumQuarterMargin": 0.001143, "minimumQuarterCorrelation": 0.501002},
+    "v458": {"candidate": [0, 2, 1, 3], "records": 432, "quarterWindows": 1728, "minimumQuarterMargin": 0.001158, "minimumQuarterCorrelation": 0.488513}
+  },
+  "live": {
+    "windowMiB": 32,
+    "phaseSynchronized": false,
+    "shortTests": [
+      {"port": 2, "inputs": [0], "nominalMSps": 1.0, "elapsedUS": 2465025, "uniqueBytes": 4915200, "payloadMBs": 1.99398, "samplesPerChannel": 2457600, "historySeconds": 2.4576, "peakBytes": 5824},
+      {"port": 3, "inputs": [1], "nominalMSps": 1.0, "elapsedUS": 2464863, "uniqueBytes": 4915200, "payloadMBs": 1.99411, "samplesPerChannel": 2457600, "historySeconds": 2.4576, "peakBytes": 6144},
+      {"port": 3, "inputs": [0], "nominalMSps": 5.0, "elapsedUS": 2411855, "uniqueBytes": 24084480, "payloadMBs": 9.98587, "samplesPerChannel": 12042240, "historySeconds": 2.408448, "peakBytes": 11200},
+      {"port": 2, "inputs": [1], "nominalMSps": 5.0, "elapsedUS": 2412090, "uniqueBytes": 24084480, "payloadMBs": 9.9849, "samplesPerChannel": 12042240, "historySeconds": 2.408448, "peakBytes": 11136},
+      {"port": 2, "inputs": [0], "nominalMSps": 20.0, "elapsedUS": 2411332, "uniqueBytes": 96337920, "payloadMBs": 39.95216, "samplesPerChannel": 16777216, "historySeconds": 0.838861, "peakBytes": 29824},
+      {"port": 3, "inputs": [1], "nominalMSps": 20.0, "elapsedUS": 2411149, "uniqueBytes": 96337920, "payloadMBs": 39.95519, "samplesPerChannel": 16777216, "historySeconds": 0.838861, "peakBytes": 28672},
+      {"port": 3, "inputs": [0], "nominalMSps": 31.25, "elapsedUS": 1803806, "uniqueBytes": 112558080, "payloadMBs": 62.40032, "samplesPerChannel": 16777216, "historySeconds": 0.536871, "peakBytes": 30976},
+      {"port": 2, "inputs": [1], "nominalMSps": 31.25, "elapsedUS": 1803937, "uniqueBytes": 112558080, "payloadMBs": 62.39579, "samplesPerChannel": 16777216, "historySeconds": 0.536871, "peakBytes": 25344},
+      {"port": 2, "inputs": [0], "nominalMSps": 50.0, "elapsedUS": 1821279, "uniqueBytes": 180879360, "payloadMBs": 99.31447, "samplesPerChannel": 16777216, "historySeconds": 0.335544, "peakBytes": 56000},
+      {"port": 3, "inputs": [1], "nominalMSps": 50.0, "elapsedUS": 1821267, "uniqueBytes": 180879360, "payloadMBs": 99.31513, "samplesPerChannel": 16777216, "historySeconds": 0.335544, "peakBytes": 55936},
+      {"port": 3, "inputs": [0], "nominalMSps": 62.5, "elapsedUS": 1836717, "uniqueBytes": 228065280, "payloadMBs": 124.17007, "samplesPerChannel": 16777216, "historySeconds": 0.268435, "peakBytes": 79936},
+      {"port": 2, "inputs": [1], "nominalMSps": 62.5, "elapsedUS": 1836728, "uniqueBytes": 228065280, "payloadMBs": 124.16933, "samplesPerChannel": 16777216, "historySeconds": 0.268435, "peakBytes": 51200},
+      {"port": 2, "inputs": [0], "nominalMSps": 65.789474, "elapsedUS": 1805312, "uniqueBytes": 235929600, "payloadMBs": 130.68633, "samplesPerChannel": 16777216, "historySeconds": 0.255014, "peakBytes": 76416},
+      {"port": 3, "inputs": [1], "nominalMSps": 65.789474, "elapsedUS": 1805578, "uniqueBytes": 235929600, "payloadMBs": 130.66708, "samplesPerChannel": 16777216, "historySeconds": 0.255014, "peakBytes": 54848},
+      {"port": 3, "inputs": [0], "nominalMSps": 67.567568, "elapsedUS": 1816389, "uniqueBytes": 243793920, "payloadMBs": 134.219, "samplesPerChannel": 16777216, "historySeconds": 0.248303, "peakBytes": 77440},
+      {"port": 2, "inputs": [1], "nominalMSps": 67.567568, "elapsedUS": 1816415, "uniqueBytes": 243793920, "payloadMBs": 134.21708, "samplesPerChannel": 16777216, "historySeconds": 0.248303, "peakBytes": 72064},
+      {"port": 2, "inputs": [0], "nominalMSps": 69.444444, "elapsedUS": 1824253, "uniqueBytes": 251658240, "payloadMBs": 137.95139, "samplesPerChannel": 16777216, "historySeconds": 0.241592, "peakBytes": 89856},
+      {"port": 3, "inputs": [1], "nominalMSps": 69.444444, "elapsedUS": 1824332, "uniqueBytes": 251658240, "payloadMBs": 137.94542, "samplesPerChannel": 16777216, "historySeconds": 0.241592, "peakBytes": 52544},
+      {"port": 3, "inputs": [0], "nominalMSps": 100.0, "elapsedUS": 1826588, "uniqueBytes": 362807296, "payloadMBs": 198.62569, "samplesPerChannel": 16777216, "historySeconds": 0.167772, "peakBytes": 7679360},
+      {"port": 2, "inputs": [1], "nominalMSps": 100.0, "elapsedUS": 1826285, "uniqueBytes": 362807296, "payloadMBs": 198.65864, "samplesPerChannel": 16777216, "historySeconds": 0.167772, "peakBytes": 7668480},
+      {"port": 2, "inputs": [0], "nominalMSps": 125.0, "elapsedUS": 1809841, "uniqueBytes": 449314816, "payloadMBs": 248.26204, "samplesPerChannel": 16777216, "historySeconds": 0.134218, "peakBytes": 9687360},
+      {"port": 3, "inputs": [1], "nominalMSps": 125.0, "elapsedUS": 1809599, "uniqueBytes": 449314816, "payloadMBs": 248.29524, "samplesPerChannel": 16777216, "historySeconds": 0.134218, "peakBytes": 9513984},
+      {"port": 3, "inputs": [0], "nominalMSps": 131.578947, "elapsedUS": 1809146, "uniqueBytes": 472907776, "payloadMBs": 261.39835, "samplesPerChannel": 16777216, "historySeconds": 0.127507, "peakBytes": 10046208},
+      {"port": 2, "inputs": [1], "nominalMSps": 131.578947, "elapsedUS": 1809159, "uniqueBytes": 472907776, "payloadMBs": 261.39647, "samplesPerChannel": 16777216, "historySeconds": 0.127507, "peakBytes": 10243776},
+      {"port": 2, "inputs": [0], "nominalMSps": 138.888889, "elapsedUS": 1827985, "uniqueBytes": 504365056, "payloadMBs": 275.91313, "samplesPerChannel": 16777216, "historySeconds": 0.120796, "peakBytes": 10569600},
+      {"port": 3, "inputs": [1], "nominalMSps": 138.888889, "elapsedUS": 1827870, "uniqueBytes": 504365056, "payloadMBs": 275.93049, "samplesPerChannel": 16777216, "historySeconds": 0.120796, "peakBytes": 10692352},
+      {"port": 3, "inputs": [0], "nominalMSps": 147.058824, "elapsedUS": 1807307, "uniqueBytes": 527958016, "payloadMBs": 292.12415, "samplesPerChannel": 16777216, "historySeconds": 0.114085, "peakBytes": 11393600},
+      {"port": 2, "inputs": [1], "nominalMSps": 147.058824, "elapsedUS": 1807220, "uniqueBytes": 527958016, "payloadMBs": 292.13821, "samplesPerChannel": 16777216, "historySeconds": 0.114085, "peakBytes": 11304960},
+      {"port": 2, "inputs": [0], "nominalMSps": 156.25, "elapsedUS": 1819408, "uniqueBytes": 560463872, "payloadMBs": 308.04738, "samplesPerChannel": 16777216, "historySeconds": 0.107374, "peakBytes": 11952448},
+      {"port": 3, "inputs": [1], "nominalMSps": 156.25, "elapsedUS": 1819684, "uniqueBytes": 560463872, "payloadMBs": 308.00066, "samplesPerChannel": 16777216, "historySeconds": 0.107374, "peakBytes": 11965632},
+      {"port": 3, "inputs": [0], "nominalMSps": 166.666667, "elapsedUS": 1811592, "uniqueBytes": 599785472, "payloadMBs": 331.08198, "samplesPerChannel": 16777216, "historySeconds": 0.100663, "peakBytes": 12896576},
+      {"port": 2, "inputs": [1], "nominalMSps": 166.666667, "elapsedUS": 1811752, "uniqueBytes": 599785472, "payloadMBs": 331.05274, "samplesPerChannel": 16777216, "historySeconds": 0.100663, "peakBytes": 12866112},
+      {"port": 2, "inputs": [0], "nominalMSps": 208.333333, "elapsedUS": 1810518, "uniqueBytes": 749207552, "payloadMBs": 413.8084, "samplesPerChannel": 16777216, "historySeconds": 0.080531, "peakBytes": 15991616},
+      {"port": 3, "inputs": [1], "nominalMSps": 208.333333, "elapsedUS": 1810553, "uniqueBytes": 749207552, "payloadMBs": 413.8004, "samplesPerChannel": 16777216, "historySeconds": 0.080531, "peakBytes": 15966208},
+      {"port": 3, "inputs": [0], "nominalMSps": 250.0, "elapsedUS": 1816078, "uniqueBytes": 899678208, "payloadMBs": 495.39624, "samplesPerChannel": 16777216, "historySeconds": 0.067109, "peakBytes": 19184640},
+      {"port": 2, "inputs": [1], "nominalMSps": 250.0, "elapsedUS": 1815951, "uniqueBytes": 899678208, "payloadMBs": 495.43088, "samplesPerChannel": 16777216, "historySeconds": 0.067109, "peakBytes": 19249600},
+      {"port": 2, "inputs": [0], "nominalMSps": 277.777778, "elapsedUS": 1816766, "uniqueBytes": 1001914368, "payloadMBs": 551.48234, "samplesPerChannel": 16777216, "historySeconds": 0.060398, "peakBytes": 21313984},
+      {"port": 3, "inputs": [1], "nominalMSps": 277.777778, "elapsedUS": 1816271, "uniqueBytes": 1001914368, "payloadMBs": 551.63264, "samplesPerChannel": 16777216, "historySeconds": 0.060398, "peakBytes": 21486976}
+    ],
+    "singleCard": [
+      {"port": 2, "inputs": [0], "nominalMSps": 277.777778, "elapsedUS": 60015985, "uniqueBytes": 33317453824, "payloadMBs": 555.143, "samplesPerChannel": 16777216, "historySeconds": 0.060398, "peakBytes": 21662272},
+      {"port": 3, "inputs": [1], "nominalMSps": 277.777778, "elapsedUS": 60016737, "uniqueBytes": 33317453824, "payloadMBs": 555.13604, "samplesPerChannel": 16777216, "historySeconds": 0.060398, "peakBytes": 21667328}
+    ],
+    "dualVsSingle": [
+      {"port": 2, "inputs": [0], "nominalMSps": 20.0, "elapsedUS": 2202292, "uniqueBytes": 87982080, "payloadMBs": 39.95023, "samplesPerChannel": 16777216, "historySeconds": 0.838861, "peakBytes": 29056},
+      {"port": 2, "inputs": [0, 1], "nominalMSps": 20.0, "elapsedUS": 2202199, "uniqueBytes": 175964160, "payloadMBs": 79.90384, "samplesPerChannel": 8388608, "historySeconds": 0.41943, "peakBytes": 34176},
+      {"port": 3, "inputs": [0, 1], "nominalMSps": 20.0, "elapsedUS": 2202205, "uniqueBytes": 175964160, "payloadMBs": 79.90362, "samplesPerChannel": 8388608, "historySeconds": 0.41943, "peakBytes": 33856},
+      {"port": 3, "inputs": [1], "nominalMSps": 20.0, "elapsedUS": 2202306, "uniqueBytes": 87982080, "payloadMBs": 39.94998, "samplesPerChannel": 16777216, "historySeconds": 0.838861, "peakBytes": 29568}
+    ],
+    "concurrent": [
+      {
+        "wallSeconds": 30.473978,
+        "modules": [
+          {"port": 2, "inputs": [1], "nominalMSps": 138.888889, "elapsedUS": 30078379, "uniqueBytes": 8329363456, "payloadMBs": 276.92195, "samplesPerChannel": 16777216, "historySeconds": 0.120796, "peakBytes": 20124480},
+          {"port": 3, "inputs": [0], "nominalMSps": 138.888889, "elapsedUS": 30078403, "uniqueBytes": 8329363456, "payloadMBs": 276.92173, "samplesPerChannel": 16777216, "historySeconds": 0.120796, "peakBytes": 21627968}
+        ],
+        "payloadMBs": 553.84368,
+        "endToEndMBs": 546.65417
+      },
+      {
+        "wallSeconds": 15.407501,
+        "modules": [
+          {"port": 2, "inputs": [1], "nominalMSps": 250.0, "elapsedUS": 15011323, "uniqueBytes": 7499415552, "payloadMBs": 499.58392, "samplesPerChannel": 16777216, "historySeconds": 0.067109, "peakBytes": 21114496},
+          {"port": 3, "inputs": [0], "nominalMSps": 20.0, "elapsedUS": 15012700, "uniqueBytes": 600276992, "payloadMBs": 39.98461, "samplesPerChannel": 16777216, "historySeconds": 0.838861, "peakBytes": 446784}
+        ],
+        "payloadMBs": 539.56853,
+        "endToEndMBs": 525.698021
+      }
+    ],
+    "continuity": [{"port": 2, "continuousStopReceipts": 25, "acquiredBytes": 56985124864, "physicalInputSelections": 20, "rateChanges": 22}, {"port": 3, "continuousStopReceipts": 25, "acquiredBytes": 50085986304, "physicalInputSelections": 20, "rateChanges": 21}]
+  },
+  "desktop": {
+    "physicalInputs": ["P2 CH 0", "P3 CH 1"],
+    "hardwareGSps": 5,
+    "hardwareTriggerEvents": 0,
+    "clocksP2MSps": [20, 138.89, 277.78, 250, 20],
+    "clocksP3MSps": [20, 138.89],
+    "displayPoints": 65536,
+    "steadyD9": {"snapshots": 98, "minDisplayedMBs": 553.8, "maxDisplayedMBs": 555.4, "p2HistorySeconds": 3.865, "p3StoppedHistorySeconds": 7.731, "warnings": 0},
+    "rateChanges": [
+      {"port": 3, "toDivisor": 18, "ackGapUS": 417920, "requestToFirstAckUS": 418051, "peersRetained": true},
+      {"port": 2, "toDivisor": 18, "ackGapUS": 418508, "requestToFirstAckUS": 417285, "peersRetained": true},
+      {"port": 2, "toDivisor": 9, "ackGapUS": 378773, "requestToFirstAckUS": 420792, "peersRetained": true},
+      {"port": 2, "toDivisor": 10, "ackGapUS": 388273, "requestToFirstAckUS": 398448, "peersRetained": true},
+      {"port": 2, "toDivisor": 125, "ackGapUS": 399865, "requestToFirstAckUS": 405173, "peersRetained": true}
+    ],
+    "steady20": {"snapshots": 156, "p2HistorySeconds": 53.69, "p3StoppedHistorySeconds": 7.731, "warnings": 0},
+    "stopped": [
+      {
+        "port": 2,
+        "channel": 0,
+        "rateMSps": 20.0,
+        "samplesInHistory": 1073741824,
+        "retainedSecondsDisplayed": 53.69,
+        "bytesReceivedInLastRun": 4597809152,
+        "reviewedSamples": 32768,
+        "selectionMS": [-3.2768, -1.6384],
+        "liveRunNumber": 30,
+        "restored": true,
+        "driverPinnedDMAAfterStop": false,
+        "verifiedThroughArm": 233,
+        "pciCommandAfterStop": 0
+      },
+      {
+        "port": 3,
+        "channel": 1,
+        "rateMSps": 138.888889,
+        "samplesInHistory": 1073741824,
+        "retainedSecondsDisplayed": 7.731,
+        "bytesReceivedInLastRun": 5367660544,
+        "reviewedSamples": 32768,
+        "selectionMS": [-2.69352, -2.45759],
+        "liveRunNumber": 27,
+        "restored": true,
+        "driverPinnedDMAAfterStop": false,
+        "verifiedThroughArm": 233,
+        "pciCommandAfterStop": 0
+      }
+    ],
+    "softwareSelectionIndependent": true,
+    "dualInputRestored": true,
+    "finalState": "Hardware trigger idle"
+  }
+}
