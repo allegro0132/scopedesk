@@ -120,7 +120,7 @@ class RecordingTypes(unittest.TestCase):
                     self.assertEqual(info["CFBundleDocumentTypes"][:-1], self.plist()["CFBundleDocumentTypes"][1:])
                     self.assertEqual(info["UTExportedTypeDeclarations"][:-1], self.plist()["UTImportedTypeDeclarations"])
 
-            # The deep-buffer driver retains its build number across desk refreshes.
+            # The multi-record driver retains its build number across desk refreshes.
             env.update(TOPAZ_FLEET="1", TOPAZ_RECONNECT="1")
             for override in (None, "500"):
                 if override is None:
@@ -131,8 +131,8 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "412")
-                self.assertEqual(driver["CFBundleVersion"], override or "412")
+                self.assertEqual(desk["CFBundleVersion"], override or "416")
+                self.assertEqual(driver["CFBundleVersion"], override or "416")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
 

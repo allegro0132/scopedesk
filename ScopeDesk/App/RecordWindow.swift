@@ -1,5 +1,77 @@
 import Foundation
 
+/// The large-record renderer consumes ranges. A verified old archive and
+/// a record in the ordinary trigger history can both supply these.
+protocol RecordSamples:Sendable {
+    var identity:UUID {get}
+    var arm:LiveRefFrame {get}
+    var points:Int {get}
+    var triggerSample:Double {get}
+    func frame(first:Int,count:Int)throws->LiveRefFrame
+    func summary(_ range:Range<Int>,width:Int)throws->[PXIeRollingTile]
+}
+extension RecordSamples {
+    var place:Int {arm.settings.paged ? arm.settings.visibleBefore:arm.settings.residentBefore}
+    func frame(first:Int)throws->LiveRefFrame {try frame(first:first,count:RecordStorage.detail)}
+}
+extension DeepBuffer.Capture:RecordSamples {}
+
+/// A view onto one immutable history entry. Do not expand both inputs
+/// to Double arrays just to draw the overview (up to 8 GiB).
+struct MemoryRecord:RecordSamples {
+    let identity:UUID
+    let arm:LiveRefFrame
+    var points:Int {arm.points}
+    var triggerSample:Double {arm.zero}
+    init?(_ frame:LiveRefFrame) {
+        guard frame.settings.paged,frame.settings.points==frame.points,frame.slotZero != nil,
+              let key=frame.slotIdentity,frame.hit else {return nil}
+        identity=key
+        arm=frame
+    }
+    func frame(first:Int,count:Int)throws->LiveRefFrame {
+        guard first>=0,first%2==0,count>0,count%2==0,count<=points,first<=points-count else {throw RecordRing.invalid}
+        let s=arm.settings
+        var view=LiveRefSettings(id:s.id,input:s.input,rising:s.rising,steps:s.steps,points:count,
+            hold:true,batch:true,correction:s.correction,quarter:s.quarter,permille:s.permille,hysteresis:s.hysteresis,io:s.io)
+        view.residentPoints=points
+        return LiveRefFrame(settings:view,ordinal:arm.ordinal,scales:arm.scales,activeMV:arm.activeMV,rearmMV:arm.rearmMV,
+            timing:arm.timing,header:arm.header,bytes:arm.bytes.subdata(in:first*4..<(first+count)*4),
+            tableSHA256:arm.tableSHA256,event:arm.event,deepWindow:(first,triggerSample-Double(first)))
+    }
+    func summary(_ range:Range<Int>,width:Int)throws->[PXIeRollingTile] {
+        guard width>=2,width.nonzeroBitCount==1,range.lowerBound>=0,range.upperBound<=points,
+              range.lowerBound%width==0,!range.isEmpty,range.count%2==0,
+              range.count%width==0 || range.upperBound==points else {throw RecordRing.invalid}
+        // At most 4096 squared 10-bit codes fit in a tile. Wider columns
+        // are overview extrema only. Keep each job a multiple of a tile.
+        let step=min(4096,width),n=range.count/step,block=(1<<20)/step,divided=arm.settings.io.divider>1
+        // The final slot leaves 288 points for hardware guard samples.
+        // A partial last column must never read beyond the actual data.
+        let tail=range.count%step
+        var tiles=[PXIeRollingTile](repeating:.init(),count:n+(tail>0 ? 1:0))
+        arm.bytes.withUnsafeBytes {raw in
+            let src=(raw.baseAddress!+range.lowerBound*4).assumingMemoryBound(to:Int16.self)
+            tiles.withUnsafeMutableBufferPointer {list in
+                let dst=list.baseAddress!
+                DispatchQueue.concurrentPerform(iterations:(n+block-1)/block) {i in
+                    let at=i*block
+                    _=PXIeDeepEnvelope(src+at*step*2,dst+at,UInt32(min(block,n-at)),UInt32(step),divided)
+                }
+                if tail>0 {_=PXIeDeepEnvelope(src+n*step*2,dst+n,1,UInt32(tail),divided)}
+            }
+        }
+        guard width>step else {return tiles}
+        let stride=width/step
+        return (0..<((tiles.count+stride-1)/stride)).map {i in
+            var tile=tiles[i*stride]
+            tile.sum0=0;tile.sum1=0;tile.squares0=0;tile.squares1=0
+            for j in 1..<min(stride,tiles.count-i*stride) {tile.include(tiles[i*stride+j])}
+            return tile
+        }
+    }
+}
+
 /// The part of a hardware-triggered record on the canvas. All analysis uses
 /// only this part, as with the analysis window of Live history. The place is
 /// relative to the trigger, so it stays on the signal as the card rearms.
@@ -59,6 +131,7 @@ enum RecordEnvelope {
     static let columns=2048
 
     static func tiles(_ frame:LiveRefFrame)->[PXIeRollingTile] {
+        if let record=MemoryRecord(frame) {return (try? tiles(record)) ?? []}
         let points=frame.points,width=max(2,points/columns)
         guard frame.hit,points>0,points%width==0 else {return []}
         var list=[PXIeRollingTile](repeating:.init(),count:points/width)
@@ -68,8 +141,13 @@ enum RecordEnvelope {
         }
         return list
     }
-    static func tiles(_ record:DeepBuffer.Capture)throws->[PXIeRollingTile] {
-        try record.summary(0..<record.points,width:max(2,record.points/columns))
+    static func columnWidth(_ points:Int,columns:Int)->Int {
+        var width=2
+        while width*columns<points {width*=2}
+        return width
+    }
+    static func tiles(_ record:any RecordSamples)throws->[PXIeRollingTile] {
+        try record.summary(0..<record.points,width:columnWidth(record.points,columns:columns))
     }
     static func view(_ tiles:[PXIeRollingTile],points:Int,trigger:Double,other:[PXIeRollingTile]?=nil)->RollingMemory.View {
         let progress=RollingMemory.Progress(bytes:UInt64(points*4),retained:points*4,capacity:points*4,frames:1,
@@ -83,8 +161,8 @@ enum RecordEnvelope {
 struct RecordShape:Equatable,Sendable {
     let points,place:Int
     let trigger,sampleNS:Double
-    init(_ s:LiveRefSettings) {
-        points=s.points;place=s.visibleBefore;trigger=Double(place);sampleNS=s.io.sampleNS
+    init(_ s:LiveRefSettings,trigger captured:Double?=nil) {
+        points=s.points;place=s.visibleBefore;trigger=captured ?? Double(place);sampleNS=s.io.sampleNS
     }
     init(deep s:LiveRefSettings,trigger captured:Double?=nil) {
         points=s.residentPoints;place=s.residentBefore;trigger=captured ?? Double(place);sampleNS=s.io.sampleNS

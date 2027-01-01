@@ -369,9 +369,7 @@ struct Listen final : dma::EventBatch<slots> {
         if (!obs.timeout || !c.pending || c.stopping || obs.stopIssued ||
             (r.flags&(record::complete|record::stopped))) return r.fail(Error::context);
         obs.stopIssued=c.timer.nowUS();
-        if (!c.stop(r.finalState,false)) return false;
-        r.flags|=record::stopped;
-        if (!c.get(0x201f8,r.status) || !c.counts(r.afterRaw,r.afterRecords)) return false;
+        if (!c.stopAndCount()) return false;
         if (!r.status || r.status>65535 || (r.status&0x100) ||
             (obs.load && !record::inputMatches(r.status,obs.load))) return r.fail(Error::status);
         if (r.records!=r.afterRecords) return r.fail(Error::count);

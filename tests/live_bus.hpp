@@ -289,8 +289,11 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
     listenerStopWatchTests();
     listenerLatchTests();
     stoppedReadTests();
-    for (unsigned trial=0;trial<=28;++trial) {
-        const unsigned mode=trial==26 ? 11:trial;
+    for (bool automatic:{false,true}) for (unsigned trial=0;trial<=36;++trial) {
+        // Listener expiry, source handoff and explicit STOP on either
+        // side. Advance through the last edge in each register gap.
+        const bool race=trial>28,manual=trial>32;
+        const unsigned mode=race ? ((trial-29)%4<2 ? 8:11):trial==26 ? 11:trial;
         const bool listener=mode==0 || mode==6 || mode==8 || mode==9 || mode>=21;
         const bool step=mode==13;
         const bool test=mode==7 || step;
@@ -341,10 +344,26 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         assert(!book.select(token,test,choice,code|0x20));
         assert(!book.select(token,test,choice,code|0x200));
         assert(book.select(token,test,choice,code));
+        assert(!choice.passiveInput() && choice.automaticReference()==(!test && !pilot));
+        if (automatic && (test || pilot)) continue;
+        if (automatic) {
+            for (auto invalid:{pxieLiveBusKey(listener?2:1,0,0,175),code|0x20u,code|0x100u}) {
+                auto bad=choice;
+                bad.io=invalid;
+                assert(!bad.automaticReference());
+            }
+            auto bad=choice;
+            bad.divider=15;
+            assert(!bad.automaticReference());
+        }
         auto bus=std::make_unique<JointRefBus>(s,choice,cal);
         auto &d=*bus;
         d.err=mode;
         d.notifyDuringPause=trial==26;
+        if (race) {
+            d.closing=trial%2 ? RefBus::beforeCount:RefBus::beforeStop;
+            if (manual) d.longMode=12;
+        }
         if (!listener && mode!=4) PXIeLiveBusGrant(&d.stop,mode==5 ? 2:1,23,mode==10 ? d.time-500000:d.time);
         if (overlaps) {
             PXIeLiveBusPrepare(&d.stop,2);
@@ -356,7 +375,7 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         auto run=std::make_unique<lr::Sweep>();
         analog::sense::HeldFront front{};
         assert(run->start(book,0,choice));
-        run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,&front,&page.bus);
+        run->acquire(&d,7,d,&d.board.available,&cal,automatic ? nullptr:&s,d,&d.stop,&front,&page.bus);
         assert(!d.tx && !d.outputs && !d.pinValue && !d.cmd);
         if (overlaps) assert(d.waiting==7);
         if (mode>=21) assert(d.shortReads==unsigned(mode!=23 && mode!=28));
@@ -380,7 +399,9 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
                 run->result.timing.observed,e.clockActive,run->result.serialProof());
             assert(false);
         }
-        if (mode==11) assert(run->result.busClosed && !run->result.cancelled && run->result.expired);
+        if (mode==11 && !manual) assert(run->result.busClosed && !run->result.cancelled && run->result.expired);
+        if (race) assert(run->result.cancelled==manual && run->result.lateStop() && !run->hit() &&
+                         d.crossed && !d.grants && !d.masterStarts && run->result.noTransfer());
         if (trial==26) {
             assert(d.slices%5==1 && d.notifiedAt && d.latchAt>=d.notifiedAt && d.latchAt-d.notifiedAt<1000);
             assert(!d.masterStarts && !d.grants);
@@ -388,6 +409,11 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         assert(d.transitions==(listener?0u:3u) && d.rxMoves==(listener?0u:2u));
         assert(d.masterStarts==unsigned(d.incoming) && front.active && d.incoming==run->hit());
         auto p=read(run,book,&page.bus);
+        if (race) {
+            assert(book.stopped.records==1 && !book.stopped.raw && !book.lastReference);
+            assert(uint32_t(p->contents[30])==1 && (p->contents[22]>>32)==
+                   (PXIeLiveRefStopTag|unsigned(d.closing==RefBus::beforeCount)));
+        }
         if (pilot) {
             assert(d.board.reg(0x20e00)==PXIeClockControl && run->result.frontend.edge.clockActive==0x11db);
             assert(p->contents[3]%0x100000000ull==32768);
@@ -396,7 +422,7 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
             assert(run->result.frontend.edge.clockActive==0x11df && run->result.testCursor);
             assert((p->contents[3]&UINT32_MAX)==32768 && p->contents[21]==run->result.testCursor);
         }
-        if (file.is_open() && !pilot && !step && trial<14) {
+        if (!automatic && file.is_open() && !pilot && !step && trial<14) {
             const uint64_t info[]={mode,run->result.armedAt,run->result.readyDelay,run->result.biasUS};
             file.write(reinterpret_cast<const char *>(info),sizeof info);
             file.write(reinterpret_cast<const char *>(&p->bus),sizeof p->bus);
@@ -404,8 +430,16 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
             assert(file);
         }
         assert(PXIeLiveBusReady(&p->bus)==current && p->bus.code==code && p->contents[28]>>32==code);
+        if (automatic) {
+            const auto stopped=book.stopped;
+            const auto ref=book.lastReference;
+            book.forgetBus();
+            assert(!book.acceptedBus && !book.diagnosticBus && !book.busReadyUS && !book.busListener &&
+                   book.lastReference==ref && book.ordinal==current &&
+                   book.stopped.matches(stopped.raw,stopped.records));
+        }
         if (listener) assert(p->bus.counter && !p->bus.enabledUS && p->bus.readyUS>=run->result.armedAt);
         else assert(p->bus.peerOrdinal==23 && p->bus.idleChecks==2 && p->bus.releasedUS>p->bus.enabledUS);
     }
-    puts("Live shared REF: listener, gated source, idle and step, invalid grants and route cleanup passed");
+    puts("Live shared REF: passive and qualified listener, gated source, idle and step, invalid grants and route cleanup passed");
 }

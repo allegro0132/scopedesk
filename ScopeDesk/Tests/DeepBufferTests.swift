@@ -95,13 +95,13 @@ import Foundation
             precondition(next==((offset+127)/128*128)%DeepBuffer.bytes)
         }
         let root=URL(fileURLWithPath:CommandLine.arguments[2]).appendingPathComponent("simulated-\(UUID())")
-        try DeepBuffer.prepare(at:root)
+        try RecordStorage.prepare(at:root,bytes:DeepBuffer.bytes)
         defer {try? FileManager.default.removeItem(at:root)}
         reject {
             _=try DeepBuffer.collect(arm,table:table,epoch:41,cancelled:{true},progress:{_ in},
                 read:{_ in fatalError()},commit:{_ in fatalError()})
         }
-        func middle(_ record:DeepBuffer.Capture)->Int {Int(record.triggerSample)/2*2-DeepBuffer.detail/2}
+        func middle(_ record:DeepBuffer.Capture)->Int {Int(record.triggerSample)/2*2-RecordStorage.detail/2}
         let empty=try FileManager.default.contentsOfDirectory(atPath:root.path)
         precondition(empty.isEmpty)
         /// Each stage of the bar counts up once, in this order, for any size.
@@ -112,7 +112,6 @@ import Foundation
                 switch step {
                 case .reading(let n):now=(0,n)
                 case .checking(let n):now=(1,n)
-                case .armed,.timing:fatalError("A stored record cannot wait for its trigger")
                 }
                 if seen.last != now.stage {
                     seen.append(now.stage)
@@ -165,7 +164,7 @@ import Foundation
         for ch in 0...1 {precondition(saved.inputSpanMV(ch)==1023*saved.arm.scales[ch].mvPerCode)}
         let r=saved.receipt.physicalStartByte
         precondition(r==aligned.rotation && r>0 && r%128==0 && saved.receipt.rolling==stop)
-        for start in [0,middle(saved),(DeepBuffer.bytes-r)/4-32768,DeepBuffer.points-DeepBuffer.detail] {
+        for start in [0,middle(saved),(DeepBuffer.bytes-r)/4-32768,DeepBuffer.points-RecordStorage.detail] {
             let f=try saved.frame(first:start)
             let display=try LiveRefDisplay(f,enabled:false)
             let frame=try display.canvasFrame()
@@ -207,8 +206,8 @@ import Foundation
             let decoder=try LiveRefDecoder(resized,front:config)
             let capture=try save(decoder.deepArm(reply,header,ordinal:1,prior:0,stopRequested:false))
             let reopened=try DeepBuffer.reopen(capture.directory!,port:9,cancelled:{false},progress:{_ in})
-            precondition(reopened.points==points && reopened.bytes==points*4 && reopened.envelope.count==points/DeepBuffer.detail)
-            for start in [0,2,middle(reopened),points-DeepBuffer.detail] {
+            precondition(reopened.points==points && reopened.bytes==points*4 && reopened.envelope.count==points/RecordStorage.detail)
+            for start in [0,2,middle(reopened),points-RecordStorage.detail] {
                 let f=try reopened.frame(first:start)
                 let plot=try LiveRefDisplay(f,enabled:false).canvasFrame()
                 precondition(plot.metadata.details["onboardSamplesPerInput"]==String(points))
@@ -235,10 +234,10 @@ import Foundation
         // A validly aligned code changed after open must also be rejected.
         let writer=try FileHandle(forWritingTo:saved.directory!.appendingPathComponent("samples.i16le"))
         try writer.seek(toOffset:UInt64(DeepBuffer.bytes-2))
-        let last=try saved.frame(first:DeepBuffer.points-DeepBuffer.detail).bytes.suffix(2)
+        let last=try saved.frame(first:DeepBuffer.points-RecordStorage.detail).bytes.suffix(2)
         try writer.write(contentsOf:Data([last.first! ^ 64,last.last!]))
         try writer.close()
-        reject {_=try saved.frame(first:DeepBuffer.points-DeepBuffer.detail)}
+        reject {_=try saved.frame(first:DeepBuffer.points-RecordStorage.detail)}
         reject {_=try open()}
         let log=try FileHandle(forWritingTo:saved.directory!.appendingPathComponent("dma.u64le"))
         try log.truncate(atOffset:384)

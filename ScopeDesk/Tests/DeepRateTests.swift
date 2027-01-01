@@ -82,11 +82,11 @@ enum DeepRateTests {
         precondition(m.layout.hasSuffix(d==1 ? "CH0[n,n+1] CH1[n,n+1]":"CH0[n] CH1[n] CH0[n+1] CH1[n+1]") && m.pointsPerChannel==points)
         precondition(abs(record.triggerSample-Double(before))<=132 && record.points==points && m.pretriggerPercent==Double(at)/10)
         for capture in [memory,record] {
-            for first in [0,2,points/2-DeepBuffer.detail/2,min(max(0,before-DeepBuffer.detail/2),points-DeepBuffer.detail),points-DeepBuffer.detail] {
+            for first in [0,2,points/2-RecordStorage.detail/2,min(max(0,before-RecordStorage.detail/2),points-RecordStorage.detail),points-RecordStorage.detail] {
                 let f=try capture.frame(first:first)
                 precondition(f.settings.io.divider==d && f.settings.io.sampleNS==0.4*Double(d) && f.settings.position==at)
                 precondition(abs(f.zero+Double(first)-capture.triggerSample)<0.001)
-                for i in stride(from:0,to:DeepBuffer.detail,by:997) {
+                for i in stride(from:0,to:RecordStorage.detail,by:997) {
                     let group=(m.physicalStartByte/8+(first+i)/2)%(points/2)
                     for ch in 0...1 {
                         let mv=Double(code(group,(first+i)%2,ch))*f.scales[ch].mvPerCode+f.scales[ch].zeroMV
@@ -94,7 +94,7 @@ enum DeepRateTests {
                     }
                 }
                 let plot=try LiveRefDisplay(f,enabled:false).canvasFrame()
-                precondition(plot.count==DeepBuffer.detail && abs(plot.intervalS!*rate-1)<1e-9 &&
+                precondition(plot.count==RecordStorage.detail && abs(plot.intervalS!*rate-1)<1e-9 &&
                              plot.channels==(d==1 ? ScopeFrame.pairNames:ScopeFrame.streamPairLabels(d)) &&
                              plot.metadata.details["onboardSamplesPerInput"]==String(points))
             }
@@ -125,13 +125,13 @@ enum DeepRateTests {
         // The rest of the free positions need only one of each check.
         guard at==500 || (at==333 && d != 2500) else {return}
         let edits:[(String,(inout [String:Any])->Void)]=at==500 ? [
-            ("another rate",{$0["divider"]=wrong;$0["sampleRateHz"]=DeepBuffer.sampleRate(wrong)}),
+            ("another rate",{$0["divider"]=wrong;$0["sampleRateHz"]=RecordStorage.sampleRate(wrong)}),
             ("the wrong frequency",{$0["sampleRateHz"]=2500000000}),
             ("a full-rate record",{$0["divider"]=nil;$0["sampleRateHz"]=2500000000;$0["format"]="ScopeDesk.DeepBuffer.2"
-                                   $0["layout"]=DeepBuffer.layout(1)}),
+                                   $0["layout"]=RecordStorage.layout(1)}),
             ("a divider in version 2",{$0["format"]="ScopeDesk.DeepBuffer.2"}),
-            ("the full-rate order",{$0["layout"]=DeepBuffer.layout(1)}),
-            ("an impossible ratio",{$0["divider"]=51;$0["sampleRateHz"]=DeepBuffer.sampleRate(51)}),
+            ("the full-rate order",{$0["layout"]=RecordStorage.layout(1)}),
+            ("an impossible ratio",{$0["divider"]=51;$0["sampleRateHz"]=RecordStorage.sampleRate(51)}),
             ("no ratio",{$0["divider"]=nil}),("ratio one",{$0["divider"]=1;$0["sampleRateHz"]=2500000000}),
             ("the newer version",{$0["format"]="ScopeDesk.DeepBuffer.4"}),
             ("another position",{$0["pretriggerPercent"]=25;$0["format"]="ScopeDesk.DeepBuffer.4"})
@@ -143,14 +143,14 @@ enum DeepRateTests {
             ("a preset place",{$0["pretriggerPercent"]=25}),("a place before the record",{$0["pretriggerPercent"]=(-0.1)}),
             ("a place after the record",{$0["pretriggerPercent"]=1e300}),("no place",{$0["pretriggerPercent"]=nil}),
             ("ratio one",{$0["divider"]=1;$0["sampleRateHz"]=2500000000}),
-            ("another rate",{$0["divider"]=wrong;$0["sampleRateHz"]=DeepBuffer.sampleRate(wrong)})
+            ("another rate",{$0["divider"]=wrong;$0["sampleRateHz"]=RecordStorage.sampleRate(wrong)})
         ]
         for (label,edit) in edits {
             var json=try JSONSerialization.jsonObject(with:manifest) as! [String:Any]
             edit(&json)
             let changed=try JSONSerialization.data(withJSONObject:json,options:[.sortedKeys])
             var seal=try JSONSerialization.jsonObject(with:evidence) as! [String:Any]
-            seal["manifestSHA256"]=DeepBuffer.hex(SHA256.hash(data:changed))
+            seal["manifestSHA256"]=RecordStorage.hex(SHA256.hash(data:changed))
             try changed.write(to:target)
             try JSONSerialization.data(withJSONObject:seal).write(to:proof)
             reject("a file with \(label)") {_=try open(folder)}
@@ -162,27 +162,7 @@ enum DeepRateTests {
         _=try open(folder)
     }
 
-    static func timing(_ base:LiveRefSettings) {
-        var s=base
-        s.io.divider=50
-        s.residentPoints=1<<28     // 2.684 s on each side
-        func at(_ state:UInt64,_ ms:UInt64,_ us:UInt64)->DeepBuffer.Timing? {
-            DeepBuffer.Timing(state<<60|ms<<32|us,s)
-        }
-        let a=at(3,0,1_000_000)!,b=at(5,2684,4_684_000)!,c=at(6,4000,5_500_000)!
-        precondition(a.phase == .filling && a.seconds==1 && abs(a.duration-2.684355)<1e-5)
-        precondition(b.phase == .waiting && abs(b.seconds-2)<1e-9 && b.duration==4)
-        precondition(c.phase == .recording && abs(c.seconds-1.5)<1e-9 && c.duration==a.duration)
-        precondition(at(6,4000,60_000_000)!.seconds==c.duration && at(5,2684,2_000_000)!.seconds==0)
-        precondition(at(0,0,0)==nil && at(10,0,7_000_000)==nil && at(14,1,2)==nil)
-        // Each phase has its own length once the trigger is off center.
-        s.position=100
-        let early=at(3,0,60_000_000)!,open=at(5,537,1_000_000)!,late=at(6,4000,60_000_000)!
-        precondition(abs(early.duration-0.536871)<1e-5 && open.duration==4 && abs(late.duration-4.831838)<1e-5)
-    }
-
     static func run(_ file:FullRecordInput,base:LiveRefSettings,front:StreamFrontPlan,table:CalibrationReport,root:URL)throws {
-        timing(base)
         let count=Int(FullAnalogAudit.words(try file.read(8),0,1)[0])
         var complete=0,hits=0,quiet=0,stopped=[Int:Int](),refused=0,slowest=0.0
         for _ in 0..<count {
@@ -193,8 +173,6 @@ enum DeepRateTests {
             s.residentPoints=points
             s.position=at
             precondition(s.isDeepArm && s.deepPaced==(divider>1) && s.residentBefore==before)
-            let preset=at%250==0 && at%1000 != 0,upper=preset ? (divider==1 ? 0:0x52460000|divider):0x58000000|at<<12|divider
-            precondition(s.deepRoute==(upper==0 && points==DeepBuffer.points ? nil:UInt64(upper)<<32|UInt64(points)))
             let sealed=try file.read(34*8),decoder=try LiveRefDecoder(s,front:front)
             func arm(_ page:Data,_ d:LiveRefDecoder,stop:Bool)throws->LiveRefFrame {
                 try d.deepArm(FullAnalogAudit.words(page,0,16),page,ordinal:1,prior:0,stopRequested:stop)

@@ -18,7 +18,8 @@ enum BusMock {
         return data
     }
     static func make(_ s:LiveRefSettings,_ seq:Int,source:Bool,hit:Bool=true,
-                     drift:Int=0,previousHit:UInt64?=nil,cancel:Bool=false,late:Bool=false,code:UInt64=95)throws->(LiveRefFrame,PXIeLiveBusStamp) {
+                     drift:Int=0,previousHit:UInt64?=nil,cancel:Bool=false,late:Bool=false,code:UInt64=95,
+                     discarded:Bool=false)throws->(LiveRefFrame,PXIeLiveBusStamp) {
         let i=seq+(source ? 9:63)
         let base=UInt64(seq)*1_000_000
         var h=[UInt64](repeating:0,count:32)
@@ -41,6 +42,12 @@ enum BusMock {
         // At 50% pretrigger a 16k record needs 4096 groups plus room
         // for TDC borrowing. The older 512 tick fixture yields only 4095.
         let origin=tick-UInt64(s.points>4096 ? s.points/8:512)
+        if hit {h[16]=(2<<61)|origin;h[30]=1}
+        if discarded {
+            precondition(!hit && !s.diagnostic)
+            h[6]=0x7d7f<<32;h[7]=0x100000005;h[23]=0x300000001
+            h[22]=UInt64(PXIeLiveRefStopTag)<<32|2510;h[29]=2048;h[30]=1
+        }
         let timing=hit ? (source ? AnalogTiming(start:origin,reference:tick,fine:(tick<<12)|code,
                           bounds:70...170,divisor:1):AnalogTiming(digitalStart:origin,reference:tick)):nil
         let scales=(0...1).map {
@@ -446,6 +453,12 @@ extension FleetDesktopTests {
         let hits=passive ? [2,5,6,8,10]:[1,2,3,4,5]
         let link=LiveBusExchange(trial,parent:StreamStop(),overlap:true,traceDMA:true,gated:true) { frame in
             precondition(frame.hit ? frame.dmaOverlapUS==70:frame.dmaOverlapUS==nil)
+            if passive && frame.tx.ordinal==16 {
+                precondition(frame.discardedAtStop && !frame.hit && frame.sequence==3 &&
+                             frame.sourceDiscarded==1 && frame.listenerDiscarded==1 &&
+                             frame.source.transfer!.releasedUS>0 && frame.listener.transfer!.releasedUS==0)
+            }
+            if passive && frame.tx.ordinal==17 {precondition(frame.hit && frame.intervalErrors.isEmpty)}
             precondition((frame.source.transfer?.passiveGate==true)==passive)
             return frame.sequence<5
         }
@@ -461,7 +474,12 @@ extension FleetDesktopTests {
                     if passive {PXIeLivePairPassiveReads(&c)} else {PXIeLivePairReads(&c)}
                     var last:UInt64=0
                     for n in 1...hits.last! {
-                        let (f,proof)=try BusMock.make(s,n,source:leader,hit:hits.contains(n),previousHit:last)
+                        // RX closes just as the last edge arrives. Only
+                        // the completed TX may leave the DMA gate, and
+                        // the next complete pair starts a new comparison.
+                        let race=passive && n==7
+                        let (f,proof)=try BusMock.make(s,n,source:leader,hit:hits.contains(n) || (race && leader),
+                                                       previousHit:last,discarded:race && !leader)
                         last=f.lastReference
                         let ordinal=f.ordinal,old=n==1 ? 0:UInt32(ordinal-1)
                         if leader {
@@ -1042,6 +1060,25 @@ extension FleetDesktopTests {
         let (passive,_)=try checked {try LiveBusCLI.parse(wide,lead:leader,peer:peer)}
         precondition(passive.passiveReadout)
         try checked {try stoppedReaders(passive)}
+        for cancelled in [false,true] {
+            for solo in [false,true] {
+                let (a,tx)=try BusMock.make(passive.source,1,source:true,hit:solo,
+                        cancel:cancelled && !solo,discarded:!solo)
+                let (b,rx)=try BusMock.make(passive.listener,1,source:false,hit:false,
+                        cancel:cancelled,discarded:true)
+                let last=try LiveBusFrame(plan:passive,source:a,listener:b,sent:tx,received:rx,after:nil)
+                var journal=LiveBusHistory(passive)
+                try journal.append(last,seconds:0.01)
+                precondition(last.discardedAtStop && !last.hit && last.cancelled==cancelled && last.sequence==0)
+                for history in [journal.source,journal.listener] {
+                    precondition(history.attempts==1 && history.discardedAtStop==1 &&
+                                 history.waits==0 && history.hits==0 && history.frames.isEmpty)
+                }
+                var broken=rx
+                broken.readyUS+=1
+                requireFailure {try LiveBusFrame(plan:passive,source:a,listener:b,sent:tx,received:broken,after:nil)}
+            }
+        }
         // Both cards record the same free position. Its value is published
         // beside the request.
         for (word,at) in [("pre33.3",333),("pre0",0),("pre100",1000)] {

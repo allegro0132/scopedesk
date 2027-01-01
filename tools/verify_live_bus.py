@@ -14,8 +14,9 @@ from pathlib import Path
 from statistics import median
 import sys
 
-from verify_live_reference import (_baseline, _cycle, _header, _key, _settled, _successor,
+from verify_live_reference import (_baseline, _cycle, _header, _key, _settled, _stop_snapshot, _successor,
                                    _calibration_band, _profile, _read, _source, alignment, near, require)
+from verify_live_reference import events, quiet
 from verify_native_selfcal import SCAN, binding, same, unique
 
 MASK = (1 << 61) - 1
@@ -174,10 +175,15 @@ def local(doc, row, side, prior, first):
     stamp = row["b" if rx else "a"]
     test = doc["diagnostic"] and not rx
     slots, points = doc["segments"], doc["points"]
-    hit, cancel = row["hit"], row["cancelled"]
+    dropped = row.get(side+"Discarded", 0)
+    proof = row[side+"Header"]
+    lost = row.get("sourceDiscarded", 0) > 0
+    solo = lost and not rx and bool(int(proof[3], 16) & 0xffffffff)
+    hit, cancel = row["hit"] or solo, row["cancelled"] and not solo
+    partial = (slots == 2 and not hit and int(proof[30], 16) == 1) if lost else row["partial"]
     n = stamp["ordinal"]
     c = row[side+"Cycle"]
-    aux = dict(proof=row[side+"Header"], triggered=hit, partial=row["partial"],
+    aux = dict(proof=proof, triggered=hit, partial=partial,
                cycle=c, ordinal=n, diagnosticStepUS=int(test))
     p, lo, hi = _header(aux)
     require(hi[0] in (15,16) and lo[0] == 0x52454631 and len(p) == (40 if slots == 2 else 32) and
@@ -210,7 +216,7 @@ def local(doc, row, side, prior, first):
             require(64 <= p[38] and not p[38] % 8 and 30000 <= hi[39] <= 40000 and
                     lo[22]+30000+hi[39] < lo[39] < lo[22]+85000 and lo[39]+30000 <= lo[4], "second step")
     else:
-        require(p[22] == 0 and not any(p[38:]) and
+        require((not p[22] or (not hit and dropped)) and not any(p[38:]) and
                 p[21] == (1 if cancel else 0 if rx or hit else 2), "stop cause")
     if hit:
         require(not cancel and not row["partial"] and lo[3] == points//2 and hi[6] == 0x7fff and
@@ -221,13 +227,15 @@ def local(doc, row, side, prior, first):
     else:
         require(p[3] == p[11] == hi[12] == lo[31] == 0 and not any(p[15:21]+p[32:]) and
                 p[23] == 0x300000001 and hi[6] == 0x7d7f and p[7] == 0x100000005 and
-                hi[8] & 32 and not hi[8] & ~(0x68 | waiting if row["partial"] else 0x28) and
-                p[30] == int(row["partial"]) < slots and 64 <= p[29] < LIMIT and not p[29] % 8 and
-                (not p[13] or p[29] <= p[13] < LIMIT and not p[13] % 8) and
+                hi[8] & 32 and not hi[8] & ~(0x68 | waiting if slots == 2 and p[30] else 0x28) and
+                bin(hi[8]).count("1") <= lo[12] and
                 not any(side+k in row for k in ("First", "REF")), "quiet state")
+        _stop_snapshot(p, lo, hi, slots, LIMIT, sum(geometry(points, quarter)[2:]),
+                       hold, dropped if p[22] else 0)
         require(lo[4] < bound if cancel else (3700000 <= lo[4] if rx else 3430000 <= lo[4] < bound), "expiry")
         refs, fine_ps, sizes = [], [], []
-    return dict(frame=aux, sizes=sizes, maximum=hi[12], refs=refs, fine=fine_ps, last=p[15] if hit else p[14], levels=p[5],
+    require(not lost or dropped == p[30], "lost count")
+    return dict(frame=aux, late=not hit and bool(p[22]), sizes=sizes, maximum=hi[12], refs=refs, fine=fine_ps, last=p[15] if hit else p[14], levels=p[5],
                 ticket=p[2], route=stamp["code"], layout=(quarter, hold), reads=hi[3])
 
 
@@ -300,11 +308,16 @@ def audit(doc):
         require(requested == doc["programmedMV"], "missing correction")
     first = None
     movements, changes = [], []
-    clipped = 0
+    clipped = lost_tx = lost_rx = 0
     prior = [None, None]
     last = None
     for i, row in enumerate(rows):
         a, b = row["a"], row["b"]
+        lost, peer = (row.get(side+"Discarded", 0) for side in CYCLES)
+        require(uint(lost) and uint(peer) and peer <= lost <= doc["segments"] and
+                (not lost or not (diag or row["hit"] or row["partial"])), "unpaired STOP")
+        lost_tx += lost
+        lost_rx += peer
         require(all(uint(v) for m in (a, b) for v in m.values()) and
                 all(type(row[k]) is bool for k in ("hit", "cancelled", "partial")) and
                 (not row["cancelled"] or i+1 == len(rows)), "arm")
@@ -315,7 +328,9 @@ def audit(doc):
                 all(not b[k] for k in ("peerOrdinal", "peerReadyUS", "enabledUS", "releasedUS",
                                        "enableRead", "idleChecks")), "bus ownership")
         tx, rx = [local(doc, row, side, prior[j], rows[0]["ab"[j]]["ordinal"]) for j, side in enumerate(CYCLES)]
-        require(tx["layout"] == rx["layout"] and len(tx["refs"]) == len(rx["refs"]), "pair geometry")
+        solo = lost and bool(tx["refs"])
+        require(tx["layout"] == rx["layout"] and (solo or len(tx["refs"]) == len(rx["refs"])) and
+                (not lost or tx["late"] or rx["late"] or lost > peer), "pair geometry")
         require(row["sourceHeader"][0] == row["listenerHeader"][0] == rows[0]["sourceHeader"][0],
                 "mixed Live protocols")
         x, y = row["sourceCycle"], row["listenerCycle"]
@@ -347,7 +362,15 @@ def audit(doc):
                 (x["armedUS"] <= y["observedUS"] or row["cancelled"]) and
                 x["observedUS"] <= a["releasedUS"] <= x["capturedUS"] and
                 a["releasedUS"] < b["readyUS"]+4000000, "listener handoff")
-        require(row["hit"] or y["publishedUS"] <= x["observedUS"], "source released while listener armed")
+        require(row["hit"] or solo or y["publishedUS"] <= x["observedUS"], "source released while listener armed")
+        if solo:
+            if not rx["late"]:
+                ticks = tx["refs"][-1] - (int(row["sourceHeader"][16], 16) & MASK)
+                require(x["armedUS"] + ticks*4//625 >= y["observedUS"] and
+                        x["observedUS"] >= y["observedUS"], "earlier unpaired trigger")
+            if passive:
+                require(row["sourceDMA"]["releasedUS"] >= y["publishedUS"], "TX before RX closure")
+            last = None
         if i:
             previous = rows[i-1]
             released = max(previous[k+"Cycle"]["publishedUS"] for k in CYCLES)
@@ -369,7 +392,7 @@ def audit(doc):
         if "correction" in doc:
             require(a["code"] == 0x53ac0000 | flags, "filtered comparator calibration")
         delta = []
-        require(len(tx["fine"]) == len(tx["refs"]) == len(rx["refs"]), "event geometry")
+        require(len(tx["fine"]) == len(tx["refs"]) and (solo or len(tx["refs"]) == len(rx["refs"])), "event geometry")
         for segment, pair in enumerate(zip(tx["refs"], rx["refs"])):
             ticks = pair[1]-pair[0]
             phase = tx["fine"][segment]
@@ -399,7 +422,7 @@ def audit(doc):
             delay = x["armedUS"]-previous["sourceCycle"]["observedUS"]
             if previous["hit"]:
                 gaps.append(delay)
-            elif not previous["partial"] and not previous["cancelled"]:
+            elif not previous["partial"] and not previous["cancelled"] and not previous.get("sourceDiscarded"):
                 idle.append(delay)
                 listener_idle.append(x["armedUS"]-previous["listenerCycle"]["observedUS"])
                 response.append(previous["sourceCycle"]["observedUS"]-previous["listenerCycle"]["publishedUS"])
@@ -415,6 +438,7 @@ def audit(doc):
                 points=doc["points"], segments=doc["segments"], pretriggerPercent=25*tx["layout"][0],
                 holdoffUS=tx["layout"][1], arms=len(rows), completedPairs=sequence, partialPairs=partial,
                 cancellations=cancelled, recordsPerModule=sequence*doc["segments"],
+                sourceDiscarded=lost_tx, listenerDiscarded=lost_rx,
                 physicalWindowReads=reads, intervals=len(errors),
                 intervalErrorTicks=stats(errors), listenerLeadUS=stats(leads),
                 nonzeroIntervals=sum(error != 0 for error in errors), ticksSinceFirst=stats(movements),
@@ -481,9 +505,53 @@ def audit_after_calibration(doc, calibration):
     return stats
 
 
+class Handoffs:
+    """Audit STOP -> ARM across CLI calls and role changes, once per card."""
+
+    def __init__(self):
+        self.cards = {}
+        self.links = self.between = 0
+
+    def _follow(self, device, ordinal, proof):
+        port = device["port"]
+        ids = (device["registryID"], device["serviceID"])
+        require(uint(port, 256) and all(uint(k) and k for k in ids), "binding")
+        p = [int(word, 16) for word in proof]
+        # local() or the passive verifier already validated the whole row.
+        # A solo source read advances its journal even though it is not
+        # delivered as a matched pair. An uncredited late STOP does not.
+        hit = bool(p[3] & 0xffffffff)
+        frame = dict(proof=proof, triggered=hit, partial=len(p) == 40 and not hit and p[30] == 1)
+        shape = (ids, p[0], p[5] >> 32)
+        if port in self.cards:
+            identity, last, prior, ref = self.cards[port]
+            require(shape == identity and ordinal == last+1 and ref == p[14],
+                    f"P{port} binding, ordinal or previous REF changed")
+            _baseline(p, prior)
+            self.links += 1
+        self.cards[port] = shape, ordinal, frame, p[15] if hit else p[14]
+
+    def accept(self, doc):
+        ports = [doc[side]["port"] for side in CYCLES] if "arms" in doc else [doc["module"]["port"]]
+        self.between += sum(port in self.cards for port in ports)
+        if "arms" in doc:
+            stats = audit(doc)
+            for row in doc["arms"]:
+                for side in CYCLES:
+                    self._follow(doc[side], row[side+"Cycle"]["ordinal"], row[side+"Header"])
+        else:
+            stats = (events if doc["hits"] else quiet)(doc)
+            for row in doc["receipts"]:
+                self._follow(doc["module"], row["ordinal"], row["proof"])
+        return stats
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--after-calibration", type=Path, metavar="CALIBRATION",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--session", action="store_true",
+                      help="cross-check consecutive live-bus and passive live-ref calls per card, in order")
+    mode.add_argument("--after-calibration", type=Path, metavar="CALIBRATION",
                         help="verify the source's immediately preceding live-ref-calibrate-disconnected "
                              "report against one paired run (use - for a calibration on stdin)")
     parser.add_argument("receipts", type=Path, nargs="+")
@@ -491,6 +559,7 @@ def main():
     if args.after_calibration and len(args.receipts) != 1:
         parser.error("supply exactly one paired run after calibration")
     result = []
+    chain = Handoffs() if args.session else None
     for path in args.receipts:
         try:
             doc = json.loads(path.read_bytes(), object_pairs_hook=unique)
@@ -499,9 +568,13 @@ def main():
                 cal = _read(None if source == Path("-") else source, "calibration")
                 result.append(audit_after_calibration(doc, cal))
             else:
-                result.append(audit(doc))
+                result.append(chain.accept(doc) if chain else audit(doc))
         except (KeyError, ValueError, TypeError, IndexError, ArithmeticError, OSError) as e:
             sys.exit(f"{path.name} rejected: {e}")
+    if chain:
+        if not chain.between:
+            parser.error("provide consecutive calls on the same device")
+        result = dict(handoffs=chain.links, betweenCalls=chain.between, ports=sorted(chain.cards), calls=result)
     print(json.dumps(result, indent=2, allow_nan=False))
 
 

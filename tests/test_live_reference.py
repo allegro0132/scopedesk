@@ -329,7 +329,7 @@ class TestLiveReference(unittest.TestCase):
         result = session(iter([before, roll, after]))
         self.assertEqual(result, dict(port=7, firstOrdinal=1, lastOrdinal=2, refCalls=2,
                                      rollingTransitions=1, arms=2, deliveredFrames=0, twoEdgeArms=0,
-                                     partialArms=1, emptyArms=1, waveformDMAs=0, alignmentArms=0,
+                                     partialArms=1, emptyArms=1, discardedAtStop=0, waveformDMAs=0, alignmentArms=0,
                                      otherSingleArms=0, matchedCalibrationArms=0, matchedAutomaticRearmArms=0))
         for docs in ([], [before], [roll, after], [before, roll], [before, roll, roll, after],
                      [before, after], [before, before], [after, before]):
@@ -550,6 +550,87 @@ class TestLiveReference(unittest.TestCase):
         half["partial"] = False
         with self.assertRaises(ValueError):
             _baseline(q, half)
+
+    def test_passive_hit_handoff_across_calls(self):
+        # A held external event followed by a quiet arm in the same binding.
+        for slots in (1, 2):
+            hit = external_hit(1, slots)
+            _, _, after = mixed_session()
+            h = hit["receipts"][0]["proof"]
+            p = after["receipts"][0]["proof"]
+            p[0], p[14], p[24] = h[0], h[15], "0x0"
+            p[25] = hex((2 << 32 if slots == 2 else 0) | slots)
+            result = session([hit, after])
+            self.assertEqual((result["deliveredFrames"], result["emptyArms"]), (slots, 1))
+            self.assertRaises(ValueError, quiet, hit)
+            for document, word in ((hit, 15), (after, 14), (after, 25)):
+                field = document["receipts"][0]["proof"]
+                original = field[word]
+                field[word] = hex(int(original, 16) ^ 4)
+                self.assertRaises(ValueError, session, [hit, after])
+                field[word] = original
+
+    def test_late_stop_both_latch_windows(self):
+        for slots in (1, 2):
+            for before in range(slots-1, slots+1):
+                for index in (0, 1):  # expiry, then cancellation
+                    d = renewed_session()
+                    del d["correction"]
+                    d.update(segmentsPerArm=slots, records=0, partialArms=0, discardedAtStop=slots,
+                             incompleteTest=False, shortPretriggerPercent=50, levelMV=50,
+                             hysteresisPercent=0, holdoffUS=0)
+                    rows = d["receipts"]
+                    for i, r in enumerate(rows):
+                        r.update(pretriggerPoints=8192, preTicks=1540, postTicks=1553, partial=False)
+                        p = r["proof"]
+                        p[0] = "0x1052454631"
+                        p[2] = hex((0x5aa4000000000253 if slots == 2 else 0x59a4000000000253) | (i+1) << 16)
+                        if slots == 2:
+                            p.extend(["0x0"]*8)
+                            if i:
+                                p[25] = "0x200000000"
+                    j = index*(len(rows)-1)
+                    r = rows[j]
+                    p = r["proof"]
+                    p[22] = hex((0x53544f50 | before) << 32 | (r["waitUS"]+30))
+                    p[13], p[30] = "0x0", hex(slots)
+                    if before == slots:
+                        p[29] = "0x0"
+                    r["discardedAtStop"] = slots
+                    if j == 0:
+                        q = rows[1]["proof"]
+                        q[24] = "0x0"
+                        q[25] = hex(int(q[25], 16) | slots)
+                    result = quiet(d)
+                    self.assertEqual((result["hits"], result["discardedAtStop"], result["waits"]),
+                                     (0, slots, len(rows)-2+index))
+                    for k, mask in [(22, 1 << 35), (22, 0xffffffff), (13, 64), (29, 1),
+                                    (30, 4), (7, 3), (8, 1), (11, 40)]:
+                        bad = deepcopy(d)
+                        bad["receipts"][j]["proof"][k] = hex(int(p[k], 16) ^ mask)
+                        with self.assertRaises(ValueError):
+                            quiet(bad)
+                    bad = deepcopy(d)
+                    bad["discardedAtStop"] = 0
+                    with self.assertRaises(ValueError):
+                        quiet(bad)
+                    if j == 0:
+                        bad = deepcopy(d)
+                        bad["receipts"][1]["proof"][25] = hex(int(q[25], 16) ^ 3)
+                        with self.assertRaises(ValueError):
+                            quiet(bad)
+                    if slots == 2 and j:
+                        r.update(discardedAtStop=1, partial=True)
+                        d["discardedAtStop"] = 1
+                        p[13], p[30] = "0x80", "0x1"
+                        p[22] = hex(0x53544f5000000000 | (r["waitUS"]+30))
+                        p[29] = "0x40000000"
+                        self.assertEqual(quiet(d)["discardedAtStop"], 1)
+                        # A stable incomplete pair retains its ordinary status.
+                        p[22], p[29] = "0x0", "0x40"
+                        r["discardedAtStop"] = d["discardedAtStop"] = 0
+                        d["partialArms"] = 1
+                        self.assertEqual(quiet(d)["partialArms"], 1)
 
     def test_pair_expiry_cancel_reuse(self):
         d = renewed_session()

@@ -256,6 +256,7 @@ def _front_io(doc, hi):
     # LiveRefIO synthesizes Encodable for both booleans, including
     # inactive flags. Actual pilots require a dedicated paired receipt.
     io = dict(io)
+    require(io.pop("divider", 1) == _divider(doc), "front IO rate")
     for key in ("clockPilot", "stepPilot"):
         require(io.pop(key, False) is False, "unexpected pilot route")
     if "clockInput" in io:
@@ -325,22 +326,59 @@ def _width(doc, row, version, level):
     return (0, 1, 5, 10).index(percent) << 10
 
 
+def _divider(doc):
+    rate = doc.get("divider", (doc.get("frontIO") or {}).get("divider", 1))
+    require(type(rate) is int and rate in (1, 15, 16, 17, 18, 19, 20, 25, 36, 37,
+            38, 40, 50, 80, 125, 500, 2500), "sampling divider")
+    return rate
+
+
 def _geometry(doc, row, version, n):
     """Derive counts independently of the receipt and the driver."""
-    percent = doc.get("shortPretriggerPercent", 0)
-    require(type(percent) is int and percent in (0, 25, 50, 75) and n in (4096, 16384, 65536), "position")
-    before, lead, trail = n//2, 160000, 170001
-    if percent:
-        require(version >= 8, "old ticket with short window")
-        before = n*percent//100
+    percent = doc.get("shortPretriggerPercent")
+    quarter, before, lead, trail = 0, n//2, 160000, 170001
+    divider = _divider(doc)
+    require(n in (4096, 16384, 65536), "depth")
+    if percent is not None:
+        require(type(percent) in (int, float) and 0 <= percent <= 100 and
+                int(percent*10) == percent*10 and version >= 8, "position")
+        quarter = int(percent//25) if percent in (25, 50, 75) else 4
+        if quarter == 4 or divider != 1:
+            require(version >= 16 and doc.get("hold") and not doc["diagnostic"] and
+                    not doc.get("traverse"), "free position or divider")
+        before = min(n//16-1, (n//16*int(percent*10)+500)//1000)*16
         length = 30976 if n == 4096 else 4*n+256
-        lead, trail = (length+4*before)//64, (2*length-4*before)//64+9
+        lead = (length+4*before)//64*divider
+        trail = ((2*length-4*before)//64+8)*divider+1
+    else:
+        require(divider == 1, "unpositioned divider")
     for key, expected in (("pretriggerPoints", before), ("preTicks", lead), ("postTicks", trail)):
         if version >= 8:
             require(type(row.get(key)) is int and row[key] == expected, key)
         else:
             require(key not in row, "unexpected geometry")
-    return percent//25, before, lead, trail
+    return quarter, before, lead, trail
+
+
+def _stop_snapshot(p, lo, hi, slots, bound, aperture, holdoff, dropped):
+    """Independently check the state-5 and idle count snapshots."""
+    finished = p[30]
+    if not p[22]:
+        require(not dropped and finished < slots and 64 <= p[29] < bound and not p[29] % 8 and
+                (p[13] == 0 or (p[29] <= p[13] < bound and not p[13] % 8)), "cursor or count")
+        return
+    # State 5 never permits DMA. A completed last record must
+    # appear as a loss with both count snapshots.
+    prior_count = hi[22] & 3
+    spacing = max(aperture, holdoff*625//4)
+    require(hi[0] >= 16 and hi[22] == (0x53544f50 | prior_count) and
+            lo[4] <= lo[22] <= hi[4] and
+            0 < dropped == finished <= slots and prior_count <= finished and
+            (prior_count < finished or finished == slots) and
+            lo[22]*157+512 >= aperture+(finished-1)*spacing and
+            (p[29] == 0 if prior_count == slots else 64 <= p[29] < bound and p[29] % 8 == 0) and
+            (not p[13] or (finished < slots and 64 <= p[13] < bound and p[13] % 8 == 0)),
+            "late STOP evidence")
 
 
 def quiet(document):
@@ -363,7 +401,7 @@ def _passive(document, expect_hits, *, rolling_stop=None):
             m["registryID"] > 0 and m["serviceID"] > 0, "passive operation")
     hits = sum(r["triggered"] is True for r in rows)
     require(type(d["hits"]) is int and d["hits"] == hits and bool(hits) == expect_hits and
-            (not hits or batch and _header(rows[0])[2][0] >= 15 and d["shortPretriggerPercent"]),
+            (not hits or batch and _header(rows[0])[2][0] >= 15 and d.get("shortPretriggerPercent") is not None),
             "passive hit totals")
     prior = _header(rows[0])[0][14]
     counts = []
@@ -387,7 +425,8 @@ def _passive(document, expect_hits, *, rolling_stop=None):
     key = _key(d["input"], d["rising"], level/scale)
     limit, period, grace, strides = (4000000, 6250, 20000, 152) if hold else (200000, 2500, 10000, 9)
     bound = strides * (1 << 28)
-    waited = elapsed = maximum = 0
+    waited = elapsed = maximum = discarded = partials = waits = 0
+    divider = _divider(d)
     config = None
     first = rows[0]["ordinal"]
     origin = first
@@ -404,8 +443,6 @@ def _passive(document, expect_hits, *, rolling_stop=None):
         marker = (0x5960 if hi[0] >= 6 else 0x5560) if batch else 0x5460 if hold else 0x5260
         quarter, before, lead, trail = _geometry(d, row, hi[0], tiles*4096)
         slots = 2 if len(p) == 40 else 1
-        if hi[0] >= 10:
-            _shape(d, slots, hits)
         if slots == 2:
             require(quarter and batch and (tiles in (1, 4) or (hi[0] >= 14 and tiles == 16)) and
                     (hit or not any(p[32:])), "pair timing")
@@ -414,7 +451,7 @@ def _passive(document, expect_hits, *, rolling_stop=None):
         require(tiles in (1, 4, 16) and p[2] == ticket, "ticket")
         require(_front_io(d, hi) == (source, reject, clock), "route changed")
         require(prior == p[14] < 1 << 61, "last reference")
-        current = (p[0], tiles, p[5], lo[6], row.get("activeMV"), row.get("rearmMV"))
+        current = (p[0], slots, tiles, p[5], lo[6], row.get("activeMV"), row.get("rearmMV"))
         if batch:
             if row["cycle"]["firstOrdinal"] == row["ordinal"]:
                 origin = row["ordinal"]
@@ -444,21 +481,29 @@ def _passive(document, expect_hits, *, rolling_stop=None):
         else:
             _baseline(p, rows[i-1] if i else None)
         cancelled = row.get("cancelled", False)
+        dropped = row.get("discardedAtStop", 0)
+        require(type(dropped) is int and 0 <= dropped <= slots and lo[23] == divider, "STOP summary or rate")
         if hit:
-            require(cancelled is False and p[21] == 0 and lo[4] < limit+grace, "event after timeout")
+            require(not dropped and cancelled is False and p[21] == 0 and lo[4] < limit+grace, "event after timeout")
             _live_hit(d, row, p, lo, hi, slots, source, tiles*4096, trail)
             prior = p[15]
             counts.append(hi[3])
         else:
-            require(p[3] == p[11] == hi[12] == p[22] == p[30] == lo[31] == 0 and
-                    not any(p[15:21]) and p[23] == 0x300000001 and
-                    hi[6] == 0x7d7f and p[7] == 0x100000005 and hi[8] in (32, 40), "unexpected transfer")
-            require(64 <= p[29] < bound and not p[29] % 8 and
-                    (p[13] == 0 or (p[29] <= p[13] < bound and not p[13] % 8)), "cursor")
+            finished = p[30]
+            states = (_states(d, slots) & ~0x400) if slots == 2 and finished else 0x28
+            require(p[3] == p[11] == hi[12] == lo[31] == 0 and
+                    not any(p[15:21]) and hi[23] == 3 and hi[6] == 0x7d7f and
+                    p[7] == 0x100000005 and hi[8] & 32 and not hi[8] & ~states and
+                    bin(hi[8]).count("1") <= lo[12], "unexpected transfer")
+            _stop_snapshot(p, lo, hi, slots, bound, lead+trail, d.get("holdoffUS", 0), dropped)
+            if dropped:
+                discarded += dropped
+            else:
+                partials += int(bool(finished))
+                waits += int(not finished and not cancelled)
+            end = limit - ((trail*4+624)//625 if divider > 1 else 0) - (d.get("holdoffUS", 0) if slots == 2 else 0)
             require(type(cancelled) is bool and p[21] == int(cancelled) and
-                    # A pair stops waiting for its first edge one holdoff early.
-                    (hold and i+1 == len(rows) and lo[4] < limit if cancelled else
-                     limit-(d.get("holdoffUS", 0) if slots == 2 else 0) <= lo[4] < limit+grace),
+                    (hold and i+1 == len(rows) and lo[4] < end if cancelled else end <= lo[4] < limit+grace),
                     "stop or expiry")
         quick = 32 if batch else 0
         if batch and hi[0] >= 5:
@@ -471,10 +516,14 @@ def _passive(document, expect_hits, *, rolling_stop=None):
         waited += lo[4] - lo[28]
         elapsed += hi[4]
         maximum = max(maximum, p[13], p[29])
+    if hi[0] >= 10:
+        _shape(d, slots, hits, partials)
+    require(type(d.get("discardedAtStop", 0)) is int and
+            d.get("discardedAtStop", 0) == discarded, "STOP losses")
     require(math.isfinite(d["seconds"]) and d["seconds"]*1000000 >= elapsed, "host duration")
     report = dict(port=m["port"], channel=d["input"], rising=d["rising"], hold=hold,
                 points=tiles*4096, firstOrdinal=first, lastOrdinal=first+len(rows)-1,
-                waits=len(rows)-hits-int(cancelled), cancelled=cancelled, hits=hits,
+                waits=waits, cancelled=cancelled, hits=hits, partialArms=partials, discardedAtStop=discarded,
                 maximumCursorBytes=maximum, waitUS=waited, seconds=d["seconds"],
                 waitingFraction=waited/(d["seconds"]*1000000))
     if batch:
@@ -637,7 +686,7 @@ def _live_hit(d, row, proof, lo, hi, slots, source, points, trail):
             hi[6] == 0x7fff and proof[7] == 0x10000000a and hi[8] & 0x400 and
             not hi[8] & ~_states(d, slots) and bin(hi[8]).count("1") <= lo[12] and
             proof[11] == slots*(32 if source in (2, 3) else 40) and 0 < hi[12] < 50000 and
-            proof[13] == proof[29] == 0 and proof[23] == 0x400000001 and
+            proof[13] == proof[29] == 0 and hi[23] == 4 and lo[23] == _divider(d) and
             proof[30] == slots and 0 < lo[31] < 50000 and
             not any(k in row for k in ("diagnosticSamples", "firstDiagnosticSamples", "diagnosticScales")),
             "live event state or DMA count")
@@ -658,7 +707,7 @@ def _pair_segments(d, row, proof, lo, hi, lead, trail):
     mask = (1 << 61)-1
     start, stop, second = raw[0] & mask, raw[3 if raw[4] == 0 else 4] & mask, raw[5] & mask
     delta = second-row["firstReference"]
-    idle = second-start-stop
+    idle = second-start-((stop-1)*_divider(d)+1)
     require(delta == row["restartTicks"] >= trail and idle == row["idleTicks"] >= 0 and
             proof[15]-start+trail <= lo[4]*157+512, "inter-segment timing")
     require(proof[15]-row["firstReference"] >= d.get("holdoffUS", 0)*625//4, "reference holdoff")
@@ -694,28 +743,30 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
     words = {v >> 61: v & ((1 << 61)-1) for v in raw}
     start, ref = words[2], words[3]
     dt = ref-start
+    divider = _divider(d)
+    stop = (dt+trail)//divider
     require(0 < start < ref == words[7] == row["firstReference" if first else "reference"] == expected and
             (not previous or start-previous >= 170001) and
-            lead <= dt and dt+trail <= words[4] <= dt+trail+8 and
+            lead <= dt and stop <= words[4] <= stop+8 and
             dt+trail <= lo[4]*(157 if armed_step else 200)+512 and cursor <= dt*64, "reference or STOP count")
     lower, upper = lo[6] & 65535, lo[6] >> 16
     require(60 <= lower < upper <= 200, "TDC endpoints")
     width = upper-lower
     field = "firstTDCOffsetPS" if first else "tdcOffsetPS"
     if digital:
-        middle = dt*8
+        middle = dt*8//divider
         require(field not in row, "unexpected digital fine time")
     else:
         fine = words[5]
         require((fine >> 12)-ref == -19 or 0 <= (fine >> 12)-ref < 128, "TDC coarse counter")
         time = (dt*16 + ((fine >> 8) & 15))*width - (min(max(fine & 255, lower), upper)-lower)
-        middle, fraction = divmod(time, 2*width)
+        middle, fraction = divmod(time, 2*width*divider)
         ps = 800*fraction/(2*width)
         require(type(row.get(field)) in (float, int) and near(ps, row[field]), "fractional time")
 
-    require(middle >= lead*8, "short pretrigger")
-    floor = (middle-lead*8)*8
-    end = floor+(lead+trail-9)*64
+    require(middle >= lead*8//divider, "short pretrigger")
+    floor = (middle-lead*8//divider)*8
+    end = floor+3*(30976 if n == 4096 else 4*n+256)
     def parts(position, length):
         written = words[4]*64
         span = (1 << 29)//slots
@@ -730,7 +781,10 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
         return 1 + int(split)
 
     base = (middle-pre//2)//16*128
-    witness = base if quarter and n == 4096 else (middle // 16 * 16-1024)*8
+    witness = (middle // 16 * 16-1024)*8
+    if quarter:
+        offset = 0 if n == 4096 else min(max(0, pre//32*16-1024), n//2+32-2080)
+        witness = base+offset*8
     reads = parts(witness, 16640)
     if hi[0] >= 5:
         reads += parts(base, 30976 if n == 4096 else 4*n+256)
@@ -1110,7 +1164,7 @@ def _verified_roll(d):
 def session(documents):
     """Audit consecutive REF calls from one binding, in caller-supplied order."""
     previous = module = version = centers = first = reference = stop = band = None
-    calls = rolling = arms = frames = pairs = partial = empty = reads = 0
+    calls = rolling = arms = frames = pairs = partial = empty = reads = discarded = 0
     aligned = matched = automatic = 0
     fits = {}
     for d in documents:
@@ -1158,7 +1212,9 @@ def session(documents):
                 fits[source] = {}
             fits.setdefault(source, {})[checked.get("exactMV")] = (d["correction"], codes)
         elif kind == "quiet":
-            _passive(d, False, rolling_stop=stop)
+            # A successful hardware trigger after a STOP is part of the
+            # same journal. Validate the actual hits as strictly as --events.
+            _passive(d, any(r["triggered"] is True for r in rows), rolling_stop=stop)
             known = fits.get((d["input"], d["rising"]), {})
             fit = known.get(d["levelMV"], known.get(None))
             if fit and d.get("correction") is not None:
@@ -1190,6 +1246,8 @@ def session(documents):
                 frames += p[30]
                 pairs += int(p[30] == 2)
                 reads += r["reads"]
+            elif r.get("discardedAtStop"):
+                discarded += r["discardedAtStop"]
             elif r["partial"]:
                 partial += 1
             else:
@@ -1199,7 +1257,7 @@ def session(documents):
     require(calls >= 2 and stop is None, "provide at least two REF runs and end on REF")
     return dict(port=module["port"], firstOrdinal=first, lastOrdinal=first+arms-1,
                 refCalls=calls, rollingTransitions=rolling, arms=arms, deliveredFrames=frames,
-                twoEdgeArms=pairs, partialArms=partial, emptyArms=empty,
+                twoEdgeArms=pairs, partialArms=partial, emptyArms=empty, discardedAtStop=discarded,
                 alignmentArms=aligned, otherSingleArms=frames-2*pairs-aligned,
                 waveformDMAs=reads, matchedCalibrationArms=matched, matchedAutomaticRearmArms=automatic)
 

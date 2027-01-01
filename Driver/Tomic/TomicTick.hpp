@@ -289,10 +289,8 @@ struct Trial final: dma::RecordEvents {
             c.cleanupStart=c.timer.nowUS();
             if (e.started && !e.stopped && !stopSource()) r.fail(Error::restore);
             if (controllerHeld && c.finishCapture()) e.stage=8;
-            if (expired && c.pending && !(r.flags&record::complete) && c.stop(r.finalState,false)) {
-                r.flags|=record::stopped;
-                if (c.get(0x201f8,r.status) && c.counts(r.afterRaw,r.afterRecords) &&
-                    !(r.status&0x100) && r.afterRecords==r.records) e.stage=8;
+            if (expired && c.pending && !(r.flags&record::complete) && c.stopAndCount()) {
+                if (!(r.status&0x100) && r.afterRecords==r.records) e.stage=8;
                 else r.fail(Error::count);
             }
             if (!c.lost && e.selected && (r.flags&record::stopped)) {

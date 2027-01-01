@@ -1,10 +1,11 @@
 import Foundation
 import CryptoKit
 
-/// One sealed record, two signed, left-aligned 10-bit ADC samples per input
-/// per group. Keep raw codes in RAM and decode only what the view needs.
+/// Read-only support for ScopeDesk.DeepBuffer.1 through .4 folders made
+/// before the multi-record depth extension. No request or driver connection
+/// is available here. The same window renderer serves old files and new runs.
 enum DeepBuffer {
-    static let bytes=PXIeDeepGroups*8,points=PXIeDeepGroups*2,detail=65536
+    static let bytes=PXIeDeepGroups*8,points=PXIeDeepGroups*2,detail=RecordStorage.detail
     static let pages=PXIeDeepPages,window=PXIeBulkWindowBytes
     static let bins=points/detail
     static let sizes=(18...29).map {1 << $0}
@@ -25,44 +26,18 @@ enum DeepBuffer {
             return ((index-1)*((bytes-window)/128)/(pages-1))*128
         }
     }
-    private static let legacyFormat="ScopeDesk.DeepBuffer.1",format="ScopeDesk.DeepBuffer.2"
+    static let legacyFormat="ScopeDesk.DeepBuffer.1",format="ScopeDesk.DeepBuffer.2"
     // Records below 2.5 GS/s. Their two inputs are interleaved in another
     // order, so an application that only knows version 2 must refuse them.
-    private static let dividedFormat="ScopeDesk.DeepBuffer.3"
+    static let dividedFormat="ScopeDesk.DeepBuffer.3"
     // Any rate, with the trigger away from the middle. An application that
     // expects it there must refuse these records as well.
-    private static let placedFormat="ScopeDesk.DeepBuffer.4"
+    static let placedFormat="ScopeDesk.DeepBuffer.4"
     // STOP counts 64-byte ticks. DRAM commits a whole 128-byte line even
     // when the last tick is odd. The oldest sample follows the final line.
     static func lineRemainder(_ at:Int)->Int {(128-at%128)%128}
     static var invalid:ScopeError {ScopeError("Deep Buffer record, DMA sequence or checksum mismatch")}
-    enum Progress:Sendable,Equatable {
-        // Reading and checking carry the completed fraction of this record.
-        // Its size can differ from the one selected for the next capture.
-        case armed,timing(Timing),reading(Double),checking(Double)
-    }
-    /// Where a divided record is while its one arm runs. Filling and
-    /// recording can take minutes. For display only, never a result.
-    struct Timing:Sendable,Equatable {
-        enum Phase:Sendable {case filling,waiting,recording}
-        let phase:Phase
-        let seconds,duration:Double
-        init?(_ word:UInt64,_ s:LiveRefSettings) {
-            let elapsed=Double(word&0xffffffff)*1e-6,since=Double(word>>32&0xfffffff)*1e-3
-            switch word>>60 {
-            case 3:phase = .filling
-            case 5:phase = .waiting
-            case 6:phase = .recording
-            default:return nil
-            }
-            switch phase {
-            case .filling:duration=Double(s.deepFillUS)*1e-6
-            case .waiting:duration=Double(s.deepDeadlineUS-s.deepFillUS)*1e-6
-            case .recording:duration=Double(s.deepTailUS)*1e-6
-            }
-            seconds=min(duration,max(0,elapsed-since))
-        }
-    }
+    enum Progress:Sendable,Equatable {case reading(Double),checking(Double)}
     struct Manifest:Codable,Sendable {
         let format:String
         let created:Date
@@ -105,7 +80,7 @@ enum DeepBuffer {
     }
     // Keep the redacted numeric table with the data, independently of
     // the current board and the installed Live calibration cache.
-    private struct Evidence:Codable {
+    struct Evidence:Codable {
         let manifestSHA256,logSHA256:String
         let table:CalibrationReport
         let correction:LiveRefCorrection?
@@ -132,34 +107,6 @@ enum DeepBuffer {
         var directory:URL? {
             if case .archive(let url)=storage {return url}
             return nil
-        }
-        /// Only explicit exports create files. Publish the complete folder atomically.
-        func save(in root:URL)throws->URL {
-            guard case let .memory(samples,log,manifest,evidence)=storage else {throw invalid}
-            try DeepBuffer.prepare(at:root,bytes:bytes)
-            let tag=UUID().uuidString
-            let tmp=root.appendingPathComponent(".partial-\(tag)",isDirectory:true)
-            let target=root.appendingPathComponent("Buffer-\(arm.settings.id.label)-\(arm.ordinal)-\(tag.prefix(8))",isDirectory:true)
-            let fs=FileManager.default
-            try fs.createDirectory(at:tmp,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
-            do {
-                let raw=tmp.appendingPathComponent("samples.i16le")
-                guard fs.createFile(atPath:raw.path,contents:nil,attributes:[.posixPermissions:0o600]) else {throw invalid}
-                let file=try FileHandle(forWritingTo:raw)
-                defer {try? file.close()}
-                let chunk=4*1024*1024
-                for at in stride(from:0,to:bytes,by:chunk) {
-                    try Task.checkCancellation()
-                    try file.write(contentsOf:samples[at..<min(bytes,at+chunk)])
-                }
-                try file.synchronize()
-                try file.close()
-                try log.write(to:tmp.appendingPathComponent("dma.u64le"),options:.withoutOverwriting)
-                try manifest.write(to:tmp.appendingPathComponent("capture.json"),options:.withoutOverwriting)
-                try evidence.write(to:tmp.appendingPathComponent("evidence.json"),options:.withoutOverwriting)
-                try fs.moveItem(at:tmp,to:target)
-                return target
-            } catch {try? fs.removeItem(at:tmp);throw error}
         }
         var triggerSample:Double {receipt.triggerSample-Double(receipt.leadingBytes/4)}
         // Each bin covers every raw word in its range. This measurement
@@ -268,13 +215,6 @@ enum DeepBuffer {
         }
     }
 
-    static func prepare(at root:URL,bytes:Int=DeepBuffer.bytes) throws {
-        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
-        let space=try root.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity
-        if let space,space<bytes+256*1024*1024 {throw ScopeError("Insufficient disk space for the selected Buffer depth.")}
-    }
-    static func hex(_ digest:SHA256.Digest)->String {digest.map {String(format:"%02x",$0)}.joined()}
-
     // Independent of the file position, for concurrent readers.
     private static func readCircular(_ file:FileHandle,at:Int,count:Int,bytes:Int)throws->Data {
         guard (0..<bytes).contains(at),(1...bytes).contains(count) else {throw invalid}
@@ -367,41 +307,6 @@ enum DeepBuffer {
             try check(reply,index:next,at:0,skip:0)
         }
     }
-    /// Compare two independent hashes for the regions on opposite sides of
-    /// the wrap. A normal file read then sees time increasing from byte zero.
-    struct Writer {
-        private(set) var samples:Data
-        let rotation:Int,bytes:Int
-        private var count=0
-        private var early=SHA256(),late=SHA256()
-        init(rotation:Int,bytes:Int) throws {
-            guard rotation>=0,rotation<bytes,rotation%128==0 else {throw invalid}
-            self.bytes=bytes
-            self.rotation=rotation
-            samples=Data(count:bytes)
-        }
-        mutating func write(_ data:Data)throws {
-            guard data.count<=bytes-count,data.count%8==0 else {throw invalid}
-            let first=min(data.count,max(0,rotation-count))
-            if first>0 {
-                let end=data.prefix(first)
-                late.update(data:end)
-                let offset=bytes-rotation+count
-                samples.replaceSubrange(offset..<(offset+first),with:end)
-            }
-            if first<data.count {
-                let start=data.dropFirst(first)
-                early.update(data:start)
-                let offset=count+first-rotation
-                samples.replaceSubrange(offset..<(offset+start.count),with:start)
-            }
-            count+=data.count
-        }
-        mutating func finish()throws -> (SHA256.Digest,SHA256.Digest) {
-            guard count==bytes else {throw invalid}
-            return (early.finalize(),late.finalize())
-        }
-    }
     static func envelope(_ data:Data,into bins:inout [Bin],_ tiles:inout [PXIeRollingTile],width:Int,divider:Int=1)throws {
         let size=detail*4
         guard data.count%size==0,width>0,detail%width==0 else {throw invalid}
@@ -456,22 +361,15 @@ enum DeepBuffer {
             let split=min(chunk,max(0,bytes-rotation-at))
             if split>0 {early.update(data:data.prefix(split))}
             if split<chunk {late.update(data:data.dropFirst(split))}
-            if (at+chunk)%(bytes/8)==0 {hashes.append(hex(part.finalize()));part=SHA256()}
+            if (at+chunk)%(bytes/8)==0 {hashes.append(RecordStorage.hex(part.finalize()));part=SHA256()}
             if (at+chunk)%(chunk*8)==0 {progress(.checking(Double(at+chunk)/Double(bytes)))}
         }
         // Reject mirrored banks and shorter repeating apertures even if
         // every individual page was a well-formed, correctly aligned DMA.
         guard early.finalize()==expected.0,late.finalize()==expected.1,
               result.count==bins,tiles.count*width==bytes/4,Set(hashes).count==8 else {throw invalid}
-        return (hex(full.finalize()),hashes,result,tiles)
+        return (RecordStorage.hex(full.finalize()),hashes,result,tiles)
     }
-
-    /// The order of the two inputs inside each eight-byte group.
-    static func layout(_ divider:Int)->String {
-        "chronological int16 LE, signed 10-bit << 6, "+(divider==1 ? "CH0[n,n+1] CH1[n,n+1]":"CH0[n] CH1[n] CH0[n+1] CH1[n+1]")
-    }
-    /// Nominal rate, rounded to a whole hertz.
-    static func sampleRate(_ divider:Int)->Int {(5_000_000_000+divider)/(2*divider)}
 
     /// Reopening never arms a device or substitutes today's calibration.
     /// Check the saved table, ordinal, timing and every receipt as at capture.
@@ -502,11 +400,11 @@ enum DeepBuffer {
         let pages=geometry.pages,bytes=geometry.bytes
         let head=PXIeDeepHeaderWords*8,size=(pages+1)*head
         let log=try read("dma.u64le",limit:size)
-        guard log.count==size,hex(SHA256.hash(data:log))==info.logSHA256,
-              hex(SHA256.hash(data:metadata))==info.manifestSHA256 else {throw invalid}
+        guard log.count==size,RecordStorage.hex(SHA256.hash(data:log))==info.logSHA256,
+              RecordStorage.hex(SHA256.hash(data:metadata))==info.manifestSHA256 else {throw invalid}
         let legacy=m.format==legacyFormat,divider=m.divider ?? 1
         guard let position=m.position,m.binding.valid,m.arm.count==34,
-              m.rawBytes==bytes,m.layout==layout(divider),m.sampleRateHz==sampleRate(divider),(!legacy || geometry.points==points),
+              m.rawBytes==bytes,m.layout==RecordStorage.layout(divider),m.sampleRateHz==RecordStorage.sampleRate(divider),(!legacy || geometry.points==points),
               m.pageCount==pages,m.overlapChecks==pages-1,
               (1..<Int(UInt32.max)).contains(m.ordinal),(0...1).contains(m.input),
               (-100...100).contains(m.levelSteps),let width=InputHysteresis(rawValue:m.hysteresis),
@@ -565,60 +463,6 @@ enum DeepBuffer {
         guard hash==m.sha256,blocks==m.blockSHA256 else {throw invalid}
         if cancelled() {throw CancellationError()}
         return Capture(storage:.archive(directory),receipt:m,envelope:overview,tiles:tiles,arm:arm)
-    }
-
-    static func collect(_ arm:LiveRefFrame,table:CalibrationReport,epoch:Int,cancelled:()->Bool,
-                     progress:(Progress)->Void,read:(UInt64)throws->([UInt64],Data),
-                     commit:(UInt64)throws->[UInt64])throws->Capture {
-        guard table.verified,table.sha256==arm.tableSHA256,
-              table.registryID=="0x"+String(arm.settings.id.registryID,radix:16) else {throw invalid}
-        var audit=try Audit(arm,epoch:epoch)
-        let pages=audit.pages,bytes=audit.bytes,points=audit.size.points
-        let id=arm.settings.id
-        var writer=try Writer(rotation:audit.rotation,bytes:bytes)
-        var log=Data()
-        log.reserveCapacity((pages+1)*PXIeDeepHeaderWords*8)
-        progress(.reading(0))
-        for i in 0...pages {
-            if cancelled() {throw CancellationError()}
-            try autoreleasepool {
-                let (reply,page)=try read(ticket(arm.ordinal,i))
-                let data=try audit.append(reply,page:page)
-                try writer.write(data)
-                log.append(page.prefix(PXIeDeepHeaderWords*8))
-            }
-            if i%32==0 || i==pages {progress(.reading(Double(audit.covered)/Double(bytes)))}
-        }
-        if cancelled() {throw CancellationError()}
-        let proof=try commit(ticket(arm.ordinal,pages+1))
-        try audit.commit(proof)
-        let expected=try writer.finish()
-        progress(.checking(0))
-        let (hash,blocks,overview,tiles)=try verify(bytes:bytes,read:{at,n in
-            writer.samples.subdata(in:at..<(at+n))
-        },rotation:audit.rotation,expected:expected,divider:arm.settings.io.divider,
-                                               cancelled:cancelled,progress:progress)
-        let s=arm.settings
-        let divider=s.io.divider
-        let kind=s.position != 500 ? placedFormat:divider==1 ? format:dividedFormat
-        let manifest=Manifest(format:kind,created:Date(),binding:id,
-            sampleRateHz:sampleRate(divider),pointsPerChannel:points,rawBytes:bytes,
-            divider:divider==1 ? nil:divider,layout:layout(divider),
-            input:s.input,rising:s.rising,levelSteps:s.steps,hysteresis:s.hysteresis.rawValue,
-            ordinal:arm.ordinal,pretriggerPercent:Double(s.position)/10,triggerSample:audit.trigger,
-            activeMV:arm.activeMV,rearmMV:arm.rearmMV,calibrationSHA256:arm.tableSHA256 ?? "",
-            scales:arm.scales,arm:arm.header,rolling:arm.rolling,physicalStartByte:audit.rotation,
-            pageCount:pages,overlapChecks:pages-1,witnessByte:audit.witness,
-            maxMasterUS:audit.maximumUS,sha256:hash,blockSHA256:blocks)
-        let json=JSONEncoder()
-        json.outputFormatting=[.prettyPrinted,.sortedKeys]
-        json.dateEncodingStrategy = .iso8601
-        let metadata=try json.encode(manifest)
-        let evidence=Evidence(manifestSHA256:hex(SHA256.hash(data:metadata)),logSHA256:hex(SHA256.hash(data:log)),
-                              table:table,correction:s.correction,commit:proof)
-        if cancelled() {throw CancellationError()}
-        return Capture(storage:.memory(samples:writer.samples,log:log,manifest:metadata,evidence:try json.encode(evidence)),
-                       receipt:manifest,envelope:overview,tiles:tiles,arm:arm)
     }
 }
 

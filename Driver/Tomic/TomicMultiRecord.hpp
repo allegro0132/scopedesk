@@ -5,7 +5,7 @@
 
 // Hardware multi-record acquisition with concurrent DMA streaming.
 //
-// One ARM requests PXIeRecordRingRun records. The FPGA closes a record,
+// One ARM requests up to PXIeRecordRingRun records. The FPGA closes a record,
 // moves to the next onboard slot and waits for the next trigger on its own.
 // Meanwhile engine 2 delivers the timestamp words of every record, and
 // engine 1 reads closed slots one at a time. The slots are reused in a
@@ -36,24 +36,42 @@ struct Geometry {
     LiveDepth depth{};
     SlotRing board{};
     uint32_t points=0,capacity=0;
-    constexpr uint32_t frameBytes() const {return depth.transfer()*8;}
-    constexpr uint32_t visibleBytes() const {return depth.groups()*8;}
+    constexpr uint32_t frameBytes() const {return depth.resident ? PXIeBulkWindowBytes:depth.transfer()*8;}
+    constexpr uint32_t visibleBytes() const {return points*4;}
     constexpr uint32_t extent() const {return depth.tiles==1 ? PXIeWaveBufferBytes:PXIeBulkBufferBytes;}
-    bool make(const liveRef::Choice &c,uint32_t total=maxRun) {
-        if (!c.passiveInput() || c.dual || c.resident || c.holdoff || !c.quarter) return false;
+    static uint32_t length(const liveRef::Choice &c) {
+        return (c.resident ? c.residentGroups:c.depth().groups())*2;
+    }
+    bool make(const liveRef::Choice &c) {
+        return make(c,PXIeRecordRingTotal(length(c),PXIeRecordRingCircular,0));
+    }
+    bool make(const liveRef::Choice &c,uint32_t total) {
+        if (!c.passiveInput() || c.dual || c.holdoff || !c.quarter) return false;
         depth=c.depth();
         if (!depth.valid() || !depth.enabled()) return false;
-        points=depth.groups()*2;
+        points=length(c);
         capacity=PXIeRecordRingCapacity(points);
         const uint32_t span=PXIeRecordRingSpan(points);
         if (!capacity || !span || total>maxRun) return false;
         board={span,PXIeRecordRingSlots(points),total};
+        if (depth.resident) return board.valid() && PXIeRecordRingPaged(points) && visibleBytes()+PXIeRecordGuard*4==span &&
+            total<=PXIeRecordRingTotal(points,PXIeRecordRingCircular,0) &&
+            frameBytes()<=PXIeRecordRingPacketBytes && capacity*PXIeRecordRingPacketBytes==PXIeRecordRingDataBytes;
         // Room for the frame and one whole transfer on both sides of it,
         // even if a wrap inside the slot needs two overlapping reads.
         return board.valid() && 3u*frameBytes()+2048u<=span && visibleBytes()==points*4 &&
             capacity<=PXIeRecordRingReceipts && uint64_t(capacity)*points*4<=PXIeRecordRingDataBytes;
     }
 };
+
+// The only extension to the regular REF request is a number of points.
+// The route and the signed comparator request have already been decoded.
+inline bool selectDepth(liveRef::Choice &choice,uint64_t points) {
+    if (choice.resident || points>UINT32_MAX || !PXIeRecordRingPaged(uint32_t(points)) || choice.tiles!=4) return false;
+    choice.resident=true;
+    choice.residentGroups=uint32_t(points/2);
+    return choice.passiveInput();
+}
 
 // NI k8844 stores each timestamp word by the occurrence of its tag. The
 // START of the next record can arrive before the STOP of the current one.
@@ -94,7 +112,7 @@ struct Timeline {
 struct Plan {
     enum class Issue : uint32_t {none,reference,phase,bounds,lead,trail,center,window};
     uint64_t begin=0,written=0;
-    uint32_t skip=0,parts=0;
+    uint32_t skip=0,parts=0,witnessAt=0;
     fullRate::Slice part[2]{};
 
     static bool split(uint32_t span,uint64_t start,uint32_t size,uint64_t written,
@@ -116,14 +134,16 @@ struct Plan {
         out[1]={0,0,after};
         return true;
     }
-    Issue build(const Geometry &g,const uint64_t (&row)[Timeline::columns],bool digital,uint64_t previous,PXIeTomicTDC t) {
+    Issue build(const Geometry &g,const uint64_t (&row)[Timeline::columns],bool digital,uint64_t previous,PXIeTomicTDC t,
+                uint64_t precedingTrail=UINT64_MAX) {
         using T=Timeline;
         const auto &d=g.depth;
         const uint64_t a=row[T::start]&valueMask,ref=row[T::reference]&valueMask,fine=row[T::phase]&valueMask;
+        const auto minimum=precedingTrail==UINT64_MAX ? d.trail():precedingTrail;
         if (!a || ref<=a || ref!=(row[T::sync]&valueMask) ||
-            (previous && (a<=previous || a-previous<d.trail()))) return Issue::reference;
+            (previous && (a<=previous || a-previous<minimum))) return Issue::reference;
         const uint64_t dt=ref-a;
-        if (dt<d.lead()) return Issue::lead;
+        if (dt<d.lead() || dt>=(uint64_t(1)<<49)) return Issue::lead;
         // STOP counts 64-byte blocks. Compare its low 32 bits, because
         // a wait of more than 27 s was never recorded with this hardware.
         const uint64_t expected=(dt+d.trail())/d.divider,stopped=row[T::stop]&valueMask;
@@ -137,6 +157,20 @@ struct Plan {
             const uint32_t clipped=(raw<t.minCode ? t.minCode:raw>t.maxCode ? t.maxCode:raw)-t.minCode;
             center=((dt*16+((fine>>8)&15))*scale-clipped)/(2*uint64_t(scale)*d.divider);
         }
+        written=(expected+late)*64;
+        if (d.resident) {
+            // On an odd STOP the last half-line can repeat the 64 bytes
+            // 1 KiB earlier. A preceding half-line can be padded too.
+            // Center on REF, keeping both of them outside the payload.
+            const uint64_t span=g.board.span;
+            if (written<span || center<d.residentBefore() || center>=written/8) return Issue::window;
+            const uint64_t first=(written+127)/128*128-span;
+            begin=(center-d.residentBefore())*8;
+            if (begin<first || begin+g.visibleBytes()+256> written) return Issue::center;
+            skip=uint32_t(begin%span)/8;
+            witnessAt=uint32_t(center*8%span)/128*128;
+            return Issue::none;
+        }
         // A trigger at the first permitted tick, moved back by its fine
         // phase, can fall one group before the programmed lead. The frame
         // still has a whole transfer in front of it.
@@ -144,10 +178,63 @@ struct Plan {
         const uint64_t first=center-d.visibleBefore(),aligned=first/16*16;
         skip=uint32_t(first-aligned);
         begin=aligned*8;
-        written=(expected+late)*64;
         return split(g.board.span,begin,g.frameBytes(),written,part,parts) ? Issue::none:Issue::window;
     }
 };
+
+// Read one full slot without ever placing its size in a DMA descriptor.
+// One window per pass through stream(), including a separate short read
+// of the line at REF. Only the next overlap and that line live here.
+struct Pages {
+    static constexpr uint32_t size=PXIeBulkWindowBytes,align=128,check=384;
+    uint32_t index=0,count=0,covered=0,length=0,anchor=0;
+    uint64_t observed=0;
+    bool matched=false;
+    uint8_t tail[check]{},witness[align]{};
+
+    void start(uint32_t span,uint32_t at,uint64_t when) {
+        index=covered=0;
+        count=(span-PXIeStreamOverlap+PXIeBulkBlockBytes-1)/PXIeBulkBlockBytes;
+        length=span;
+        anchor=at;
+        observed=when;
+        matched=false;
+    }
+    uint32_t position(uint32_t page) const {
+        if (!page) {
+            const uint32_t at=anchor>witnessBytes/2 ? anchor-witnessBytes/2:0;
+            return at>length-witnessBytes ? length-witnessBytes:at;
+        }
+        return uint32_t(uint64_t(page-1)*((length-size)/align)/(count-1))*align;
+    }
+    bool checkPage(const uint8_t *data,uint32_t at) {
+        if (!data || index>count || at%align || at!=position(index)) return false;
+        if (!index) {
+            if (anchor<at || anchor+align>at+witnessBytes) return false;
+            __builtin_memcpy(witness,data+(anchor-at),align);
+        } else {
+            const uint32_t end=at+size;
+            if (end>length || end<=covered || at>covered) return false;
+            const uint32_t shared=covered-at;
+            if (index==1 ? shared!=0:(shared<PXIeStreamOverlap || shared>=size ||
+                __builtin_memcmp(tail,data,shared<check ? shared:check))) return false;
+            if (anchor>=covered && anchor<end) {
+                if (matched || anchor+align>end || __builtin_memcmp(witness,data+(anchor-at),align)) return false;
+                matched=true;
+            }
+            if (index<count) {
+                const uint32_t next=position(index+1);
+                if (next<=at || next+PXIeStreamOverlap>end) return false;
+                const uint32_t n=end-next;
+                __builtin_memcpy(tail,data+(next-at),n<check ? n:check);
+            } else if (end!=length || !matched) return false;
+            covered=end;
+        }
+        ++index;
+        return true;
+    }
+};
+static_assert(Pages::size<=PXIeRecordRingPacketBytes && witnessBytes%256==0);
 
 enum class Fault : uint32_t {
     none,context,buffers,command,identity,isolate,select,front,window,master,stream,link,grant,
@@ -171,7 +258,7 @@ struct Report {
     End end=End::none;
     uint32_t faultAt=0,faultValue=0,detail=0,flags=0;
     PXIeRecordRingStatus totals{};
-    uint64_t lastReference=0;
+    uint64_t lastReference=0,lastTrailTicks=0;
     record::Handoff stoppedCount{};
     uint64_t reads=0,writes=0,elapsedUS=0;
     uint32_t transfers=0,witnesses=0,wraps=0,maximumDMA=0,maximumBacklog=0,seekWaits=0,status=0;
@@ -198,15 +285,17 @@ class Session {
     PXIeRecordRingHeader *header;
     // Counters of the current ARM.
     uint32_t total=0,next=0,done=0,parsed=0,prefix=0,granted=0,runFirst=0;
-    // Fill only. Set by STOP: deliver up to here before the card is stopped.
-    uint32_t wanted=0;
-    bool stopping=false;
+    // The acquisition engine has acknowledged STOP. Keep the two DMA
+    // engines available until the last intact record has reached the host.
+    bool sealed=false;
     uint64_t armedAt=0,latchedAt=0,stuckAt=0,lateAt=0,base=0,previous=0;
     // First sight of the last requested record. The FPGA takes no trigger
     // after it, so this time does not count as armed.
     uint64_t completeAt=0;
-    uint32_t sequence=0,runs=0,pulse=0;
-    uint64_t pulseAt=0,closedAt=0;
+    uint32_t sequence=0,packets=0,runs=0,pulse=0;
+    uint64_t pulseAt=0,closedAt=0,stateSince=0;
+    uint32_t lastState=0;
+    Pages pages{};
     bool windowed=false,gated=false,mastered=false,entered=false,configured=false,readout=false,fresh=false;
 
     bool online() const {return !c.lost && __atomic_load_n(c.online,__ATOMIC_ACQUIRE);}
@@ -290,8 +379,10 @@ class Session {
         renew();
         total=g.board.total;
         next=done=parsed=prefix=0;
+        pages.index=lastState=0;
+        __atomic_store_n(&header->progress,uint64_t(0),__ATOMIC_RELEASE);
         stuckAt=lateAt=completeAt=0;
-        fresh=false;
+        sealed=fresh=false;
         runFirst=sequence;
         granted=(total*words+1)*8;
         out.timeline.begin(total,out.timeline.digital);
@@ -314,26 +405,28 @@ class Session {
     }
 
     // k9946 latches a 64-bit byte cursor and the completed-record count.
-    bool latch() {
+    bool latch(const uint64_t *closed=nullptr) {
         const auto &d=out.geometry.depth;
         for (;;) {
             uint64_t raw=0,n=0;
-            if (!c.counts(raw,n)) return fail(Fault::count,uint32_t(r.error));
+            if (closed) n=*closed;
+            else if (!c.counts(raw,n)) return fail(Fault::count,uint32_t(r.error));
             const auto now=c.timer.nowUS();
             // At most one record per programmed aperture. This also rejects
             // the retained count of the previous run directly after an ARM.
             const uint64_t limit=(now-armedAt+20)*157/(d.lead()+d.trail())+2;
+            if (sealed && n!=done) return fail(Fault::count,uint32_t(n));
             if (n>=done && n<=total && n<=limit) {
                 done=uint32_t(n);
                 latchedAt=now;
                 if (done==total && !completeAt) completeAt=now;
                 break;
             }
-            if (done || now-armedAt>1000) return fail(Fault::count,uint32_t(n));
+            if (closed || done || now-armedAt>1000) return fail(Fault::count,uint32_t(n));
             c.timer.pause();
         }
-        if (!c.get(0x201f8,out.status)) return fail(Fault::status);
-        if (out.status&0x100) return fail(Fault::status,out.status);
+        if (!closed && !c.get(0x201f8,out.status)) return fail(Fault::status);
+        if ((out.status&0x100) || (sealed && !record::inputMatches(out.status,0))) return fail(Fault::status,out.status);
         out.totals.triggers=base+done;
         const uint32_t backlog=done-next;
         out.totals.backlog=backlog;
@@ -362,11 +455,33 @@ class Session {
         return true;
     }
     bool observe() {return latch() && collect();}
+    bool seal() {
+        if (sealed) return true;
+        uint32_t state=0;
+        uint64_t raw=0,n=0;
+        if (!c.stopAndCount(state,out.status,raw,n)) return fail(Fault::stop,state);
+        if (!completeAt) completeAt=c.timer.nowUS();
+        // Latch *after* STOP. One more record can have closed since the
+        // preceding read. Never use an incomplete slot or just a REF.
+        if (!latch(&n) || !collect()) return false;
+        if (!record::inputMatches(out.status,0)) return fail(Fault::status,out.status);
+        sealed=fresh=true;
+        out.totals.state=state;
+        out.totals.seen|=1u<<state;
+        __atomic_store_n(&header->progress,pair(state,0),__ATOMIC_RELEASE);
+        return true;
+    }
     // Latch and release the acquisition state. Zero and one mean that
     // the controller stopped by itself. 14 is a slot transition.
     bool healthy() {
+        if (sealed) return stamp.flowing() || fail(Fault::stream);
         if (!c.put(0x20184,0x28) || !c.get(0x201a0,r.state) || !c.put(0x20184,8)) return fail(Fault::state);
-        if (r.state<2 || r.state>16) return fail(Fault::state,r.state);
+        if ((r.state<2 && done!=total) || r.state>16) return fail(Fault::state,r.state);
+        if (out.geometry.depth.resident) {
+            const auto now=c.timer.nowUS();
+            if (lastState!=r.state) {stateSince=now; lastState=r.state;}
+            __atomic_store_n(&header->progress,pair(r.state,uint32_t(now-stateSince)),__ATOMIC_RELEASE);
+        }
         out.totals.state=r.state;
         out.totals.seen|=1u<<r.state;
         return stamp.flowing() || fail(Fault::stream);
@@ -412,7 +527,8 @@ class Session {
     bool fetch(uint32_t slot,uint32_t seek,uint32_t bytes,PXIeRollingDMA *log=nullptr,unsigned index=0) {
         const auto &g=out.geometry;
         renew();
-        if (slot>=g.board.slots || seek%128 || bytes%128 || bytes>wave.capacity()-64 || seek>g.board.span-bytes)
+        if (slot>=g.board.slots || seek%128 || !bytes || bytes%128 || bytes>wave.capacity()-64 ||
+            bytes>g.board.span || seek>g.board.span-bytes)
             return fail(Fault::context);
         const uint32_t from=slot*g.board.span;
         payload::fill(wave.data(),bytes+64);
@@ -477,8 +593,14 @@ class Session {
     }
 
     void overwrite() {
-        const uint32_t half=out.geometry.board.slots/2;
-        uint32_t target=done>half ? done-half:0;
+        // On a stopped writer there is no reason to skip a single
+        // retained slot. Never carry a partial waveform to a new trigger.
+        pages.index=0;
+        const uint32_t slots=out.geometry.board.slots;
+        // Manual STOP may interrupt a write to the oldest slot. It is
+        // unsafe even if only the first line has changed.
+        const uint32_t keep=done==total ? slots:sealed ? slots-1:slots/2;
+        uint32_t target=done>keep ? done-keep:0;
         if (target<=next) target=next+1;
         out.totals.overwritten+=target-next;
         out.totals.backlog=done-target;
@@ -509,18 +631,32 @@ class Session {
         ++out.witnesses;
         return same || fail(Fault::witness,1);
     }
-    bool deliver() {
+    bool page(const Plan &p,uint32_t slot,uint8_t *data,PXIeRecordRingReceipt &x) {
+        if (!pages.index) pages.start(out.geometry.board.span,p.witnessAt,latchedAt);
+        x.page=pages.index;
+        x.pages=pages.count;
+        x.seek=pages.position(x.page);
+        x.overlap=x.page ? pages.covered-x.seek:0;
+        x.written=p.written;
+        x.bytes=x.page ? Pages::size:witnessBytes;
+        if (!fetch(slot,x.seek,x.bytes,&x.dma[0],x.page)) return false;
+        x.dmaUS=uint32_t(x.dma[0].doneUS-x.dma[0].issuedUS);
+        x.readUS=c.timer.nowUS();
+        x.transfers=x.page+1;
+        if (!observe()) return false;
+        fresh=true;
+        if (!out.geometry.board.retains(next,done)) return true;
+        if (!pages.checkPage(wave.data(),x.seek)) return fail(Fault::witness,x.page);
+        __builtin_memcpy(data,wave.data(),x.bytes);
+        if (x.page==x.pages) {
+            x.flags|=PXIeRecordRingWitnessed;
+            ++out.witnesses;
+            pages.index=0;
+        }
+        return true;
+    }
+    bool compact(const Plan &p,uint32_t slot,uint8_t *data,PXIeRecordRingReceipt &x) {
         const auto &g=out.geometry;
-        const uint32_t record=next,slot=g.board.slot(record),place=sequence%g.capacity;
-        const auto observed=latchedAt;
-        Plan p{};
-        const auto issue=p.build(g,out.timeline.row[record],out.timeline.digital,
-            record ? out.timeline.at(record-1,Timeline::reference):previous,b.e.bounds);
-        if (issue!=Plan::Issue::none) return fail(Fault::plan,uint32_t(issue));
-        auto &receipt=const_cast<PXIeRecordRingReceipt&>(*PXIeRecordRingReceiptAt(ring,place));
-        auto *data=const_cast<uint8_t*>(PXIeRecordRingDataAt(ring,g.points,place));
-        __atomic_store_n(&receipt.commit,0u,__ATOMIC_RELEASE);
-        PXIeRecordRingReceipt x{};
         uint32_t at=0;
         for (unsigned i=0;i<p.parts;++i) {
             if (!fetch(slot,p.part[i].seek,g.frameBytes(),&x.dma[i],i)) return false;
@@ -532,24 +668,37 @@ class Session {
         }
         x.readUS=c.timer.nowUS();
         x.transfers=p.parts;
+        x.bytes=g.visibleBytes();
         if (!observe()) return false;
         fresh=true;
+        if (!g.board.retains(next,done)) return true;
+        if (sequence==runFirst || !(sequence%PXIeRecordRingWitness)) {
+            const auto before=out.transfers;
+            if (!witness(p,slot,data)) return false;
+            x.transfers+=out.transfers-before;
+            x.flags|=PXIeRecordRingWitnessed;
+        }
+        return true;
+    }
+    bool deliver() {
+        const auto &g=out.geometry;
+        const uint32_t record=next,slot=g.board.slot(record),place=packets%g.capacity;
+        const auto observed=latchedAt;
+        Plan p{};
+        const auto issue=p.build(g,out.timeline.row[record],out.timeline.digital,
+            record ? out.timeline.at(record-1,Timeline::reference):previous,b.e.bounds,
+            record ? g.depth.trail():out.lastTrailTicks);
+        if (issue!=Plan::Issue::none) return fail(Fault::plan,uint32_t(issue));
+        auto &receipt=const_cast<PXIeRecordRingReceipt&>(*PXIeRecordRingReceiptAt(ring,place));
+        auto *data=const_cast<uint8_t*>(PXIeRecordRingDataAt(ring,g.points,place));
+        __atomic_store_n(&receipt.commit,0u,__ATOMIC_RELEASE);
+        PXIeRecordRingReceipt x{};
+        if (!(g.depth.resident ? page(p,slot,data,x):compact(p,slot,data,x))) return false;
         if (!g.board.retains(record,done)) {
             overwrite();
             return true;
         }
-        const bool first=sequence==runFirst;
-        if (first || !(sequence%PXIeRecordRingWitness)) {
-            const auto before=out.transfers;
-            if (!witness(p,slot,data)) return false;
-            if (!g.board.retains(record,done)) {
-                overwrite();
-                return true;
-            }
-            x.transfers+=out.transfers-before;
-            x.flags|=PXIeRecordRingWitnessed;
-        }
-        if (first) x.flags|=PXIeRecordRingFirst;
+        if (sequence==runFirst) x.flags|=PXIeRecordRingFirst;
         if (p.parts==2) {
             x.flags|=PXIeRecordRingWrapped;
             ++out.wraps;
@@ -559,22 +708,24 @@ class Session {
         x.trigger=base+record;
         x.overwritten=out.totals.overwritten;
         x.armedUS=armedAt;
-        x.observedUS=observed;
+        x.observedUS=g.depth.resident ? pages.observed:observed;
         x.sequence=sequence;
         x.run=runs-1;
         x.record=record;
         x.slot=slot;
         x.skipGroups=p.skip;
         x.backlog=done-record-1;
-        x.bytes=g.visibleBytes();
         x.publishedUS=c.timer.nowUS();
-        ++next;
-        out.totals.backlog=done-next;
-        ++out.totals.published;
+        if (x.page==x.pages) {
+            ++next;
+            ++sequence;
+            out.totals.backlog=done-next;
+            ++out.totals.published;
+        }
         __builtin_memcpy(&receipt,&x,sizeof x);
-        ++sequence;
-        __atomic_store_n(&receipt.commit,sequence,__ATOMIC_RELEASE);
-        PXIeRecordRingPublish(header,sequence);
+        ++packets;
+        __atomic_store_n(&receipt.commit,packets,__ATOMIC_RELEASE);
+        PXIeRecordRingPublish(header,packets);
         return true;
     }
     void report() {
@@ -590,22 +741,22 @@ class Session {
             if (!online()) return fail(Fault::offline);
             const auto now=c.timer.nowUS();
             if (PXIeLiveRefCancelled(control)) {
-                if (!out.filling) {out.end=End::cancelled; return true;}
-                // Every record that was complete when STOP arrived is still
-                // on the card. Deliver those first, with the engine running.
-                if (!stopping) {
-                    if (!fresh && !observe()) return false;
-                    fresh=true;
-                    stopping=true;
-                    wanted=done;
+                const auto action=PXIeRecordRingStopAction(host);
+                if (action==PXIeRecordRingAbort || (!out.filling && action!=PXIeRecordRingKeepClosed)) {
+                    out.end=End::cancelled;
+                    return true;
                 }
-                if (next>=wanted) {out.end=next==total ? End::full:End::cancelled; return true;}
+                if (!seal()) return false;
+                if (next==done) {
+                    out.end=out.filling && done==total ? End::full:End::cancelled;
+                    return true;
+                }
             }
             const auto beat=PXIeRecordRingPulse(host);
             if (beat!=pulse) {pulse=beat; pulseAt=now;}
             if (now-pulseAt>=PXIeRecordRingHeartbeatUS) {out.end=End::abandoned; return true;}
-            if (sequence>=UINT32_MAX-1) {out.end=End::exhausted; return true;}
-            const uint32_t held=sequence-PXIeRecordRingConsumed(host);
+            if (packets>=UINT32_MAX-1) {out.end=End::exhausted; return true;}
+            const uint32_t held=packets-PXIeRecordRingConsumed(host);
             if (held>out.geometry.capacity) return fail(Fault::host,held);
             if (!fresh && !observe()) return false;
             fresh=false;
@@ -617,8 +768,10 @@ class Session {
             const uint32_t indexed=out.timeline.complete(),ready=done<indexed ? done:indexed;
             if (next<ready) {
                 lateAt=0;
-                if (!out.geometry.board.retains(next,done)) {overwrite(); continue;}
                 if (held<out.geometry.capacity) {
+                    // Wait for space before deciding how far to skip.
+                    // A STOP during backpressure can save the entire tail.
+                    if (!out.geometry.board.retains(next,done)) {overwrite(); continue;}
                     idle=0;
                     if (!deliver()) return false;
                     continue;
@@ -635,21 +788,21 @@ class Session {
     bool endRun() {
         out.step=Step::stop;
         renew();
-        uint32_t state=0;
-        uint64_t raw=0,n=0,bytes=0;
-        if (!c.stop(state,false)) return fail(Fault::stop,state);
-        closedAt=completeAt ? completeAt:c.timer.nowUS();
+        uint64_t bytes=0;
+        if (!seal()) return false;
+        closedAt=completeAt;
         out.totals.armedUS+=closedAt-armedAt;
-        if (!c.counts(raw,n) || n<done || n>total) return fail(Fault::count,uint32_t(n));
-        if (!c.get(0x201f8,out.status) || !record::inputMatches(out.status,0)) return fail(Fault::status,out.status);
-        done=uint32_t(n);
         // The last words are already in the stream when STOP is confirmed.
         if (!collect()) return false;
         out.totals.triggers=base+=done;
         out.totals.discarded+=done-next;
         out.totals.backlog=0;
-        if (const auto seen=out.timeline.seen[Timeline::reference])
+        if (const auto seen=out.timeline.seen[Timeline::reference]) {
             previous=out.lastReference=out.timeline.at(seen-1,Timeline::reference);
+            // STOP can interrupt a new post-trigger region. Retain its
+            // REF for monotonicity, without asserting an unwritten tail.
+            out.lastTrailTicks=seen<=done ? out.geometry.depth.trail():0;
+        }
         if (!stamp.drain() || stamp.drainError) return fail(Fault::drain,2);
         if (!stamp.halt(bytes) || bytes>granted) return fail(Fault::halt,uint32_t(bytes));
         const bool whole=done==total && next==total;
@@ -669,10 +822,9 @@ class Session {
         c.pending=true;
         if (!c.put(0x20184,1) || !c.put(0x20184,8)) return false;
         c.timer.delayUS(500);
-        if (!c.stop(state,false) || !c.counts(raw,n) || n || raw%8 || (raw && raw<64) ||
-            raw>=uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride || !c.get(0x201f8,out.status) ||
+        if (!c.stopAndCount(state,out.status,raw,n,true) || n || raw%8 || (raw && raw<64) ||
+            raw>=uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride ||
             !record::inputMatches(out.status,0)) return false;
-        r.flags|=record::stopped;
         out.stoppedCount={raw,0,false,true,false};
         return true;
     }
@@ -750,10 +902,10 @@ public:
         const uint32_t policy=control ? __atomic_load_n(&host->policy,__ATOMIC_ACQUIRE):0;
         const uint32_t limit=control ? __atomic_load_n(&host->limit,__ATOMIC_RELAXED):0;
         out.filling=policy==PXIeRecordRingFill;
-        const uint32_t records=PXIeRecordRingTotal(choice.depth().groups()*2,policy,limit);
+        const uint32_t records=PXIeRecordRingTotal(Geometry::length(choice),policy,limit);
         // Tests shorten a circular run. The FPGA count of Fill is the limit.
         if (!ring || !control || !c.online || !cal || !cal->ok() || !records ||
-            !out.geometry.make(choice,out.filling ? records:run) ||
+            !out.geometry.make(choice,out.filling || run==maxRun ? records:run) ||
             !r.begin() || PXIeRecordRingConsumed(host) || PXIeLiveRefCancelled(control)) {
             fail(Fault::context);
             return;
@@ -773,6 +925,7 @@ public:
             return;
         }
         previous=out.lastReference=book.lastReference;
+        out.lastTrailTicks=book.lastTrailTicks;
         out.stoppedCount=r.handoff;
         out.timeline.digital=e.io.coarse();
         __builtin_memset(ring,0,PXIeRecordRingDataOffset);
@@ -786,9 +939,11 @@ public:
         h.boardSlots=g.board.slots;
         h.boardSpan=g.board.span;
         h.divider=g.depth.divider;
-        // Compact records only. The longest needs 7185 ticks per divider step.
         h.leadTicks=uint32_t(g.depth.lead());
         h.trailTicks=uint32_t(g.depth.trail());
+        h.leadHigh=uint32_t(g.depth.lead()>>32);
+        h.trailHigh=uint32_t(g.depth.trail()>>32);
+        h.depthProtocol=g.depth.resident ? PXIeRecordRingDepthProtocol:0;
         h.eventWords=out.timeline.digital ? 4:5;
         h.policy=policy;
         h.total=g.board.total;
@@ -799,6 +954,7 @@ public:
         h.maxCode=e.bounds.maxCode;
         h.beganUS=began;
         h.priorReference=book.lastReference;
+        h.priorTrailTicks=book.lastTrailTicks;
         h.version=PXIeRecordRingProtocol;
         h.signature=PXIeRecordRingSignature;
         PXIeRecordRingSetPhase(header,PXIeRecordRingArming);
@@ -822,6 +978,10 @@ public:
                 while (more && beginRun()) {
                     PXIeRecordRingSetPhase(header,PXIeRecordRingRunning);
                     more=stream() && endRun() && out.end==End::none;
+                    if (more && PXIeLiveRefCancelled(control)) {
+                        out.end=End::cancelled;
+                        break;
+                    }
                 }
             }
             close();
@@ -848,10 +1008,11 @@ inline bool commit(liveRef::Journal &book,const liveRef::Choice &choice,Report &
     book.pending=true;
     book.pairStamp=book.pinPairStamp=false;
     book.stopped=x.stoppedCount;
-    book.acceptedBus=book.busListener=0;
-    book.diagnosticBus=false;
-    book.busReadyUS=0;
-    if (x.lastReference) book.lastReference=x.lastReference;
+    book.forgetBus();
+    if (x.lastReference) {
+        book.lastReference=x.lastReference;
+        book.lastTrailTicks=x.lastTrailTicks;
+    }
     return x.committed=true;
 }
 // Counters and fault codes only. No bus address is ever part of a reply.

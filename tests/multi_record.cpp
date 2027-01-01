@@ -12,12 +12,13 @@ struct Setup {
     unsigned tiles=1,quarter=2,divider=1,level=0,input=0,rising=1;
     uint32_t io=0;
     // Free position in 1/1000 of the record. Needs quarter 4.
-    unsigned permille=0;
+    unsigned permille=0,points=0;
     lr::Choice choice(uint32_t ordinal) const {
         lr::Choice c{ordinal,pxieInputSetpoint(1000,int(level),input,rising,PXIeStampAPI),tiles,false,true,true,false,quarter};
         c.io=io;
         c.divider=divider;
         c.permille=permille;
+        if (points) assert(multi::selectDepth(c,points));
         return c;
     }
 };
@@ -31,10 +32,14 @@ struct Run {
     lr::Choice choice{};
     PXIeTomicTDC tdc{80,180};
     // Host behaviour.
-    uint32_t taken=0,stopAfter=20;
+    uint32_t taken=0,packets=0,stopAfter=20,partial=0,aborted=0;
+    uint64_t assembling=UINT64_MAX;
     uint64_t hostEveryUS=400,nextHost=0,stopAtUS=UINT64_MAX,stallFrom=UINT64_MAX,stallTo=0;
     std::function<void(const PXIeRecordRingReceipt&,const uint8_t*)> log;
-    bool beats=true,badAck=false;
+    bool beats=true,badAck=false,stopInTail=false;
+    uint32_t packetStop=UINT32_MAX;
+    uint32_t stopAction=0,stopAtRecord=UINT32_MAX;
+    uint64_t abortAtUS=UINT64_MAX;
     uint64_t lastTrigger=UINT64_MAX,lastOverwritten=0;
     uint32_t firsts=0,witnesses=0,wraps=0,maximumBacklog=0;
     unsigned waveFail=0,stampFail=0,waveCorrupt=0;
@@ -58,6 +63,8 @@ struct Run {
         multi::Geometry g;
         assert(choice.passiveInput() && g.make(choice));
         bus.divider=s.divider;
+        bus.fullSlot=choice.resident;
+        total=g.board.total;
         bus.span=g.board.span;
         bus.slots=g.board.slots;
         bus.lead=g.depth.lead();
@@ -74,7 +81,38 @@ struct Run {
     void take(uint32_t s) {
         const auto *h=header();
         const auto &x=*PXIeRecordRingReceiptAt(ring(),s%h->capacity);
-        assert(x.sequence==s && x.commit==s+1 && x.bytes==h->points*4 && x.slot==x.record%h->boardSlots);
+        assert(x.sequence==taken && x.commit==s+1 && x.slot==x.record%h->boardSlots);
+        const auto *data=PXIeRecordRingDataAt(ring(),h->points,s%h->capacity);
+        const auto &r=bus.record(x.run+1,x.record);
+        if (bus.fullSlot) {
+            assert(h->depthProtocol==PXIeRecordRingDepthProtocol && h->capacity==8 && x.pages>=3 && x.page<=x.pages &&
+                   h->points==setup.points && x.written==r.blocks*64 && h->boardSpan==h->points*4+1152);
+            assert((uint64_t(h->leadHigh)<<32|h->leadTicks)==bus.lead &&
+                   (uint64_t(h->trailHigh)<<32|h->trailTicks)==bus.trail);
+            if (!x.page) {
+                if (partial) {assert(assembling<x.trigger);++aborted;}
+                assembling=x.trigger;
+                partial=0;
+            }
+            assert(x.page==partial++ && x.trigger==assembling);
+            const uint64_t end=(r.blocks+1)/2*128;
+            const unsigned span=h->boardSpan;
+            const auto first=(center(r)-choice.depth().residentBefore())*8;
+            assert(first>=end-span && first+h->points*4<=end-128);
+            assert(x.skipGroups==first%span/8 && x.seek%128==0 && x.seek+x.bytes<=span &&
+                   x.bytes==(x.page ? PXIeBulkWindowBytes:PXIeWaveBytes) &&
+                   PXIeRollingDMAValid(&x.dma[0],x.page,x.bytes,x.armedUS,x.readUS,29999));
+            for (uint32_t i=0;i<x.bytes;i+=8) {
+                const uint64_t logical=end-span+(x.seek+i+uint64_t(span)-end%span)%span;
+                const uint64_t offset=logical>=end-64 ? 1024:logical>=end-128 ? 64:0;
+                assert(payload::read(data+i)==MultiBus::sample(x.run+1,x.record,(logical-offset)/8));
+            }
+            if (log) log(x,data);
+            if (x.page<x.pages) return;
+            assert(x.seek+x.bytes==span && (x.flags&PXIeRecordRingWitnessed));
+            partial=0;
+        }
+        ++taken;
         assert(lastTrigger==UINT64_MAX || x.trigger>lastTrigger);
         assert(x.overwritten>=lastOverwritten);
         // A step of the trigger number is always explained by the counter.
@@ -82,23 +120,22 @@ struct Run {
         if (x.overwritten==lastOverwritten) assert(x.trigger==before);
         lastTrigger=x.trigger;
         lastOverwritten=x.overwritten;
-        const auto &r=bus.record(x.run+1,x.record);
         constexpr uint64_t mask=multi::valueMask;
         assert((x.event[0]&mask)==r.start && (x.event[1]&mask)==r.reference && (x.event[2]&mask)==r.reference);
         assert(bool(x.event[3])!=bus.digital && x.armedUS<=x.observedUS && x.observedUS<=x.readUS && x.readUS<=x.publishedUS);
+        firsts+=(x.flags&PXIeRecordRingFirst)!=0;
+        witnesses+=(x.flags&PXIeRecordRingWitnessed)!=0;
+        maximumBacklog=std::max(maximumBacklog,x.backlog);
+        if (bus.fullSlot) return;
         const uint64_t middle=center(r),first=middle-choice.depth().visibleBefore();
-        assert(x.skipGroups==first%16);
-        const auto *data=PXIeRecordRingDataAt(ring(),h->points,s%h->capacity);
+        assert(x.skipGroups==first%16 && x.bytes==h->points*4);
         for (uint32_t i=0;i<x.bytes/8;++i)
             assert(payload::read(data+8*i)==MultiBus::sample(x.run+1,x.record,first+i));
         const unsigned parts=x.flags&PXIeRecordRingWrapped ? 2:1;
         assert(x.transfers>=parts && (x.flags&PXIeRecordRingWitnessed ? x.transfers>parts:x.transfers==parts));
         for (unsigned i=0;i<parts;++i)
             assert(PXIeRollingDMAValid(&x.dma[i],i,choice.depth().transfer()*8,x.armedUS,x.readUS,29999));
-        firsts+=(x.flags&PXIeRecordRingFirst)!=0;
-        witnesses+=(x.flags&PXIeRecordRingWitnessed)!=0;
         wraps+=parts==2;
-        maximumBacklog=std::max(maximumBacklog,x.backlog);
         if (log) log(x,data);
     }
     void host() {
@@ -108,13 +145,14 @@ struct Run {
         const auto *h=header();
         if (h->signature!=PXIeRecordRingSignature) return;
         if (beats) PXIeRecordRingBeat(counters());
-        if (now>=stopAtUS) stop();
+        if (now>=stopAtUS || bus.done>=stopAtRecord || (stopInTail && bus.state==MultiBus::post)) stop();
+        if (now>=abortAtUS) PXIeRecordRingOnStop(counters(),PXIeRecordRingAbort);
         if (now>=stallFrom && now<stallTo) return;
         const auto ready=PXIeRecordRingProduced(h);
-        assert(ready-taken<=h->capacity);
-        while (taken!=ready) take(taken++);
-        PXIeRecordRingAcknowledge(counters(),badAck && taken ? taken+h->capacity+1:taken);
-        if (taken>=stopAfter) stop();
+        assert(ready-packets<=h->capacity);
+        while (packets!=ready) take(packets++);
+        PXIeRecordRingAcknowledge(counters(),badAck && packets ? packets+h->capacity+1:packets);
+        if (taken>=stopAfter || packets>=packetStop) stop();
     }
     void stop() {
         if (!PXIeLiveRefCancelled(control())) doneAtStop=bus.done;
@@ -124,6 +162,7 @@ struct Run {
         bus.host=[this]() {host();};
         bus.expectedRun=total;
         PXIeRecordRingChoose(counters(),policy,limit);
+        PXIeRecordRingOnStop(counters(),stopAction);
         MultiBus::Backend waves(bus),stamps(bus);
         waves.failAt=waveFail;
         stamps.failAt=stampFail;
@@ -135,7 +174,7 @@ struct Run {
         bus.host=nullptr;
         if (header()->signature!=PXIeRecordRingSignature) explain();
         assert(header()->signature==PXIeRecordRingSignature);
-        if (bus.live && !bus.gone) while (taken!=PXIeRecordRingProduced(header())) take(taken++);
+        if (bus.live && !bus.gone) while (packets!=PXIeRecordRingProduced(header())) take(packets++);
         assert(out->finished);
         if (out->retained) for (auto *m:bus.maps) m->prepared=false; // kept by the driver object
     }
@@ -335,13 +374,19 @@ static void fixture(AnalogCal cal,const char *path) {
     f.permille=1000;
     g.tiles=16;g.divider=25;
     h.tiles=4;h.permille=333;h.divider=2500;
+    Setup full,slow,pin;
+    full.tiles=4;full.points=1u<<18;
+    slow=h;slow.points=1u<<20;slow.permille=1000;
+    pin=d;pin.tiles=4;pin.points=1u<<19;
     // Plain, wrapped slots, a prior reference, a pin trigger, records lost
     // on the card behind a slow host, and two software arms. Then the
     // same engine stops by itself: when full, after one, and early.
     const Shot shots[]={{a,300,200,400,0},{b,5200,60,400,0},{c,2000,24,400,MultiBus::tickOrigin-9000000},
         {d,900,40,400,0},{e,40,200,60000,0},{a,10,9000,400,0},{c,90,0,9000,0,true,512},{b,700,0,400,0,true,1},{a,20,70,400,0,true},
         // Free positions: the end, the start, and between.
-        {f,300,70,400,0},{g,2300,24,400,0},{h,130000,24,400,0}};
+        {f,300,70,400,0},{g,2300,24,400,0},{h,130000,24,400,MultiBus::tickOrigin-1000},
+        {full,800,0,400,0,true,5},{slow,1000,0,400,0,true,2},
+        {pin,2000,0,400,0,true,3},{full,20,4,100,0}};
     write(uint64_t(std::size(shots)));
     uint32_t ordinal=7;
     for (const auto &x:shots) {
@@ -349,8 +394,10 @@ static void fixture(AnalogCal cal,const char *path) {
         lr::Journal book{};
         book.ordinal=ordinal-1;
         book.lastReference=x.prior;
+        if (x.prior) book.lastTrailTicks=1553;
         r.bus.periodUS=x.period;
         r.hostEveryUS=x.hostUS;
+        if (x.s.points && !x.fills) {r.stallFrom=88200;r.stallTo=336000;}
         if (x.fills) r.fill(x.limit);
         if (x.records) r.stopAfter=x.records;
         std::vector<uint8_t> samples;
@@ -358,6 +405,7 @@ static void fixture(AnalogCal cal,const char *path) {
             const auto *raw=reinterpret_cast<const uint8_t*>(&q);
             samples.insert(samples.end(),raw,raw+sizeof q);
             samples.insert(samples.end(),data,data+q.bytes);
+            if (x.s.points) samples.resize(samples.size()+PXIeRecordRingPacketBytes-q.bytes);
         };
         r.run(cal,book);
         r.finished(x.fills && !x.records ? End::full:End::cancelled);
@@ -365,7 +413,8 @@ static void fixture(AnalogCal cal,const char *path) {
         assert(committed && r.totals().published==r.taken && r.taken);
         uint64_t reply[PXIeRecordRingWords]{};
         multi::encode(*r.out,Run::registry,r.choice.token(),reply);
-        const uint64_t about[]={x.s.tiles,x.s.quarter,x.s.divider,x.s.level,x.s.input,x.s.rising,x.s.io,ordinal,x.prior,r.taken,r.policy,r.limit,x.s.permille};
+        const uint64_t about[]={x.s.tiles,x.s.quarter,x.s.divider,x.s.level,x.s.input,x.s.rising,x.s.io,
+            ordinal,x.prior,r.taken,r.policy,r.limit,x.s.permille,r.packets,x.s.points};
         write(about);write(reply);
         file.write(reinterpret_cast<const char*>(r.ring()),PXIeRecordRingReceiptOffset);
         file.write(reinterpret_cast<const char*>(samples.data()),std::streamsize(samples.size()));
@@ -417,14 +466,201 @@ static bool compare() {
     return std::feof(stdin);
 }
 
+// Change both the depth and time base on the same card. The first
+// START of a new request must be checked against the preceding request.
+static void changeRateAfterStop(const AnalogCal &cal) {
+    lr::Journal book{};
+    Setup fast,slow;
+    slow.tiles=4;
+    slow.points=1u<<18;
+    slow.divider=2500;
+    slow.quarter=1;
+    Run a(fast);
+    a.fill(1);
+    a.run(cal);
+    a.finished(End::full);
+    assert(multi::commit(book,a.choice,*a.out) && book.lastTrailTicks==a.bus.trail);
+
+    Run b(slow,2);
+    b.fill(1);
+    b.bus.warm=true;
+    b.bus.ns=a.bus.ns;
+    b.bus.retainedRaw=book.stopped.raw;
+    b.run(cal,book);
+    b.finished(End::full);
+    assert(b.header()->priorTrailTicks==a.bus.trail &&
+           b.bus.record(1,0).start-book.lastReference<b.bus.trail);
+    assert(multi::commit(book,b.choice,*b.out) && book.lastTrailTicks==b.bus.trail);
+
+    // Cancel after REF but before the ~197 ms post-trigger interval
+    // finishes. Preserve that REF without inventing a completed tail.
+    Run partial(slow,3);
+    partial.bus.warm=true;
+    partial.bus.ns=b.bus.ns;
+    partial.bus.retainedRaw=book.stopped.raw;
+    partial.stopAction=PXIeRecordRingKeepClosed;
+    partial.stopInTail=true;
+    partial.run(cal,book);
+    partial.finished();
+    assert(!partial.taken && !partial.totals().triggers && !partial.totals().discarded &&
+           partial.out->lastReference>book.lastReference && !partial.out->lastTrailTicks);
+    assert(multi::commit(book,partial.choice,*partial.out) && !book.lastTrailTicks);
+
+    Run again(slow,4);
+    again.fill(1);
+    again.bus.warm=true;
+    again.bus.ns=partial.bus.ns;
+    again.bus.retainedRaw=book.stopped.raw;
+    again.run(cal,book);
+    again.finished(End::full);
+    assert(!again.header()->priorTrailTicks && again.bus.record(1,0).start>book.lastReference &&
+           again.bus.record(1,0).start-book.lastReference<again.bus.trail);
+    assert(multi::commit(book,again.choice,*again.out) && book.lastTrailTicks==again.bus.trail);
+    puts("Multi-record: fast to slow, STOP inside a slow tail and immediate rearm passed");
+}
+
+static void fullSlots(const AnalogCal &cal,bool large) {
+    changeRateAfterStop(cal);
+    Setup s;
+    s.tiles=4;
+    auto c=s.choice(1);
+    for (uint64_t n:{0ull,65536ull,1ull<<17,(1ull<<18)+2,1ull<<29,1ull<<30,(1ull<<32)+(1ull<<20)})
+        assert(!multi::selectDepth(c,n));
+    c.tiles=16;
+    assert(!multi::selectDepth(c,1u<<18));
+    for (unsigned bits=18;bits<=29;++bits) {
+        s.points=bits==29 ? uint32_t(PXIeRecordMaxPoints):1u<<bits;
+        const unsigned span=s.points*4+1152;
+        const unsigned n=(2ull<<30)/span;
+        assert(PXIeRecordRingSlots(s.points)==n && !PXIeRecordRingSlotsOf(s.points,512));
+        assert(PXIeRecordRingTotal(s.points,PXIeRecordRingCircular,0)==(n==1 ? 1:n*2) &&
+               PXIeRecordRingTotal(s.points,PXIeRecordRingFill,0)==n &&
+               !PXIeRecordRingTotal(s.points,PXIeRecordRingFill,n+1));
+        for (unsigned rate=1;rate<=2500;++rate) if (pxieTriggerDivider(rate)) {
+            s.divider=rate;
+            for (unsigned place:{0u,1u,333u,500u,995u,1000u}) {
+                s.quarter=place==500 ? 2:4;
+                s.permille=place==500 ? 0:place;
+                multi::Geometry g;
+                assert(g.make(s.choice(1)) && g.board.slots==n && g.board.span==span);
+                const uint64_t lead=g.depth.lead(),trail=g.depth.trail();
+                assert(lead+trail==uint64_t(span/64)*rate);
+                assert(lead>=(256u+10)*rate && trail>=(256u+8)*rate);
+                const uint64_t dt=lead+rate*15u,stop=(dt+trail)/rate;
+                uint64_t row[]={100,100+dt,100+dt,((100+dt)<<12)|133,stop};
+                multi::Plan p{};
+                assert(p.build(g,row,false,0,{80,180})==multi::Plan::Issue::none &&
+                       p.written==stop*64 && p.skip==199 && p.witnessAt+128<=g.board.span);
+                // Previous REF is 99 ticks before START. A fresh arm
+                // compares against that request, not the new depth.
+                assert(p.build(g,row,false,1,{80,180},99)==multi::Plan::Issue::none);
+                assert(p.build(g,row,false,1,{80,180},100)==multi::Plan::Issue::reference);
+                assert(p.build(g,row,false,100,{80,180},0)==multi::Plan::Issue::reference);
+                assert(p.build(g,row,false,1,{80,180})==multi::Plan::Issue::reference);
+                for (unsigned extra=0;extra<=8;++extra) {
+                    row[4]=stop+extra;
+                    assert(p.build(g,row,false,0,{80,180})==multi::Plan::Issue::none);
+                    const auto tail=(row[4]+1)/2*128;
+                    assert(p.begin>=tail-span && p.begin+g.visibleBytes()+256<=row[4]*64);
+                }
+                row[4]=stop+9;
+                assert(p.build(g,row,false,0,{80,180})==multi::Plan::Issue::trail);
+            }
+        }
+        multi::Pages scan;
+        scan.start(span,span-128,0);
+        assert(scan.position(0)+PXIeWaveBytes==scan.length && scan.position(1)==0);
+        for (unsigned i=1;i<scan.count;++i) {
+            const auto a=scan.position(i),b=scan.position(i+1);
+            assert(a<b && !(b%128) && a+PXIeBulkBlockBytes>=b);
+        }
+        assert(scan.position(scan.count)+scan.size==scan.length);
+    }
+    s.quarter=2;s.permille=0;s.points=1<<18;s.divider=1;
+    for (unsigned d:{1u,15u,2500u}) {
+        s.divider=d;
+        Run r(s);
+        r.bus.periodUS=1000;
+        r.fill(3);r.run(cal);r.finished(End::full);
+        assert(r.taken==3 && r.packets==12 && r.witnesses==3);
+    }
+    s.divider=1;
+    // Stop during a read. An older circular reader may disconnect at
+    // once. New readers keep consuming through the last complete record.
+    for (bool fill:{true,false}) for (bool keep:{true,false}) {
+        Run r(s);
+        if (fill) r.fill();
+        if (keep) r.stopAction=PXIeRecordRingKeepClosed;
+        r.bus.periodUS=400;
+        r.bus.bytesPerNS=0.25;
+        r.hostEveryUS=100;
+        r.packetStop=2;
+        r.run(cal);r.finished();
+        assert(r.packets && ((fill || keep) ? r.taken>=2 && !r.partial && !r.totals().discarded &&
+               r.lastTrigger+1==r.totals().triggers:!r.taken && r.partial));
+    }
+    {
+        // An opt-in can be revoked after STOP, e.g. decoder fault with
+        // a full CPU ring. Don't wait for a 5-second host timeout.
+        Run r(s);
+        r.stopAction=PXIeRecordRingKeepClosed;
+        r.stallFrom=0;r.stallTo=UINT64_MAX;
+        r.stopAtRecord=50;r.stopAfter=UINT32_MAX;
+        r.bus.periodUS=500;
+        r.abortAtUS=400000;
+        r.run(cal);r.finished();
+        assert(r.totals().discarded && r.totals().triggers>=50 && r.bus.nowUS()<500000 &&
+               r.totals().armedUS<100000 && r.packets==PXIeRecordRingCapacity(s.points));
+    }
+    {
+        Run r(s);
+        r.bus.periodUS=20;
+        r.hostEveryUS=100;
+        r.stallFrom=88200;r.stallTo=336000;
+        r.stopAfter=5;
+        r.run(cal);r.finished();
+        assert(r.aborted && r.totals().overwritten && r.taken>=5);
+    }
+    {
+        Run r(s);
+        r.total=3;r.stopAfter=7;r.bus.periodUS=1000;
+        r.run(cal);r.finished();
+        assert(r.firsts==3 && r.totals().runs==3);
+    }
+    if (large) {
+        s.points=PXIeRecordMaxPoints;
+        Run r(s);
+        r.stopAfter=2;r.bus.periodUS=1000;
+        r.run(cal);r.finished();
+        assert(r.taken==2 && r.totals().runs>=2 && r.witnesses==2 && r.totals().gapUS>0);
+        Run tail(s);
+        tail.stopAction=PXIeRecordRingKeepClosed;
+        tail.packetStop=30;tail.bus.periodUS=1000;
+        tail.run(cal);tail.finished();
+        assert(tail.taken==1 && tail.witnesses==1 && tail.totals().runs==1 &&
+               !tail.partial && !tail.totals().discarded && !tail.totals().overwritten);
+        Run slow(s);
+        slow.setup.divider=slow.choice.divider=slow.bus.divider=2500;
+        slow.bus.lead=slow.choice.depth().lead();
+        slow.bus.trail=slow.choice.depth().trail();
+        slow.stopAtUS=121000;
+        slow.run(cal);slow.finished();
+        assert(!slow.taken && !slow.packets && slow.header()->leadHigh && slow.header()->trailHigh);
+        puts("Multi-record: two complete 2 GiB slots with a rearm, high clock words and prefill STOP passed");
+    }
+    puts("Multi-record: all 12 full-slot depths x 17 rates, overlap, lapped reads, rearm and drain passed");
+}
+
 int main(int argc,char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--compare")) return compare() ? 0:1;
     const auto cal=calibration();
+    if (argc==2 && !std::strcmp(argv[1],"--full")) {fullSlots(cal,true);return 0;}
     if (argc==3 && !std::strcmp(argv[1],"--fixture")) {
         fixture(cal,argv[2]);
         return 0;
     }
     assert(argc==1);
+    fullSlots(cal,false);
     timelines();
     plans();
     retention();
@@ -449,6 +685,25 @@ int main(int argc,char **argv) {
         ++cases;
     }
     assert(shared>1000000);
+    {
+        // Pausing consumption must not make the controller keep acquiring
+        // after STOP. Freeze mid-turn, including the case where the oldest
+        // slot is partially rewritten. Read every other intact slot.
+        for (auto cut:{10u,8500u,12288u}) {
+            Setup s;
+            Run r(s);
+            r.stopAction=PXIeRecordRingKeepClosed;
+            r.bus.periodUS=40;r.hostEveryUS=25;
+            r.stallFrom=0;r.stallTo=750000;
+            r.stopAfter=UINT32_MAX;r.stopAtRecord=cut;
+            r.run(cal);r.finished();
+            const auto &t=r.totals();
+            assert(r.doneAtStop>=cut && r.doneAtStop<=cut+32 && t.triggers>=r.doneAtStop && t.triggers<=r.doneAtStop+4 && !t.discarded && t.runs==1 &&
+                   r.lastTrigger+1==t.triggers && t.armedUS<600000);
+            if (cut<=r.bus.slots) assert(!t.overwritten && t.published==t.triggers);
+            else assert(t.published==PXIeRecordRingCapacity(4096)+r.bus.slots-(cut!=r.total) && t.overwritten);
+        }
+    }
     printf("Multi-record: %u geometries, all samples equal, %llu KiB read while the card stayed armed\n",cases,shared/1024);
 
     for (uint32_t io:{pxieLiveIOKey(PXIeFrontPFI0,0,0,0,0),pxieLiveIOKey(PXIeFrontPFI1,0,0,0,0),pxieLiveIOKey(PXIeFrontTRIG,0,0,0,0)}) {

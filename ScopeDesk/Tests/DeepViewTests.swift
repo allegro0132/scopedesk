@@ -32,8 +32,8 @@ import SwiftUI
             timing:AnalogTiming(digitalStart:100,reference:200_000),header:[UInt64](repeating:0,count:34),
             bytes:Data(),tableSHA256:String(repeating:"0",count:64))
         let manifest=DeepBuffer.Manifest(format:"ScopeDesk.DeepBuffer."+(at != 500 ? "4":divider==1 ? "2":"3"),created:Date(timeIntervalSince1970:0),binding:id,
-            sampleRateHz:DeepBuffer.sampleRate(divider),pointsPerChannel:points,rawBytes:points*4,
-            divider:divider==1 ? nil:divider,layout:DeepBuffer.layout(divider),
+            sampleRateHz:RecordStorage.sampleRate(divider),pointsPerChannel:points,rawBytes:points*4,
+            divider:divider==1 ? nil:divider,layout:RecordStorage.layout(divider),
             input:0,rising:true,levelSteps:16,hysteresis:s.hysteresis.rawValue,ordinal:ordinal,pretriggerPercent:Double(at)/10,
             triggerSample:Double(trigger),activeMV:40,rearmMV:15,calibrationSHA256:"",scales:scales,arm:arm.header,
             rolling:nil,physicalStartByte:0,pageCount:0,overlapChecks:0,witnessByte:0,maxMasterUS:0,sha256:"",blockSHA256:[])
@@ -294,7 +294,7 @@ import SwiftUI
         // A short record: the next position is relative to the captured edge.
         let short=DeskModel()
         let page=try LiveRefDisplay(first.frame(first:0),enabled:false).canvasFrame()
-        precondition(short.hardwareTriggerFraction(0.25)==0.25 && page.count==DeepBuffer.detail)
+        precondition(short.hardwareTriggerFraction(0.25)==0.25 && page.count==RecordStorage.detail)
         print("Deep canvas: 6 tile widths, 8 zooms, both ends, marker, cursors, rearm, three divided rates, math, correction, spectrum, AutoScale, five trigger positions, restore and damage passed")
     }
     static func render(_ folder:URL) async throws {

@@ -251,13 +251,14 @@ int main(int argc,char **argv) {
     }
     // The stopped ring. Every setting stays whole ticks inside it.
     for (unsigned bits=17;bits<=28;++bits) for (unsigned place=0;place<=1000;++place) for (unsigned k:{1u,15u,2500u}) {
-        const unsigned groups=1u<<bits,ticks=groups/8;
+        const unsigned groups=bits==28 ? PXIeRecordMaxPoints/2:1u<<bits,ticks=groups/8;
         const bool preset=place==250 || place==500 || place==750;
         const Depth d{4,preset ? place/250:4,k,true,groups,preset ? 0:place};
         uint64_t at=(uint64_t(ticks)*place*2+1000)/2000;
-        at=at<256 ? 256:at>ticks-256 ? ticks-256:at;
-        assert(d.valid() && d.residentBefore()==at*8 && d.lead()==at*k && d.lead()+d.trail()==uint64_t(ticks)*k);
-        assert(d.fillUS()+uint64_t(d.tailUS())+PXIeLiveRefHoldUS+20000+d.driftUS()<UINT32_MAX);
+        const unsigned tail=256;
+        at=at<256 ? 256:at>ticks-tail ? ticks-tail:at;
+        assert(d.valid() && d.residentBefore()==at*8 && d.lead()==(at+10)*k && d.lead()+d.trail()==uint64_t(ticks+18)*k);
+        assert(d.fillUS()+uint64_t(d.tailUS())<=536870913u);
         assert(k>1 || (d.fillUS()<=214747 && d.tailUS()<=214747));
     }
     printf("Live REF: %u compact frame boundaries, nine presets, %u free positions and STOP bounds passed\n",examined,placed);

@@ -44,7 +44,7 @@ int main(int argc,char **argv) {
             (n>=PXIeCalibrationFirst && n<PXIeCalibrationFirst+PXIeCalibrationPages);
         const bool route=
 #ifdef PXIE_FLEET
-            n==PXIeDeepArm || n==PXIeDeepNext || n==PXIeDeepCommit || n==PXIeMultiRecord ||
+            n==PXIeMultiRecord ||
             n==PXIeLiveRef || n==PXIeLiveRefSelfTest || n==PXIeClockInput || n==PXIeBoardTemperature || n==PXIePanelOutput || n==PXIeADCTone || n==PXIeADCMap ||
             n==PXIeADCToneBurst || n==PXIeADCTonePage || n==PXIeLivePhase || n==PXIeSyncPulse ||
 #endif

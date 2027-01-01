@@ -8,42 +8,15 @@
 namespace topaz::analog::liveRef {
 struct BusInput;
 struct HeldInput {
-    static constexpr bool paired=false,interrupts=true;
+    static constexpr bool paired=false;
     const PXIeLiveRefControl *control=nullptr;
-    // Paced deep records only. One arm can last minutes, so a host that
-    // stops beating counts as STOP. The status word is for display.
-    const PXIeRecordRingControl *host=nullptr;
-    uint64_t *status=nullptr;
-    uint32_t pulse=0,seen=0;
-    uint64_t beatAt=0,since=0,askedAt=0;
     template<class Run> bool acquire(Run &t) {
-        return control && t.out.longLive() && t.out.heldReference &&
-            t.out.paced()==(host!=nullptr) && (host!=nullptr)==(status!=nullptr) && t.observe();
-    }
-    bool interrupted(uint64_t now,uint32_t state,uint64_t from,uint64_t armedAt) {
-        const auto beat=PXIeRecordRingPulse(host);
-        if (!beatAt || beat!=pulse) {pulse=beat;beatAt=now;}
-        PXIeDeepReport(status,state,uint32_t(from),uint32_t(now-armedAt));
-        return PXIeLiveRefCancelled(control) || now-beatAt>=PXIeRecordRingHeartbeatUS;
+        return control && t.out.longLive() && t.out.heldReference && t.observe();
     }
     template<class Run> bool sample(Run &t) {
-        if (t.out.paced()) {
-            const auto now=t.b.c.timer.nowUS();
-            if (t.b.r.state!=seen) {
-                seen=t.b.r.state;
-                since=(seen==6 ? t.quietAt:now)-t.out.armedAt;
-            }
-            t.out.cancelled=interrupted(now,seen,since,t.out.armedAt) && t.stoppable(now);
-            return true;
-        }
-        // Never discard a pending tail or an event to honour a stop. A record
-        // that ends between this look and STOP leaves the counts unproven,
-        // which is a fault. On a repeating signal the arm therefore gets
-        // some time to finish by itself. Only a quiet wait is cut short.
-        if (!PXIeLiveRefCancelled(control)) return true;
-        const auto now=t.b.c.timer.nowUS();
-        if (!askedAt) askedAt=now;
-        t.out.cancelled=t.b.r.state==5 && now-askedAt>=PXIeLiveRefSettleUS;
+        // Finish observed tails and holdoff. In state 5, use the same
+        // post-STOP proof as a timeout or a receiver-first bus close.
+        t.out.cancelled=t.b.r.state==5 && PXIeLiveRefCancelled(control);
         return true;
     }
 };
@@ -206,13 +179,25 @@ struct Choice {
     unsigned permille=0;
     bool freePosition() const {return quarter==PXIeFreePosition;}
     uint64_t route() const {return uint64_t(PXIeLiveRefRate(divider,quarter,permille))<<32|io;}
-    // Automatic Live may only listen. Never route outputs or internal test steps.
+    // A local or multi-record arm may only listen. The two-ended
+    // backplane handshake has its own admission check below.
     bool passiveInput() const {
         if (!hold || !batch || test || traverse || incomplete || clockSource() ||
             pxieLiveBusRole(io) || io==PXIeLivePilotRoute || pxieLiveStepPilot(io) ||
             presetKey()!=PXIeRollingFront || !valid()) return false;
         PXIeLiveIOPlan route{};
         return !io || (pxieLiveIOSetting(io,key,&route) && !route.event && !route.clockOut && !route.dcSlot);
+    }
+    bool automaticReference() const {
+        if (!pxieLiveBusRole(io)) return passiveInput();
+        // Only the fixed PXI_Trig0 source and listener are available
+        // on the prepared passive front. No steps, phase pilots, CLK
+        // or PFI outputs, free-running DMA, or per-card rate changes.
+        if (!PXIeSharedClock || !hold || !batch || !quarter || test || traverse || incomplete ||
+            resident || divider!=1 || presetKey()!=PXIeRollingFront ||
+            ((io>>16)!=0x53ac && (io>>16)!=0x53ca) || !valid()) return false;
+        PXIeLiveIOPlan route{};
+        return pxieLiveIOSetting(io,key,&route) && !route.event && !route.clockOut && !route.dcSlot;
     }
     bool permitsPairedReads(uint32_t mode) const {
         if (!batch || !quarter || traverse || incomplete) return false;
@@ -244,7 +229,8 @@ struct Choice {
         PXIeSenseChoice p{};
         PXIeTomicPosition pos{};
         if (resident && (!quarter || !depth().valid() || !hold || !batch || test ||
-            traverse || dual || incomplete || holdoff || io)) return false;
+            traverse || dual || incomplete || holdoff || clockSource() || pxieLiveBusRole(io) ||
+            io==PXIeLivePilotRoute || pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
         if (divider!=1 && (!quarter || !depth().valid() || !hold || !batch || test ||
             traverse || incomplete || clockSource() || pxieLiveBusRole(io) || io==PXIeLivePilotRoute ||
             pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
@@ -312,6 +298,16 @@ struct Journal {
     uint32_t acceptedBus=0,busListener=0;
     bool diagnosticBus=false;
     uint64_t busReadyUS=0;
+    // The trailing aperture belongs to the preceding REF. Zero if
+    // cancelled during its tail. Never infer it from the next request.
+    uint64_t lastTrailTicks=0;
+    // An automatic acquisition keeps the local timing history, but
+    // must never qualify as a phase calibration or a pilot.
+    void forgetBus() {
+        acceptedBus=busListener=0;
+        diagnosticBus=false;
+        busReadyUS=0;
+    }
     bool select(uint64_t value,bool test,Choice &choice,uint64_t io=0) const {
         const unsigned tagRate=uint32_t(io>>32);
         const bool placed=tagRate>>22==PXIeFreePositionTag>>22;
@@ -335,7 +331,7 @@ struct Journal {
         return true;
     }
     bool permits(uint64_t op) const {
-        return !pending || (op>=PXIeDeepArm && op<=PXIeDeepCommit) || op==PXIeMultiRecord || op==PXIeLiveRef || op==PXIeLiveRefSelfTest || op==PXIeClockInput || op==PXIeBoardTemperature ||
+        return !pending || op==PXIeMultiRecord || op==PXIeLiveRef || op==PXIeLiveRefSelfTest || op==PXIeClockInput || op==PXIeBoardTemperature ||
             op==PXIePanelOutput || op==PXIeADCMap || op==PXIeLivePhase || op==PXIeSyncPulse ||
             op==PXIeTopazQuery || op==PXIeTopazRecheck || op==PXIeAnalogQuery ||
             op==PXIeAnalogPage || op==PXIeTrimQuery || op==PXIeCalibrationQuery ||
@@ -516,7 +512,6 @@ struct BusInput {
             PXIeLiveBusPublish(stamp,ordinal);
         }
         if (test) return DisconnectedStep{}.sample(t);
-        // A shared trigger is never a deep record, so no heartbeat applies.
         // Both cards stop at once. Neither may fire while the other leaves.
         t.out.cancelled=b.r.state==5 && PXIeLiveRefCancelled(control);
         if (!b.e.io.backplane() && b.r.state==5 && !t.out.cancelled &&
@@ -619,9 +614,7 @@ template<unsigned N> struct Series {
     fast::Controller::LastRead last{};
     bool hit() const {return result.status==passive::Status::recorded;}
     bool start(const Journal &book,uint64_t rollingStop,Choice c) {
-        if (stage || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice,c.route())) return false;
-        choice.resident=c.resident;
-        choice.residentGroups=c.residentGroups;
+        if (stage || c.resident || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice,c.route())) return false;
         result.frontend.edge.io.code=c.frontCode();
         result.frontend.edge.io.baseClock=c.baseClock();
         auto &h=result.frontend.edge.control.handoff;
@@ -648,22 +641,20 @@ template<unsigned N> struct Series {
         passive::Transfer<PCI,Timer,Ref,N> capture(pci,bar,timer,online,result);
         capture.reference=input;
         capture.front=front;
-        capture.run(cal,prior,choice.key,backend,!prior && choice.passiveInput());
+        capture.run(cal,prior,choice.key,backend,!prior && choice.automaticReference());
         if (capture.b.c.available() && capture.b.serial.command(0) &&
             result.tested()==choice.test && (hit() || result.status==passive::Status::expired)) stage=3;
     }
     template<class PCI,class Timer,class Backend>
     void acquire(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,const calibration::Result *cal,
                  const analog::Sweep *prior,Backend &backend,const PXIeLiveRefControl *control=nullptr,
-                 sense::HeldFront *front=nullptr,PXIeLiveBusStamp *stamp=nullptr,
-                 const PXIeRecordRingControl *host=nullptr,uint64_t *status=nullptr) {
-        if ((choice.hold || choice.batch)!=(control!=nullptr) || choice.batch!=(front!=nullptr) ||
-            choice.depth().paced()!=(host!=nullptr)) return;
+                 sense::HeldFront *front=nullptr,PXIeLiveBusStamp *stamp=nullptr) {
+        if ((choice.hold || choice.batch)!=(control!=nullptr) || choice.batch!=(front!=nullptr)) return;
         if (pxieLiveBusRole(choice.io)) {
             if (!stamp || !front || !control) return;
             arm<BusInput>(pci,bar,timer,online,cal,prior,backend,front,
                           BusInput{control,stamp,choice.ordinal,choice.test});
-        } else if (choice.hold) arm<HeldInput>(pci,bar,timer,online,cal,prior,backend,front,HeldInput{control,host,status});
+        } else if (choice.hold) arm<HeldInput>(pci,bar,timer,online,cal,prior,backend,front,HeldInput{control});
         else if (choice.test) arm<DisconnectedStep>(pci,bar,timer,online,cal,prior,backend,front);
         else arm<passive::LocalInput>(pci,bar,timer,online,cal,prior,backend,front);
         if (front && (!front->active || !front->matchesView(result.frontend.edge))) stage=2;
@@ -697,13 +688,8 @@ template<unsigned N> struct Series {
         stage=4;
         return true;
     }
-    bool seal() {
-        if (stage!=4 || !choice.resident || N!=1 || reader.transfers) return false;
-        stage=7;
-        return true;
-    }
     template<class Run> bool read(Run run) {
-        if (stage!=4 || choice.resident) return false;
+        if (stage!=4) return false;
         if (!hit()) {stage=7;return true;}
         for (unsigned j=0;j<N;++j) {
             const auto before=reader.transfers;
@@ -778,11 +764,11 @@ template<unsigned N> struct Series {
         const auto &r=e.control;
         const auto &d=result.timing;
         const auto &p=e.profile;
-        const auto n=hit() && !choice.resident ? choice.tiles*tile:0;
-        header[0]=choice.resident ? pair(PXIeDeepSignature,PXIeDeepVersion):pair(PXIeLiveRefSignature,PXIeLiveRefVersion);
+        const auto n=hit() ? choice.tiles*tile:0;
+        header[0]=pair(PXIeLiveRefSignature,PXIeLiveRefVersion);
         header[1]=id;
         header[2]=choice.token();
-        header[3]=pair(choice.resident && hit() ? choice.residentGroups:n,reader.transfers);
+        header[3]=pair(n,reader.transfers);
         header[4]=pair(result.doneUS,r.elapsed);
         header[5]=pair(packed(p.low[e.channel],p.high[e.channel]),packed(p.bias[0][center],p.bias[1][center]));
         header[6]=pair(packed(e.bounds.minCode,e.bounds.maxCode),r.flags);
@@ -798,7 +784,8 @@ template<unsigned N> struct Series {
         const unsigned events=e.io.coarse() ? 4u:5u;
         if (hit()) for (unsigned i=0;i<events;++i) header[16+i]=d.events[i];
         header[21]=choice.hold ? (result.busClosed ? 2ull:uint64_t(result.cancelled)):result.testCursor;
-        header[22]=pair(result.testUS,result.testBefore);
+        header[22]=result.lateStop() ? pair(result.sealedUS,PXIeLiveRefStopTag|uint32_t(r.records)):
+            pair(result.testUS,result.testBefore);
         header[23]=pair(r.ratio&0x01ffffffu,d.zeroCreditChecks);
         header[24]=r.initialRaw;
         header[25]=pair(uint32_t(r.initialRecords),r.handoff.clearedRecord(r.initialRaw,r.initialRecords)
@@ -840,7 +827,10 @@ template<unsigned N> struct Series {
         book.pairStamp=hit() ? N==2 && !e.io.coarse():d.preArmCount==80;
         book.pinPairStamp=hit() ? N==2 && e.io.coarse():d.preArmCount==64;
         book.stopped={r.afterRaw,r.afterRecords,false,true,N==2};
-        if (hit()) book.lastReference=header[15];
+        if (hit()) {
+            book.lastReference=header[15];
+            book.lastTrailTicks=choice.quarter ? choice.depth().trail():PXIeCrossPostTicks;
+        }
         stage=8;
         return true;
     }

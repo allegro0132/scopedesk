@@ -455,10 +455,15 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
 
     private func call(_ connection: io_connect_t, _ card: Endpoint,
                       _ selector: Int, count: Int, sequence: UInt64? = nil,
-                      route: UInt64? = nil) throws -> [UInt64] {
+                      route: UInt64? = nil, recordPoints:Int? = nil) throws -> [UInt64] {
         var input = [Self.api, card.registryID]
         if let sequence { input.append(sequence) }
-        if let route {
+        if let recordPoints {
+            guard selector==PXIeMultiRecord,sequence != nil,let points=UInt32(exactly:recordPoints),
+                  PXIeRecordRingPaged(points) != 0 else {throw RecordRing.invalid}
+            input.append(route ?? 0)
+            input.append(UInt64(points))
+        } else if let route {
             guard sequence != nil,route != 0 else {throw ScopeError("Missing trigger group request")}
             input.append(route)
         }
@@ -3793,101 +3798,11 @@ extension TopazClient {
         return receipt
     }
 
-    func deepBuffer(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
-                    progress:(DeepBuffer.Progress)->Void) throws -> DeepBuffer.Capture? {
-        guard let module,settings.isDeepArm,settings.id==module,lease.operation == .liveReference,
-              lease.devices==[module] else {throw SD200Plan.changed}
-        let scan=try Chassis.scan(),card=try target(scan,cold:false)
-        let p=card.probe,epoch=p["RollingRound"] ?? 0,previous=p["LiveRefOrdinal"] ?? 0
-        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.deepBuffer}),
-              SD200Target.passiveReady(p),settings.matchesFront(p),p["PCICommand"]==0,
-              (p["LiveRefInFlight"] ?? 0)==0,(0..<Int(UInt32.max)).contains(previous),
-              let prior=UInt64(exactly:p["LiveRefReference"] ?? 0),
-              previous==0 ? prior==0:(p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 &&
-                p["LiveRefRetained"]==0 && p["LiveRefReference"] != nil),
-              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
-        let (table,trim)=try passiveCalibration(card,binding:module.serviceID)
-        guard let profile=StreamPreviewScale.passiveProfile(table,trim:trim,binding:module.serviceID,row:p)
-        else {throw StreamFrontPlan.invalid}
-        if let correction=settings.correction {
-            guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,
-                bandMHz:nil,steps:settings.steps)==correction else {throw LiveRefAlignment.invalid}
-        }
-        let decoder=try LiveRefDecoder(settings,profile:profile,binding:module.serviceID,
-            rolling:LiveRefRollingStop.preceding(p,version:Self.version))
-        let conn=try connection(card)
-        defer {IOServiceClose(conn)}
-        guard try query(conn,card).consumed else {throw SD200Plan.changed}
-        let trial=try RingMapping(conn,payload:true,depth:true,full:true,refData:true)
-        try trial.finishDepth("Before deep Buffer")
-        let map=try RingMapping(conn,payload:true,depth:true,full:true,refData:true)
-        defer {map.close()}
-        let control=try RingMapping(conn,payload:false,refControl:true)
-        defer {control.close()}
-        guard control.address+UInt64(PXIeRingPage)<=map.address ||
-              map.address+UInt64(PXIeLiveRefDataBytes)<=control.address,
-              let address=UnsafeRawPointer(bitPattern:UInt(map.address)),
-              let ptr=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address)),
-              try target(Chassis.scan(),cold:false)==card else {throw SD200Plan.changed}
-        lease.onStop(module) {stop.request()}
-        try stop.attach(ptr)
-        defer {stop.detach()}
-        func stopped()->Bool {stop.requested || lease.cancelled(module)}
-        if stopped() {throw CancellationError()}
-        let ordinal=previous+1,ticket=try settings.request(ordinal)
-        try lease.beginTransfer(module)
-        progress(.armed)
-        let size=try DeepBuffer.Geometry(settings.residentPoints)
-        guard size.points==DeepBuffer.points || p["DeepSelectable"]==1,
-              !settings.deepPaced || p["DeepRateProtocol"]==PXIeDeepRateProtocol,
-              settings.position==500 || p["FreePositionProtocol"]==PXIeFreePositionProtocol else {throw SD200Plan.changed}
-        let reply:[UInt64]
-        if settings.deepPaced {
-            // One call can take minutes. The driver treats a host that stops
-            // beating as STOP, and reports the receiver state meanwhile.
-            guard let host=PXIeRecordRingControlAt(ptr) else {throw SD200Plan.changed}
-            PXIeRecordRingBeat(host)
-            let job=LiveRefCall {try self.call(conn,card,PXIeDeepArm,count:16,sequence:ticket,route:settings.deepRoute)}
-            while !job.joined(waitUS:100_000) {
-                PXIeRecordRingBeat(host)
-                if let now=DeepBuffer.Timing(PXIeDeepReported(address),settings) {progress(.timing(now))}
-            }
-            reply=try job.finish()
-        } else {
-            reply=try call(conn,card,PXIeDeepArm,count:16,sequence:ticket,route:settings.deepRoute)
-        }
-        let arm=try decoder.deepArm(reply,Data(bytes:address,count:34*8),
-                                    ordinal:ordinal,prior:prior,stopRequested:stopped())
-        func check(_ complete:Bool)throws {
-            let now=try Chassis.scan().fleetEndpoint(module).probe
-            guard arm.verified(now,epoch:epoch),now["DeepBufferProtocol"]==PXIeDeepVersion,
-                  now["DeepOrdinal"]==ordinal,now["DeepVerifiedBytes"]==(complete ? size.bytes:0),
-                  now["DeepTransfers"]==(complete ? size.pages+1:0),
-                  now["DeepWitness"]==(complete ? 1:0),
-                  !complete || (now["DeepLink"]==0 && now["DeepRestored"]==1),
-                  FleetNative.failure(now)==nil,try Chassis.driverBinding(module.registryID)==module.serviceID
-            else {throw SD200Plan.changed}
-        }
-        try check(false)
-        if stopped() {throw CancellationError()}
-        guard arm.hit else {return nil}
-        return try DeepBuffer.collect(arm,table:table,epoch:epoch,cancelled:stopped,progress:progress) {key in
-            let response=try self.call(conn,card,PXIeDeepNext,count:16,sequence:key)
-            return (response,Data(bytes:address,count:PXIeDeepHeaderWords*8+DeepBuffer.window))
-        } commit:{key in
-            let response=try self.call(conn,card,PXIeDeepCommit,count:16,sequence:key)
-            try check(true)
-            return response
-        }
-    }
-
-    /// Multi-record Live with a hardware trigger. The FPGA rearms itself if
-    /// the driver offers it for these settings. A clean stop with a failed
-    /// check is retried a few times, then every event gets its own software
-    /// arm. Either way the buffer policy decides when the session ends.
+    /// A single MR connection at every supported depth. Keep the legacy
+    /// compact receiver only for older drivers and special trigger modes.
     func liveStream(_ settings:LiveRefSettings,buffer:RecordRing.Buffer = .circular,lease:FleetCoordinator.Lease,
                     stop:StreamStop,receive:(RecordRing.Update)throws->Bool) throws {
-        guard buffer.total(settings.points) != nil else {throw SD200Plan.changed}
+        guard buffer.total(settings.points) != nil,!settings.paged || RecordRing.supports(settings) else {throw SD200Plan.changed}
         var first=true,totals=RecordRing.Counters(),restarts=RecordRing.Restarts()
         while RecordRing.supports(settings),!stop.requested,!lease.cancelled(settings.id) {
             let before=totals.received
@@ -3900,7 +3815,7 @@ extension TopazClient {
             if !restarts.permits(received:totals.received-before,at:ProcessInfo.processInfo.systemUptime) {
                 // Software arms start a new record list. Never drop a buffer
                 // that is meant to keep everything it has captured.
-                guard buffer.policy == .circular || totals.received==0 else {
+                guard !settings.paged && (buffer.policy == .circular || totals.received==0) else {
                     throw ScopeError("The trigger engine stopped after \(totals.received) records and could not be restarted (\(end.summary.code)). The captured records were kept")
                 }
                 guard try receive(.softwareRearm(end.summary.code)) else {return}
@@ -3908,6 +3823,7 @@ extension TopazClient {
             }
         }
         guard !stop.requested,!lease.cancelled(settings.id) else {return}
+        guard !settings.paged else {throw ScopeError("Long records require a driver with multi-record depth support")}
         var held=0
         let capacity=buffer.capacity(settings.points)
         try liveRefSession(settings,lease:lease,stop:stop,first:&first,calibration:nil) {frame in
@@ -3928,7 +3844,10 @@ extension TopazClient {
         let p=card.probe
         guard p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol),p["PassiveTriggerProtocol"]==1,
               buffer.policy == .circular || p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol),
-              let memory=RecordRing.Memory(p) else {return nil}
+              let memory=RecordRing.Memory(p),
+              !settings.paged || (memory == .mib2048 &&
+                  p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol) &&
+                  p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol)) else {return nil}
         guard SD200Target.passiveReady(p),settings.matchesFront(p),memory==buffer.memory,
               settings.io.divider==1 || p["PassiveRateProtocol"]==1,
               !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
@@ -3971,10 +3890,12 @@ extension TopazClient {
         if first {try lease.beginTransfer(module);first=false}
         let end=try RecordRing.drain(decoder,ring:memory,control:word,call:{
             try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
-                          route:settings.route)
+                          route:settings.route,recordPoints:settings.paged ? settings.points:nil)
         },receive:receive)
         let after=try Chassis.scan().fleetEndpoint(module).probe
         guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
+              !settings.paged || (after["MultiRecordPoints"]==settings.points &&
+                  after["MultiRecordSlots"]==decoder.slots && after["MultiRecordRequested"]==decoder.total),
               try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
         return end
     }
@@ -4139,7 +4060,8 @@ extension TopazClient {
         let automatic=p["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(p)
         guard settings.io.divider==1 || (automatic && p["PassiveRateProtocol"]==1),
               !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
-              settings.matchesFront(p),!automatic || (bus==nil && core==nil && calibration==nil),
+              settings.matchesFront(p),!automatic || (core==nil && calibration==nil &&
+                  (bus==nil || LiveRefSettings.automaticBus(p))),
               settings.io.bandwidth==20 || (p["LiveBandProtocol"]==1 &&
                 ((calibration==nil && settings.io.dcSlot==nil && settings.correction==nil) ||
                     (p["VolatileBandCalProtocol"]==1 && p["VolatileCalProtocol"]==1)))

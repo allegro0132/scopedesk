@@ -148,6 +148,47 @@ static void latchRules(const analog::passive::SlotOutcome<1> &one,const analog::
 
 static void holdoffTests(const AnalogCal &cal,const analog::Sweep &s) {
     holdoffRules();
+    // Last record completes on the count latch, or after the count
+    // latch but before STOP reaches the engine. Reuse the same front,
+    // journal and DMA lease on a subsequent pair in every case.
+    unsigned closed=0;
+    for (bool manual:{false,true}) for (unsigned code:{0u,4u})
+        for (auto gap:{PairTrain::beforeCount,PairTrain::beforeStop})
+        for (unsigned finished:{1u,2u}) for (unsigned tiles:{1u,16u}) {
+            const PairShape q{tiles,2,0,code};
+            lr::Journal book{};
+            PairLease lease;
+            PairTrain train{{},finished,manual ? 30000u:0u};
+            if (finished==2) train.edges.push_back(ticks(5000));
+            train.closing=gap;
+            const auto closedAt=q.run(cal,s,book,train,&lease,false);
+            assert(closedAt.doneUS>=(manual ? 30000u:4000000u-q.holdUS()) &&
+                   book.ordinal==1 && book.stopped.records==finished && !book.lastReference);
+            assert((book.stopped.raw==0)==(finished==2));
+            const auto next=q.run(cal,s,book,{everyMS(90000)},&lease);
+            assert(book.ordinal==2 && book.lastReference && next.spacing && !lease.front.active);
+            ++closed;
+        }
+    // A divided 64k record can spend much longer in the post-trigger
+    // tail than the old fixed STOP grace. Use the same lease afterwards.
+    for (auto gap:{PairTrain::beforeCount,PairTrain::beforeStop})
+        for (bool manual:{false,true}) {
+            lr::Journal book{};
+            PairLease lease;
+            const PairShape q{16,2,0,4};
+            PairTrain train{{ticks(650000)},2,manual ? 2000000u:0u};
+            train.closing=gap;
+            train.divider=2500;
+            const auto closedAt=q.run(cal,s,book,train,&lease,false);
+            assert((manual ? closedAt.doneUS<2100000:closedAt.doneUS>3800000) &&
+                   book.stopped.records==2 && !book.lastReference);
+            train.edges.push_back(ticks(1830000));
+            train.cancelUS=0;train.closing=PairTrain::normal;
+            const auto next=q.run(cal,s,book,train,&lease);
+            assert(book.ordinal==2 && next.spacing==ticks(1180000) && !lease.front.active);
+            ++closed;
+        }
+    printf("Live REF STOP: %u pair races, late final and partial, manual and timeout, every rearm passed\n",closed);
     unsigned arms=0,waits=0,late=0,direct=0,brief=0,natural=0;
     const unsigned places[][2]={{4,0},{2,0},{4,900},{4,1000}};
     for (unsigned tiles:{1u,4u,16u}) for (const auto &p:places) for (unsigned code=0;code<=4;++code) {
@@ -195,14 +236,22 @@ static void holdoffTests(const AnalogCal &cal,const analog::Sweep &s) {
             assert(seen.latch.elapsedUS==8*(seen.latch.count+others));
             ++brief;
         }
-        // STOP on a repeating signal never cuts an arm short. Both records
-        // arrive, whatever the phase of the request.
+        // No fixed settle delay. A completed pair wins against STOP.
+        // Otherwise the next safe wait closes the arm, even on a train.
         for (uint64_t at:{1u,700u,1400u,2600u,9000u,19000u}) {
             lr::Journal single{};
             PairTrain train{everyMS(90000)};
             train.cancelUS=at;
+            train.pre=q.pre();train.post=q.post();train.hold=q.hold();
+            for (unsigned k=0;k<30;++k) {
+                const auto want=train.at(q.look(k,0));
+                if (want.state==10) break;
+                if (want.state==5 && q.lookUS(k,0)>=at) {train.records=want.records;break;}
+            }
             const auto seen=q.run(cal,s,single,train);
-            assert(seen.spacing>=q.hold() && seen.states&1u<<10 && seen.doneUS<23000+q.post()*4/625);
+            assert(seen.doneUS<23000+q.post()*4/625);
+            if (train.records==2) assert(seen.spacing>=q.hold() && (seen.states&1u<<10));
+            else assert(seen.states&1u<<5);
             ++natural;
         }
         // Looks take 54 to 108 us on the card. A signal with that period can
@@ -226,16 +275,15 @@ static void holdoffTests(const AnalogCal &cal,const analog::Sweep &s) {
             assert(seen.latch.count==1 && seen.latch.after==10 && seen.doneUS>=4000000 && seen.doneUS<4005020);
             continue;
         }
-        // STOP during the holdoff takes effect when it ends, and 50 ms after
-        // the request at the earliest. One edge only.
+        // STOP during the holdoff takes effect at the next state 5.
         lr::Journal stops{};
         PairTrain stopped{{ticks(3000)},1,4000};
         auto seen=q.run(cal,s,stops,stopped);
-        assert(seen.states&0x2000 && seen.doneUS>=4000+PXIeLiveRefSettleUS && seen.doneUS<4000+PXIeLiveRefSettleUS+11000);
-        // The 50 ms end inside the holdoff, which is still waited out.
+        assert(seen.states&0x2000 && seen.doneUS>=3000+q.holdUS() && seen.doneUS<3000+q.holdUS()+1100);
+        // A later edge crosses into the slower polling interval.
         const auto inside=q.lookUS(36,0)-1000;
-        seen=q.run(cal,s,stops,{{ticks(inside)},1,1000});
-        assert(inside>1000+PXIeLiveRefSettleUS && seen.states&0x2000);
+        seen=q.run(cal,s,stops,{{ticks(inside)},1,inside+500});
+        assert(seen.states&0x2000);
         assert(seen.doneUS>=inside+q.holdUS() && seen.doneUS<inside+q.holdUS()+6000);
         // The holdoff crosses the end of the window. Nothing follows, or the
         // second edge arrives between the last two looks.

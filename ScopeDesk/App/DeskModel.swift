@@ -954,7 +954,7 @@ final class DeskModel: ObservableObject {
     /// Load what the current zoom needs from an onboard record. A capture
     /// that rearms keeps the zoom and the distance to the trigger. Returns
     /// false if the canvas already shows this view, or shows another page.
-    func refreshDeep(_ record:DeepBuffer.Capture,window:RecordWindow = .whole,corrected:Bool) async throws -> Bool {
+    func refreshDeep(_ record:any RecordSamples,window:RecordWindow = .whole,corrected:Bool) async throws -> Bool {
         guard !locked,triggerPreview==nil,record.identity != deepReplaced else {return false}
         let origin=DeepBufferView.Origin(record,window),previous=deepOrigin
         let fresh=origin != previous

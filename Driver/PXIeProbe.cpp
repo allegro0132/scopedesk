@@ -225,9 +225,8 @@ kern_return_t IMPL(PXIeProbe, Start)
 #ifdef PXIE_FLEET
             !put(props, "PXIeFleetProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassiveTriggerProtocol", attachment.entry ? 1 : 0) ||
-            !put(props, "PXIeDeepSelectable", attachment.entry ? 1 : 0) ||
-            !put(props, "PXIeDeepBufferProtocol", attachment.entry ? PXIeDeepVersion : 0) ||
-            !put(props, "PXIeDeepRateProtocol", attachment.entry ? PXIeDeepRateProtocol : 0) ||
+            !put(props, "PXIePassiveBusProtocol", attachment.entry && devices.count>1 && PXIeSharedClock ? PXIePassiveBusProtocol : 0) ||
+            !put(props, "PXIeMultiRecordDepthProtocol", attachment.entry ? PXIeRecordRingDepthProtocol : 0) ||
             !put(props, "PXIeFreePositionProtocol", attachment.entry ? PXIeFreePositionProtocol : 0) ||
             !put(props, "PXIePassiveRateProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassivePFIProtocol", attachment.entry ? 1 : 0) ||

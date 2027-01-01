@@ -24,7 +24,7 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
     tests/multi_record.cpp -o "$out/live-ref/records"
 "$out/live-ref/records" --fixture "$out/live-ref/records.bin"
 "${compiler[@]}" -whole-module-optimization "${base[@]}" "${sd200[@]}" ScopeDesk/Acquisition/*.swift \
-    ScopeDesk/Tests/RecordRingTests.swift -o "$out/live-ref/ring"
+    ScopeDesk/App/{RecordWindow,RecordFile}.swift ScopeDesk/Tests/RecordRingTests.swift -o "$out/live-ref/ring"
 "$out/live-ref/ring" "$out/live-ref/records.bin"
 rm -f "$out/live-ref/records.bin"
 python3 -B tests/check_live_bus.py

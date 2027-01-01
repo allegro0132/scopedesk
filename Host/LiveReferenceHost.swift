@@ -210,32 +210,6 @@ enum LiveRefDrain {
 /// Shared by the desktop and the signed commissioning CLI. Run on a worker.
 /// A lease and a process lock cover the same device, including final unmap.
 enum LiveRefRun {
-    static func deep(_ settings:LiveRefSettings,stop:StreamStop,generation:UUID,
-                     progress:(DeepBuffer.Progress)->Void) throws -> DeepBuffer.Capture? {
-        try SD200Plan.checkedHost()
-        guard settings.isDeepArm else {throw DeepBuffer.invalid}
-        let id=settings.id,owner=FleetNative.coordinator
-        let lease=try owner.begin(.liveReference,on:id,inventory:Chassis.scan().fleetDevices(),generation:generation)
-        var failures=[FleetBinding:String]()
-        defer {owner.finish(lease,failures:failures)}
-        let lock=try FleetReservation([id],shared:false)
-        defer {withExtendedLifetime(lock) {}}
-        let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
-                                                          reason:"ScopeDesk deep Buffer")
-        defer {ProcessInfo.processInfo.endActivity(activity)}
-        do {
-            return try TopazClient(module:id).deepBuffer(settings,lease:lease,stop:stop,progress:progress)
-        } catch {
-            // Cancelling after STOP releases the session without another
-            // transfer. Local disk failures must not quarantine the board.
-            if stop.requested || lease.cancelled(id) {throw CancellationError()}
-            if (error as NSError).domain != NSCocoaErrorDomain,let reason=lease.failure(error,for:id) {
-                failures[id]=reason
-            }
-            throw error
-        }
-    }
-
     static func checkClock(_ id:FleetBinding,_ q:ClockCheck.Request,generation:UUID)throws->ClockCheck {
         try inspect(id,generation:generation) {client,lease in try client.clockInput(q,lease:lease)}
     }
@@ -396,35 +370,6 @@ enum LiveRefRun {
 }
 
 enum LiveRefCLI {
-    struct DeepResult:Encodable {
-        let directory:String?
-        let receipt:DeepBuffer.Manifest?
-        let status:String
-    }
-    static func deep(_ arguments:[String],stop:StreamStop)throws->DeepResult {
-        let save=arguments.last=="--save"
-        var args=save ? Array(arguments.dropLast()):arguments
-        guard (7...11).contains(args.count),["0","1"].contains(args[4]) else {throw DeepBuffer.invalid}
-        // Optional and in this order: position, hysteresis, rate divider, points.
-        let place=args.count>7 && LiveRefSettings.position(args[7]) != nil ? args.remove(at:7):"pre50"
-        var points=DeepBuffer.points
-        if args.count>7,let n=Int(args[args.count-1]) {
-            guard DeepBuffer.sizes.contains(n) else {throw DeepBuffer.invalid}
-            points=n
-            args.removeLast()
-        }
-        let rate=args.count>7 && args[args.count-1].hasPrefix("div") ? [args.removeLast()]:[]
-        guard args.count==7 || (args.count==8 && ["h1","h5","h10"].contains(args[7])) else {throw DeepBuffer.invalid}
-        let id=try pin(args)
-        let options=["live-ref-fast"]+Array(args[1...6])+["16384","1",place]+Array(args.dropFirst(7))+rate
-        var (s,_)=try settings(options,id:id)
-        s.residentPoints=points
-        let result=try LiveRefRun.deep(s,stop:stop,generation:FleetNative.coordinator.generation) {_ in}
-        let folder=try save ? result?.save(in:SD200Plan.root().appendingPathComponent("Buffer",isDirectory:true)):nil
-        return DeepResult(directory:folder?.path,receipt:result?.receipt,
-                          status:result==nil ? "timeout":"verified")
-    }
-
     static func testBuffer(_ args:[String])throws->BufferProof {
         try SD200Plan.checkedHost()
         guard args.count==7,args[0]=="group-buffer-test-disconnected" else {throw SD200Plan.changed}
@@ -570,6 +515,7 @@ enum LiveRefCLI {
         let diagnosticSamples:Data?
         let diagnosticScales:[CenteredLevels.Scale]?
         let partial:Bool
+        let discardedAtStop:Int
         let firstReference:UInt64?
         let firstTDCOffsetPS:Double?
         let firstSignals:[Signal]?
@@ -589,7 +535,7 @@ enum LiveRefCLI {
             reads=f.transfers
             reference=f.timing?.referenceTicks
             tdcOffsetPS=f.settings.io.coarse || f.settings.io.clockInput != nil ? nil:f.timing?.nominalOffsetPS
-            diagnosticStepUS=Int(f.header[22]&0xffffffff)
+            diagnosticStepUS=f.settings.diagnostic ? Int(f.header[22]&0xffffffff):0
             activeMV=f.settings.io.digital ? nil:f.activeMV
             rearmMV=f.settings.io.digital ? nil:f.rearmMV
             cycle=f.cycle
@@ -598,6 +544,7 @@ enum LiveRefCLI {
             diagnosticSamples=f.settings.diagnostic && f.hit ? f.bytes:nil
             diagnosticScales=f.settings.diagnostic && f.hit ? f.scales:nil
             partial=f.partial
+            discardedAtStop=f.discardedAtStop
             firstReference=f.pair?.timing.referenceTicks
             firstTDCOffsetPS=f.settings.io.coarse ? nil:f.pair?.timing.nominalOffsetPS
             firstSignals=f.firstFrame.map {[Signal($0,0),Signal($0,1)]}
@@ -619,7 +566,7 @@ enum LiveRefCLI {
         let shortPretriggerPercent:Double?
         let hysteresisPercent:Int
         let holdoffUS:Int
-        let segmentsPerArm,partialArms,records:Int
+        let segmentsPerArm,partialArms,records,discardedAtStop,divider:Int
         let incompleteTest:Bool
         let frontIO:LiveRefIO?
         let triggerSource:String
@@ -687,7 +634,7 @@ enum LiveRefCLI {
         guard (9...17).contains(args.count) else {throw LiveRefFrame.invalid}
         return try settings(args,id:pin(args))
     }
-    static func settings(_ args:[String],id:FleetBinding)throws->(LiveRefSettings,Int) {
+    static func settings(_ args:[String],id:FleetBinding,records:Bool=false)throws->(LiveRefSettings,Int) {
         guard (9...18).contains(args.count) else {throw LiveRefFrame.invalid}
         let diagnostic=args[0].hasSuffix("-disconnected")
         let bench=args[0]=="live-ref-bench-disconnected",fast=args[0]=="live-ref-fast"
@@ -706,7 +653,8 @@ enum LiveRefCLI {
         let step=2500*io.levelScale
         let level=io.digital ? (args[6]=="ttl" ? 0:nil):SenseChoice.microvolts(args[6])
         guard ["rising","falling"].contains(args[5]),let uv=level,uv%step==0,
-              let points=Int(args[7]),let cycles=Int(args[8]),(1...(bench ? 64:diagnostic ? 1:1000)).contains(cycles)
+              let points=Int(args[7]),(records ? LiveRefSettings.recordSizes:LiveRefSettings.sizes).contains(points),
+              let cycles=Int(args[8]),(1...(bench ? 64:diagnostic ? 1:1000)).contains(cycles)
         else {throw LiveRefFrame.invalid}
         var s=LiveRefSettings(id:id,input:input,rising:args[5]=="rising",steps:uv/step,points:points,
                               diagnostic:diagnostic,hold:args[0]=="live-ref-hold" || fast || timed,
@@ -805,8 +753,10 @@ enum LiveRefCLI {
                        programmedMV:s.programmedMV,correction:s.correction,
                        shortPretriggerPercent:s.quarter>0 ? Double(s.position)/10:nil,hysteresisPercent:s.hysteresis.percent,
                        holdoffUS:s.holdoff.us,
-                       segmentsPerArm:s.segments,partialArms:reports.filter(\.partial).count,
-                       records:reports.filter(\.triggered).count*s.segments,incompleteTest:s.incompleteTest,
+                       segmentsPerArm:s.segments,partialArms:reports.filter {$0.partial && $0.discardedAtStop==0}.count,
+                       records:reports.filter(\.triggered).count*s.segments,
+                       discardedAtStop:reports.reduce(0) {$0+$1.discardedAtStop},divider:s.io.divider,
+                       incompleteTest:s.incompleteTest,
                        frontIO:s.io.key==0 ? nil:s.io,triggerSource:s.io.label(input))
     }
 }

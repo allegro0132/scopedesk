@@ -473,9 +473,7 @@ enum {
     // A hardware REF sweep is separate from free-running Live and from
     // analog START. Only a fleet driver advertising LiveRefProtocol may arm.
     PXIeLiveRef = 0x3ef10, PXIeLiveRefSelfTest = 0x3ef11,
-    // One stopped, two-input 2 GiB record. The only continuation ticket
-    // is the published arm ordinal plus the next sequential page number.
-    PXIeDeepArm = 0x3ef1b, PXIeDeepNext = 0x3ef1c, PXIeDeepCommit = 0x3ef1d,
+    // 0x3ef1b...0x3ef1d retired. Keep the file constants for offline replay.
     // Many hardware records per software ARM, streamed while armed. See
     // RecordRing.h. Uses the ticket and both mappings of a passive batch.
     PXIeMultiRecord = 0x3ef1e,
@@ -483,16 +481,20 @@ enum {
     PXIeDeepMinGroups = 1u<<17, PXIeDeepGroups = 1u<<28, PXIeDeepHalfTicks = PXIeDeepGroups/16,
     PXIeDeepPages = (PXIeDeepGroups*8u-PXIeStreamOverlap+PXIeBulkBlockBytes-1)/PXIeBulkBlockBytes,
     PXIeDeepHeaderWords = 48,
-    // Divided deep records. The optional fourth request word carries the
-    // Live rate tag and divider above the point count. The receiver is
-    // polled every 8 ms, which leaves room for the polls after a long tail.
-    PXIeDeepRateProtocol = 1, PXIeDeepRateTag = 0x52460000u,
-    PXIeDeepPollUS = 8000, PXIeDeepSliceUS = 5000,
+    // Rate tag is shared with compact Live requests. Legacy recordings
+    // also store the original poll interval.
+    PXIeDeepRateTag = 0x52460000u, PXIeDeepPollUS = 8000,
     // Free pretrigger position in 1/1000 of the record. The upper half of
     // the optional fourth word is this tag, the position in bits 21-12 and
     // the divider in bits 11-0. 25, 50 and 75% keep their old spelling.
     PXIeFreePositionProtocol = 1, PXIeFreePositionTag = 0x58000000u,
     PXIeFreePosition = 4, PXIeDeepEdgeTicks = 256,
+    // Topaz two-input allocator: 64 samples per input plus 448 words
+    // shared between the two inputs. Leave room for alignment at START
+    // and the final, potentially padded lines at STOP.
+    PXIeRecordLeadGuard = 160, PXIeRecordTrailGuard = 128,
+    PXIeRecordGuard = PXIeRecordLeadGuard+PXIeRecordTrailGuard,
+    PXIeRecordMaxPoints = 2*PXIeDeepGroups-PXIeRecordGuard,
     PXIeClockInput = 0x3ef12, PXIeClockInputTag = 0x434c4b00u,
     PXIeBoardTemperature = 0x3ef13, PXIeTemperatureTag = 0x54454d50u,
     PXIePanelOutput = 0x3ef14, PXIePanelOutputTag = 0x4f555400u,
@@ -820,6 +822,17 @@ static inline unsigned pxieLivePretrigger(unsigned groups,unsigned permille,int 
         const unsigned ticks=groups/8, first=deep ? PXIeDeepEdgeTicks:0, last=ticks-(deep ? PXIeDeepEdgeTicks:1);
         const unsigned at=(unsigned)(((unsigned long long)ticks*permille+500)/1000);
         return 8*(at<first ? first:at>last ? last:at);
+}
+
+// The last depth uses both banks, including guard samples. The other
+// selectable lengths are exact powers of two *after* removing the guard.
+#ifdef __cplusplus
+static constexpr int pxieRecordLength(unsigned points) {
+#else
+static inline int pxieRecordLength(unsigned points) {
+#endif
+    return points==PXIeRecordMaxPoints ||
+        (points>=2u*PXIeDeepMinGroups && points<PXIeRecordMaxPoints && !(points&(points-1)));
 }
 
 // Closed set shared by Rolling Live and the passive REF path, plus full rate.

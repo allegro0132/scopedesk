@@ -288,9 +288,7 @@ template<class PCI,class Timer> class Check {
         r.records=e.point[samples-1].done;
         r.stage=record::Stage::stop;
         e.stage=5;
-        if (!c.stop(r.finalState,false)) return false;
-        r.flags|=record::stopped;
-        if (!c.get(0x201f8,r.status) || !c.counts(r.afterRaw,r.afterRecords)) return false;
+        if (!c.stopAndCount()) return false;
         if (r.status&0x100) return r.fail(Error::status);
         if (r.afterRecords || r.afterRaw>=PXIeCrossStride ||
             (r.afterRaw && (r.afterRaw<r.raw || r.afterRaw%8))) return r.fail(Error::count);

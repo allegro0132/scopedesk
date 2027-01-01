@@ -170,10 +170,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var liveRefAvailable=false
     var passiveTrigger=false
     var passiveRate=false
-    var deepBuffer=false
-    var selectableDepth=false
-    // Deep records also run at every Live rate below 2.5 GS/s.
-    var deepRates=false
+    var recordDepths=false
     // The trigger can be anywhere in a record, in steps of 0.1%.
     var freePosition=false
     /// An older driver has three positions for short records and one for deep ones.

@@ -269,8 +269,10 @@ struct SlotRing {
     uint32_t span=0,slots=0,total=0;
     constexpr bool enabled() const {return span || slots || total;}
     constexpr bool valid() const {
-        return !enabled() || (span>=PXIeRecordStride && !(span&(span-1)) && slots>=2 &&
-            uint64_t(span)*slots==uint64_t(PXIeRecordRingMiB)<<20 && total && total<=PXIeRecordRingRun);
+        const uint64_t bytes=uint64_t(PXIeRecordRingMiB)<<20;
+        return !enabled() || (span>=PXIeRecordStride && !(span%128) &&
+            (span==PXIeRecordRingShortSpan || span==PXIeRecordRingLongSpan || pxieRecordLength(span/4-PXIeRecordGuard)) &&
+            slots==bytes/span && (slots>=2 || (slots==1 && total==1)) && total && total<=PXIeRecordRingRun);
     }
     // NI k1176. Record n survives until the writer has completed n + slots
     // records. At that count the writer already fills the slot again,
@@ -548,12 +550,13 @@ struct Capture {
             if (!edgeInput || origin.code || window || holdoff.code || liveDepth.enabled() ||
                 !r.handoff.fromRef || r.handoff.fromPair || !r.rearmed) return r.fail(Error::context);
         }
-        if (!liveDepth.valid() || (liveDepth.resident && window!=2) || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
+        if (!liveDepth.valid() || (liveDepth.resident && (!board.enabled() || window!=2)) || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
             (slots==2 && window!=2) || !shared || !edgeInput ||
             !restoreAnalog || jointListener || origin.code || (holdoff.code && slots!=2) || window==1)))
             return r.fail(Error::context);
         if (!board.valid() || (board.enabled() && (slots!=1 || !shared || !restoreAnalog || jointListener ||
-            !edgeInput || window!=2 || !liveDepth.enabled() || liveDepth.resident || origin.code || holdoff.code)))
+            !edgeInput || window!=2 || !liveDepth.enabled() || origin.code || holdoff.code ||
+            board.span!=PXIeRecordRingSpan((liveDepth.resident ? liveDepth.residentGroups:liveDepth.groups())*2))))
             return r.fail(Error::context);
         if (!holdoff.valid(slots,window) || ((window || holdoff.code) && (!shared || !edgeInput || !restoreAnalog || jointListener)))
             return r.fail(Error::context);
@@ -616,7 +619,7 @@ struct Capture {
             !waitFor(0x21030,1,1,r.memoryStatus,r.configPolls,Error::memory,true) ||
             !waitFor(0x21030,2,2,r.memoryStatus,r.configPolls,Error::memory,true) ||
             r.memoryStatus!=0xd3) return r.fail(Error::memory);
-        const uint32_t bytes=board.enabled() ? board.span:liveDepth.resident ? liveDepth.residentGroups*8u:slotSpan;
+        const uint32_t bytes=board.enabled() ? board.span:slotSpan;
         if (!layoutMemory(bytes,board.enabled() ? board.slots*board.span:slots*bytes)) return false;
         r.flags|=memory;
         return true;
@@ -628,6 +631,19 @@ struct Capture {
         raw=pair(a,b);
         records=pair(c,d);
         return true;
+    }
+    // A state latch is older than the count latch. Only a snapshot
+    // following the idle acknowledgement may seed a subsequent ARM.
+    bool stopAndCount(uint32_t &state,uint32_t &status,uint64_t &raw,uint64_t &records,
+                      bool final=false) {
+        if (!pending || !stop(state,false)) return false;
+        // Even a subsequent read fault must not make cleanup repeat
+        // STOP. Intermediate Multi-Record runs still rearm in place.
+        if (final) r.flags|=stopped;
+        return get(0x201f8,status) && counts(raw,records);
+    }
+    bool stopAndCount() {
+        return stopAndCount(r.finalState,r.status,r.afterRaw,r.afterRecords,true);
     }
     bool prepare(bool edgeInput=false) {
         if (!preflight() || !setup(edgeInput)) return false;
@@ -727,9 +743,7 @@ struct Capture {
     bool finishCapture(unsigned loadMask=0) {
         if (!pending || !(r.flags&complete) || (r.flags&stopped)) return r.fail(Error::context);
         r.stage=Stage::stop;
-        if (!stop(r.finalState,false)) return false;
-        r.flags|=stopped;
-        if (!get(0x201f8,r.status) || !counts(r.afterRaw,r.afterRecords)) return false;
+        if (!stopAndCount()) return false;
         if (r.status&0x100) return r.fail(Error::status); // k9953
         if (!r.slotReady<slots>(loadMask)) {
             // v32 had a stable one-record prefix. Finish the *existing*

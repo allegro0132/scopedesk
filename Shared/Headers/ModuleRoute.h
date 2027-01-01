@@ -90,7 +90,20 @@ static inline uint32_t PXIeLiveRefRenewal(const PXIeLiveRefControl *c) {
 enum { PXIeLiveRefDataBytes=33*16384, PXIeLiveRefTrailerOffset=PXIeLiveRefDataBytes-80, PXIeLiveRefBatchLimit=4096,
        PXIeLiveRefBatchUS=60000000, PXIeLiveRefAckUS=500000,
        PXIeLiveRefQuickUS=1000, PXIeLiveRefQuickPolls=32, PXIeLiveRefSteadyUS=5000,
-       PXIeLiveRefSettleUS=50000 };
+       // On a stopped, non-diagnostic Live arm, word 22 carries the
+       // counter before STOP and the time of the confirmed snapshot.
+       PXIeLiveRefStopTag=0x53544f50u };
+// The count can advance while a state-5 sample is being retired. A byte
+// cursor can reset only when moving to another record, or on STOP. A
+// completed acquisition has no current byte cursor. Addresses and DMA
+// credits are never derived from this evidence.
+static inline int PXIeLiveRefLateStop(uint32_t slots,uint64_t before,uint64_t after,
+                                      uint64_t raw,uint64_t finalRaw,uint64_t bound) {
+    if ((slots!=1 && slots!=2) || !after || after>slots || before>after ||
+        (before==after && after!=slots) || raw>=bound || finalRaw>=bound ||
+        (raw|finalRaw)%8 || (raw && raw<64) || (finalRaw && finalRaw<64)) return 0;
+    return (before==slots ? !raw:raw>=64) && (after<slots || !finalRaw);
+}
 typedef struct {
     uint64_t beganUS, armedUS, observedUS, capturedUS, readUS, publishedUS;
     uint32_t firstOrdinal, readyDelayUS, diagnosticBiasUS, ordinal;
@@ -117,21 +130,6 @@ static inline uint32_t PXIeLiveRefPublished(const PXIeLiveRefTrailer *t) {
 }
 static inline void PXIeLiveRefPublish(PXIeLiveRefTrailer *t,uint32_t ordinal) {
     __atomic_store_n(&t->ordinal,ordinal,__ATOMIC_RELEASE);
-}
-
-// A divided deep record can take minutes to fill and to finish. Its one call
-// blocks for all of that time, so the driver publishes the receiver state in
-// a header word that the final receipt clears. For display only. It is never
-// a result, a permission to read, or evidence of a trigger.
-// Bits 63-60 state, 59-32 start of this state in ms, 31-0 elapsed us, both
-// counted from the arm command.
-enum { PXIeDeepProgressWord=47 };
-static inline void PXIeDeepReport(uint64_t *contents,uint32_t state,uint32_t sinceUS,uint32_t elapsedUS) {
-    __atomic_store_n(contents+PXIeDeepProgressWord,((uint64_t)(state&15u)<<60)|
-        ((uint64_t)(sinceUS/1000u)<<32)|elapsedUS,__ATOMIC_RELEASE);
-}
-static inline uint64_t PXIeDeepReported(const void *contents) {
-    return __atomic_load_n((const uint64_t*)contents+PXIeDeepProgressWord,__ATOMIC_ACQUIRE);
 }
 
 static inline uint64_t PXIeLiveRefHold(uint32_t ordinal,uint32_t key,uint32_t tiles) {

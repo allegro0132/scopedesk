@@ -29,7 +29,6 @@
 #include "Tomic/TomicPanelOutput.hpp"
 #include "Tomic/TomicRelock.hpp"
 #include "Tomic/TomicBufferTrace.hpp"
-#include "Tomic/TomicDeep.hpp"
 #include "Tomic/TomicMultiRecord.hpp"
 #endif
 constexpr uint64_t clientAPI = PXIeStampAPI;
@@ -80,7 +79,6 @@ struct PXIeClient_IVars {
     uint32_t shortToneRound=0;
     IOBufferMemoryDescriptor *refMemory=nullptr;
     topaz::analog::liveRef::Page *refPage=nullptr;
-    topaz::analog::deep::Reader *deep=nullptr;
     topaz::analog::fullRate::BufferTrace *bufferTrace=nullptr;
     PXIeLiveRefControl *refStop=nullptr;
     IOBufferMemoryDescriptor *recordMemory=nullptr;
@@ -152,7 +150,6 @@ void PXIeClient::free()
         if (ivars->fullMemory) ivars->fullMemory->release();
 #ifdef PXIE_FLEET
         delete ivars->toneBurst;
-        delete ivars->deep;
         if (ivars->refMemory) ivars->refMemory->release();
         if (ivars->recordMemory) ivars->recordMemory->release();
 #endif
@@ -1255,63 +1252,6 @@ static constexpr uint64_t registryCounter(uint64_t);
 template<unsigned N>
 static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args,
                                 topaz::analog::liveRef::Choice request,topaz::tomic::CoreMap *map=nullptr);
-static kern_return_t readDeep(PXIeClient_IVars *client,PXIeProbe *probe,uint64_t selector,
-                              IOUserClientMethodArguments *args) {
-    namespace deep=topaz::analog::deep;
-    auto *s=probe->ivars;
-    MethodLock lock(s,selector);
-    if (!lock.flag) return kIOReturnBusy;
-    const bool commit=selector==PXIeDeepCommit;
-    if (args->scalarInputCount!=3 || args->scalarOutputCount!=16 || args->structureOutput ||
-        args->structureOutputMaximumSize || !client->refPage || !client->refStop || !client->deep ||
-        !client->deep->accepts(args->scalarInput[2],s->liveRef,s->recordings.closed,commit))
-        return kIOReturnBadArgument;
-    auto &reader=*client->deep;
-    if (!s->verified || !s->compatible || s->quarantine || s->analog || !s->inputLease.fresh() ||
-        !s->trim || !s->trim->ok() || s->fullPhase!=fast::Phase::fresh ||
-        PXIeLiveRefCancelled(client->refStop)) return kIOReturnNotReady;
-    auto &page=*client->refPage;
-    if (commit) {
-        reader.receipt(args->scalarOutput,s->attachment.entry,reader.next,0,0);
-        page.clear();
-        delete client->deep;
-        client->deep=nullptr;
-        return kIOReturnSuccess;
-    }
-    auto wave=new deep::Wave{};
-    if (!wave) return kIOReturnNoMemory;
-    bool good=false;
-    {
-        BufferInput input(probe);
-        good=reader.transfer(input,*wave,s->attachment.entry,page,args->scalarOutput);
-    }
-    if (!good || reader.ready()) {
-        if (auto fields=OSDictionary::withCapacity(12)) {
-            put(fields,"PXIeDeepOrdinal",reader.ordinal);
-            put(fields,"PXIeDeepVerifiedBytes",good ? reader.covered:0);
-            put(fields,"PXIeDeepTransfers",reader.next);
-            put(fields,"PXIeDeepLastSeek",wave->seek);
-            put(fields,"PXIeDeepLink",uint32_t(wave->bus.fault));
-            put(fields,"PXIeDeepLinkAt",wave->bus.errorAt);
-            put(fields,"PXIeDeepFlags",wave->flags);
-            put(fields,"PXIeDeepMaxMasterUS",reader.maxMasterUS);
-            put(fields,"PXIeDeepWitness",reader.verified);
-            put(fields,"PXIeDeepRestored",wave->ok() && !s->quarantine);
-            probe->SetProperties(fields);
-            fields->release();
-        }
-    }
-    // A discontinuity rejects the whole record. A clean DMA restore
-    // still permits a new acquisition, never a retry at another address.
-    if (!good) {
-        if (!wave->ok() || s->quarantine) s->verified=s->compatible=false;
-        page.clear();
-        delete client->deep;
-        client->deep=nullptr;
-    }
-    delete wave;
-    return good ? kIOReturnSuccess:kIOReturnIOError;
-}
 static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,uint64_t selector,
                                     IOUserClientMethodArguments *args) {
     namespace ref=topaz::analog::liveRef;
@@ -1325,7 +1265,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (args->structureOutput || args->structureOutputMaximumSize!=(diagnostic?sizeof(topaz::tomic::CoreData):0u) ||
         args->scalarOutputCount!=16 || (args->scalarInputCount==4 && !extra) ||
         !s->liveRef.select(args->scalarInput[2],diagnostic || selector==PXIeLiveRefSelfTest,request,
-                          diagnostic ? 0:selector==PXIeDeepArm ? topaz::analog::deep::rateRoute(extra):extra) ||
+                          diagnostic ? 0:extra) ||
         (diagnostic && (point.token()!=extra || !point.accepts(request))) ||
         (request.clockSource() && s->livePhase.active()) ||
         ((request.io==PXIeLivePilotRoute || pxieLiveStepPilot(request.io)) && (!s->livePhase.active() || s->livePhase.role!=PXIeLiveBusSource ||
@@ -1334,13 +1274,17 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
     const bool automatic=!s->analog;
-    if (client->deep) return kIOReturnBusy;
-    if (selector==PXIeDeepArm && (!topaz::analog::deep::resize(request,extra) || !automatic || !request.passiveInput() ||
-        PXIeLiveRefCancelled(client->refStop))) return kIOReturnBadArgument;
     if (request.divider!=1 && (!automatic || !request.passiveInput())) return kIOReturnBadArgument;
+    if (automatic && pxieLiveBusRole(request.io)) {
+#ifdef PXIE_FLEET
+        if (devices.count<2) return kIOReturnNotReady;
+#else
+        return kIOReturnNotReady;
+#endif
+    }
     if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,automatic) ||
         s->fullPhase!=fast::Phase::fresh ||
-        (automatic ? !request.passiveInput() : (s->analog->profile.key()!=request.presetKey() ||
+        (automatic ? !request.automaticReference() : (s->analog->profile.key()!=request.presetKey() ||
           s->analog->profile.acMask || s->analog->profile.loadMask)) || s->comparator || s->jointGate ||
         s->tick || s->launch || s->sense || !client->fullMemory || !client->refPage || client->fullPage ||
         client->pairPage || client->full || client->jointMemory || client->controlMemory ||
@@ -1353,16 +1297,6 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         map->point=point;
         const auto rc=runLiveRef<1>(client,probe,args,request,map);
         delete map;
-        return rc;
-    }
-    if (request.resident) {
-        client->deep=new topaz::analog::deep::Reader{};
-        if (!client->deep) return kIOReturnNoMemory;
-        const auto rc=runLiveRef<1>(client,probe,args,request);
-        if (rc!=kIOReturnSuccess || !client->deep->ordinal) {
-            delete client->deep;
-            client->deep=nullptr;
-        }
         return rc;
     }
     return request.dual ? runLiveRef<2>(client,probe,args,request):runLiveRef<1>(client,probe,args,request);
@@ -1431,11 +1365,8 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             if (validTarget(pci,port.bar,s)) {
                 auto create=[&](){return new topaz::dma::MapBackend(pci,&s->online);};
                 auto acquire=[&](auto &backend) {
-                    const bool paced=request.depth().paced();
                     sweep->acquire(pci,port.bar,port,&s->online,s->calibration,s->analog,backend,
-                                    client->refStop,request.batch ? &front:nullptr,&page.bus,
-                                    paced ? PXIeRecordRingControlAt(client->refStop):nullptr,
-                                    paced ? page.contents:nullptr);
+                                    client->refStop,request.batch ? &front:nullptr,&page.bus);
                 };
                 auto &bus=sweep->result.timing.bus;
                 if (request.clockSource()) {
@@ -1500,8 +1431,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                 good=!s->quarantine && sweep->result.restored() &&
                     ref::awaitRead(port,trace,*client->refStop,request.ordinal,captured,&s->online,pairReads);
         }
-        if (good && request.resident) good=sweep->seal();
-        else if (good && !request.clockSource()) {
+        if (good && !request.clockSource()) {
             // Do not carry a 64 KiB witness pool into the 512 KiB reader.
             // Both waveforms validate their own mapping and PCI restore.
             if (request.batch) {
@@ -1528,7 +1458,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
         const auto read=port.nowUS();
         good=good && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) &&
             sweep->finish(journal,s->attachment.entry,page,args->scalarOutput);
-        if (!good || !request.batch || request.resident) break;
+        if (!good || !request.batch) break;
         const auto &q=sweep->result;
         mailbox->beganUS=start;
         mailbox->armedUS=q.armedAt;
@@ -1574,15 +1504,9 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
         delete sweep;
         return kIOReturnSuccess;
     }
-    if constexpr (N==1) {
-        if (good && request.resident && sweep->hit()) {
-            good=client->deep && client->deep->bind(*sweep,s->recordings.closed);
-            if (good) {
-                page.contents[32]=client->deep->written;
-                page.contents[33]=client->deep->center;
-            }
-        }
-    }
+    // Passive preparation never authorizes a subsequent clock or
+    // calibration operation. Keep the committed STOP/REF and ordinal.
+    if (!s->analog) journal.forgetBus();
     const auto &capture=sweep->result;
     const auto &edge=capture.frontend.edge;
     const auto &r=edge.control;
@@ -1679,9 +1603,6 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefDivisor",r.ratio&0x01ffffffu) &&
             put(fields,"PXIeLiveRefClockRatio",r.ratio) &&
             put(fields,"PXIeLiveRefClockSteps",r.clockSteps) &&
-            (!request.resident || (put(fields,"PXIeDeepOrdinal",request.ordinal) &&
-                put(fields,"PXIeDeepVerifiedBytes",0) && put(fields,"PXIeDeepTransfers",0) &&
-                put(fields,"PXIeDeepWitness",0))) &&
             // 100 stands for a free position. The next field has its value.
             put(fields,"PXIeLiveRefPosition",request.quarter*25) &&
             put(fields,"PXIeLiveRefPermille",request.permille) &&
@@ -1790,9 +1711,10 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (!lock.flag) return kIOReturnBusy;
     ref::Choice choice{};
     multi::Geometry geometry{};
-    const uint64_t route=args->scalarInputCount==4 ? args->scalarInput[3]:0;
+    const uint64_t route=args->scalarInputCount>=4 ? args->scalarInput[3]:0;
     if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=PXIeRecordRingWords ||
         (args->scalarInputCount==4 && !route) || !s->liveRef.select(args->scalarInput[2],false,choice,route) ||
+        (args->scalarInputCount==5 && !multi::selectDepth(choice,args->scalarInput[4])) ||
         !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
         PXIeLiveRefCancelled(client->refStop) || PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
         return kIOReturnBadArgument;
@@ -1800,7 +1722,7 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     const auto *wish=PXIeRecordRingControlAt(client->refStop);
     if (!PXIeRecordRingTotal(geometry.points,__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE),
                              __atomic_load_n(&wish->limit,__ATOMIC_RELAXED))) return kIOReturnBadArgument;
-    if (client->deep || s->livePhase.active()) return kIOReturnBusy;
+    if (s->livePhase.active()) return kIOReturnBusy;
     // The same conditions as a passive batch. No front setting is changed
     // apart from the trigger route, and that one is returned at the end.
     if (s->analog || !s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,true) ||
@@ -2900,7 +2822,7 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     if (recordRing) {
         // Completed records for the CPU, read only for the host and never a
         // DMA target. Only the owner of both passive Live mappings adds it.
-        if (!localMemory || !ivars->refMemory || !ivars->refPage || !ivars->fullMemory || ivars->deep) return kIOReturnBusy;
+        if (!localMemory || !ivars->refMemory || !ivars->refPage || !ivars->fullMemory) return kIOReturnBusy;
         if (!ivars->recordMemory) {
             if (state->quarantine || state->analog || !state->verified || !state->compatible ||
                 !state->inputLease.fresh() || state->fullPhase!=fast::Phase::fresh) return kIOReturnNotReady;
@@ -3072,8 +2994,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         selector==PXIeEdgeDMABegin || selector==PXIeGateBegin || selector==PXIeComparatorBegin || selector==PXIeSenseStart || selector==PXIeAnalogStart || selector==PXIeFullBegin || selector==PXIeFullPage || selector==PXIeFullCommit || selector==PXIeCrossExport || selector==PXIeCrossTimedExport ||
         (selector>=PXIeRingFour && selector<=PXIeRingLast);
 #ifdef PXIE_FLEET
-    const bool deepRead=selector==PXIeDeepNext || selector==PXIeDeepCommit;
-    const bool refCall=deepRead || selector==PXIeMultiRecord || selector==PXIeDeepArm || selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeADCMap;
+    const bool refCall=selector==PXIeMultiRecord || selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeADCMap;
     sequenced|=refCall || selector==PXIeSyncPulse || selector==PXIeLivePhase || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput ||
         selector==PXIeADCTone || selector==PXIeADCToneBurst || selector==PXIeADCTonePage;
 #endif
@@ -3087,6 +3008,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     unsigned expected=sequenced ? 3u:2u;
 #ifdef PXIE_FLEET
     if (selector==PXIeADCTonePage) expected=4;
+    if (args && selector==PXIeMultiRecord && args->scalarInputCount==5) expected=5;
     if (args && args->scalarInputCount==4 && (refCall || selector==PXIeJointBegin || selector==PXIeJointFourBegin ||
         selector==PXIeJointInputEightBegin || selector==PXIeJointInputSixteenBegin)) expected=4;
 #endif
@@ -3238,7 +3160,6 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         return kIOReturnSuccess;
     };
 #ifdef PXIE_FLEET
-    if (deepRead) return readDeep(ivars,probe,selector,args);
     if (selector==PXIeMultiRecord) return receiveRecords(ivars,probe,selector,args);
     if (refCall) return receiveLiveRef(ivars,probe,selector,args);
     if (selector==PXIeClockInput) return checkClockInput(ivars,probe,args);

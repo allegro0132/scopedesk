@@ -65,7 +65,8 @@ static inline uint32_t pxieLiveIOWithBand(uint32_t base,uint32_t mhz) {
 // event, clock output or diagnostic DAC flags can request a bus driver.
 // Source selects a local comparator or the dedicated TRIG input. The
 // listener is always a rising PXI_Trig0 reference without a local TDC.
-enum { PXIeLiveBusSource=1, PXIeLiveBusListener=2, PXIeLiveBusProtocol=2 };
+enum { PXIeLiveBusSource=1, PXIeLiveBusListener=2, PXIeLiveBusProtocol=2,
+       PXIePassiveBusProtocol=1 };
 // Only the follower has an adjustable sampling phase. 1 = factory zero,
 // 2 = +100 ps pilot, 3 = measured correction, 4 = lock check, 5 = home.
 // 6 = one small feedback step after measuring the corrected receiver.

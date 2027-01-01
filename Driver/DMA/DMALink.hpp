@@ -9,7 +9,7 @@ namespace topaz::dma { struct Stamp; template<unsigned> struct EventBatch; using
 // policy may use the same isolated engine, stop and unmap sequence.
 // The same state machine runs against PCIDriverKit and the fault-injection bus.
 namespace topaz::dma {
-template<bool blocks,bool routed=false,bool ring=false,bool wrappedAnchor=false,unsigned slots=PXIeRecordSegments,bool doubled=false,bool bulk=false,int large=0,unsigned focused=0,bool resident=false> struct WaveTransfer;
+template<bool blocks,bool routed=false,bool ring=false,bool wrappedAnchor=false,unsigned slots=PXIeRecordSegments,bool doubled=false,bool bulk=false,int large=0,unsigned focused=0> struct WaveTransfer;
 using Wave = WaveTransfer<false>;
 using CrossWave = WaveTransfer<false,true>;
 using AnalogAnchorWave = WaveTransfer<false,true,false,true>;
@@ -251,18 +251,10 @@ struct Quiet {
 // Preparation is timed separately from bus mastering. A specialization
 // may cover the fixed settling delays of a longer pre-DMA acquisition.
 template<class Flow> inline constexpr uint32_t prepareLimitUS=500000;
-// A flow whose wait depends on the requested record may add to it. This
-// covers only the time before bus mastering, like the constant above.
-template<class Flow,class=void> struct PrepareExtra {
-    static uint64_t us(const Flow *) {return 0;}
-};
-template<class Flow> struct PrepareExtra<Flow,decltype(void(static_cast<const Flow *>(nullptr)->prepareExtraUS()))> {
-    static uint64_t us(const Flow *flow) {return flow ? flow->prepareExtraUS():0;}
-};
 template<class PCI, class Timer, class Backend, class Flow = Quiet>
 class Test {
     friend Flow;
-    template<bool,bool,bool,bool,unsigned,bool,bool,int,unsigned,bool> friend struct topaz::dma::WaveTransfer; // shared engine-1 transfer
+    template<bool,bool,bool,bool,unsigned,bool,bool,int,unsigned> friend struct topaz::dma::WaveTransfer; // shared engine-1 transfer
     template<unsigned> friend struct topaz::dma::EventBatch;
     friend struct topaz::dma::Stamp; // shared time-stamp priming and reset
     friend struct topaz::dma::StreamRoute<Flow::engine>;
@@ -428,7 +420,7 @@ class Test {
             if (!mode(ioMaster)) return r.fail(Fault::width);
             flow->gate(true);
         }
-        if (!backend.online() || timer.nowUS()-start>=prepareLimitUS<Flow>+PrepareExtra<Flow>::us(flow)) return r.fail(Fault::offline);
+        if (!backend.online() || timer.nowUS()-start>=prepareLimitUS<Flow>) return r.fail(Fault::offline);
         return true;
     }
 

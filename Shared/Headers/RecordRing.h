@@ -6,7 +6,7 @@
 // records. The FPGA moves to the next onboard slot by itself, while closed
 // slots and their timestamps leave by DMA. Two rings are involved:
 //   onboard: slot = record % boardSlots, written by the acquisition engine
-//   CPU:     slot = sequence % capacity, written by the driver, read only
+//   CPU:     slot = packet % capacity, written by the driver, read only
 //            for the host, and released by the host's consumed count.
 // Nothing here is a device address, a register value or a DMA descriptor.
 enum {
@@ -38,6 +38,11 @@ enum {
     PXIeRecordRingCircular = 0, PXIeRecordRingFill = 1,
     // Published by drivers that accept a policy. Others only circulate.
     PXIeRecordRingPolicyProtocol = 1,
+    // An optional fifth scalar (samples per input). With this capability
+    // the same ARM may use a full slot. Each CPU packet then carries one
+    // bounded DMA window, never the whole slot. One slot can be 2 GiB.
+    PXIeRecordRingDepthProtocol = 2,
+    PXIeRecordRingPacketBytes = 512*1024,
     // In the otherwise unused part of the Live control page.
     PXIeRecordRingControlOffset = 256,
     // Summary words returned when the request ends.
@@ -77,6 +82,12 @@ typedef struct {
     // The accepted policy and the records requested per ARM. Driver build
     // 407 leaves both at zero.
     uint32_t policy, total;
+    // Append only. The original layout, including status and the two
+    // 32-bit low words, is unchanged for compact records.
+    uint32_t depthProtocol, leadHigh, trailHigh, reserved;
+    uint64_t progress;
+    // Valid only with priorReference. Earlier drivers zero this padding.
+    uint64_t priorTrailTicks;
 } PXIeRecordRingHeader;
 
 enum { PXIeRecordRingFirst = 1, PXIeRecordRingWitnessed = 2, PXIeRecordRingWrapped = 4 };
@@ -91,20 +102,33 @@ typedef struct {
     uint32_t skipGroups, transfers, dmaUS, flags;
     uint32_t backlog, bytes;
     PXIeRollingDMA dma[2];
-    uint32_t reserved[6];
-    // The same ordinal at the end of the receipt, written last.
+    // Zero on compact records. For full slots page 0 is an independent
+    // reference read, pages 1...pages cover the slot in physical order.
+    // sequence counts complete records, commit counts CPU packets.
+    uint32_t page, pages, seek, overlap;
+    uint64_t written;
+    // The CPU packet number plus one, written last.
     uint32_t commit, reserved2;
 } PXIeRecordRingReceipt;
 
 // Policy and limit are written once before the request. The limit applies to
 // Fill only: a record count up to the number of slots, or zero for all.
-typedef struct { uint32_t consumed, heartbeat, policy, limit; } PXIeRecordRingControl;
+// Appended to the original four words. A reader that will keep consuming
+// after STOP asks for every surviving closed record. A rejected receipt
+// revokes this opt-in even while draining. Neither value is a DMA credit.
+enum { PXIeRecordRingKeepClosed = 1, PXIeRecordRingAbort = 2 };
+typedef struct { uint32_t consumed, heartbeat, policy, limit, onStop; } PXIeRecordRingControl;
 
+static inline int PXIeRecordRingPaged(uint32_t points) {
+    return pxieRecordLength(points);
+}
 static inline uint32_t PXIeRecordRingCapacity(uint32_t points) {
-    return points==4096 ? 256:points==16384 ? 64:points==65536 ? 16:0;
+    return points==4096 ? 256:points==16384 ? 64:points==65536 ? 16:
+        PXIeRecordRingPaged(points) ? PXIeRecordRingDataBytes/PXIeRecordRingPacketBytes:0;
 }
 static inline uint32_t PXIeRecordRingSpan(uint32_t points) {
-    return points==4096 || points==16384 ? PXIeRecordRingShortSpan:points==65536 ? PXIeRecordRingLongSpan:0;
+    return points==4096 || points==16384 ? PXIeRecordRingShortSpan:points==65536 ? PXIeRecordRingLongSpan:
+        PXIeRecordRingPaged(points) ? (points+PXIeRecordGuard)*4:0;
 }
 // Records of one circular ARM with this much memory. Zero for any other size.
 static inline uint32_t PXIeRecordRingRunOf(uint32_t mib) {
@@ -112,12 +136,19 @@ static inline uint32_t PXIeRecordRingRunOf(uint32_t mib) {
 }
 static inline uint32_t PXIeRecordRingSlotsOf(uint32_t points,uint32_t mib) {
     const uint32_t span=PXIeRecordRingSpan(points);
+    if (PXIeRecordRingPaged(points) && mib!=PXIeRecordRingMiB) return 0;
     return span && PXIeRecordRingRunOf(mib) ? (mib<<20)/span:0;
 }
 // Records requested per ARM. Zero rejects the combination.
 static inline uint32_t PXIeRecordRingTotalOf(uint32_t points,uint32_t mib,uint32_t policy,uint32_t limit) {
     const uint32_t slots=PXIeRecordRingSlotsOf(points,mib);
-    if (policy==PXIeRecordRingCircular) return slots && !limit ? PXIeRecordRingRunOf(mib):0;
+    if (policy==PXIeRecordRingCircular) {
+        if (!slots || limit) return 0;
+        // One slot has no safe read interval until the writer stops.
+        // For larger records bound a run to two board turns: even if
+        // every in-flight read is lapped, the final turn is recoverable.
+        return !PXIeRecordRingPaged(points) ? PXIeRecordRingRunOf(mib):slots==1 ? 1:slots*2;
+    }
     return policy==PXIeRecordRingFill && limit<=slots ? (limit ? limit:slots):0;
 }
 // The driver itself only knows the whole memory.
@@ -134,7 +165,22 @@ static inline const PXIeRecordRingReceipt *PXIeRecordRingReceiptAt(const void *r
     return (const PXIeRecordRingReceipt*)((const uint8_t*)ring+PXIeRecordRingReceiptOffset)+slot;
 }
 static inline const uint8_t *PXIeRecordRingDataAt(const void *ring,uint32_t points,uint32_t slot) {
-    return (const uint8_t*)ring+PXIeRecordRingDataOffset+(uint64_t)slot*points*4;
+    const uint32_t stride=PXIeRecordRingPaged(points) ? PXIeRecordRingPacketBytes:points*4;
+    return (const uint8_t*)ring+PXIeRecordRingDataOffset+(uint64_t)slot*stride;
+}
+// State and elapsed microseconds within that state, for long fills/tails.
+static inline uint64_t PXIeRecordRingProgress(const PXIeRecordRingHeader *h) {
+    return __atomic_load_n(&h->progress,__ATOMIC_ACQUIRE);
+}
+static inline int PXIeRecordRingCodes(const uint8_t *data,uint32_t bytes) {
+    if (!bytes || bytes>PXIeRecordRingPacketBytes || bytes%8) return 0;
+    uint64_t bits=0;
+    for (uint32_t i=0;i<bytes;i+=8) {
+        uint64_t word;
+        __builtin_memcpy(&word,data+i,8);
+        bits|=word;
+    }
+    return !(bits&UINT64_C(0x003f003f003f003f));
 }
 static inline uint32_t PXIeRecordRingProduced(const PXIeRecordRingHeader *h) {
     return __atomic_load_n(&h->produced,__ATOMIC_ACQUIRE);
@@ -157,6 +203,12 @@ static inline void PXIeRecordRingAcknowledge(PXIeRecordRingControl *c,uint32_t c
 static inline void PXIeRecordRingChoose(PXIeRecordRingControl *c,uint32_t policy,uint32_t limit) {
     __atomic_store_n(&c->limit,limit,__ATOMIC_RELAXED);
     __atomic_store_n(&c->policy,policy,__ATOMIC_RELEASE);
+}
+static inline void PXIeRecordRingOnStop(PXIeRecordRingControl *c,uint32_t action) {
+    __atomic_store_n(&c->onStop,action,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeRecordRingStopAction(const PXIeRecordRingControl *c) {
+    return __atomic_load_n(&c->onStop,__ATOMIC_ACQUIRE);
 }
 static inline uint32_t PXIeRecordRingPulse(const PXIeRecordRingControl *c) {
     return __atomic_load_n(&c->heartbeat,__ATOMIC_RELAXED);
@@ -182,7 +234,8 @@ static inline int PXIeRecordRingSnapshot(const PXIeRecordRingHeader *h,PXIeRecor
 #ifdef __cplusplus
 static_assert(sizeof(PXIeRecordRingReceipt)==256 && sizeof(PXIeRecordRingHeader)<=PXIeRecordRingReceiptOffset &&
               __builtin_offsetof(PXIeRecordRingReceipt,commit)==248 && PXIeRecordRingBytes==261*16384 &&
-              PXIeRecordRingControlOffset>=sizeof(PXIeLiveRefControl));
+              PXIeRecordRingControlOffset>=sizeof(PXIeLiveRefControl) &&
+              PXIeRecordRingControlOffset+sizeof(PXIeRecordRingControl)<=4096);
 #else
 _Static_assert(sizeof(PXIeRecordRingReceipt)==256 && sizeof(PXIeRecordRingHeader)<=PXIeRecordRingReceiptOffset &&
                PXIeRecordRingBytes==261*16384,"record ring layout");

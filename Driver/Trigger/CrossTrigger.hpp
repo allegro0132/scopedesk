@@ -221,9 +221,7 @@ struct Burst {
     bool closeRecord(unsigned loadMask=0) {
         if (e.stage!=7 || !c.pending || !(r.flags&record::complete)) return r.fail(Error::context);
         r.stage=Stage::stop;
-        if (!c.stop(r.finalState,false)) return false;
-        r.flags|=record::stopped;
-        if (!c.get(0x201f8,r.status) || !c.counts(r.afterRaw,r.afterRecords)) return false;
+        if (!c.stopAndCount()) return false;
         if (!r.slotReady<slots>(loadMask) || !record::inputMatches(r.status,loadMask)) return r.fail(Error::count);
         r.flags|=record::counted;
         e.stage=8;

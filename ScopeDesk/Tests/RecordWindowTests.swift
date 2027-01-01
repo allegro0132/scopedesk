@@ -30,6 +30,10 @@ import SwiftUI
         var frame=LiveRefFrame(settings:s,ordinal:event ? 1:number,scales:scales,activeMV:s.levelMV,rearmMV:s.levelMV-25,
             timing:AnalogTiming(digitalStart:UInt64(number)*100_000,reference:header[15],divisor:s.io.divider),header:header,
             bytes:words.withUnsafeBytes {Data($0)},tableSHA256:String(repeating:"0",count:64))
+        if s.paged {
+            frame.slotZero=Double(s.visibleBefore)
+            frame.slotIdentity=UUID()
+        }
         if event {
             let t=UInt64(number)*1000
             frame.event=RecordRing.Event(number:number,missed:0,run:0,record:number,armedUS:t,observedUS:t+1,readUS:t+2,
@@ -233,6 +237,70 @@ import SwiftUI
         do {_=try RecordFile.save(LiveRefHistory(),in:root);fatalError("Saved nothing")} catch {}
     }
 
+    static func guardedTail() throws {
+        let n=LiveRefSettings.largestRecord,s=settings(n),f=frame(settings(4096),1,prior:nil)
+        precondition(n==(1<<29)-288 && RecordWindow.choices(n).last==n)
+        // A sparse allocation, touched only at the last sample. Both the
+        // small bins and the reduced overview have a partial final bin.
+        var data=Data(count:n*4)
+        data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+            raw.storeBytes(of:Int16(320<<6),toByteOffset:n*4-6,as:Int16.self)
+        }
+        var frame=LiveRefFrame(settings:s,ordinal:1,scales:f.scales,activeMV:f.activeMV,rearmMV:f.rearmMV,
+                               timing:f.timing,header:f.header,bytes:data)
+        frame.slotZero=Double(s.visibleBefore);frame.slotIdentity=UUID()
+        let record=MemoryRecord(frame)!
+        for columns in [2048,4096,1<<18] {
+            let width=RecordEnvelope.columnWidth(n,columns:columns)
+            let tail=try record.summary(((columns-2)*width)..<n,width:width)
+            precondition(tail.count==2 && tail[0].hi0==0 && tail[1].hi0==320)
+        }
+    }
+
+    static func pagedSelection() async throws {
+        for divider in [1,50,2500] {
+            let s=settings(1<<18,divider:divider,at:917)
+            let rx=DeskLiveReceiver(s.id),desk=DeskModel()
+            rx.selectPoints(s.points)
+            rx.history=try run(s,1...2,capacity:2)
+            rx.selectRecord(0)
+            let first=rx.windowedRecord!
+            let original=first.identity
+            precondition(rx.presentation==nil && rx.held && rx.canSaveRecords && !rx.canExport)
+            var changed=try await desk.refreshDeep(first,window:rx.window,corrected:false)
+            precondition(changed && desk.frame.metadata.details["triggerRecord"]=="1")
+            // Neither a different depth selection nor a reuse of the slot
+            // may change the current picture, its timebase or its identity.
+            rx.selectPoints(4096)
+            rx.history=try run(s,3...4,capacity:2)
+            precondition(rx.held && rx.showing?.id==1 && rx.recordIndex==nil && !rx.fullSlot && rx.windowed)
+            precondition(rx.windowedRecord?.identity==original && rx.recordShape.points==s.points &&
+                         rx.recordShape.sampleNS==s.io.sampleNS && rx.recordShape.trigger==Double(s.visibleBefore))
+            changed=try await desk.refreshDeep(rx.windowedRecord!,window:rx.window,corrected:false)
+            precondition(!changed && desk.frame.metadata.details["triggerRecord"]=="1")
+            rx.hold(false)
+            precondition(rx.showing?.id==4 && rx.windowedRecord?.identity != original)
+            let recent=rx.windowedRecord!
+            changed=try await desk.refreshDeep(recent,window:.whole,corrected:false)
+            precondition(changed && desk.frame.metadata.details["triggerRecord"]=="4")
+            let width=desk.historyTrace!.span/desk.frame.count
+            for ch in 0...1 {
+                let row=desk.frame.values[desk.frame.channels[ch]]!
+                for i in [0,1,row.count/2,row.count-1] {
+                    let j=width*(desk.frame.first+i)
+                    precondition(row[i]==Double(code(ch,j,4,s.visibleBefore))*0.5+Double(ch)*3)
+                }
+            }
+            let full=try RecordEnvelope.tiles(recent)
+            precondition(full.count==2048 && full[0].lo1==Int16(code(1,0,4,0)) &&
+                         full[0].hi1==Int16(code(1,s.points/2048-1,4,0)))
+            rx.history=try run(settings(4096),1...2,capacity:2)
+            try await settle("compact after multi-record") {rx.preview?.frame.id==2}
+            rx.selectPoints(s.points)
+            precondition(rx.fullSlot && !rx.windowed && rx.canExport && rx.recordShape.points==4096)
+        }
+    }
+
     static func selection() async throws {
         let s=settings(4096),rx=DeskLiveReceiver(s.id)
         rx.selectPoints(4096)
@@ -272,10 +340,10 @@ import SwiftUI
         rx.saveRecords(in:root)
         try await settle("save") {!rx.savingRecords}
         let folder=rx.savedRecords!,other=DeskLiveReceiver(s.id)
-        other.selectPoints(DeepBuffer.points)
+        other.selectPoints(LiveRefSettings.largestRecord)
         other.openRecords(folder)
         try await settle("open") {!other.openingRecords && other.preview?.frame.id==60}
-        precondition(!other.deepMode && other.message==nil && other.replayingRecords && !other.canSaveRecords)
+        precondition(!other.windowed && other.message==nil && other.replayingRecords && !other.canSaveRecords)
         precondition(other.history.frames.count==16 && other.status==L("Replay"))
         other.openRecords(root)
         try await settle("refuse") {!other.openingRecords}
@@ -351,6 +419,8 @@ import SwiftUI
         try short()
         try files()
         try await selection()
+        try guardedTail()
+        try await pagedSelection()
         try await deep()
         print("Record window: placement, short and deep canvas, envelope, record files, selection, hold and pages passed")
     }

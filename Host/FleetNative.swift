@@ -64,8 +64,6 @@ extension Chassis {
                 result.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
                 result.passiveTrigger=p["PassiveTriggerProtocol"]==1
                 result.passiveRate=result.passiveTrigger && p["PassiveRateProtocol"]==1
-                result.selectableDepth=p["DeepSelectable"]==1
-                result.deepRates=result.selectableDepth && result.passiveRate && p["DeepRateProtocol"]==PXIeDeepRateProtocol
                 result.freePosition=p["FreePositionProtocol"]==PXIeFreePositionProtocol
                 let memory=RecordRing.Memory(p)
                 result.recordRing=result.passiveTrigger && memory != nil &&
@@ -73,13 +71,14 @@ extension Chassis {
                 if result.recordRing,let memory {result.recordMemory=memory}
                 result.recordPolicy=result.recordRing &&
                     p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol)
-                result.deepBuffer=result.passiveTrigger && p["DeepBufferProtocol"]==PXIeDeepVersion &&
-                    p["Bank0MiB"]==1024 && p["Bank1MiB"]==1024
+                result.recordDepths=result.recordPolicy && memory == .mib2048 &&
+                    p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol)
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
                 result.passiveSquare=result.liveRefAvailable && p["PassivePFIProtocol"]==1
                 result.liveRefPending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
                 result.supportsLiveIO2=result.liveRefAvailable && p["LiveIOProtocol"]==2
+                result.supportsLiveBus=result.liveRefAvailable && LiveRefSettings.automaticBus(p)
                 return result
             }
             if locked,FleetNative.prepared(card),p["CalReady"]==1,p["CalMatched"]==63,p["CalRestored"]==1,

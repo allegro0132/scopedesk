@@ -170,7 +170,19 @@ final class LiveBusExchange:@unchecked Sendable {
               parkedReaders.insert(setup.id).inserted
         else {throw LiveRefFrame.invalid}
         condition.broadcast()
-        try wait(115_000) {parkedReaders.count==2}
+        // RX can publish a stopped, zero-credit receipt while a
+        // completed TX is waiting here. Authorize only that TX, and
+        // only after verifying the actual RX grant and terminal stamp.
+        try wait(115_000) {
+            parkedReaders.count==2 || (passiveGate && setup==plan.source && pending != nil)
+        }
+        if parkedReaders.count==1 {
+            guard passiveGate,setup==plan.source,let (frame,stamp)=pending,
+                  frame.settings==plan.listener,frame.stoppedInWait,
+                  frame.transfer?.passiveGate==true,frame.transfer?.releasedUS==0 else {throw LiveRefFrame.invalid}
+            let receipt=try LiveBusReceipt(stamp,frame:frame)
+            guard receipt.readyUS==grant.time,receipt.ordinal==grant.number else {throw LiveRefFrame.invalid}
+        }
         guard !ended,PXIeLiveParked(trace)==marker,PXIeLiveRefConsumed(control)==previous
         else {throw LiveRefFrame.invalid}
         guard PXIeLiveReadPermit(control)==last,PXIeLiveWantsPairedReads(control)==mode
@@ -190,10 +202,13 @@ final class LiveBusExchange:@unchecked Sendable {
             guard let token=granted,token.number==matched.rx.ordinal,token.time==matched.rx.readyUS else {
                 throw LiveRefFrame.invalid
             }
-            guard !gated || (matched.hit ?
-                    (parkedReaders.count==2 && lastRelease[plan.source.id,default:0]==matched.tx.ordinal &&
-                     lastRelease[plan.listener.id,default:0]==matched.rx.ordinal):
-                    parkedReaders.isEmpty) else {throw LiveRefFrame.invalid}
+            if gated {
+                for side in [matched.source,matched.listener] {
+                    let id=side.settings.id
+                    guard parkedReaders.contains(id)==side.hit,
+                          !side.hit || lastRelease[id,default:0]==side.ordinal else {throw LiveRefFrame.invalid}
+                }
+            }
             parkedReaders.removeAll(keepingCapacity:true)
             prior=matched.anchor
             pending=nil
@@ -208,6 +223,7 @@ final class LiveBusExchange:@unchecked Sendable {
             if granted==nil && parent.requested && f.cancelled {close();return false}
             guard granted != nil else {throw LiveRefFrame.invalid}
             pending=(f,stamp)
+            condition.broadcast()
             let expected=round
             try wait(415_000) {round>expected}
         }
@@ -288,6 +304,7 @@ enum LiveBusRun {
 enum LiveBusCLI {
     struct Arm:Sendable,Encodable {
         let sequence:Int,hit:Bool,cancelled:Bool,partial:Bool
+        let sourceDiscarded,listenerDiscarded:Int
         let a,b:LiveBusReceipt
         let sourceCycle,listenerCycle:LiveRefCycle?
         let sourceDMA,listenerDMA:LiveBusTransfer?
@@ -302,6 +319,7 @@ enum LiveBusCLI {
         init(_ f:LiveBusFrame) {
             sourceDMA=f.source.transfer;listenerDMA=f.listener.transfer;dmaProgressOverlapUS=f.dmaOverlapUS
             sequence=f.sequence;hit=f.hit;partial=f.partial;cancelled=f.cancelled
+            sourceDiscarded=f.sourceDiscarded;listenerDiscarded=f.listenerDiscarded
             a=f.tx;b=f.rx;sourceCycle=f.source.cycle;listenerCycle=f.listener.cycle
             sourceHeader=f.source.header.map {"0x"+String($0,radix:16)}
             listenerHeader=f.listener.header.map {"0x"+String($0,radix:16)}

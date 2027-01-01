@@ -25,7 +25,9 @@ struct MultiBus {
     uint32_t live=1;
     bool gone=false;
     // Settings of one scenario.
-    uint32_t divider=1,span=0,slots=0,expectedRun=PXIeRecordRingRun,lead=0,trail=0;
+    uint32_t divider=1,span=0,slots=0,expectedRun=PXIeRecordRingRun;
+    uint64_t lead=0,trail=0;
+    bool fullSlot=false;
     double periodUS=50;
     bool digital=false,triggers=true;
     uint32_t receiver=0x200148;
@@ -73,7 +75,7 @@ struct MultiBus {
     bool online() const {return live!=0;}
 
     // ---- acquisition -------------------------------------------------
-    struct Record {uint64_t start=0,reference=0,end=0;uint32_t phase=0,code=0;};
+    struct Record {uint64_t start=0,reference=0,end=0;uint32_t phase=0,code=0;uint64_t blocks=0;};
     std::vector<Record> records;
     std::map<unsigned,std::vector<Record>> past;
     const Record &record(unsigned run,uint32_t n) const {
@@ -134,6 +136,7 @@ struct MultiBus {
             if (now<x.reference+trail) break;
             x.end=x.reference+trail;
             const uint64_t blocks=(x.end-x.start)/divider+random()%3;
+            x.blocks=blocks;
             if (!active(missingStop)) event(4,narrowStop ? uint32_t(blocks):blocks);
             else bad=none;
             ++done;
@@ -157,9 +160,10 @@ struct MultiBus {
         if (software) assert(requested==1 && cmd==2 && !stampOpen());
         else {
             assert(requested==expectedRun && reg(0x21014)==span && reg(0x21010)==span*slots &&
-                   uint64_t(span)*slots==2ull<<30 && cmd==6 && stampOpen() &&
+                   slots==(2ull<<30)/span && cmd==6 && stampOpen() &&
                    engine[2].running && reg(0x26810)>=requested*(digital ? 32u:40u) &&
-                   reg(0x20290)==lead && reg(0x20298)==trail &&
+                   (uint64_t(reg(0x20294))<<32|reg(0x20290))==lead &&
+                   (uint64_t(reg(0x2029c))<<32|reg(0x20298))==trail &&
                    reg(0x20a58)==receiver && reg(0x20b1c)==0x6000f);
             for (uint32_t i=0;i<reg(0x26810);i+=8) assert(payload::read(engine[2].target+i)==payload::sentinel(i));
             if (!firstArm) firstArm=ns;
@@ -193,6 +197,8 @@ struct MultiBus {
     }
     uint64_t written(uint32_t n) const {
         const auto &x=records[n];
+        // A full DRAM slot commits complete lines, even on an odd STOP.
+        if (fullSlot && x.blocks) return (x.blocks+1)/2*128;
         const uint64_t now=std::min(tick(),x.end ? x.end:UINT64_MAX);
         return now>x.start ? (now-x.start)/divider*64:0;
     }
@@ -204,6 +210,12 @@ struct MultiBus {
             const uint64_t w=written(uint32_t(n));
             if (w<offset+8) continue;
             const uint64_t logical=(w-8-offset)/span*span+offset;
+            // Topaz can pad the final two half-lines. Reproduce the exact
+            // offsets measured in the two ADC channels. The useful window
+            // must never include this padding.
+            const uint64_t closed=fullSlot && records[n].blocks;
+            if (closed && logical>=w-64) return sample(arm,uint32_t(n),(logical-1024)/8);
+            if (closed && logical>=w-128) return sample(arm,uint32_t(n),(logical-64)/8);
             return sample(arm,uint32_t(n),logical/8);
         }
         return sample(arm,0xffffff,offset/8);

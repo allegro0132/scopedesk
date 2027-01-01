@@ -1,6 +1,49 @@
 import Foundation
 
 @main enum LiveReferenceTests {
+    /// Start with a driver page. Change only the counter snapshots
+    /// and STOP evidence, never the payload or credits.
+    static func lateStops(_ data:Data,_ decode:(Data)throws->LiveRefFrame)throws {
+        let base=try decode(data),slots=base.settings.segments
+        precondition(!base.hit && !base.settings.diagnostic && base.header[22]==0)
+        func edit(_ data:Data,_ i:Int,_ value:UInt64)->Data {
+            var copy=data
+            copy.withUnsafeMutableBytes { $0.storeBytes(of:value.littleEndian,toByteOffset:8*i,as:UInt64.self) }
+            return copy
+        }
+        for finished in 1...slots {
+            for count in [finished-1,finished] where count<finished || finished==slots {
+                let proof=UInt64(PXIeLiveRefStopTag|count)<<32 | UInt64(base.waitUS+1)
+                var stop=edit(data,22,proof)
+                stop=edit(stop,13,finished==slots ? 0:128)
+                stop=edit(stop,30,UInt64(finished))
+                if count==slots {stop=edit(stop,29,0)}
+                let aperture=base.settings.leadTicks+base.settings.trailTicks
+                let minimum=aperture+(finished-1)*max(aperture,base.settings.holdoff.ticks)
+                if (base.waitUS+1)*157+512<minimum {
+                    reject {_=try decode(stop)}
+                    continue
+                }
+                let closed=try decode(stop)
+                var log=LiveRefHistory()
+                try log.append(closed,seconds:4.5)
+                precondition(!closed.hit && closed.cancelled==base.cancelled && closed.discardedAtStop==finished)
+                precondition(log.attempts==1 && log.waits==0 && log.partials==0 && log.discardedAtStop==finished &&
+                             log.hits==0 && log.frames.isEmpty && closed.lastReference==base.lastReference)
+                let badWords:[(Int,UInt64)]=[(22,proof^(1<<42)),(22,proof&0xffffffff00000000),
+                            (22,proof|0xffffffff),(30,UInt64(slots+1)),(30,0),(13,7),
+                            (29,7),(11,40),(7,0x100000006)]
+                for (i,bad) in badWords {
+                    reject {_=try decode(edit(stop,i,bad))}
+                }
+                if finished==slots {
+                    reject {_=try decode(edit(stop,22,0))}
+                    reject {_=try decode(edit(stop,13,128))}
+                }
+            }
+        }
+    }
+
     static func display(_ frame:LiveRefFrame)throws {
         guard frame.hit else {reject {_=try LiveRefDisplay(frame,enabled:true)};return}
         let input=frame.settings.input
@@ -433,6 +476,7 @@ import Foundation
                 }
                 let f=try decode(data)
                 precondition(f.hit==hit && f.partial==partial && f.cancelled==(m==4))
+                if m==2 || m==4 {try lateStops(data,decode)}
                 if diagnostic || (points>=16384 && q==3) {
                     precondition(s.holdoff != .off)
                     var invalid=s
@@ -1205,6 +1249,11 @@ import Foundation
                 precondition(monitor.waits==1 && monitor.waitingRatio!>0.88 && monitor.waitingRatio!<0.95)
             } else {reject {try monitor.append(frame,seconds:8.0)}}
             precondition(frame.cancelled==(mode==2) && frame.hit==hit)
+            if !hit {
+                try lateStops(data) { page in
+                    try decoder.decode(FullAnalogAudit.words(page,0,16),page,ordinal:ordinal,prior:prior,stopRequested:mode>1)
+                }
+            }
             if mode==1 {
                 precondition(frame.header[13]>UInt32.max && frame.waitUS>=PXIeLiveRefHoldUS)
                 // A long rolling run can precede a quiet hardware arm. Its
@@ -1228,9 +1277,8 @@ import Foundation
                 reject {_=try quiet(next)}
             }
             if mode==2 {
-                // The driver gives the arm 50 ms to finish by itself.
-                precondition(frame.header[24]>UInt32.max &&
-                             (Int(PXIeLiveRefSettleUS)..<Int(PXIeLiveRefSettleUS)+25000).contains(Int(frame.waitUS)))
+                // Quiet STOP is handled on the first safe look.
+                precondition(frame.header[24]>UInt32.max && (12500..<25000).contains(frame.waitUS))
                 reject {_=try decoder.decode(reply,data,ordinal:ordinal,prior:prior)}
             }
             if hit {precondition(frame.timing!.referenceGroup>Int(UInt32.max)/8)}

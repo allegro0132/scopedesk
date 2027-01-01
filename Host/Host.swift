@@ -186,7 +186,6 @@ enum PXIeHost {
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
         help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms> [--levels]    Independent rolling RAM capture. Optional calibrated input levels from the last page."
         help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
-        help += "\nPXIeHost deep-buffer <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> [pre<percent>] [h1|h5|h10] [div<N>] [points] [--save]    One dual-channel REF record in onboard memory. The trigger is at pre<percent> of the record, 50 by default, with at least 4096 points on both sides. 262144 to 536870912 points per channel in powers of two (default: all). The rate is 2.5 GS/s divided by N: 1, 15-20, 25, 36-38, 40, 50, 80, 125, 500 or 2500. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre<percent> clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
@@ -198,7 +197,7 @@ enum PXIeHost {
         help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> 4096|16384|65536 <1..1000 arms> pre<percent> [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300]"
         help += "\nUse live-bus-test-disconnected with both modules disconnected, CH 0 or 1, -40 mV rising or +40 mV falling, up to 64 arms. Use live-bus-dma-disconnected for the same test with a barrier before DMA. All reserve PXI_Trig0 exclusively."
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
-        help += "\nPXIeHost live-ref-stream <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..600 seconds> [pre<percent>] [width] [reject-hf|reject-lf] [div<N>] [circular|fill|fill:<records>]    Multi-record acquisition, the FPGA rearms itself. circular overwrites the oldest record (default). fill stops when the onboard buffer is full: 8192 records at 4096 or 16384 points, 2048 at 65536, or the given count. Reports trigger, record and overwrite counts. Nothing is saved."
+        help += "\nPXIeHost live-ref-stream <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> <points> <1..600 seconds> [pre<percent>] [width] [reject-hf|reject-lf] [div<N>] [circular|fill|fill:<records>] [--save <parent directory>]    FPGA multi-record, 4096, 16384, 65536 or any power of two from 262144 to 268435456 or 536870624 points per channel (536870912 selects the same maximum, excluding 288 guard samples). circular overwrites the oldest record. fill stops at slot capacity or the requested count. Defaults to circular, in memory. --save exports retained records only after stop."
         help += "\nFront I/O requires pre<percent>. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Without outputs and at 20 MHz, live-ref-fast also takes a final div<N> for 2.5 GS/s divided by N. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready, reference-ready, acquisition-running, acquisition-active or reference-trigger. The last requires CH 0/1, TRIG or pfi0-tdc."
         help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1 [band175|band300]    Full internal offset transition with all cables disconnected. Wide filters require 65536 points and default hysteresis."
@@ -354,9 +353,7 @@ enum PXIeHost {
             try interruptibleStream {try LiveRefRun.testSquare(id,stop:$0,generation:FleetNative.coordinator.generation,panel:false)}
             let scan=try Chassis.scanForDesk()
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
-        case ("deep-buffer",7...11):
-            try emit(interruptibleStream {try LiveRefCLI.deep(args,stop:$0)})
-        case ("live-ref-stream",9...15):
+        case ("live-ref-stream",9...17):
             try emit(interruptibleStream {try RecordRingCLI.run(args,stop:$0)})
         case ("live-ref-fit-disconnected",6...7):
             try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})

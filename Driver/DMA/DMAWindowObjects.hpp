@@ -23,8 +23,8 @@ class WindowObjects {
     // PacketStream owns the sealed event and checks the exact coordinates.
     // A page cannot span two records. Only an initial reference anchor
     // (possibly split) and the routed, inactive depth reads can share it.
-    template<bool deep,unsigned slots,bool bulk,int large,unsigned focus,bool resident>
-    bool pageGeometry(const WaveTransfer<deep,true,false,!deep,slots,false,bulk,large,focus,resident> &w) {
+    template<bool deep,unsigned slots,bool bulk,int large,unsigned focus>
+    bool pageGeometry(const WaveTransfer<deep,true,false,!deep,slots,false,bulk,large,focus> &w) {
         // A completed large window owns the entire page. Never mix buffer
         // sizes or reuse that mapping for an anchor or another read.
         if (done && (bulk || capacity!=PXIeWaveBufferBytes)) return false;

@@ -2,7 +2,6 @@
 #include "segment_bus.hpp"
 #include "trim_bus.hpp"
 #include "../Driver/Tomic/TomicLiveRef.hpp"
-#include "../Driver/Tomic/TomicDeep.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <type_traits>
@@ -59,9 +58,9 @@ static void place(lr::Choice &c,unsigned permille) {
 }
 // Groups before REF, worked out apart from the driver.
 static unsigned before(const lr::Choice &c) {
-    const unsigned ticks=(c.resident ? c.residentGroups:c.tiles*2048)/8,edge=c.resident ? 256:0,last=c.resident ? 256:1;
+    const unsigned ticks=c.tiles*2048/8,last=1;
     const uint64_t n=(uint64_t(ticks)*2*(c.quarter==4 ? c.permille:c.quarter*250)+1000)/2000;
-    return 8*unsigned(n<edge ? edge:n>ticks-last ? ticks-last:n);
+    return 8*unsigned(n>ticks-last ? ticks-last:n);
 }
 
 struct RefBus:Bus {
@@ -71,8 +70,10 @@ struct RefBus:Bus {
     // On the last normal poll: 5 stop only, 6 stop with posttrigger
     // samples pending, 7 stalled posttrigger, 8 complete and stop together.
     unsigned longMode=0;
+    enum Closing {normal,beforeCount,beforeStop} closing=normal;
+    bool crossed=false;
     uint64_t baselineRaw=0,waited=0;
-    bool observedFill=false,resident=false;
+    bool observedFill=false;
     unsigned transitions=0;
     PXIeLiveRefControl stop{};
     void delayUS(unsigned us) {
@@ -81,7 +82,7 @@ struct RefBus:Bus {
             board.time=time+=us;
             return;
         }
-        if (board.arm && ((board.referenceDivider>1 || resident) ? !observedFill:(us<54 && board.expectedPre<160000))) {
+        if (board.arm && (board.referenceDivider>1 ? !observedFill:(us<54 && board.expectedPre<160000))) {
             assert(!observedFill && us && us*625>=board.expectedPre*4 &&
                    (us-1)*625<board.expectedPre*4 && cmd==2 && !grants && !masterStarts);
             observedFill=true;
@@ -104,20 +105,11 @@ struct RefBus:Bus {
     unsigned middle=0,returned=0,offset=0;
     RefBus(const analog::Sweep &s,lr::Choice c):Bus(s,c.key) {
         if (c.quarter) {
-            const unsigned length=c.tiles==1?3872:c.tiles*2048+32,visible=c.resident ? 0:before(c);
+            const unsigned length=c.tiles==1?3872:c.tiles*2048+32,visible=before(c);
             board.referenceDivider=c.divider;
             board.clockPair=c.divider>1;
             board.expectedPre=(length+visible)/8*c.divider;
             board.expectedPost=((2*length-visible)/8+8)*c.divider+1;
-        }
-        if (c.resident) {
-            resident=true;
-            const uint64_t pre=uint64_t(before(c)/8)*c.divider,post=uint64_t(c.residentGroups/8)*c.divider-pre;
-            board.expectedPre=uint32_t(pre);
-            board.expectedPost=uint32_t(post);
-            board.preHigh=uint32_t(pre>>32);
-            board.postHigh=uint32_t(post>>32);
-            board.sharedBytes=c.residentGroups*8u;
         }
         diagnostic=c.test;
         armedBias=diagnostic && c.batch;
@@ -127,6 +119,16 @@ struct RefBus:Bus {
         middle=s.profile.bias[board.channel][c.traverse?(board.rising?analog::up:analog::down):analog::center];
     }
     void MemoryWrite32(unsigned bar,unsigned a,uint32_t v) {
+        // Once state 5 has been sampled, finish a record during
+        // the count latch or on the subsequent STOP command.
+        if (board.arm && pauses>=2 && !crossed &&
+            ((closing==beforeCount && a==0x21098 && v==1) ||
+             (closing==beforeStop && a==0x20184 && v==0x24))) {
+            assert(!incoming && !board.records && cmd==2 && !grants && !masterStarts);
+            board.time=time+=(board.expectedPost*4+624)/625+2;
+            board.records=1;
+            crossed=true;
+        }
         if (warm && a==0x20e0c && v!=0x200020 && !board.sourceSet) {
             assert(!board.arm && cmd==2 && v==(board.rising?0x20002cu:0x20002eu));
             board.sourceSet=true;
@@ -201,7 +203,9 @@ struct RefBus:Bus {
             if (longMode==10 && !transitions && !pauses) {++transitions;*v=14;}
             if (longMode==11 && transitions<2) {++transitions;*v=14;}
         }
-        if (longMode && board.armed && !incoming && (a==0x2109c || a==0x210a0)) {
+        if (!board.armed && previous && !priorPair && a==0x210a4) *v=priorRecords;
+        if (crossed && (a==0x2109c || a==0x210a0)) *v=0;
+        if (longMode && board.armed && !incoming && !crossed && (a==0x2109c || a==0x210a0)) {
             const uint64_t cursor=waited*10000+(board.arm?0:64);
             *v=a==0x2109c ? uint32_t(cursor):uint32_t(cursor>>32);
         }
@@ -285,7 +289,8 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
                  unsigned tiles,unsigned input,bool rising,bool hit,bool self,
                  unsigned damage=0,std::ofstream *stream=nullptr,bool rolling=false,unsigned longMode=0,
                  analog::sense::HeldFront *front=nullptr,bool release=false,int level=1000,
-                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20,bool automatic=false,unsigned divider=1,unsigned permille=0) {
+                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20,bool automatic=false,unsigned divider=1,unsigned permille=0,
+                 RefBus::Closing closing=RefBus::normal) {
     auto run=std::make_unique<lr::Sweep>();
     const bool traverse=level!=1000;
     const auto key=pxieInputSetpoint(1000,traverse?level:rising?-16:16,input,rising,PXIeStampAPI)|(width<<10);
@@ -303,6 +308,8 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
         for (unsigned k=0;k<2;++k) d.board.cap[k]=s.profile.cap[k];
     }
     d.longMode=longMode;
+    d.closing=closing;
+    d.priorRecords=unsigned(book.stopped.records);
     d.baselineRaw=book.stopped.raw;
     d.incoming=hit;
     if (rolling || book.pending) {
@@ -366,8 +373,8 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
         else assert(d.waited>=4000000 && d.waited<4006250);
     } else if (longMode) {
         assert(run->result.heldReference && run->result.cancelled==(longMode==2));
-        // A quiet wait ends 50 ms after STOP.
-        assert(d.pauses==(longMode==2?2u+PXIeLiveRefSettleUS/PXIeLiveRefPeriodUS:longMode==3?451u:longMode==6?641u:640u));
+        // A quiet wait ends on the first state-5 sample after STOP.
+        assert(d.pauses==(longMode==2?2u:longMode==3?451u:longMode==6?641u:640u));
         if (longMode>=5) {
             assert(PXIeLiveRefCancelled(&d.stop) && !run->result.cancelled);
             assert(run->result.doneUS>=PXIeLiveRefHoldUS && run->result.doneUS<PXIeLiveRefHoldUS+20000u);
@@ -418,6 +425,13 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
         return;
     }
     assert(run->read(wave) && run->finish(book,456,*page,reply));
+    assert(d.crossed==(closing!=RefBus::normal) && run->result.lateStop()==d.crossed);
+    if (d.crossed) {
+        assert(!hit && !d.grants && !reads && !book.stopped.raw && book.stopped.records==1);
+        assert(run->header[13]==0 && uint32_t(run->header[30])==1);
+        assert(run->header[22]==topaz::dma::pair(run->result.sealedUS,PXIeLiveRefStopTag|unsigned(closing==RefBus::beforeCount)));
+        assert((run->header[29]==0)==(closing==RefBus::beforeCount));
+    }
     assert(d.observedFill==bool(quarter) && uint32_t(run->header[23])==divider);
     assert(!run->finish(book,456,*page,reply) && !book.select(request,self,choice));
     assert(!memcmp(reply,page.get(),sizeof reply));
@@ -510,8 +524,6 @@ static int comparatorPlans() {
     return 0;
 }
 
-#include "deep_buffer.hpp"
-#include "deep_rates.hpp"
 #include "live_pair.hpp"
 #include "live_holdoff.hpp"
 #include "live_io.hpp"
@@ -530,21 +542,6 @@ int main(int argc,char **argv) {
     auto trim=exercise(*chip,cal,true);
     cal.elapsed=7011;
     auto s=frontCheck(cal,1000);
-    if (argc==3 && !strcmp(argv[1],"--deep")) {
-        std::ofstream fixture(argv[2],std::ios::binary);
-        uint64_t v[16]{};
-        auto write=[&](const auto &data){fixture.write(reinterpret_cast<const char *>(&data),sizeof data);};
-        cal.encode(v,456);write(v);write(cal.image);
-        trim.encode(v,456);write(v);
-        s.encode(v,456);write(v);
-        for (auto &frame:s.frame) write(frame.raw);
-        deepTests(cal,s,&fixture);
-        deepRateFixture(cal,s,fixture);
-        assert(fixture);
-        return 0;
-    }
-    deepTests(cal,s);
-    deepRateTests(cal,s);
     {
         lr::Choice q{1,pxieInputSetpoint(1000,0,0,1,PXIeStampAPI),4,false,true,true,false,2};
         lr::Journal rates{};
@@ -799,6 +796,17 @@ int main(int argc,char **argv) {
     puts("Live REF: 3056 passive setpoints, 576 traverse requests and all four comparators at three explicit widths passed");
     pairTests(cal,s,book,argc==2?&file:nullptr);
     holdoffTests(cal,s);
+    for (unsigned mode:{1u,2u,9u}) for (auto gap:{RefBus::beforeCount,RefBus::beforeStop}) {
+        lr::Journal same;
+        analog::sense::HeldFront front{};
+        Sequence seq;
+        for (bool fresh:{true,false})
+            test(cal,s,same,4,0,true,!fresh,false,0,nullptr,false,fresh?mode:mode==9?9:3,
+                 mode==9?&front:nullptr,!fresh,1000,mode==9?&seq:nullptr,2,0,20,false,
+                 mode==9?2500:1,0,fresh?gap:RefBus::normal);
+        assert(same.ordinal==2 && same.lastReference && !front.active);
+    }
+    puts("Live REF STOP: 6 single-record races, held, divided, expiry and rearm passed");
     test(cal,s,book,1,1,false,true,false,0,argc==2?&file:nullptr);
     // The map experiment always uses a fresh, non-batched half-depth
     // trigger. Exercise the restored journal across all sixteen leases.

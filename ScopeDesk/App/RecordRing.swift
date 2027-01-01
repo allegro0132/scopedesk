@@ -10,11 +10,13 @@ enum RecordRing {
 
     /// The same limits as the driver's plan. Anything else keeps the
     /// original path, which arms once per record or pair.
-    static func supports(_ s:LiveRefSettings)->Bool {
+    static func passive(_ s:LiveRefSettings)->Bool {
         s.batch && s.hold && !s.diagnostic && !s.traverse && !s.incompleteTest && !s.dual && s.holdoff == .off &&
             s.quarter>0 && s.io.bus==nil && s.io.clockInput==nil &&
-            s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot && s.io.bandwidth==20 &&
-            PXIeRecordRingCapacity(UInt32(s.points)) != 0 && s.choice != nil
+            s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot && s.io.bandwidth==20
+    }
+    static func supports(_ s:LiveRefSettings)->Bool {
+        passive(s) && PXIeRecordRingCapacity(UInt32(clamping:s.points)) != 0 && s.choice != nil
     }
 
     /// Onboard memory that the driver divides into record slots.
@@ -83,11 +85,17 @@ enum RecordRing {
         var latencyUS:UInt64 {publishedUS-observedUS}
     }
 
+    /// Display only. Never used to decide when a record is complete.
+    enum Progress:Equatable,Sendable,Codable {
+        case filling(Double),waiting,recording(Double),reading(Double),checking(Double)
+    }
+
     /// Totals of a session. Every hardware trigger is in one of the groups.
     struct Counters:Equatable,Codable,Sendable {
         var triggers=0,received=0,overwritten=0,discarded=0
         var armedUS:UInt64=0,gapUS:UInt64=0
         var arms=0,backlog=0,restarts=0
+        var progress:Progress?
         /// Share of the time in which the FPGA could accept a trigger.
         var armedRatio:Double? {
             let total=armedUS+gapUS
@@ -179,12 +187,14 @@ enum RecordRing {
         let capacity,slots,span,total:Int
         let base:Counters
         private let prior:UInt64
-        private(set) var sequence=0
+        private var priorTrailTicks:UInt64=0
+        private(set) var sequence=0,packets=0
+        private var assembling:Assembly?
         private(set) var lastReference:UInt64
         private var overwritten=0,run = -1,opened=false,publishedUS:UInt64=0
 
         init(_ decoder:LiveRefDecoder,ordinal:Int,prior:UInt64,buffer:Buffer = .circular,base:Counters=Counters()) throws {
-            let points=UInt32(decoder.settings.points)
+            let points=UInt32(clamping:decoder.settings.points)
             guard RecordRing.supports(decoder.settings),ordinal>0,prior<1<<61,
                   let total=buffer.total(decoder.settings.points) else {throw RecordRing.invalid}
             live=decoder
@@ -193,7 +203,7 @@ enum RecordRing {
             self.base=base
             self.buffer=buffer
             self.total=total
-            ticket=try decoder.settings.request(ordinal)
+            ticket=try decoder.settings.request(ordinal,multiRecord:true)
             capacity=Int(PXIeRecordRingCapacity(points))
             span=Int(PXIeRecordRingSpan(points))
             slots=buffer.memory.slots(decoder.settings.points)
@@ -204,14 +214,18 @@ enum RecordRing {
             let s=live.settings,io=s.io
             guard !opened,h.signature==PXIeRecordRingSignature,h.version==PXIeRecordRingProtocol,
                   h.registry==s.id.registryID,h.ticket==ticket,h.points==s.points,h.capacity==capacity,
-                  h.boardSlots==slots,h.boardSpan==span,h.divider==io.divider,h.leadTicks==s.leadTicks,
-                  h.trailTicks==s.trailTicks,h.eventWords==(io.coarse ? 4:5),
+                  h.boardSlots==slots,h.boardSpan==span,h.divider==io.divider,
+                  h.depthProtocol==(s.paged ? UInt32(PXIeRecordRingDepthProtocol):0),
+                  UInt64(h.leadHigh)<<32 | UInt64(h.leadTicks)==UInt64(s.leadTicks),
+                  UInt64(h.trailHigh)<<32 | UInt64(h.trailTicks)==UInt64(s.trailTicks),h.eventWords==(io.coarse ? 4:5),
                   h.lowDAC==live.lowDAC,h.highDAC==live.highDAC,h.offsetDAC.0==live.scales[0].offsetDAC,
                   h.offsetDAC.1==live.scales[1].offsetDAC,h.minCode==live.tdc.lowerBound,h.maxCode==live.tdc.upperBound,
                   h.priorReference==prior,h.policy==buffer.policy.rawValue,
+                  (prior>0 || h.priorTrailTicks==0),h.priorTrailTicks<=UInt64(1<<25)*2500,
                   // Build 407 always circulates and reports no total.
                   buffer.memory == .mib512 ? (h.total==0 && buffer.policy == .circular):h.total==total
             else {throw RecordRing.invalid}
+            priorTrailTicks=h.priorTrailTicks
             opened=true
         }
 
@@ -225,25 +239,29 @@ enum RecordRing {
         }
 
         /// Reads the next unacknowledged receipt and copies its samples.
-        mutating func next(_ ring:UnsafeRawPointer) throws -> LiveRefFrame {
-            let bad=RecordRing.invalid,s=live.settings,slot=UInt32(sequence%capacity)
+        mutating func next(_ ring:UnsafeRawPointer) throws -> LiveRefFrame? {
+            let bad=RecordRing.invalid,s=live.settings,slot=UInt32(packets%capacity)
             let place=PXIeRecordRingReceiptAt(ring,slot)!
             let x=place.pointee
             let words=[x.event.0,x.event.1,x.event.2,x.event.3,x.event.4]
             let mask:UInt64=1<<61-1,d=UInt64(s.io.divider)
-            guard opened,x.commit==sequence+1,x.sequence==sequence,x.trigger==UInt64(sequence)+x.overwritten,
+            guard opened,x.commit==packets+1,x.sequence==sequence,x.overwritten<1<<40,
+                  x.trigger==UInt64(sequence)+x.overwritten,x.flags & ~UInt32(7)==0,
                   let lost=Int(exactly:x.overwritten),lost>=overwritten,x.record<total,
                   buffer.policy == .circular || (lost==0 && x.run==0),
-                  x.trigger==UInt64(x.run)*UInt64(buffer.memory.run)+UInt64(x.record),
-                  Int(x.run)==run || Int(x.run)>run,x.slot==x.record%UInt32(slots),x.bytes==s.points*4,
+                  x.trigger==UInt64(x.run)*UInt64(total)+UInt64(x.record),
+                  Int(x.run)>=run,x.slot==x.record%UInt32(slots),x.backlog<UInt32(total)-x.record,
                   (x.flags&UInt32(PXIeRecordRingFirst) != 0)==(Int(x.run) != run),
                   words[0]>>61==2,words[1]>>61==3,words[2]>>61==7,words[4]>>61==4,
                   s.io.coarse ? words[3]==0:words[3]>>61==5,
                   publishedUS<=x.publishedUS,x.armedUS<=x.observedUS,x.observedUS<=x.readUS,x.readUS<=x.publishedUS
             else {throw bad}
             let start=words[0]&mask,ref=words[1]&mask,stop=words[4]&mask
-            guard start>0,ref==words[2]&mask,ref>start,ref-start>=UInt64(s.leadTicks),
-                  lastReference==0 || (start>lastReference && start-lastReference>=UInt64(s.trailTicks)) else {throw bad}
+            // The first record can follow a different rate, depth,
+            // trigger position or an interrupted post-trigger interval.
+            let minimum=sequence==0 && x.trigger==0 ? priorTrailTicks:UInt64(s.trailTicks)
+            guard start>0,ref==words[2]&mask,ref>start,ref-start<1<<49,ref-start>=UInt64(s.leadTicks),
+                  lastReference==0 || (start>lastReference && start-lastReference>=minimum) else {throw bad}
             let timing:AnalogTiming
             if s.io.coarse {
                 // A record can wait for its trigger much longer than one
@@ -260,41 +278,72 @@ enum RecordRing {
             let expected=(ref-start+UInt64(s.trailTicks))/d
             let late=stop<=UInt64(UInt32.max) ? UInt64(UInt32(truncatingIfNeeded:stop) &- UInt32(truncatingIfNeeded:expected)):
                 (stop>=expected ? stop-expected:.max)
-            guard late<=8,timing.referenceGroup>=s.visibleBefore/2 else {throw bad}
-            let first=timing.referenceGroup-s.visibleBefore/2,begin=first/16*128,size=s.transferGroups*8
+            guard late<=8 else {throw bad}
             let written=Int(expected+late)*64
-            guard let reads=parts(begin,size,written),x.skipGroups==first%16,
-                  (x.flags&UInt32(PXIeRecordRingWrapped) != 0)==(reads==2) else {throw bad}
-            var transfers=reads
-            if x.flags&UInt32(PXIeRecordRingWitnessed) != 0 {
-                let offset=s.points==4096 ? 128:s.witnessGroups*8
-                guard let extra=parts(begin+offset,Int(PXIeWaveBytes),written) else {throw bad}
-                transfers+=extra
-            } else if Int(x.run) != run || sequence%Int(PXIeRecordRingWitness)==0 {throw bad}
-            guard x.transfers==transfers else {throw bad}
-            var busy:UInt64=0
-            for (i,dma) in [x.dma.0,x.dma.1].enumerated() {
-                if i>=reads {guard dma.issuedUS==0,dma.doneUS==0,dma.bytes==0 else {throw bad};continue}
-                guard dma.index==i,dma.bytes==size,dma.issuedUS>=x.armedUS,dma.doneUS>=dma.issuedUS,
-                      dma.doneUS<=x.readUS else {throw bad}
-                busy+=dma.doneUS-dma.issuedUS
+            let source=PXIeRecordRingDataAt(ring,UInt32(s.points),slot)!
+            let bytes:Data,transfers:Int,busyUS:Int
+            var zero:Double?
+            if s.paged {
+                guard x.written==UInt64(written) else {throw bad}
+                if x.page==0 {
+                    // Only an explicitly counted overwrite may supersede a
+                    // partial record. Drop its storage before allocating again.
+                    if let old=assembling {
+                        guard buffer.policy == .circular,x.trigger>old.trigger else {throw bad}
+                    }
+                    assembling=nil
+                    assembling=try Assembly(x,Slot(s,timing,written:written),words)
+                }
+                guard let build=assembling else {throw bad}
+                let complete=try build.append(x,words,source:source)
+                guard place.pointee.commit==UInt32(packets+1) else {throw bad}
+                packets+=1
+                publishedUS=x.publishedUS
+                guard complete else {return nil}
+                zero=build.plan.trigger
+                bytes=build.data
+                transfers=build.next
+                busyUS=build.busy
+                assembling=nil
+            } else {
+                guard x.bytes==s.points*4,x.page==0,x.pages==0,x.seek==0,x.overlap==0,x.written==0,
+                      timing.referenceGroup>=s.visibleBefore/2 else {throw bad}
+                let first=timing.referenceGroup-s.visibleBefore/2,begin=first/16*128,size=s.transferGroups*8
+                guard let reads=parts(begin,size,written),x.skipGroups==first%16,
+                      (x.flags&UInt32(PXIeRecordRingWrapped) != 0)==(reads==2) else {throw bad}
+                var count=reads
+                if x.flags&UInt32(PXIeRecordRingWitnessed) != 0 {
+                    let offset=s.points==4096 ? 128:s.witnessGroups*8
+                    guard let extra=parts(begin+offset,Int(PXIeWaveBytes),written) else {throw bad}
+                    count+=extra
+                } else if Int(x.run) != run || sequence%Int(PXIeRecordRingWitness)==0 {throw bad}
+                guard x.transfers==count else {throw bad}
+                var busy:UInt64=0
+                for (i,dma) in [x.dma.0,x.dma.1].enumerated() {
+                    if i>=reads {guard dma.issuedUS==0,dma.doneUS==0,dma.bytes==0 else {throw bad};continue}
+                    guard dma.index==i,dma.bytes==size,dma.issuedUS>=x.armedUS,dma.doneUS>=dma.issuedUS,
+                          dma.doneUS<=x.readUS else {throw bad}
+                    busy+=dma.doneUS-dma.issuedUS
+                }
+                guard UInt64(x.dmaUS)==busy else {throw bad}
+                transfers=count
+                busyUS=Int(x.dmaUS)
+                bytes=Data(bytes:source,count:s.points*4)
+                guard place.pointee.commit==UInt32(packets+1) else {throw bad}
+                packets+=1
             }
-            guard UInt64(x.dmaUS)==busy else {throw bad}
             var header=[UInt64](repeating:0,count:Int(PXIeLiveRefWords))
             header[0]=UInt64(PXIeRecordRingSignature)|UInt64(PXIeRecordRingProtocol)<<32
             header[1]=s.id.registryID
             header[2]=ticket
             header[3]=UInt64(s.points/2)|UInt64(transfers)<<32
+            if s.paged {header[22]=UInt64(written)}
             header[14]=lastReference
             header[15]=ref
             for i in 0..<5 {header[16+i]=words[i]}
             let event=Event(number:base.triggers+Int(x.trigger)+1,missed:lost-overwritten,run:Int(x.run),record:Int(x.record),
                             armedUS:x.armedUS,observedUS:x.observedUS,readUS:x.readUS,publishedUS:x.publishedUS,
-                            dmaUS:Int(x.dmaUS),transfers:transfers,backlog:Int(x.backlog))
-            let bytes=Data(bytes:PXIeRecordRingDataAt(ring,UInt32(s.points),slot)!,count:s.points*4)
-            // The slot is still ours. An unchanged commit word shows that
-            // the producer did not reuse it before the acknowledgement.
-            guard place.pointee.commit==UInt32(sequence+1) else {throw bad}
+                            dmaUS:busyUS,transfers:transfers,backlog:Int(x.backlog))
             sequence+=1
             overwritten=lost
             run=Int(x.run)
@@ -304,17 +353,31 @@ enum RecordRing {
                                    timing:timing,header:header,bytes:bytes)
             frame.tableSHA256=live.tableSHA256
             frame.event=event
+            frame.slotZero=zero
+            if zero != nil {frame.slotIdentity=UUID()}
             return frame
         }
 
-        func status(_ s:PXIeRecordRingStatus)->Counters? {
+        func status(_ s:PXIeRecordRingStatus,progress:UInt64)->Counters? {
             // The host can be behind the driver, never ahead of it.
-            guard s.published>=UInt64(sequence) else {return nil}
-            return base.adding(s)
+            guard s.published>=UInt64(sequence),var result=base.adding(s) else {return nil}
+            if live.settings.paged {
+                let seconds=Double(progress>>32)*1e-6
+                if let build=assembling {result.progress = .reading(Double(build.covered)/Double(span))}
+                else {
+                    switch UInt32(truncatingIfNeeded:progress) {
+                    case 3:result.progress = .filling(seconds)
+                    case 6:result.progress = .recording(seconds)
+                    default:result.progress = .waiting
+                    }
+                }
+            }
+            return result
         }
         func finish(_ reply:[UInt64]) throws -> (Summary,Counters) {
             let end=try Summary(reply,registry:live.settings.id.registryID,ticket:ticket)
-            guard end.published==sequence,end.overwritten>=overwritten,end.triggers>=sequence+overwritten,
+            guard end.published==sequence,end.overwritten>=overwritten,
+                  assembling==nil || (end.end != .full && (end.end == .failed || end.overwritten>overwritten || end.discarded>0)),end.triggers>=sequence+overwritten,
                   end.lastReference>=lastReference,
                   // Only a buffer that holds every requested record is full,
                   // and nothing in it was replaced by a later trigger.
@@ -327,7 +390,8 @@ enum RecordRing {
     /// Runs beside the blocking driver call. The driver releases a CPU slot
     /// only after the consumed count, and stops if the heartbeat ends.
     /// `receive` gets every record that the driver delivers, also those that
-    /// follow a stop. It returns false to stop, and is not asked again.
+    /// follow a stop. Its first false requests STOP. Keep reading until
+    /// the card has delivered the closed records that survived in DRAM.
     static func drain(_ decoder:Decoder,ring:UnsafeRawPointer,control:UnsafeMutablePointer<PXIeLiveRefControl>,
                       call:@escaping ()throws->[UInt64],
                       receive:([LiveRefFrame],Counters)throws->Bool) throws -> (summary:Summary,counters:Counters,again:Bool) {
@@ -338,6 +402,7 @@ enum RecordRing {
         var opened=false,again=true,quiet=0,counters=decoder.base
         var shown=ProcessInfo.processInfo.systemUptime
         PXIeRecordRingChoose(host,decoder.buffer.policy.rawValue,UInt32(decoder.buffer.limit))
+        PXIeRecordRingOnStop(host,UInt32(PXIeRecordRingKeepClosed))
         PXIeRecordRingBeat(host)
         let job=LiveRefCall(call)
         do {
@@ -352,23 +417,23 @@ enum RecordRing {
                 }
                 var fresh=[LiveRefFrame]()
                 let ready=opened ? Int(PXIeRecordRingProduced(header)):0
-                guard ready>=decoder.sequence,ready-decoder.sequence<=decoder.capacity else {throw invalid}
-                while decoder.sequence<ready {
-                    fresh.append(try decoder.next(ring))
-                    PXIeRecordRingAcknowledge(host,UInt32(decoder.sequence))
+                guard ready>=decoder.packets,ready-decoder.packets<=decoder.capacity else {throw invalid}
+                quiet=ready==decoder.packets ? min(quiet+1,16):0
+                while decoder.packets<ready {
+                    if let frame=try decoder.next(ring) {fresh.append(frame)}
+                    PXIeRecordRingAcknowledge(host,UInt32(decoder.packets))
                 }
-                quiet=fresh.isEmpty ? quiet+1:0
                 let now=ProcessInfo.processInfo.systemUptime
                 if !fresh.isEmpty || (again && now-shown>=0.1) {
                     var status=PXIeRecordRingStatus()
-                    if PXIeRecordRingSnapshot(header,&status) != 0,opened,let next=decoder.status(status) {counters=next}
+                    if PXIeRecordRingSnapshot(header,&status) != 0,opened,let next=decoder.status(status,progress:PXIeRecordRingProgress(header)) {counters=next}
                     shown=now
                     if try !receive(fresh,counters),again {
                         again=false
                         PXIeLiveRefCancel(control)
                     }
                 }
-                if joined,Int(PXIeRecordRingProduced(header))==decoder.sequence {break}
+                if joined,Int(PXIeRecordRingProduced(header))==decoder.packets {break}
             }
             let (summary,final)=try decoder.finish(job.finish())
             if try !receive([],final) {again=false}
@@ -376,6 +441,7 @@ enum RecordRing {
         } catch {
             // Never release a slot after a rejected receipt. Wait for the
             // driver to stop the card before the mappings can go away.
+            PXIeRecordRingOnStop(host,UInt32(PXIeRecordRingAbort))
             PXIeLiveRefCancel(control)
             _=try? job.finish()
             throw error

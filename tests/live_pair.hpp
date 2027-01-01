@@ -12,6 +12,8 @@ struct PairTrain {
     unsigned slowUS=0;                // extra time of each repeated look
     unsigned foreign=9;               // the state of an engine that stays there
     uint64_t pre=0,post=0,hold=0;
+    enum Closing { normal, beforeCount, beforeStop } closing=normal;
+    unsigned divider=1;
     static constexpr uint64_t gap=280;
     struct View {unsigned state=3,records=0;uint64_t start[2]{},reference[2]{};};
     View at(uint64_t t) const {
@@ -48,6 +50,7 @@ struct PairBus : SegmentsBus<2> {
     PairTrain engine{};
     uint64_t armedAt=0,looked=0;   // ARM, and the last look after it
     unsigned odd=0;
+    bool crossed=false;
     PairTrain::View now() const {return engine.at((time-armedAt)*625/4);}
     unsigned moves=0, middle=0,offset=0;
     uint64_t baselineRaw=0, waited=0;
@@ -57,8 +60,10 @@ struct PairBus : SegmentsBus<2> {
         window=2;
         board.expectedHoldoffTicks=topaz::record::Holdoff{c.holdoff}.ticks();
         const unsigned length=c.tiles==1 ? 3872:c.tiles*2048+32;
-        board.expectedPre=(length+before(c))/8;
-        board.expectedPost=(2*length-before(c))/8+9;
+        board.clockPair=c.divider>1;
+        board.referenceDivider=c.divider;
+        board.expectedPre=(length+before(c))/8*c.divider;
+        board.expectedPost=((2*length-before(c))/8+8)*c.divider+1;
         middle=s.profile.bias[board.channel][analog::center];
         offset=s.profile.bias[board.channel][board.rising?analog::down:analog::up];
         incoming=m==train ? engine.records:m==empty ? 0:m==early || m==split || m==bench ? 2:1;
@@ -72,9 +77,10 @@ struct PairBus : SegmentsBus<2> {
             board.time=time+=us+engine.slowUS;
             return;
         }
-        if (board.arm && (us<54 || us==PXIeLiveRefQuickUS || us==PXIeLiveRefSteadyUS)) {
+        const bool fill=board.arm && !looked && us==(board.expectedPre*4+624)/625;
+        if (board.arm && (fill || us<54 || us==PXIeLiveRefQuickUS || us==PXIeLiveRefSteadyUS)) {
             assert(cmd==2 && !grants && !masterStarts);
-            if (us<54) assert(us && us*625>=board.expectedPre*4 && (us-1)*625<board.expectedPre*4);
+            if (fill || us<54) assert(us && us*625>=board.expectedPre*4 && (us-1)*625<board.expectedPre*4);
             else {
                 ++pauses;
                 assert(us==(pauses<=PXIeLiveRefQuickPolls?PXIeLiveRefQuickUS:PXIeLiveRefSteadyUS));
@@ -112,7 +118,7 @@ struct PairBus : SegmentsBus<2> {
             *v=board.records==2 ? 10:mode<bench && mode!=empty && pauses==2 ? 6:5;
         }
         if (board.armed && board.records<2 && (a==0x2109c || a==0x210a0)) {
-            const uint64_t raw=mode==train ? ((time-armedAt)*625/4+1)*64:mode>=bench ? (moves==3 ? (damage==17 ? 900000000:640000000):
+            const uint64_t raw=mode==train ? ((time-armedAt)*625/4/board.referenceDivider+1)*64:mode>=bench ? (moves==3 ? (damage==17 ? 900000000:640000000):
                 moves==2 && mode==bench ? 310000000:moves%2 ? 320000000:24000000):
                 (waited+1)*10000;
             *v=a==0x2109c ? uint32_t(raw+(board.arm?0:64)):uint32_t(raw>>32);
@@ -133,6 +139,19 @@ struct PairBus : SegmentsBus<2> {
                 return;
             }
             return EdgeBus::MemoryWrite32(bar,a,v);
+        }
+        // Two distinct register windows. Let the real simulated writer
+        // see the last edge and finish its tail while the CPU is between
+        // the latches, without replacing the state read by observe().
+        if (mode==train && board.arm && looked && !crossed &&
+            ((engine.closing==PairTrain::beforeCount && a==0x21098 && v==1) ||
+             (engine.closing==PairTrain::beforeStop && a==0x20184 && v==0x24))) {
+            assert(now().state==5 && now().records+1==engine.records);
+            engine.edges.push_back((time-armedAt)*625/4+1);
+            board.time=time+=(engine.post*4+624)/625+4;
+            board.records=now().records;
+            assert(board.records==engine.records && !grants && !masterStarts && cmd==2);
+            crossed=true;
         }
         const bool idle=!board.arm;
         Base::MemoryWrite32(bar,a,v);
@@ -156,7 +175,7 @@ struct PairBus : SegmentsBus<2> {
             row[1]=3ull<<61|ref;
             row[2]=7ull<<61|ref;
             row[3]=5ull<<61|((ref+3)<<12)|0xab;
-            row[4]=4ull<<61|(dt+board.expectedPost);
+            row[4]=4ull<<61|((dt+board.expectedPost)/board.referenceDivider);
             start=ref+board.expectedPost+20;
         }
         if (board.channel) {
@@ -183,7 +202,7 @@ static PairSeen pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal 
     assert(!PXIeLiveRefHoldoff(pos,half,5) && !PXIeLiveRefHoldoff(pos,half,UINT32_MAX));
     if (!holdoff) assert(request==PXIeLiveRefPair(pos,half));
     lr::Choice choice{};
-    const uint64_t route=uint64_t(PXIeLiveRefRate(1,quarter,permille))<<32;
+    const uint64_t route=uint64_t(PXIeLiveRefRate(train.divider,quarter,permille))<<32;
     assert(!book.select(request,!test,choice,route) && book.select(request,test,choice,route));
     assert(choice.permille==permille && choice.incomplete==half && choice.dual && choice.quarter==quarter && choice.batch && choice.holdoff==holdoff);
     auto run=std::make_unique<lr::Series<2>>();
@@ -240,8 +259,29 @@ static PairSeen pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal 
             e.serialWrites,run->stage,e.stage);
         assert(good);
     }
-    assert(d.moves==(test?2*d.incoming:0) && q.cancelled==(mode==PairBus::cancel || (train.cancelUS && train.records<2)));
-    const bool hit=d.incoming==2;
+    assert(d.crossed==(train.closing!=PairTrain::normal));
+    assert(d.moves==(test?2*d.incoming:0) &&
+           q.cancelled==(mode==PairBus::cancel || (train.cancelUS && (train.records<2 || d.crossed))));
+    const bool hit=d.incoming==2 && !d.crossed;
+    const bool late=d.crossed && (train.closing==PairTrain::beforeStop || d.incoming==2);
+    assert(q.lateStop()==late);
+    if (d.crossed) {
+        assert(q.expired && r.state==5 && r.finalState==1 && !r.emitted && !q.timing.observed);
+        assert(r.records==d.incoming-unsigned(train.closing==PairTrain::beforeStop));
+        assert(q.sealedUS>=q.doneUS && q.sealedUS<=r.elapsed);
+        // Preserve strict failure for impossible transitions and a changed input.
+        for (unsigned defect=0;defect<6;++defect) {
+            auto bad=q;
+            auto &c=bad.frontend.edge.control;
+            if (defect==0) c.afterRecords=3;
+            if (defect==1) c.afterRecords=0,c.records=1;
+            if (defect==2) c.afterRaw|=1;
+            if (defect==3) c.status|=0x100;
+            if (defect==4) c.state=6;
+            if (defect==5) c.raw|=1;
+            assert(!bad.noTransfer());
+        }
+    }
     assert(run->hit()==hit && d.masterStarts==unsigned(hit) && d.grants==unsigned(hit));
     if (mode==PairBus::early) assert(r.polls==1 && !q.wait.fitsElapsed(2,q.doneUS));
     if (!hit) assert(!q.timing.observed && !r.emitted && q.noTransfer() && r.afterRecords==d.incoming);
@@ -273,6 +313,12 @@ static PairSeen pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal 
     }
     assert(read && run->finish(book,456,*page,reply) && book.stopped.fromPair);
     assert((run->header[25]>>32==6)==cleared);
+    assert(book.stopped.raw==r.afterRaw && book.stopped.records==r.afterRecords &&
+           run->header[13]==r.afterRaw && uint32_t(run->header[30])==r.afterRecords);
+    if (d.crossed) {
+        assert(!hit && run->header[29]==r.raw);
+        assert(run->header[22]==(late ? topaz::dma::pair(q.sealedUS,PXIeLiveRefStopTag|r.records):0));
+    }
     if (cleared) assert(run->header[24]==d.baselineRaw && !(run->header[25]&0xffffffffu));
     const unsigned groups=hit?tiles*lr::tile:0;
     constexpr auto capacity=sizeof page->contents / sizeof page->contents[0];

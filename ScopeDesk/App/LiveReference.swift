@@ -87,18 +87,25 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
 /// A single card's comparator, rearmed only after the previous STOP.
 /// Only a disconnected comparator input may receive a diagnostic step.
 struct LiveRefSettings: Equatable, Sendable {
+    static func automaticBus(_ p:[String:Int])->Bool {
+        p["PassiveTriggerProtocol"]==1 && p["PassiveBusProtocol"]==Int(PXIePassiveBusProtocol) &&
+            p["LiveIOProtocol"]==2 && p["LiveBusProtocol"]==Int(PXIeLiveBusProtocol) &&
+            p["LiveRefProtocol"]==Int(PXIeLiveRefVersion)
+    }
     // Check the same input path before arming and after the final DMA receipt.
     func matchesFront(_ row:[String:Int])->Bool {
         guard let preset=io.frontPreset else {return false}
         if row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row) {
             return preset.field==PXIeRollingFront && !diagnostic && hold && batch &&
-                !io.drives && io.dcSlot==nil && io.clockInput==nil && io.bus==nil
+                !io.drives && io.dcSlot==nil && io.clockInput==nil && !io.clockPilot && !io.stepPilot &&
+                (io.bus==nil || (Self.automaticBus(row) && io.divider==1 && !paged &&
+                  quarter>0 && !traverse && !incompleteTest && choice != nil))
         }
         return TomicFrontPreset(snapshot:row)==preset
     }
 
-    // The REF command retains its 16K control profile. The resident ring
-    // length is negotiated separately and echoed in the sealed arm.
+    // Archives from builds through 412 used a 16K arm and a separate
+    // length. New records always carry their actual length in points.
     var residentPoints=PXIeDeepGroups*2
     var isDeepArm:Bool {
         (PXIeDeepMinGroups*2...PXIeDeepGroups*2).contains(residentPoints) &&
@@ -120,18 +127,11 @@ struct LiveRefSettings: Equatable, Sendable {
     var deepDriftUS:Int {deepPaced ? deepTailUS/1024+1:0}
     var deepDeadlineUS:Int {deepPaced ? deepFillUS+PXIeLiveRefHoldUS:PXIeLiveRefHoldUS-deepTailUS}
     var deepGraceUS:Int {20000+deepTailUS+deepDriftUS}
-    /// The optional fourth request word. A full board at full rate has none
-    /// while the trigger is at 25, 50 or 75%.
-    var deepRoute:UInt64? {
-        let upper=routeTag
-        if upper==0 && residentPoints==PXIeDeepGroups*2 {return nil}
-        return UInt64(upper)<<32 | UInt64(residentPoints)
-    }
     /// Rate and free position, with one spelling for every request.
     private var routeTag:UInt32 {
         PXIeLiveRefRate(UInt32(clamping:io.divider),UInt32(clamping:quarter),UInt32(clamping:permille))
     }
-    /// The optional route word of a short record.
+    /// The optional rate, position and trigger routing for any record.
     var route:UInt64? {
         guard pxieTriggerDivider(UInt32(clamping:io.divider)) != 0 else {return nil}
         let word=UInt64(routeTag)<<32 | UInt64(io.key)
@@ -196,7 +196,15 @@ struct LiveRefSettings: Equatable, Sendable {
         return rising ? -limit...100 : -100...limit
     }
     static let sizes=[4096,16384,65536]
-    var visibleBefore:Int {quarter==0 ? points/2:before(points,deep:false)}
+    static let largestRecord=Int(PXIeRecordMaxPoints)
+    static let recordSizes=sizes + (18...28).map {1 << $0} + [largestRecord]
+    var paged:Bool {PXIeRecordRingPaged(UInt32(clamping:points)) != 0}
+    var visibleBefore:Int {
+        if paged {
+            return before(points,deep:true)
+        }
+        return quarter==0 ? points/2:before(points,deep:false)
+    }
     var transferGroups:Int {points==4096 ? PXIeStreamWindowBytes/8:points/2+PXIeStreamOverlap/8}
     /// First group of the independent second read, from the start of the
     /// frame. Longer records read again around the trigger, or at the nearer
@@ -204,8 +212,8 @@ struct LiveRefSettings: Equatable, Sendable {
     var witnessGroups:Int {
         points==4096 ? 0:min(max(0,visibleBefore/32*16-PXIeRecordPoints/2),transferGroups-PXIeWaveBytes/8)
     }
-    var leadTicks:Int {quarter==0 ? PXIeCrossPreTicks:(transferGroups+visibleBefore/2)/8*io.divider}
-    var trailTicks:Int {quarter==0 ? PXIeCrossPostTicks:((2*transferGroups-visibleBefore/2)/8+8)*io.divider+1}
+    var leadTicks:Int {paged ? (visibleBefore+Int(PXIeRecordLeadGuard))/16*io.divider:quarter==0 ? PXIeCrossPreTicks:(transferGroups+visibleBefore/2)/8*io.divider}
+    var trailTicks:Int {paged ? (points-visibleBefore+Int(PXIeRecordTrailGuard))/16*io.divider:quarter==0 ? PXIeCrossPostTicks:((2*transferGroups-visibleBefore/2)/8+8)*io.divider+1}
     var deadline:InputDeadline {diagnostic && !batch ? .standard:.long}
     var levelMV:Double {Double(steps)*2.5*Double(io.levelScale)}
     var programmedMV:Double {levelMV+Double(correction?.shift(steps) ?? 0)*2.5}
@@ -230,7 +238,7 @@ struct LiveRefSettings: Equatable, Sendable {
               io.source == .local || input==0,
               !io.digital || (steps==0 && hysteresis == .automatic),
               io.analogCorrection || correction==nil else {return nil}
-        guard id.valid,Self.sizes.contains(points),placed,!batch || (diagnostic != hold && !traverse),
+        guard id.valid,Self.sizes.contains(points) || (paged && RecordRing.passive(self)),placed,!batch || (diagnostic != hold && !traverse),
               !dual || (batch && quarter>0),
               holdoff == .off || (dual && holdoff.fits(.two,deadline:.long)),
               !incompleteTest || (dual && diagnostic),
@@ -248,9 +256,9 @@ struct LiveRefSettings: Equatable, Sendable {
         return SenseChoice.request(rangeMV:1000,input:input,rising:rising,
                                    steps:steps+(correction?.shift(steps) ?? 0),hysteresis:hysteresis,preset:preset)
     }
-    func request(_ ordinal:Int) throws -> UInt64 {
-        guard let number=UInt32(exactly:ordinal),let key=choice?.key else {throw LiveRefFrame.invalid}
-        let token=batch ? PXIeLiveRefBatch(number,UInt32(key),UInt32(points/4096),diagnostic ? 1:0) :
+    func request(_ ordinal:Int,multiRecord:Bool=false) throws -> UInt64 {
+        guard !paged || multiRecord,let number=UInt32(exactly:ordinal),let key=choice?.key else {throw LiveRefFrame.invalid}
+        let token=batch ? PXIeLiveRefBatch(number,UInt32(key),paged ? 4:UInt32(points/4096),diagnostic ? 1:0) :
             traverse ? PXIeLiveRefSpan(number,UInt32(key),UInt32(points/4096)) :
             hold ? PXIeLiveRefHold(number,UInt32(key),UInt32(points/4096)) :
             PXIeLiveRefRequest(number,UInt32(key),UInt32(points/4096),diagnostic ? 1:0)
@@ -621,6 +629,19 @@ struct LiveRefDecoder {
               v[24]%8==0,(v[24]==0 || (v[24]>=64 && lo(25)<(hi(25)==0 ? 1:2))),
               hi(25) != 6 || (v[24] != 0 && lo(25)==0),
               !settings.batch || first || (hi(25) != 0)==settings.dual else {throw bad}
+        // On a late STOP, the state-5 sample did not authorize DMA. The
+        // frozen record count is still real, even when it equals the
+        // whole request. Keep both counters, never infer a hit from them.
+        let lateStop = !diagnostic && !resident && !hit && v[22] != 0
+        if lateStop {
+            guard v[21]==0 || cancelled || closedByPeer else {throw bad}
+            let before=hi(22)&3,finished=lo(30),aperture=settings.leadTicks+settings.trailTicks
+            let bound=UInt64(hold ? PXIeLiveRefStrideLimit*PXIeCrossStride:deadline.cursorBound)
+            guard hi(22)==(Int(PXIeLiveRefStopTag)|before),lo(7)==5,done<=lo(22),lo(22)<=duration,
+                  PXIeLiveRefLateStop(UInt32(settings.segments),UInt64(before),UInt64(finished),v[29],v[13],bound) != 0,
+                  lo(22)*157+512>=aperture+(finished-1)*max(aperture,settings.holdoff.ticks)
+            else {throw bad}
+        }
         if diagnostic {
             let center=scales[settings.input].offsetDAC
             guard hit != settings.incompleteTest,v[21]>=64,v[21]<2*UInt64(PXIeCrossStride),v[21]%8==0,
@@ -630,10 +651,10 @@ struct LiveRefDecoder {
                   (8192...57344).contains(hi(22)),settings.rising ? hi(22)+500<center:center+500<hi(22) else {throw bad}
         } else if cancelled {
             // A tail that began inside the window can be stopped after it.
-            guard !hit,stopRequested,done<armUS+(paced && lo(7)==6 ? grace:0),v[22]==0 else {throw bad}
+            guard !hit,stopRequested,done<armUS+(paced && lo(7)==6 ? grace:0),v[22]==0 || lateStop else {throw bad}
         } else if closedByPeer {
-            guard !hit,(PXIeLiveBusMinimumUS..<armUS).contains(done),v[22]==0 else {throw bad}
-        } else if v[21] != 0 || v[22] != 0 || (settings.io.bus == .source && !hit) {throw bad}
+            guard !hit,(PXIeLiveBusMinimumUS..<armUS).contains(done),v[22]==0 || lateStop else {throw bad}
+        } else if v[21] != 0 || (v[22] != 0 && !lateStop) || (settings.io.bus == .source && !hit) {throw bad}
         if settings.dual {
             if settings.diagnosticSteps==2 {
                 guard v[38]>=64,v[38]%8==0,
@@ -685,12 +706,12 @@ struct LiveRefDecoder {
                   // STOP can also end the fill or the tail of a divided deep
                   // record. The final state is then the highest one seen.
                   paced && cancelled ? ([3,5,6].contains(lo(7)) && seen & ~0x68==0 && seen>>lo(7)==1):
-                    (lo(7)==5 && seen & ~(lo(30)==1 ? 0x68|waiting:0x28)==0 && seen&32 != 0),
-                  seen.nonzeroBitCount<=polls,lo(30)<settings.segments,
+                    (lo(7)==5 && seen & ~(settings.dual && lo(30)>0 ? 0x68|waiting:0x28)==0 && seen&32 != 0),
+                  seen.nonzeroBitCount<=polls,lateStop || lo(30)<settings.segments,
                   !settings.incompleteTest || lo(30)==1,!settings.dual || v[32...39].allSatisfy({$0==0}),
                   lo(11)==0,hi(12)==0,v[15...20].allSatisfy({$0==0}),hi(23)==3,
-                  v[29]>=64,v[29]<bound,v[29]%8==0,
-                  (v[13]==0 || (v[13]>=v[29] && v[13]<bound && v[13]%8==0)),
+                  lateStop || (v[29]>=64 && v[29]<bound && v[29]%8==0 &&
+                    (v[13]==0 || (v[13]>=v[29] && v[13]<bound && v[13]%8==0))),
                   lo(31)==0 else {throw bad}
             time=nil
         }
@@ -740,6 +761,11 @@ struct LiveRefFrame: Sendable, Identifiable {
                             timing:pair.timing,header:header,bytes:pair.bytes,cycle:cycle,transfer:transfer,pair:pair,tableSHA256:tableSHA256)
     }
     var hit:Bool {timing != nil}
+    var stoppedInWait:Bool {
+        !hit && !settings.diagnostic && settings.hold && header.count>=32 &&
+            header[6]>>32==0x7d7f && header[7]==0x100000005 && header[11]==0 && header[23]>>32==3
+    }
+    var discardedAtStop:Int {!hit && !settings.diagnostic && header[22] != 0 ? Int(header[30]&0xffffffff):0}
     var partial:Bool {!hit && settings.dual && UInt32(truncatingIfNeeded:header[30])==1}
     var cancelled:Bool {settings.hold && header[21]==1}
     var reference:UInt64 {timing?.referenceTicks ?? 0}
@@ -764,7 +790,11 @@ struct LiveRefFrame: Sendable, Identifiable {
     // Its hardware zero remains fixed even when outside the visible slice.
     var deepWindow:(first:Int,zero:Double)?=nil
     var deepZero:Double? {deepWindow?.zero}
-    var zero:Double {deepZero ?? (Double(settings.visibleBefore)+2*(timing?.groupFraction ?? 0))}
+    // Full slots have a measured, line-aligned start. Keep their exact
+    // trigger coordinate even on a replay or when a newer slot arrives.
+    var slotZero:Double?=nil
+    var slotIdentity:UUID?=nil
+    var zero:Double {deepZero ?? slotZero ?? (Double(settings.visibleBefore)+2*(timing?.groupFraction ?? 0))}
     // A linear estimate at the hardware timestamp. Never translate the
     // trace to force agreement with the nominal comparator setting.
     var measuredAtRef:Double? {
@@ -860,7 +890,7 @@ struct LiveRefFrame: Sendable, Identifiable {
         p["LiveRefOrder"]==order && p["LiveRefWindow"]==settings.deadline.rawValue &&
         p["LiveRefIndex"]==0 && p["LiveRefPlan"]==0 &&
         p["LiveRefEventOK"]==(hit ? 1:0) && p["LiveRefRecordOK"]==(hit ? 1:0) &&
-        p["LiveRefSlotOK"]==(hit ? 1:0) && p["LiveRefRecords"]==(hit ? settings.segments:partial ? 1:0) &&
+        p["LiveRefSlotOK"]==(hit ? 1:0) && p["LiveRefRecords"]==Int(header[30]&0xffffffff) &&
         p["LiveRefReady"]==1 && p["LiveRefOrdinal"]==ordinal &&
         p["LiveRefKey"]==Int(header[2]&0xffff) && p["LiveRefTest"]==(settings.diagnostic ? 1:0) &&
         p["LiveRefHold"]==(settings.hold ? 1:0) && p["LiveRefCancelled"]==(cancelled ? 1:0) &&
@@ -889,7 +919,7 @@ struct TriggerBufferPlan:Equatable,Sendable {
 struct LiveRefRecords:RandomAccessCollection,Sendable {
     static let part=64
     let capacity:Int
-    private var parts=[[LiveRefFrame]]()
+    private var parts=[[LiveRefFrame?]]()
     private var skip=0
     private(set) var count=0
     init(capacity:Int) {
@@ -900,17 +930,20 @@ struct LiveRefRecords:RandomAccessCollection,Sendable {
     var endIndex:Int {count}
     subscript(_ i:Int)->LiveRefFrame {
         precondition(i>=0 && i<count)
-        return parts[(skip+i)/Self.part][(skip+i)%Self.part]
+        return parts[(skip+i)/Self.part][(skip+i)%Self.part]!
     }
     /// The oldest record leaves once the list is full.
     mutating func append(_ frame:LiveRefFrame) {
         if parts.last.map({$0.count==Self.part}) ?? true {
-            var next=[LiveRefFrame]()
+            var next=[LiveRefFrame?]()
             next.reserveCapacity(Self.part)
             parts.append(next)
         }
         parts[parts.count-1].append(frame)
         guard count==capacity else {count+=1;return}
+        // Do not pin up to 63 retired records (up to 2 GiB EACH)
+        // until the next part boundary. Other snapshots keep their copy.
+        parts[0][skip]=nil
         skip+=1
         if skip==Self.part {parts.removeFirst();skip=0}
     }
@@ -948,6 +981,7 @@ struct LiveRefHistory:Sendable {
     private(set) var latest:LiveRefFrame?
     private(set) var hits=0
     private(set) var partials=0
+    private(set) var discardedAtStop=0
     private(set) var waits=0
     private(set) var attempts=0
     private(set) var seconds=0.0
@@ -963,7 +997,7 @@ struct LiveRefHistory:Sendable {
         return waitingSeconds/seconds
     }
 
-    mutating func append(_ frame:LiveRefFrame,seconds:Double) throws {
+    mutating func append(_ frame:LiveRefFrame,seconds:Double,discardUnpaired:Bool=false) throws {
         guard seconds.isFinite,seconds>=self.seconds,!frame.settings.diagnostic else {throw LiveRefFrame.invalid}
         if let last=latest {
             guard !last.cancelled,last.settings==frame.settings,last.ordinal+1==frame.ordinal,
@@ -973,12 +1007,15 @@ struct LiveRefHistory:Sendable {
                 lastGapUS=gap
             }
         }
-        if frame.hit {
+        if discardUnpaired {
+            discardedAtStop+=Int(frame.header[30]&0xffffffff)
+        } else if frame.hit {
             guard frame.settings.dual==(frame.firstFrame != nil) else {throw LiveRefFrame.invalid}
             if let first=frame.firstFrame {frames.append(first)}
             frames.append(frame)
             hits+=frame.settings.segments
-        } else if frame.partial {partials+=1}
+        } else if frame.discardedAtStop>0 {discardedAtStop+=frame.discardedAtStop}
+        else if frame.partial {partials+=1}
         else if !frame.cancelled {waits+=1}
         latest=frame
         attempts+=1

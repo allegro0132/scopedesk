@@ -7,7 +7,7 @@ if [[ $# == 1 && $1 == --fleet ]]; then
     python3 -B ScopeDesk/Tests/catalog_audit.py
     python3 -B -m unittest discover -s tests -p test_recording_types.py
     python3 -B -m unittest discover -s tests -p test_live_reference.py
-    python3 -B -m unittest tests.test_front_loop tests.test_native_selfcal
+    python3 -B -m unittest tests.test_front_loop tests.test_native_selfcal tests.test_multi_record
     bash tests/fleet_driver.sh
     bash ScopeDesk/Tests/live_reference.sh
     bash ScopeDesk/Tests/fleet.sh

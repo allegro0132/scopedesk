@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from verify_live_bus import audit, audit_after_calibration, recent_timing, require
+from verify_live_bus import Handoffs, audit, audit_after_calibration, recent_timing, require
 
 
 def pair(lo, hi):
@@ -300,7 +300,80 @@ def calibration_checks():
     print("Full and exact comparator calibration to paired Normal, 16 inconsistent handoffs rejected")
 
 
+def late_stop_checks():
+    for slots in (1, 2):
+        for solo in (False, True):
+            for send, receive in ((slots, slots-1), (slots-1, slots)):
+                d = session(slots=slots, hit=False, stop=True)
+                row = d["arms"][0]
+                row.update(sourceDiscarded=slots, listenerDiscarded=slots)
+                for side, count in (("source", send), ("listener", receive)):
+                    if side == "source" and solo:
+                        # One independently stopped TX completes its DMA.
+                        # It did not provide a matched pair to the user.
+                        tx = arm(1, 4096, slots)
+                        for k in ("a", "sourceCycle", "sourceHeader", "sourceREF", "sourceFirst"):
+                            if k in tx:
+                                row[k] = tx[k]
+                        row["sourceHeader"][0] = "0x1052454631"
+                        continue
+                    h = row[side+"Header"]
+                    h[0] = "0x1052454631"
+                    h[13] = "0x0"
+                    h[22] = hex(pair((int(h[4], 16) & 0xffffffff)+5, 0x53544f50 | count))
+                    if count == slots:
+                        h[29] = "0x0"
+                    h[30] = hex(slots)
+                result = audit(d)
+                require(result["completedPairs"] == result["recordsPerModule"] == 0 and
+                        result["sourceDiscarded"] == result["listenerDiscarded"] == slots,
+                        "unpaired STOP totals")
+                # New CLI call, same two services. The listener always
+                # carries its final count and TX alone may advance REF.
+                next_doc = session(slots=slots, hit=False, stop=True)
+                next_row = next_doc["arms"][0]
+                for side, key in (("source", "a"), ("listener", "b")):
+                    c = next_row[side+"Cycle"]
+                    for k in ("firstOrdinal", "leaseFirst", "ordinal"):
+                        c[k] += 1
+                    next_row[key]["ordinal"] += 1
+                    h = next_row[side+"Header"]
+                    h[0] = "0x1052454631"
+                    h[2] = hex(int(h[2], 16) + 65536)
+                    h[25] = hex(pair(slots, 2 if slots == 2 else 0))
+                    if solo and side == "source":
+                        h[14] = row["sourceHeader"][15]
+                next_row["a"]["peerOrdinal"] += 1
+                chain = Handoffs()
+                chain.accept(d)
+                chain.accept(next_doc)
+                require(chain.links == chain.between == 2, "cross-call handoffs")
+                for side in ("source", "listener"):
+                    bad = deepcopy(next_doc)
+                    h = bad["arms"][0][side+"Header"]
+                    h[24], h[25] = "0x200", hex(pair(0, 2 if slots == 2 else 0))
+                    audit(bad)
+                    chain = Handoffs()
+                    chain.accept(d)
+                    try:
+                        chain.accept(bad)
+                    except ValueError:
+                        pass
+                    else:
+                        raise AssertionError("accepted stale STOP cursor")
+                for k in ("sourceDiscarded", "listenerDiscarded", "hit"):
+                    forged = deepcopy(d)
+                    forged["arms"][0][k] = True if k == "hit" else 0
+                    reject(forged)
+                for index in (13, 22, 29, 30):
+                    forged = deepcopy(d)
+                    forged["arms"][0]["listenerHeader"][index] = "0x1f"
+                    reject(forged)
+    print("RX-first STOP: 8 one/two-segment races, solo TX reads and 56 damaged pairs rejected")
+
+
 def main():
+    late_stop_checks()
     calibration_checks()
     passive_checks()
     check_renewal()

@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Offline verification of ScopeDesk.Records.2. No driver, NI software or NumPy."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import struct
+
+
+MASK = (1 << 61) - 1
+DIVIDERS = {1, 15, 16, 17, 18, 19, 20, 25, 36, 37, 38, 40, 50, 80, 125, 500, 2500}
+
+
+def require(ok, label):
+    if not ok:
+        raise ValueError(label)
+
+
+def coordinate(record, n, pre, divider, coarse):
+    """Recover time zero from START, REF, SYNC, TDC and STOP, including odd STOPs."""
+    h, t = record['header'], record['timing']
+    require(len(h) == 32 and h[0] == 0x14D524543, 'receipt')
+    require([w >> 61 for w in h[16:21]] == [2, 3, 7, 0 if coarse else 5, 4], 'tags')
+    start, ref, sync, fine, stop = [x & MASK for x in h[16:21]]
+    require(0 < start < ref == sync == h[15] == t['referenceTicks'], 'reference')
+    delta = ref - start
+    require((pre + 160) * divider // 16 <= delta < (1 << 49), 'prefill')
+    expected = (delta + (n - pre + 128) // 16 * divider) // divider
+    blocks = h[22] // 64
+    require(expected <= blocks <= expected + 8 and blocks * 64 == h[22], 'written length')
+    require(stop in (blocks, blocks % 2**32), 'STOP')
+    if coarse:
+        require(fine == 0 and t['minCode'] == t['maxCode'] == 0, 'unexpected fine code')
+        ratio, unit = delta * 8, divider
+    else:
+        lo, hi = t['minCode'], t['maxCode']
+        require(60 <= lo < hi <= 200 and (fine & 255) == t['rawCode'], 'TDC bounds')
+        code = min(hi, max(lo, fine & 255))
+        phase = (fine >> 8) & 15
+        require(code == t['clampedCode'] and phase == t['phase'], 'TDC phase')
+        ratio, unit = (delta * 16 + phase) * (hi - lo) - code + lo, 2 * divider * (hi - lo)
+    group, rem = divmod(ratio, unit)
+    require((group, rem, unit, divider) ==
+            (t['referenceGroup'], t['groupNumerator'], t['groupDenominator'], t['divisor']), 'TDC position')
+    first = 2 * group - pre
+    earliest = (blocks + 1) // 2 * 32 - (n + 288)
+    require(0 <= earliest <= first and first + n + 64 <= blocks * 16, 'slot guards')
+    zero = (2 * group - first) + 2 * rem / unit
+    require(0 <= zero < n and abs(zero - pre) < 2 and
+            math.isclose(zero, record['triggerSample'], rel_tol=0, abs_tol=1e-7), 'sample coordinate')
+    return zero, blocks % 2
+
+
+def check_tail(raw, index, n, first_group):
+    """The noisy two-input square fixture should not repeat a 64-byte block.
+
+    Check the last eight visible half-lines and the physical half-line
+    boundaries, including cropped records whose first pair is unaligned.
+    Never apply this signal-specific test to arbitrary user recordings.
+    """
+    length = min(65536, n*4)
+    raw.seek((index+1)*4*n-length)
+    tail = raw.read(length)
+    require(len(tail) == length, 'truncated square tail')
+    offsets = {length-i*64-shift for i in range(1, 9)
+               for shift in (0, first_group*8 % 64)}
+    for offset in sorted(offsets):
+        window = tail[offset:offset+64]
+        other = tail.find(window)
+        require(other == offset, f'repeated tail block in record {index+1}, lag {offset-other} bytes')
+    return len(offsets)
+
+
+def check_edge(raw, index, n, zero, divider, scale, rising):
+    """Test fixture only. PFI 1 at 1 kHz via a 10x probe to CH 0, 150 mV."""
+    def sample(i):
+        addr = 4 * n * index + (i // 2) * 8 + (i % 2) * (2 if divider == 1 else 4)
+        raw.seek(addr)
+        code, = struct.unpack('<h', raw.read(2))
+        return (code >> 6) * scale['mvPerCode'] + scale['zeroMV']
+
+    origin = int(zero)
+    span = max(6, 640 // divider)
+    points = [(i, sample(i)) for i in range(max(0, origin-span), min(n, origin+span+1))]
+    crossings = [i + (150-a)/(b-a) for (i, a), (_, b) in zip(points, points[1:])
+                 if (a < 150 <= b if rising else a >= 150 > b)]
+    require(len(crossings) == 1, 'missing or ambiguous CH 0 edge near REF')
+    # In particular, an odd final STOP at 1 MS/s once left 16 stale samples.
+    # Compare each of those samples with the phase of the *observed* edge.
+    period = 2_500_000 / divider
+    checked = 0
+    for i in range(n - 16, n):
+        phase = (i - crossings[0]) % period
+        if min(phase, abs(phase - period / 2), period-phase) < max(3, 500 / divider):
+            continue
+        high = (phase < period / 2) == rising
+        level = sample(i)
+        require(275 < level < 370 if high else -40 < level < 50, 'last 16 samples disagree with square')
+        checked += 1
+    return (crossings[0]-zero)*0.4*divider, checked
+
+
+def verify(folder, square=False):
+    meta = json.loads((folder/'records.json').read_text())
+    s = meta['setup']
+    n, d, position = s['points'], s['divider'], s['position']
+    records = meta['records']
+    require(meta['format'] == 'ScopeDesk.Records.2' and not s['dual'], 'not a paged multi-record folder')
+    require((n == 2**29 - 288 or (2**18 <= n <= 2**28 and n & (n - 1) == 0)) and d in DIVIDERS and
+            0 <= position <= 1000 and 1 <= len(records) <= 2**29 // (n + 288), 'geometry')
+    require(meta['sampleRateHz'] == (5_000_000_000+d)//(2*d), 'rate')
+    layout = 'CH0[n,n+1] CH1[n,n+1]' if d == 1 else 'CH0[n] CH1[n] CH0[n+1] CH1[n+1]'
+    require(meta['layout'] == 'chronological int16 LE, signed 10-bit << 6, ' + layout, 'ADC layout')
+    if square:
+        require(s['input'] == 0 and s['source'] == 0 and s['steps'] == 60 and not s['reject'], 'test setup')
+    pre = 16*min(n//16 - 256, max(256, (n//16*position+500)//1000))
+    pages = (4*(n+288)-256+491519)//491520
+    digest = hashlib.sha256()
+    path = folder/'samples.i16le'
+    require(path.stat().st_size == len(records)*4*n, 'raw file length')
+    lowbits = int.from_bytes(b'\x3f\x00' * (1 << 19), 'little')
+    last = None
+    odd = tail = blocks_checked = 0
+    offsets = []
+    with path.open('rb') as raw:
+        for chunk in iter(lambda: raw.read(1 << 20), b''):
+            digest.update(chunk)
+            require(not int.from_bytes(chunk, 'little') & lowbits, 'unaligned ADC word')
+        require(digest.hexdigest() == meta['sha256'], 'SHA-256')
+        for i, record in enumerate(records):
+            h, e = record['header'], record['event']
+            zero, half = coordinate(record, n, pre, d, s['source'] in (2, 3))
+            require(h[1] == s['id']['registryID'] and (h[3] & 0xffffffff) == n//2 and
+                    h[3] >> 32 == e['transfers'] == pages + 1, 'binding or page count')
+            require(0 <= e['missed'] < e['number'] and 0 <= e['record'] < (1 if 2**29//(n+288) == 1 else 2*(2**29//(n+288))) and
+                    e['armedUS'] <= e['observedUS'] <= e['readUS'] <= e['publishedUS'], 'event order')
+            if last is not None:
+                a = last['event']
+                require(last['header'][15] == h[14] < h[15] and a['number'] < e['number'] and
+                        (last['ordinal'] < record['ordinal'] or
+                         (last['ordinal'] == record['ordinal'] and e['number'] - a['number'] - 1 == e['missed']
+                          and (a['run'], a['record']) < (e['run'], e['record']))), 'inter-record continuity')
+            if square:
+                first_group = record['timing']['referenceGroup'] - pre//2
+                blocks_checked += check_tail(raw, i, n, first_group)
+                offset, checked = check_edge(raw, i, n, zero, d, meta['scales'][0], s['rising'])
+                offsets.append(offset)
+                tail += checked
+            odd += half
+            last = record
+    report = dict(records=len(records), points=n, divider=d, before=pre, after=n-pre,
+                  odd_stops=odd, raw_bytes=4*n*len(records), receipts_per_record=pages+1)
+    if offsets:
+        report.update(crossing_minus_ref_ns=[round(min(offsets), 3), round(max(offsets), 3)],
+                      checked_tail_samples=tail, checked_tail_blocks=blocks_checked)
+    return report
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('folder', type=Path)
+    parser.add_argument('--square', action='store_true', help='also check 1 kHz via 10x to CH 0 at 150 mV')
+    cli = parser.parse_args()
+    try:
+        print(json.dumps(verify(cli.folder, cli.square), indent=2))
+    except (ValueError, KeyError, TypeError, OSError, IndexError, struct.error) as error:
+        parser.error(str(error))

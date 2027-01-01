@@ -5,7 +5,7 @@ import Foundation
 /// codes of both inputs and the settings, scales and receipt of each record,
 /// so it opens again like the run itself. Two linked cards are not included.
 enum RecordFile {
-    static let format="ScopeDesk.Records.1",manifest="records.json",codes="samples.i16le"
+    static let format="ScopeDesk.Records.1",fullSlots="ScopeDesk.Records.2",manifest="records.json",codes="samples.i16le"
     static var invalid:ScopeError {ScopeError("Saved trigger records are damaged or incomplete")}
 
     /// Panel outputs are left out: a replay never drives a connector.
@@ -29,7 +29,9 @@ enum RecordFile {
             divider=s.io.divider;bandMHz=s.io.bandMHz;correction=s.correction
         }
         func settings()throws->LiveRefSettings {
-            guard let width=InputHysteresis(rawValue:hysteresis),let wait=InputHoldoff(rawValue:holdoff),
+            guard LiveRefSettings.recordSizes.contains(points),(0...1000).contains(position),
+                  (0...1).contains(input),(-100...100).contains(steps),
+                  let width=InputHysteresis(rawValue:hysteresis),let wait=InputHoldoff(rawValue:holdoff),
                   let source=LiveRefIO.Source(rawValue:source),let reject=LiveRefIO.Reject(rawValue:reject) else {throw invalid}
             var s=LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
                                   correction:correction,hysteresis:width,dual:dual,holdoff:wait)
@@ -64,6 +66,37 @@ enum RecordFile {
         let records:[Record]
     }
 
+    /// A stored full slot must still identify the same trigger. Rebuild
+    /// the coordinate from the timing tags, not from a floating-point
+    /// position in the manifest. File access never touches a live card.
+    private static func position(_ s:LiveRefSettings,_ record:Record)throws->Double {
+        let h=record.header,t=record.timing,mask:UInt64=(1<<61)-1
+        guard h.count==PXIeLiveRefWords,let event=record.event,record.ordinal>0,
+              event.number>0,event.missed>=0,event.missed<event.number,event.record>=0,event.run>=0,
+              event.record<(RecordRing.Buffer.circular.total(s.points) ?? 0),event.backlog>=0,event.dmaUS>=0,
+              event.armedUS<=event.observedUS,event.observedUS<=event.readUS,event.readUS<=event.publishedUS,
+              h[0]==UInt64(PXIeRecordRingSignature)|UInt64(PXIeRecordRingProtocol)<<32,
+              h[1]==s.id.registryID,h[2]==(try s.request(record.ordinal,multiRecord:true)),
+              h[16]>>61==2,h[17]>>61==3,h[18]>>61==7,h[20]>>61==4,
+              h[15]==t.referenceTicks,h[17]&mask==h[15],h[18]&mask==h[15],
+              let written=Int(exactly:h[22]),written<1<<56,written%64==0 else {throw invalid}
+        let start=h[16]&mask
+        guard start>0,h[15]>start,h[15]-start<1<<49,h[15]-start>=UInt64(s.leadTicks) else {throw invalid}
+        let expected=(h[15]-start+UInt64(s.trailTicks))/UInt64(s.io.divider)
+        guard (expected...expected+8).contains(h[22]/64),
+              h[20]&mask==h[22]/64 || h[20]&mask==h[22]/64 & 0xffffffff else {throw invalid}
+        if s.io.coarse {
+            guard h[19]==0,t==AnalogTiming(digitalStart:start,reference:h[15],divisor:s.io.divider,limit:1<<49) else {throw invalid}
+        } else {
+            guard h[19]>>61==5,t.minCode>=60,t.maxCode<=200,t.minCode<t.maxCode,
+                  t==AnalogTiming(start:start,reference:h[15],fine:h[19]&mask,bounds:t.minCode...t.maxCode,
+                                  divisor:s.io.divider,triggered:true) else {throw invalid}
+        }
+        let slot=try RecordRing.Slot(s,t,written:written)
+        guard event.transfers==slot.pages+1,h[3]==UInt64(s.points/2)|UInt64(slot.pages+1)<<32 else {throw invalid}
+        return slot.trigger
+    }
+
     /// Publishes the complete folder or nothing.
     static func save(_ history:LiveRefHistory,in root:URL)throws->URL {
         guard let first=history.frames.first,let last=history.frames.last,
@@ -71,7 +104,7 @@ enum RecordFile {
                   $0.activeMV==first.activeMV && $0.rearmMV==first.rearmMV && $0.tableSHA256==first.tableSHA256 &&
                   $0.bytes.count==first.settings.points*4}) else {throw invalid}
         let s=first.settings,setup=try Setup(s)
-        try DeepBuffer.prepare(at:root,bytes:history.frames.count*s.points*4)
+        try RecordStorage.prepare(at:root,bytes:history.frames.count*s.points*4)
         let tag=UUID().uuidString,fs=FileManager.default
         let part=root.appendingPathComponent(".partial-\(tag)",isDirectory:true)
         let target=root.appendingPathComponent("Records-\(s.id.label)-\(first.label)-\(last.label)-\(tag.prefix(8))",isDirectory:true)
@@ -84,19 +117,27 @@ enum RecordFile {
             var hash=SHA256()
             for frame in history.frames {
                 try Task.checkCancellation()
-                hash.update(data:frame.bytes)
-                try file.write(contentsOf:frame.bytes)
+                // A single slot can exceed the limit of one file write.
+                let chunk=4<<20
+                for at in stride(from:0,to:frame.bytes.count,by:chunk) {
+                    try Task.checkCancellation()
+                    let block=frame.bytes[at..<min(at+chunk,frame.bytes.count)]
+                    hash.update(data:block)
+                    try file.write(contentsOf:block)
+                }
             }
             try file.synchronize()
             let list=try history.frames.map {frame in
                 guard let timing=frame.timing else {throw invalid}
-                return Record(ordinal:frame.ordinal,segment:frame.segment,triggerSample:frame.zero,timing:timing,
+                let record=Record(ordinal:frame.ordinal,segment:frame.segment,triggerSample:frame.zero,timing:timing,
                               header:frame.header,cycle:frame.cycle,event:frame.event)
+                if s.paged {guard try position(s,record)==frame.zero else {throw invalid}}
+                return record
             }
-            let info=Manifest(format:format,created:Date(),sampleRateHz:DeepBuffer.sampleRate(s.io.divider),
-                layout:DeepBuffer.layout(s.io.divider),setup:setup,scales:first.scales,activeMV:first.activeMV,
+            let info=Manifest(format:s.paged ? fullSlots:format,created:Date(),sampleRateHz:RecordStorage.sampleRate(s.io.divider),
+                layout:RecordStorage.layout(s.io.divider),setup:setup,scales:first.scales,activeMV:first.activeMV,
                 rearmMV:first.rearmMV,tableSHA256:first.tableSHA256,counters:history.stream,
-                sha256:DeepBuffer.hex(hash.finalize()),records:list)
+                sha256:RecordStorage.hex(hash.finalize()),records:list)
             let json=JSONEncoder()
             json.outputFormatting=[.sortedKeys]
             json.dateEncodingStrategy = .iso8601
@@ -111,26 +152,59 @@ enum RecordFile {
     static func open(_ folder:URL)throws->LiveRefHistory {
         let json=JSONDecoder()
         json.dateDecodingStrategy = .iso8601
-        let info=try json.decode(Manifest.self,from:Data(contentsOf:folder.appendingPathComponent(manifest)))
+        func regular(_ name:String,limit:Int)throws->URL {
+            let url=folder.appendingPathComponent(name)
+            let info=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
+            guard info.isRegularFile==true,info.isSymbolicLink != true,
+                  let length=info.fileSize,length>0,length<=limit else {throw invalid}
+            return url
+        }
+        let info=try json.decode(Manifest.self,from:Data(contentsOf:regular(manifest,limit:32<<20)))
         let settings=try info.setup.settings(),size=settings.points*4
-        let data=try Data(contentsOf:folder.appendingPathComponent(codes),options:.mappedIfSafe)
-        guard info.format==format,info.scales.count==2,!info.records.isEmpty,
-              info.records.count<=RecordRing.Memory.mib2048.slots(LiveRefSettings.sizes[0]),
-              data.count==size*info.records.count,info.sampleRateHz==DeepBuffer.sampleRate(settings.io.divider),
-              info.layout==DeepBuffer.layout(settings.io.divider),
-              DeepBuffer.hex(SHA256.hash(data:data))==info.sha256 else {throw invalid}
+        guard info.format==(settings.paged ? fullSlots:format),info.scales.count==2,!info.records.isEmpty,
+              info.records.count<=RecordRing.Memory.mib2048.slots(settings.points),
+              info.sampleRateHz==RecordStorage.sampleRate(settings.io.divider),
+              info.layout==RecordStorage.layout(settings.io.divider) else {throw invalid}
+        // Keep the verified samples independent of later edits or truncation
+        // of the original file. A whole slot may exceed one read(2) call.
+        let total=size*info.records.count
+        let file=try FileHandle(forReadingFrom:regular(codes,limit:total))
+        defer {try? file.close()}
+        guard try file.seekToEnd()==UInt64(total) else {throw invalid}
+        try file.seek(toOffset:0)
+        var hash=SHA256()
         let frames=try info.records.enumerated().map {i,record -> LiveRefFrame in
+            try Task.checkCancellation()
             let t=record.timing
-            guard record.header.count==settings.headerWords,(0..<settings.segments).contains(record.segment),
+            guard record.ordinal>0,record.ordinal<=Int(UInt32.max),record.header.count==settings.headerWords,(0..<settings.segments).contains(record.segment),
                   t.divisor==settings.io.divider,t.groupDenominator>0,(0..<t.groupDenominator).contains(t.groupNumerator)
             else {throw invalid}
+            if settings.paged,i>0 {
+                let last=info.records[i-1]
+                guard let a=last.event,let b=record.event,b.number>a.number,
+                      b.publishedUS>=a.publishedUS,record.header[14]==last.timing.referenceTicks,
+                      record.ordinal>last.ordinal || (record.ordinal==last.ordinal &&
+                        b.number-a.number-1==b.missed && (b.run>a.run || (a.run==b.run && b.record>a.record))) else {throw invalid}
+            }
+            var bytes=Data(capacity:size)
+            while bytes.count<size {
+                try Task.checkCancellation()
+                guard let part=try file.read(upToCount:min(size-bytes.count,4<<20)),!part.isEmpty else {throw invalid}
+                hash.update(data:part)
+                bytes.append(part)
+            }
             var frame=LiveRefFrame(settings:settings,ordinal:record.ordinal,scales:info.scales,activeMV:info.activeMV,
-                rearmMV:info.rearmMV,timing:t,header:record.header,bytes:data.subdata(in:(i*size)..<((i+1)*size)),
+                rearmMV:info.rearmMV,timing:t,header:record.header,bytes:bytes,
                 cycle:record.cycle,segment:record.segment,tableSHA256:info.tableSHA256)
             frame.event=record.event
+            if settings.paged {
+                frame.slotZero=try position(settings,record)
+                frame.slotIdentity=UUID()
+            }
             guard frame.zero==record.triggerSample else {throw invalid}
             return frame
         }
+        guard RecordStorage.hex(hash.finalize())==info.sha256 else {throw invalid}
         return try LiveRefHistory(saved:frames,counters:info.counters)
     }
 }

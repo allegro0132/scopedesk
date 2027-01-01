@@ -247,8 +247,8 @@ struct LiveBusHistory:Sendable {
         guard frame.source.settings==plan.source,frame.listener.settings==plan.listener,
               frame.sequence==(last?.sequence ?? 0)+(frame.hit ? 1:0) else {throw LiveRefFrame.invalid}
         var a=source,b=listener
-        try a.append(frame.source,seconds:seconds)
-        try b.append(frame.listener,seconds:seconds)
+        try a.append(frame.source,seconds:seconds,discardUnpaired:frame.discardedAtStop)
+        try b.append(frame.listener,seconds:seconds,discardUnpaired:frame.discardedAtStop)
         guard a.frames.count==b.frames.count,a.hits==b.hits,a.partials==b.partials,
               a.waits==b.waits,a.attempts==b.attempts else {throw LiveRefFrame.invalid}
         if source.hits==0,frame.hit {
@@ -280,7 +280,7 @@ struct LiveBusHistory:Sendable {
             if let prior=last,let previous=prior.source.cycle,next.armedUS>=previous.observedUS {
                 let us=next.armedUS-previous.observedUS
                 if prior.hit {rearmUS.add(us)}
-                else if !prior.cancelled && !prior.partial {
+                else if !prior.cancelled && !prior.partial && !prior.discardedAtStop {
                     idleUS.add(us)
                     if let rx=prior.listener.cycle,rx.publishedUS<=previous.observedUS {
                         listenerIdleUS.add(next.armedUS-rx.observedUS)

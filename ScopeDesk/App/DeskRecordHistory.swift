@@ -172,13 +172,13 @@ struct DeskRecordHistory:View {
     @State private var automatic=true
 
     nonisolated private static func name(_ id:FleetBinding)->String {id.port==2 ? "A":id.port==3 ? "B":id.label}
-    private var key:UUID? {rx.deepMode ? rx.deepCapture?.identity:rx.presentation?.revision}
-    private var linked:Bool {!rx.deepMode && rx.busHistory != nil}
+    private var key:UUID? {rx.windowedRecord?.identity ?? rx.presentation?.revision}
+    private var linked:Bool {rx.busHistory != nil}
     private var state:String {rx.running && rx.held ? L("Display held"):rx.status}
 
     private func load() async {
         guard let key else {wave=nil;return}
-        let deep=rx.deepMode ? rx.deepCapture:nil,shown=rx.presentation
+        let deep=rx.windowedRecord,shown=rx.presentation
         do {
             let next=try await Task.detached(priority:.userInitiated) { () throws -> Wave? in
                 if let deep {
@@ -243,7 +243,7 @@ struct DeskRecordHistory:View {
                 VStack(alignment:.leading,spacing:12) {
                     HStack(spacing:12) {
                         Text(L("Whole record")).font(.headline)
-                        if rx.history.frames.count>1 && !rx.deepMode {DeskRecordSelector(rx:rx)}
+                        if rx.history.frames.count>1 {DeskRecordSelector(rx:rx)}
                         Spacer()
                         progress
                         WaveformUnitPicker().labelsHidden().frame(width:95)
@@ -260,7 +260,7 @@ struct DeskRecordHistory:View {
                 DeskDivider(vertical:true)
                 ScrollView {
                     VStack(alignment:.leading,spacing:16) {
-                        if !rx.deepMode && rx.history.frames.count>1 {
+                        if rx.history.frames.count>1 {
                             Text(L("Multi-record acquisition")).font(.headline)
                             DeskTriggerBrowser(rx:rx)
                             Divider()

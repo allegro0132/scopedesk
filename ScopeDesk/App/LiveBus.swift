@@ -341,9 +341,14 @@ struct LiveBusFrame:Sendable {
     // timebases. A common trigger is not a measurement of sample skew.
     let intervalErrors:[Int]
     let sequence:Int
-    var hit:Bool {source.hit}
+    var hit:Bool {source.hit && listener.hit}
     var cancelled:Bool {source.cancelled || listener.cancelled}
-    var partial:Bool {source.partial}
+    var partial:Bool {source.partial && listener.partial && !discardedAtStop}
+    /// A real, unmatched completion on either side of RX-first STOP.
+    /// No member of this arm is eligible for the synchronized history.
+    let discardedAtStop:Bool
+    var sourceDiscarded:Int {discardedAtStop ? Int(source.header[30]&0xffffffff):0}
+    var listenerDiscarded:Int {discardedAtStop ? Int(listener.header[30]&0xffffffff):0}
     var listenerLeadUS:UInt64 {tx.enabledUS-rx.readyUS}
     var dmaOverlapUS:UInt64? {
         guard hit,let a=source.transfer,let b=listener.transfer else {return nil}
@@ -353,12 +358,13 @@ struct LiveBusFrame:Sendable {
         let ordinal,peerOrdinal,sequence:Int
         let txTick,rxTick:UInt64
         let txExit,rxExit:UInt64
+        var comparable=true
     }
     let anchor:Anchor
     /// Across two finite driver calls the local sequence restarts. All
     /// hardware identities, ordinals and reference continuity still apply.
     func verifyBoundary(after prior:Anchor)throws {
-        guard prior.sequence>0,sequence==1,hit,!partial,!cancelled,
+        guard prior.sequence>0,prior.comparable,sequence==1,hit,!partial,!cancelled,
               source.ordinal==prior.ordinal+1,listener.ordinal==prior.peerOrdinal+1,
               let a=source.cycle,let b=listener.cycle,
               prior.txExit<=a.beganUS,prior.rxExit<=b.beganUS,
@@ -372,25 +378,50 @@ struct LiveBusFrame:Sendable {
         let bad=LiveRefFrame.invalid
         guard a.settings==plan.source,b.settings==plan.listener,let c=a.cycle,let d=b.cycle,
               a.header.count==a.settings.headerWords,b.header.count==b.settings.headerWords,
-              a.hit==b.hit,a.partial==b.partial,a.segment==b.segment,
-              (a.firstFrame != nil)==(b.firstFrame != nil),
-              a.hit ? (a.points==a.settings.points && b.points==a.points):a.points==0 && b.points==0,
-              !a.hit || (!a.cancelled && !b.cancelled) else {throw bad}
+              a.points==(a.hit ? a.settings.points:0),b.points==(b.hit ? b.settings.points:0),
+              (!a.hit || !a.cancelled) && (!b.hit || !b.cancelled) else {throw bad}
+        tx=try LiveBusReceipt(sent,frame:a)
+        rx=try LiveBusReceipt(received,frame:b)
+        guard tx.peerOrdinal==rx.ordinal,tx.peerReadyUS==rx.readyUS,
+              c.armedUS<=d.observedUS || (b.cancelled && (a.cancelled || a.hit)) else {throw bad}
+        let lost=a.discardedAtStop>0 || b.discardedAtStop>0 || a.hit != b.hit || a.partial != b.partial
+        if lost {
+            // Only RX can finish waiting first. Never use this path for
+            // a diagnostic mismatch, a missing grant or a lone RX hit.
+            let sentCount=Int(a.header[30]&0xffffffff),receivedCount=Int(b.header[30]&0xffffffff)
+            guard !plan.source.diagnostic,!b.hit,b.stoppedInWait,
+                  (1...a.settings.segments).contains(sentCount),receivedCount<=sentCount,
+                  !a.hit || sentCount==a.settings.segments else {throw bad}
+            if a.hit && b.discardedAtStop==0 {
+                // TX remained armed after the final RX state sample. An
+                // earlier unmatched trigger is a routing fault, even if
+                // the host did not observe its completion until later.
+                let start=a.header[16]&((1<<61)-1)
+                guard a.header[16]>>61==2,a.reference>start,c.observedUS>=d.observedUS,
+                      (a.reference-start)*4/625>=d.observedUS-min(c.armedUS,d.observedUS)
+                else {throw bad}
+            }
+        } else {
+            guard a.segment==b.segment,(a.firstFrame != nil)==(b.firstFrame != nil) else {throw bad}
+        }
+        if !a.hit {
+            guard a.cancelled==b.cancelled,(a.cancelled || a.header[21]==2),
+                  d.publishedUS<=c.observedUS && d.publishedUS<=tx.releasedUS else {throw bad}
+        }
         guard (a.transfer==nil)==(b.transfer==nil) else {throw bad}
         if let left=a.transfer,let right=b.transfer {
             let passive=left.passiveGate==true
             guard left.ordinal==a.ordinal,right.ordinal==b.ordinal,
-                  left.passiveGate==right.passiveGate,!passive || plan.passiveReadout,
-                  (left.releasedUS==0 && right.releasedUS==0 && (!passive || !a.hit)) ||
-                  ((passive || a.settings.diagnostic) && a.hit &&
-                   min(left.releasedUS,right.releasedUS)>=max(c.capturedUS,d.capturedUS)) else {throw bad}
+                  left.passiveGate==right.passiveGate,!passive || plan.passiveReadout else {throw bad}
+            if lost && a.hit && passive {
+                guard right.releasedUS==0,right.windows.isEmpty,
+                      left.releasedUS>=max(c.capturedUS,d.publishedUS) else {throw bad}
+            } else {
+                guard (left.releasedUS==0 && right.releasedUS==0 && (!passive || !a.hit)) ||
+                      ((passive || a.settings.diagnostic) && a.hit && b.hit &&
+                       min(left.releasedUS,right.releasedUS)>=max(c.capturedUS,d.capturedUS)) else {throw bad}
+            }
         }
-        tx=try LiveBusReceipt(sent,frame:a)
-        rx=try LiveBusReceipt(received,frame:b)
-        guard tx.peerOrdinal==rx.ordinal,tx.peerReadyUS==rx.readyUS,
-              c.armedUS<=d.observedUS || (a.cancelled && b.cancelled),
-              a.hit || (a.cancelled==b.cancelled && (a.cancelled || a.header[21]==2) &&
-                        d.publishedUS<=c.observedUS && d.publishedUS<=tx.releasedUS) else {throw bad}
         if let p=prior {
             guard a.ordinal==p.ordinal+1,b.ordinal==p.peerOrdinal+1,
                   p.txExit<=c.beganUS,p.rxExit<=d.beganUS,
@@ -400,7 +431,7 @@ struct LiveBusFrame:Sendable {
         var x=prior?.txTick ?? 0,y=prior?.rxTick ?? 0
         // A predecessor of the very first shared arm can be an unrelated
         // local acquisition on either card. Never compare to that event.
-        var known=(prior?.sequence ?? 0)>0
+        var known=(prior?.sequence ?? 0)>0 && prior?.comparable==true
         func check(_ i:UInt64,_ j:UInt64)throws {
             guard i>x,j>y else {throw bad}
             if known {
@@ -413,10 +444,12 @@ struct LiveBusFrame:Sendable {
             x=i;y=j;known=true
         }
         if let lead=a.firstFrame,let peer=b.firstFrame {try check(lead.reference,peer.reference)}
-        if a.hit {try check(a.reference,b.reference)}
-        let completed=(prior?.sequence ?? 0)+(a.hit ? 1:0)
+        if a.hit && b.hit {try check(a.reference,b.reference)}
+        let completed=(prior?.sequence ?? 0)+(a.hit && b.hit ? 1:0)
+        discardedAtStop=lost
         source=a;listener=b;intervalErrors=errors;sequence=completed
         anchor=Anchor(ordinal:a.ordinal,peerOrdinal:b.ordinal,sequence:completed,
-                      txTick:a.lastReference,rxTick:b.lastReference,txExit:c.publishedUS,rxExit:d.publishedUS)
+                      txTick:a.lastReference,rxTick:b.lastReference,txExit:c.publishedUS,rxExit:d.publishedUS,
+                      comparable:a.hit ? b.hit:prior?.comparable ?? true)
     }
 }

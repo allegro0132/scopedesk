@@ -113,7 +113,7 @@ struct Record {
         if (!s[5] || !pxieTriggeredReferenceOK(s[5],s[3],depth.divider)) return PlanIssue::tdc;
         if (t.minCode<60 || t.maxCode>200 || t.minCode>=t.maxCode) return PlanIssue::bounds;
         const uint64_t dt=s[3]-s[2];
-        if (!requested.valid() || !depth.valid() || (depth.enabled() &&
+        if (!requested.valid() || !depth.valid() || depth.resident || (depth.enabled() &&
             (steps || !depth.supports(2*slot/span) || requested.code || inputWindow==1))) return PlanIssue::origin;
         const auto lead=depth.enabled()?depth.lead():requested.lead();
         const auto before=depth.enabled()?depth.before():requested.before();
@@ -131,7 +131,7 @@ struct Record {
             return PlanIssue::turns;
         static_assert(!heldReference || (!steps && (span==2*slot || span==slot)));
         if (heldReference && (inputWindow!=2 || requested.code || !depth.supports(2*slot/span))) return PlanIssue::origin;
-        const unsigned duration=heldReference ? depth.windowUS() :
+        const unsigned duration=heldReference ? PXIeLiveRefHoldUS :
             inputWindow==1 ? PXIeInputMediumUS:PXIeInputLongUS;
         const uint64_t ticks=inputWindow ? uint64_t(duration)*157+512:limit/64;
         if (dt>ticks) return PlanIssue::turns;
@@ -144,17 +144,7 @@ struct Record {
         const auto center=((dt*16+((s[5]>>8)&15))*scale-clipped)/(2*scale*depth.divider);
         if (center<before) return PlanIssue::center;
         Record next{s[2],s[3],s[5],s[4]*64,center-before,requested,depth};
-        if (depth.resident) {
-            // STOP counts all produced 64-byte ticks, even after wrap.
-            // Do not pad, crop, or round away the measured TDC/STOP skew.
-            const uint64_t ringBytes=uint64_t(depth.residentGroups)*8;
-            if (!heldReference || span!=2*slot || next.written<ringBytes ||
-                center*8<next.written-ringBytes || center*8>=next.written)
-                return PlanIssue::window;
-            const auto relative=center-(next.written-ringBytes)/8;
-            if (relative>depth.residentBefore()+8 || relative+65<depth.residentBefore())
-                return PlanIssue::center;
-        } else if (depth.enabled()) {
+        if (depth.enabled()) {
             Request witness,frame;
             if constexpr (span==2*slot || span==slot) {
                 if (!next.liveWindows<span>(witness,frame)) return PlanIssue::window;

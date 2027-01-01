@@ -60,8 +60,9 @@ static_assert(Origin::groups==2639936 && Origin::groups%64==0 &&
 // 3 * transfer leaves room on BOTH sides, even for a one-line fragment.
 struct LiveDepth {
     unsigned tiles=0,quarter=0,divider=1;
-    // Deep Buffer reuses only the local REF sequencer. Its single slot
-    // stores the entire stopped ring, independent of the Live tile size.
+    // Paged records add alignment and end-of-record guard space in DRAM.
+    // The fixed tile code is only
+    // the control profile, not the length used to program the FPGA.
     bool resident=false;
     unsigned residentGroups=PXIeDeepGroups;
     // Only with quarter 4. A preset never has two spellings.
@@ -76,8 +77,7 @@ struct LiveDepth {
     constexpr bool enabled() const { return tiles || quarter || permille; }
     constexpr bool valid() const {
         if (resident) return tiles==4 && position() && allowedRate() &&
-            residentGroups>=PXIeDeepMinGroups && residentGroups<=PXIeDeepGroups &&
-            !(residentGroups&(residentGroups-1));
+            residentGroups<=PXIeDeepGroups && pxieRecordLength(residentGroups*2);
         return !enabled() ? divider==1 : allowedRate() && ((tiles==1 || tiles==4 || tiles==16) && position());
     }
     constexpr bool supports(unsigned slots) const {
@@ -103,22 +103,13 @@ struct LiveDepth {
     constexpr unsigned after() const {return 2*transfer()-visibleBefore();}
     // Eight groups per 6.4 ns tick before division. The largest slow deep
     // record needs up to 8.39e10 ticks on one side, more than 32 bits.
-    constexpr uint64_t lead() const {return uint64_t((resident ? residentBefore():before())/8)*divider;}
+    constexpr uint64_t lead() const {return uint64_t((resident ? residentBefore()+PXIeRecordLeadGuard/2:before())/8)*divider;}
     constexpr uint64_t trail() const {
-        return resident ? uint64_t((residentGroups-residentBefore())/8)*divider:uint64_t(after()/8+8)*divider+1;
+        return resident ? uint64_t((residentGroups-residentBefore()+PXIeRecordTrailGuard/2)/8)*divider:uint64_t(after()/8+8)*divider+1;
     }
-    // A divided deep record listens for the whole trigger window once its
-    // pretrigger part is full. At full rate the window keeps its original
-    // definition, so existing requests and records are unchanged.
-    constexpr bool paced() const {return resident && divider>1;}
     static constexpr unsigned micros(uint64_t ticks) {return unsigned((ticks*4+624)/625);}
     constexpr unsigned fillUS() const {return micros(lead());}
     constexpr unsigned tailUS() const {return micros(trail());}
-    // The board and the Mac use separate clocks. 1/1024 is about ten times
-    // the largest expected difference.
-    constexpr unsigned driftUS() const {return paced() ? tailUS()/1024+1:0;}
-    // Longest time from START to REF.
-    constexpr unsigned windowUS() const {return paced() ? fillUS()+PXIeLiveRefHoldUS:unsigned(PXIeLiveRefHoldUS);}
     constexpr bool operator==(LiveDepth other) const {
         return tiles==other.tiles && quarter==other.quarter && divider==other.divider && resident==other.resident && residentGroups==other.residentGroups &&
             permille==other.permille;
@@ -134,8 +125,9 @@ static_assert(LiveDepth{4,4,1,false,PXIeDeepGroups,0}.lead()==1028 && LiveDepth{
               !LiveDepth{4,4,1,false,PXIeDeepGroups,500}.valid() && !LiveDepth{4,2,1,false,PXIeDeepGroups,333}.valid());
 static_assert(LiveDepth{16,4,1,false,PXIeDeepGroups,1000}.witness()==PXIeLiveRefLongBytes/8-PXIeWaveBytes/8 &&
               LiveDepth{16,4,1,false,PXIeDeepGroups,1}.witness()==0 && LiveDepth{16,2}.witness()==16384-1024);
-static_assert(LiveDepth{4,4,1,true,PXIeDeepMinGroups,0}.lead()==PXIeDeepEdgeTicks &&
-              LiveDepth{4,4,1,true,PXIeDeepMinGroups,1000}.trail()==PXIeDeepEdgeTicks);
-static_assert(LiveDepth{4,2,2500,true}.lead()==41943040000ull && LiveDepth{4,2,2500,true}.tailUS()==268435456u &&
-              LiveDepth{4,2,1,true}.lead()==PXIeDeepHalfTicks && LiveDepth{4,2,1,true}.windowUS()==PXIeLiveRefHoldUS);
+static_assert(LiveDepth{4,4,1,true,PXIeDeepMinGroups,0}.lead()==PXIeDeepEdgeTicks+10 &&
+              LiveDepth{4,4,1,true,PXIeDeepMinGroups,1000}.trail()==PXIeDeepEdgeTicks+8);
+static_assert(LiveDepth{4,2,2500,true,PXIeRecordMaxPoints/2}.lead()==41943042500ull &&
+              LiveDepth{4,2,2500,true,PXIeRecordMaxPoints/2}.tailUS()==268435440u &&
+              LiveDepth{4,2,1,true,PXIeRecordMaxPoints/2}.lead()==PXIeDeepHalfTicks+1);
 }
