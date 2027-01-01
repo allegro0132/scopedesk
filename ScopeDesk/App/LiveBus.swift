@@ -10,18 +10,22 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
     let edge:String?
     let programmedMV:Double?
     let bandwidthMHz,points,segments,holdoffUS:Int
+    let divider,recordsPerArm:Int
+    let probeLoopback:Bool
     let pretriggerPercent:Double
     init?(_ p:[String:Int]) {
-        guard p["LiveBusProtocol"]==PXIeLiveBusProtocol,p["LiveRefBatch"]==1,
+        let mr=(p["MultiRecordInFlight"] ?? 0)>0
+        guard p["LiveBusProtocol"]==PXIeLiveBusProtocol,
               let n=p["LiveRefInFlight"],let seq=UInt32(exactly:n),seq>0,seq<UInt32.max,
-              p["LiveRefVerifiedThrough"]==n-1,
-              let raw=p["LiveBusRequest"],let word=UInt64(exactly:raw),word>0,
-              let route=p["LiveRefIO"],let io=UInt32(exactly:route) else {return nil}
+              mr ? (p["MultiRecordGroupProtocol"]==PXIeRecordGroupProtocol && p["MultiRecordInFlight"]==n):p["LiveRefBatch"]==1,
+              p[mr ? "MultiRecordGroupPrior":"LiveRefVerifiedThrough"]==n-1,
+              let raw=p[mr ? "MultiRecordGroupRequest":"LiveBusRequest"],let word=UInt64(exactly:raw),word>0,
+              let route=p[mr ? "MultiRecordIO":"LiveRefIO"],let io=UInt32(exactly:route) else {return nil}
         let key=UInt32(word&65535),tiles=UInt32(word>>48&31)
         let position=UInt32(word>>53&7),side=pxieLiveBusRole(io)
         var level=PXIeSenseChoice(),config=PXIeLiveIOPlan()
         // The request only says that the position is free, not where it is.
-        let free=position==UInt32(3+PXIeFreePosition),permille=p["LiveRefPermille"] ?? 0
+        let free=position==UInt32(3+PXIeFreePosition),permille=p[mr ? "MultiRecordGroupPermille":"LiveRefPermille"] ?? 0
         guard free ? (0...1000).contains(permille) && ![250,500,750].contains(permille):
                 (4...6).contains(position) && permille==0,[1,4,16].contains(tiles),
               side==1 || side==2,pxieLiveStepPilot(io)==0,io != PXIeLivePilotRoute,
@@ -37,7 +41,18 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
         }
         guard let parsed,!parsed.test || (!free && side==1 && config.bnc==0 && config.filter==0 &&
               level.levelUV==(level.rising==1 ? -40000:40000)) else {return nil}
-        if let mode=p["LiveBusReadMode"] {
+        if mr {
+            guard let length=p["MultiRecordGroupPoints"],let points=UInt32(exactly:length),
+                  PXIeRecordRingPaged(points) != 0 ? tiles==4:points==tiles*4096,!parsed.test,
+                  let div=p["MultiRecordGroupDivider"],let d=UInt32(exactly:div),pxieTriggerDivider(d) != 0,
+                  pxieLiveIOBand(io)==20 else {return nil}
+            self.points=length;divider=div
+            recordsPerArm=Int(PXIeRecordGroupCount(points,parsed.count==2 ? 1:0))
+            probeLoopback=side==2 && p["MultiRecordGroupProbe"]==1
+            pairedReadout=nil
+        } else {
+            points=Int(tiles)*4096;divider=1;recordsPerArm=parsed.count;probeLoopback=false
+            if let mode=p["LiveBusReadMode"] {
             switch mode {
             case 0:pairedReadout=false
             case Int(PXIeLiveReadDiagnostic):
@@ -49,14 +64,15 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
                 pairedReadout=true
             default:return nil
             }
-        } else {pairedReadout=nil}
+            } else {pairedReadout=nil}
+        }
         ordinal=n;diagnostic=parsed.test
         role=side==1 ? "source":"listener"
         input=side==2 ? "PXI_Trig0":config.bnc==1 ? "TRIG":"CH "+String(level.input)
         edge=side==2 ? nil:level.rising==1 ? "rising":"falling"
         programmedMV=side==2 ? nil:Double(config.levelUV)/1000
         bandwidthMHz=Int(pxieLiveIOBand(io))
-        points=Int(tiles)*4096;segments=parsed.count
+        segments=parsed.count
         holdoffUS=parsed.delay
         pretriggerPercent=free ? Double(permille)/10:Double(position-3)*25
     }
@@ -95,9 +111,10 @@ struct LiveBusPlan:Sendable,Equatable {
         lead.io.bus = .source
         if pilot {lead.io.clockOut=true;lead.io.clockPilot=true}
         if step {lead.io.stepPilot=true}
-        let listen=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:setup.points,
+        var listen=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:setup.points,
             hold:true,batch:true,quarter:setup.quarter,permille:setup.permille,dual:setup.dual,holdoff:setup.holdoff,
             io:LiveRefIO(bus:.listener,bandMHz:setup.io.bandMHz,divider:setup.io.divider))
+        listen.compactGroup=setup.compactGroup
         guard lead.choice != nil,listen.choice != nil else {throw LiveRefFrame.invalid}
         source=lead;listener=listen
     }

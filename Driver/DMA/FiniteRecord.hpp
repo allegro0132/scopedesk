@@ -550,7 +550,7 @@ struct Capture {
             if (!edgeInput || origin.code || window || holdoff.code || liveDepth.enabled() ||
                 !r.handoff.fromRef || r.handoff.fromPair || !r.rearmed) return r.fail(Error::context);
         }
-        const bool boardPair=board.enabled() && board.total==2 && board.slots>=2 && liveDepth.resident;
+        const bool boardPair=board.enabled() && board.total==2 && board.slots>=2 && liveDepth.enabled();
         if (!liveDepth.valid() || (liveDepth.resident && (!board.enabled() || window!=2)) || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
             (slots==2 && window!=2) || !shared || !edgeInput ||
             !restoreAnalog || jointListener || origin.code || (holdoff.code && slots!=2 && !boardPair) || window==1)))

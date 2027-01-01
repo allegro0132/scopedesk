@@ -1015,7 +1015,7 @@ extension FleetDesktopTests {
             precondition(!normal.align && normal.plan.source.io.bandwidth==band && calibrated.align)
             precondition(calibrated.plan==normal.plan && normal.plan.listener.io.bandwidth==band)
         }
-        for invalid in ["clk-out","band500","band20","pair","trig",""] {
+        for invalid in ["clk-out","band500","band20","hold5000us","trig","","pair2","div0"] {
             requireFailure {try DeskBusStartup.plan(cmd+[invalid],leader,peer)}
         }
         requireFailure {try DeskBusStartup.plan(cmd,peer,leader)}
@@ -1037,6 +1037,43 @@ extension FleetDesktopTests {
         receiver.start(console,once:false,requiredPhase:400)
         precondition(!receiver.running)
         precondition(DeskBusStartup.take()==nil)
+        requireFailure {try DeskBusStartup.plan(Array(cmd.dropLast())+["align-disconnected-normal","pair"],leader,peer)}
+        let current=cards.map {card -> FleetDevice in
+            var row=card
+            row.recordGroups=true;row.recordMemory = .mib2048;row.recordDepths=true
+            row.passiveRate=true;row.freePosition=true
+            return row
+        }
+        let ready=DeskFleetConsole(inventory:{_ in current})
+        await ready.refresh()
+        for n in LiveRefSettings.recordSizes {
+            var line=cmd
+            line[10]=String(n)
+            let pair=try DeskBusStartup.plan(line+["pre33.3","hold5000us","pair","div25"],leader,peer)
+            requireFailure {try DeskBusStartup.apply(pair,to:DeskLiveReceiver(leader),console:console)}
+            let desk=DeskLiveReceiver(leader)
+            desk.reflectFront(current[0])
+            try DeskBusStartup.apply(pair,to:desk,console:ready)
+            precondition(desk.points==n && desk.recordPosition==333 && desk.groupSelection.grouped &&
+                         desk.pairHoldoff == .us5000 && desk.dual && desk.io.divider==25 &&
+                         desk.bufferCapacity>=2 && desk.bufferCapacity%2==0 && desk.busPlan==pair)
+            for s in [pair.source,pair.listener] {
+                let raw=Int(try s.request(8,multiRecord:true))
+                let fields=["LiveBusProtocol":Int(PXIeLiveBusProtocol),"LiveRefInFlight":8,
+                            "MultiRecordGroupProtocol":Int(PXIeRecordGroupProtocol),"MultiRecordInFlight":8,
+                            "MultiRecordGroupPrior":7,"MultiRecordGroupRequest":raw,"MultiRecordGroupPoints":n,
+                            "MultiRecordGroupDivider":25,"MultiRecordIO":Int(s.io.key),"MultiRecordGroupPermille":333]
+                let r=LiveBusActivity(fields)
+                precondition(r?.points==n && r?.segments==2 && r?.holdoffUS==5000 && r?.divider==25 &&
+                             r?.recordsPerArm==s.armRecords && r?.role==(s.io.bus == .source ? "source":"listener"))
+                for key in fields.keys {
+                    var bad=fields
+                    bad[key] = -1
+                    precondition(LiveBusActivity(bad)==nil,key)
+                }
+            }
+        }
+        print("Shared trigger launch, 16 depths, finite arm count, holdoff, mixed drivers and in-flight status passed")
         print("Desktop shared Normal launch: pinned pair, fresh discovery, stale identities and option refusals passed")
     }
     static func sharedBus(_ leader:FleetBinding)throws {

@@ -56,7 +56,14 @@ struct DeskLiveReferenceButton:View {
     }
     @Published private(set) var busHistory:LiveBusHistory?
     @Published private(set) var groupListener:LiveRefHistory?
-    @Published var showListener=false
+    @Published var showListener=false {
+        didSet {
+            guard oldValue != showListener else {return}
+            presentationEpoch &+= 1
+            presentation=nil
+            scheduleDisplay()
+        }
+    }
     @Published private var groupProgress:RecordRing.Progress?
     var displayHistory:LiveRefHistory {showListener ? groupListener ?? history:history}
     var groupSelection:LiveRefSettings {busPlan?.source ?? settings}
@@ -64,7 +71,11 @@ struct DeskLiveReferenceButton:View {
     private var listenerCalibration:LiveRefDC.Checked?
     var busPlan:LiveBusPlan? {
         guard let listenerID else {return nil}
-        return try? LiveBusPlan(settings,listener:listenerID)
+        var s=settings
+        // The fast short receiver uses the full-rate backplane clock.
+        // Divided pairs use the same finite MR route as long captures.
+        if !s.paged && s.io.divider != 1 {s.compactGroup=true}
+        return try? LiveBusPlan(s,listener:listenerID)
     }
     func canShare(_ console:DeskFleetConsole)->Bool {
         guard let busPlan else {return listenerID==nil}
@@ -359,9 +370,10 @@ struct DeskLiveReferenceButton:View {
         guard !matches(frame),!preparing else {return}
         preparing=true
         // Today's self-calibration does not belong to records from a file.
-        let enabled=compensateADC,epoch=presentationEpoch,checked=replayingRecords ? nil:adc
+        let enabled=compensateADC,epoch=presentationEpoch
+        let checked=replayingRecords ? nil:frame.settings.id==id ? adc:listenerCalibration
         let train=enabled && usePrevious
-        let prior=train ? history.training(for:frame):[]
+        let prior=train ? displayHistory.training(for:frame):[]
         let pair=busHistory,peerCal=listenerCalibration
         Task {
             let work=Task.detached(priority:.userInitiated) {
@@ -783,7 +795,7 @@ struct DeskLiveReferenceButton:View {
     }
     /// A `limit` ends the run after that many records.
     func start(_ console:DeskFleetConsole,once:Bool,limit:Int?=nil,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
-        if let limit {guard !once,clock==nil,requiredPhase==nil,listenerID==nil || fullSlot,
+        if let limit {guard !once,clock==nil,requiredPhase==nil,listenerID==nil || groupSelection.grouped,
                             limit%settings.segments==0 else {return}}
         if let requiredPhase {
             guard !once,clock==nil,listenerID != nil,requiredPhase==pilotReport?.sessionUS,
@@ -843,7 +855,7 @@ struct DeskLiveReferenceButton:View {
                 groupListener=nil;showListener=false;groupProgress=nil
                 history=bus==nil || group != nil ? empty():LiveRefHistory()
                 if let group {
-                    listenerCalibration=nil
+                    listenerCalibration=bus.flatMap {NativeBoardCalibration.latest($0.listener.id,bandMHz:$0.listener.io.bandMHz)?.adc}
                     try await receiveGroups(group,stop:cancel,generation:generation)
                 } else if let bus {
                     listenerCalibration=NativeBoardCalibration.latest(bus.listener.id,bandMHz:bus.listener.io.bandMHz)?.adc
@@ -1000,7 +1012,7 @@ private final class LiveBusCollector:@unchecked Sendable {
     }
     private static var pending:Request?
     static func prepare(_ args:[String])throws {
-        guard pending==nil,(12...13).contains(args.count),args.first=="desk-live-bus" else {throw LiveRefFrame.invalid}
+        guard pending==nil,(12...17).contains(args.count),args.first=="desk-live-bus" else {throw LiveRefFrame.invalid}
         try SD200Plan.checkedHost()
         let lead=try LiveRefCLI.pin(args)
         let peer=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
@@ -1019,22 +1031,38 @@ private final class LiveBusCollector:@unchecked Sendable {
             Int(args[i])==id.port && args[i+1].hasPrefix("0x") &&
             UInt64(args[i+1].dropFirst(2),radix:16)==id.registryID && UInt64(args[i+2])==id.serviceID
         }
-        guard (12...13).contains(args.count),args.first=="desk-live-bus",
-              args.count==12 || ["band175","band300"].contains(args[12]),
+        guard (12...17).contains(args.count),args.first=="desk-live-bus",
               ["normal","align-disconnected-normal"].contains(args[11]),
               pinned(a,1),pinned(b,4),["0","1"].contains(args[7]) else {throw LiveRefFrame.invalid}
-        var cmd=["live-bus"]+Array(args[1...10])+["1","pre50"]
-        if args.count==13 {cmd.append(args[12])}
-        let (bus,_)=try LiveBusCLI.parse(cmd,lead:a,peer:b)
-        return bus
+        var options=Array(args.dropFirst(12))
+        if args[11]=="align-disconnected-normal" {
+            // Existing calibration workflow is limited to one short record.
+            guard options.isEmpty || options==["band175"] || options==["band300"] else {throw LiveRefFrame.invalid}
+            let cmd=["live-bus"]+Array(args[1...10])+["1","pre50"]+options
+            return try LiveBusCLI.parse(cmd,lead:a,peer:b).0
+        }
+        if options.first.flatMap(LiveRefSettings.position)==nil {options.insert("pre50",at:0)}
+        guard options.dropFirst().allSatisfy({word in
+            ["pair","band175","band300"].contains(word) || word.hasPrefix("div") ||
+                InputHoldoff.allCases.contains(where:{$0.suffix.first==word})
+        }) else {throw LiveRefFrame.invalid}
+        let cmd=["live-ref-fast"]+Array(args[1...3])+Array(args[7...10])+["1"]+options
+        var (s,_)=try LiveRefCLI.settings(cmd,id:a,records:true)
+        if !s.paged && s.io.divider != 1 {s.compactGroup=true}
+        return try LiveBusPlan(s,listener:b)
     }
     static func apply(_ plan:LiveBusPlan,to receiver:DeskLiveReceiver,console:DeskFleetConsole)throws {
         let s=plan.source
         guard console.availableForBus(plan),receiver.id==s.id,!receiver.running,
               receiver.history.attempts==0,!receiver.outputUncertain,!receiver.balanceUnconfirmed,
               !s.diagnostic,!s.io.drives,s.io.source == .local,s.hold,s.batch,
-              s.io.clockInput==nil,s.io.bandMHz==receiver.io.bandMHz,s.quarter==2,!s.dual else {throw SD200Plan.changed}
+              s.io.clockInput==nil,s.io.bandMHz==receiver.io.bandMHz,s.quarter>0,
+              s.hysteresis == .automatic,s.io.reject == .off else {throw SD200Plan.changed}
         receiver.selectPoints(s.points)
+        receiver.pretrigger=s.position
+        receiver.dual=s.dual
+        receiver.pairHoldoff=s.holdoff
+        receiver.io.divider=s.io.divider
         receiver.selectConnector(s.input)
         receiver.rising=s.rising
         receiver.steps=s.steps
@@ -1586,7 +1614,7 @@ struct DeskLiveRefDetails:View {
                         if recordReady {rx.start(console,once:false,limit:n)}
                     }
                 }
-            }.disabled(rx.running || recordCounts.isEmpty || (rx.listenerID != nil && !rx.fullSlot) || !recordReady || !controlsEnabled)
+            }.disabled(rx.running || recordCounts.isEmpty || (rx.listenerID != nil && !rx.groupSelection.grouped) || !recordReady || !controlsEnabled)
             Divider()
             if !rx.windowed {
                 Button(L("Save this record as CSV…")) {rx.save()}.disabled(!rx.canExport)
@@ -1877,7 +1905,7 @@ struct DeskLiveRefDetails:View {
                 Divider()
                 recordBuffer.disabled(rx.running || row?.adcCheckNotice != nil)
                 Text(rx.settings.splitPair ? L("Two arms per pair. Readout interrupts triggering. The record duration exceeds all holdoff settings.") :
-                     rx.fullSlot && rx.dual ? L("Both edges use one hardware arm. The first record can transfer while waiting for the second edge.") :
+                     rx.groupSelection.grouped && rx.dual ? L("Both edges use one hardware arm. The first record can transfer while waiting for the second edge.") :
                      rx.settings.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
                      hardwareRearm ? L("The FPGA rearms itself after each edge. Records are read while it waits for the next one.") :
                                L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
@@ -2095,7 +2123,7 @@ struct DeskLiveRefDetails:View {
                 }
                 if rx.history.partials>0 {
                     Text(L("{0} incomplete",rx.history.partials)).foregroundStyle(DeskColor.amber)
-                        .help(rx.fullSlot ? L("Wait for both edges. Stop discards incomplete groups.") :
+                        .help(rx.groupSelection.grouped ? L("Wait for both edges. Stop discards incomplete groups.") :
                           L("One edge arrived before timeout or Stop. No data was read for that pair."))
                 }
             }
@@ -2172,7 +2200,7 @@ struct DeskLiveRefDetails:View {
                     .accessibilityIdentifier("desk.liveRef.holdoff")
                     .help(L("Minimum time between the two hardware references in one pair. Does not delay the first edge."))
                 Text(rx.settings.splitPair ? L("Use 268,435,168 points or fewer for an uninterrupted pair.") :
-                     rx.fullSlot ? L("Wait for both edges. Stop discards incomplete groups.") :
+                     rx.groupSelection.grouped ? L("Wait for both edges. Stop discards incomplete groups.") :
                      L("Two edges in 4 s. Incomplete pairs are counted and discarded."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             }
@@ -2210,7 +2238,7 @@ struct DeskLiveRefDetails:View {
     private var rateAvailable:Bool {
         guard owner != nil,row?.passiveRate==true else {return false}
         if let peer=rx.listenerID {
-            guard rx.fullSlot,row?.recordGroups==true,
+            guard row?.recordGroups==true,
                   console.rows.contains(where:{$0.id==peer && $0.recordGroups && $0.passiveRate}) else {return false}
         }
         return !rx.io.drives && rx.io.clockInput==nil

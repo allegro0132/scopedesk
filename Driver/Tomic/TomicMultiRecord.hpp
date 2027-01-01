@@ -924,7 +924,7 @@ public:
         header(reinterpret_cast<PXIeRecordRingHeader*>(memory)) {}
 
     void run(const calibration::Result *cal,const Sweep *sweep,const liveRef::Choice &choice,
-             const liveRef::Journal &book,uint64_t rollingStop,uint64_t registry,uint32_t run=maxRun) {
+             const liveRef::Journal &book,uint64_t rollingStop,uint64_t registry,uint32_t run=maxRun,bool allowProbe=false) {
         if (out.attempted) return;
         out.attempted=out.finished=true;
         auto &e=b.e;
@@ -935,7 +935,7 @@ public:
         const uint32_t records=PXIeRecordRingTotal(Geometry::length(choice),policy,limit);
         // Tests shorten a circular run. The FPGA count of Fill is the limit.
         if (!ring || !control || !c.online || !cal || !cal->ok() || !records ||
-            !RecordGroup::accepts(choice,control,host,records) ||
+            !RecordGroup::accepts(choice,control,host,records,allowProbe) ||
             !out.geometry.make(choice,out.filling || run==maxRun ? records:run) ||
             !r.begin() || PXIeRecordRingConsumed(host)) {
             fail(Fault::context);
@@ -985,7 +985,7 @@ public:
         h.beganUS=began;
         h.priorReference=book.lastReference;
         h.priorTrailTicks=book.lastTrailTicks;
-        group.init(choice,h,control,host,g.spacing.ticks());
+        group.init(choice,h,control,host,g.spacing.ticks(),allowProbe);
         h.version=PXIeRecordRingProtocol;
         h.signature=PXIeRecordRingSignature;
         PXIeRecordRingSetPhase(header,PXIeRecordRingArming);

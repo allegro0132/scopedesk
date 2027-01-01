@@ -139,6 +139,7 @@ import Foundation
             s.io.divider=Int(v[2])
             s.dual=v[15]==1;s.holdoff=InputHoldoff(rawValue:Int(v[16]))!
             s.io.bus=bus
+            s.compactGroup = !s.paged && (s.dual || bus != nil)
             if v[6] != 0 && bus==nil {s.io.source = .pfi1}
             precondition(s.io.key==UInt32(v[6]) && (s.grouped || RecordRing.supports(s)))
             let reply=words(Int(PXIeRecordRingWords)),head=take(Int(PXIeRecordRingReceiptOffset))
@@ -442,9 +443,11 @@ import Foundation
     static func main() throws {
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         let all=try load(CommandLine.arguments[1],id)
-        try groups(all.filter {$0.decoder.settings.grouped})
+        for paged in [false,true] {
+            try groups(all.filter {$0.decoder.settings.grouped && $0.decoder.settings.paged==paged})
+        }
         try pages(all.filter {$0.decoder.settings.paged && !$0.decoder.settings.grouped})
-        let shots=all.filter {!$0.decoder.settings.paged}
+        let shots=all.filter {!$0.decoder.settings.paged && !$0.decoder.settings.grouped}
         try recovery(shots[0])
         var records=0,skipped=0,held=0,spans=0,ends=0,filled=0
         for shot in shots {

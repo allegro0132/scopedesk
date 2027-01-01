@@ -73,7 +73,7 @@ extension Chassis {
                     p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol)
                 result.recordDepths=result.recordPolicy && memory == .mib2048 &&
                     p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol)
-                result.recordGroups=result.recordDepths && p["RecordGroupProtocol"]==Int(PXIeRecordGroupProtocol)
+                result.recordGroups=result.recordDepths && p["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol)
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
                 result.passiveSquare=result.liveRefAvailable && SD200Target.passivePFI(p)

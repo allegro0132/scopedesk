@@ -172,7 +172,7 @@ enum PXIeHost {
         help += "\nPXIeHost desk                         Open the bundled ScopeDesk with direct local driver access"
         help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
         help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
-        help += "\nPXIeHost desk-live-bus <source port ID service> <listener port ID service> 0|1 rising|falling <mV> <points> normal|align-disconnected-normal [band175|band300]    Start Normal for a ready pair with matching input filters. For alignment only, first disconnect all cables and reserve PXI_Trig0"
+        help += "\nPXIeHost desk-live-bus <source port ID service> <listener port ID service> 0|1 rising|falling <mV> <points> normal [pre<percent>] [holdoff] [pair] [band175|band300] [div<N>]    Start Normal for a ready pair with matching input filters. Use align-disconnected-normal [band175|band300] only for a short single record with all cables disconnected and PXI_Trig0 reserved"
         help += "\nPXIeHost module-prepare-live <port> <0xentryID> <serviceID>    Same passive 1 Vpp DC, 20 MHz, 1 MΩ startup as Live. No output or front-end self-test."
         help += "\nPXIeHost module-prepare-disconnected <port> <0xentryID> <serviceID> [band175|band300]    Prepare 1 Vpp DC, 1 MΩ with all cables removed. Defaults to 20 MHz."
         help += "\nPXIeHost module-reset <port> <0xentryID> <serviceID>    Release a single idle module"
@@ -194,7 +194,7 @@ enum PXIeHost {
         help += "\nPXIeHost live-clock-pair-disconnected <source port ID service> <listener port ID service> <1..64 shared pulses>"
         help += "\nPXIeHost live-clock-test-disconnected <source port ID service> <listener port ID service> source|listener <1..64 internal timing pulses>"
         help += "\nPXIeHost live-phase-test-disconnected <source port ID service> <listener port ID service> center|pilot|home"
-        help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> <points> <1..1000 groups> pre<percent> [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300] [div<N>] [--save <directory>]    Long groups use the passive 20 MHz front. At 268435456 and 536870624 points a pair needs two hardware arms. Select 268435168 for the largest single-arm pair. div and --save are for long groups."
+        help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> <points> <1..1000 groups> pre<percent> [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300] [div<N>] [--save <directory>]    Long groups use the passive 20 MHz front. At 268435456 and 536870624 points a pair needs two hardware arms. Select 268435168 for the largest single-arm pair. div and --save select the Multi-Record engine even at short depths. live-bus-records selects that engine explicitly."
         help += "\nUse live-bus-test-disconnected with both modules disconnected, CH 0 or 1, -40 mV rising or +40 mV falling, up to 64 arms. Use live-bus-dma-disconnected for the same test with a barrier before DMA. All reserve PXI_Trig0 exclusively."
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref-stream <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> <points> <1..600 seconds> [pre<percent>] [width] [holdoff] [pair] [reject-hf|reject-lf] [div<N>] [circular|fill|fill:<records>] [--save <parent directory>]    FPGA multi-record, 4096, 16384, 65536 or any power of two from 262144 to 268435456, 268435168 or 536870624 points per channel (536870912 selects the same maximum, excluding 288 guard samples). circular overwrites the oldest record. fill stops at slot capacity or the requested count. Defaults to circular, in memory. --save exports retained records only after stop."
@@ -419,8 +419,9 @@ enum PXIeHost {
             try emit(SyncPulseReport.cli(args))
         case ("live-phase-test-disconnected",8):
             try emit(LivePhaseRun.cli(args))
-        case ("live-bus",13...21),("live-bus-pfi1-10x",13...21),("live-bus-test-disconnected",13...18),("live-bus-dma-disconnected",13...18):
-            if args[0]=="live-bus-pfi1-10x" || (args[0]=="live-bus" && (Int(args[10]) ?? 0)>65536) {
+        case ("live-bus",13...21),("live-bus-records",13...21),("live-bus-pfi1-10x",13...21),("live-bus-test-disconnected",13...18),("live-bus-dma-disconnected",13...18):
+            if args[0]=="live-bus-pfi1-10x" || args[0]=="live-bus-records" ||
+                (args[0]=="live-bus" && ((Int(args[10]) ?? 0)>65536 || args.contains("--save") || args.last?.hasPrefix("div")==true)) {
                 try emit(interruptibleStream {try RecordGroupCLI.run(args,stop:$0)})
             } else {
                 try emit(interruptibleStream {try LiveBusCLI.run(args,stop:$0)})

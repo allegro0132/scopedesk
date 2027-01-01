@@ -59,7 +59,8 @@ enum RecordRingCLI {
         let extra=Array(args[9...]),placed=extra.first.map {$0.hasPrefix("pre")} ?? false
         let options=["live-ref-fast"]+Array(args[1...7])+["1"]+(placed ? extra:["pre50"]+extra)
         let id=try LiveRefCLI.pin(args)
-        let (settings,_)=try LiveRefCLI.settings(options,id:id,records:true)
+        var (settings,_)=try LiveRefCLI.settings(options,id:id,records:true)
+        if settings.dual && !settings.paged {settings.compactGroup=true}
         buffer.memory=try RecordRing.Memory(Chassis.scan().fleetEndpoint(id).probe) ?? .mib512
         let plan=settings.grouped ? try RecordGroupPlan(settings,buffer:buffer):nil
         guard plan != nil || (RecordRing.supports(settings) && buffer.total(settings.points) != nil) else {throw LiveRefFrame.invalid}
@@ -75,9 +76,11 @@ enum RecordRingCLI {
         timer.setEventHandler {stop.request()}
         timer.resume()
         defer {timer.cancel()}
-        func accept(_ update:RecordRing.Update)throws->Bool {
+        func accept(_ update:RecordRing.Update,group:RecordGroupUpdate?=nil)throws->Bool {
             let elapsed=ProcessInfo.processInfo.systemUptime-began
-            try history.append(update,seconds:elapsed)
+            if let group {
+                try history.appendGroup(group.source,partial:group.partial,seconds:elapsed)
+            } else {try history.append(update,seconds:elapsed)}
             if let totals=history.stream {counters=totals}
             switch update {
             case .records(let frames,_):
@@ -110,10 +113,10 @@ enum RecordRingCLI {
         }
         if let plan {
             try RecordGroupRun.run(plan,stop:stop,generation:FleetNative.coordinator.generation) {group in
-                try accept(.records(group.source.frames,group.source.counters))
+                try accept(.records(group.source.frames,group.source.counters),group:group)
             }
         } else {
-            try LiveRefRun.stream(settings,buffer:buffer,stop:stop,generation:FleetNative.coordinator.generation,receive:accept)
+            try LiveRefRun.stream(settings,buffer:buffer,stop:stop,generation:FleetNative.coordinator.generation,receive:{try accept($0)})
         }
         let time=ProcessInfo.processInfo.systemUptime-began
         latency.sort()
@@ -157,7 +160,9 @@ enum RecordGroupCLI {
             id=f.id;segment=f.segment;ordinal=f.ordinal
             ref=f.reference;begin=f.header[16]&((1<<61)-1);written=f.header[22]
             zero=f.zero;measuredMV=f.measuredAtRef;event=e
-            let dt=max(4,400/f.settings.io.divider)
+            // Keep the 16-sample means on opposite sides of the
+            // crossing even when 160 ns spans fewer than eight samples.
+            let dt=max(16,400/f.settings.io.divider)
             func mean(_ at:Int)->Double {
                 let first=min(f.points-16,max(0,at-8))
                 return (first..<first+16).reduce(0.0){$0+f.value($1,input:f.settings.input)}/16
@@ -191,12 +196,14 @@ enum RecordGroupCLI {
         let groups:[Group]
     }
     static func parse(_ args:[String],lead:FleetBinding,peer:FleetBinding)throws->(RecordGroupPlan,Int) {
-        guard (13...19).contains(args.count),["live-bus","live-bus-pfi1-10x"].contains(args[0]),
+        guard (13...19).contains(args.count),["live-bus","live-bus-records","live-bus-pfi1-10x"].contains(args[0]),
               ["0","1","trig"].contains(args[7]) else {throw RecordRing.invalid}
         var input=["live-ref-fast"]+Array(args[1...3])+Array(args.dropFirst(7))
         if input[7]==String(2*PXIeDeepGroups) {input[7]=String(LiveRefSettings.largestRecord)}
-        let (s,n)=try LiveRefCLI.settings(input,id:lead,records:true)
-        guard s.paged,let p=LiveRefSettings.position(args[12]),p==s.position else {throw RecordRing.invalid}
+        let (setup,n)=try LiveRefCLI.settings(input,id:lead,records:true)
+        var s=setup
+        if !s.paged {s.compactGroup=true}
+        guard let p=LiveRefSettings.position(args[12]),p==s.position else {throw RecordRing.invalid}
         let bus=try LiveBusPlan(s,listener:peer)
         let wanted=n*s.segments
         let buffer:RecordRing.Buffer=wanted<=RecordGroupPlan.capacity(bus.source) ? .init(policy:.fill,limit:wanted):.circular

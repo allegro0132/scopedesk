@@ -360,7 +360,7 @@ enum RecordRing {
             header[1]=s.id.registryID
             header[2]=ticket
             header[3]=UInt64(s.points/2)|UInt64(transfers)<<32
-            if s.paged {header[22]=UInt64(written)}
+            if s.paged || s.grouped {header[22]=UInt64(written)}
             header[14]=lastReference
             header[15]=ref
             for i in 0..<5 {header[16+i]=words[i]}

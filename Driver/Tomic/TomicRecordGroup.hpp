@@ -17,10 +17,11 @@ struct RecordGroup {
     bool rx() const {return stamp && stamp->role==PXIeLiveBusListener;}
 
     static bool accepts(const liveRef::Choice &choice,const PXIeLiveRefControl *mailbox,
-                        const PXIeRecordRingControl *h,uint32_t total) {
+                        const PXIeRecordRingControl *h,uint32_t total,bool allowProbe=false) {
         if (!mailbox || !h) return false;
         const auto mode=PXIeRecordGroupLoad(&h->group);
         const auto test=PXIeRecordGroupLoad(&h->fixture);
+        if (allowProbe!=(test==PXIeRecordGroupProbe)) return false;
         if (PXIeRecordGroupLoad(&h->testReady) || PXIeLiveBusPrepared(mailbox) ||
             PXIeLiveBusClosed(mailbox) || PXIeLiveWantsPairedReads(mailbox) ||
             PXIeLiveReadPermit(mailbox)) return false;
@@ -35,7 +36,7 @@ struct RecordGroup {
             (!test || (test==PXIeRecordGroupProbe && role==PXIeLiveBusListener));
     }
     void init(const liveRef::Choice &choice,PXIeRecordRingHeader &h,
-              const PXIeLiveRefControl *page,const PXIeRecordRingControl *request,uint32_t ticks) {
+              const PXIeLiveRefControl *page,const PXIeRecordRingControl *request,uint32_t ticks,bool allowProbe) {
         if (!choice.groupInput()) return;
         control=page;
         host=request;
@@ -45,7 +46,9 @@ struct RecordGroup {
         stamp->ordinal=choice.ordinal;
         stamp->io=choice.io;
         stamp->holdoffTicks=ticks;
-        fixture=rx() && PXIeRecordGroupLoad(&host->fixture)==PXIeRecordGroupProbe;
+        // Take the immutable admission result, never a second output request
+        // from the writable page after the start of a normal acquisition.
+        fixture=rx() && allowProbe;
     }
     bool ticket(uint64_t now) const {
         return stamp->peerOrdinal && stamp->peerReadyUS && now>=stamp->peerReadyUS &&

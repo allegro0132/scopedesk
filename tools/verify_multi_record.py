@@ -26,8 +26,12 @@ def coordinate(record, n, pre, divider, coarse):
     start, ref, sync, fine, stop = [x & MASK for x in h[16:21]]
     require(0 < start < ref == sync == h[15] == t['referenceTicks'], 'reference')
     delta = ref - start
-    require((pre + 160) * divider // 16 <= delta < (1 << 49), 'prefill')
-    expected = (delta + (n - pre + 128) // 16 * divider) // divider
+    deep = n > 65536
+    transfer = 3872 if n == 4096 else n//2 + 32
+    lead = (pre+160)//16 if deep else (transfer+pre//2)//8
+    require(lead * divider <= delta < (1 << 49), 'prefill')
+    post = (n-pre+128)//16 * divider if deep else ((2*transfer-pre//2)//8 + 8)*divider+1
+    expected = (delta + post) // divider
     blocks = h[22] // 64
     require(expected <= blocks <= expected + 8 and blocks * 64 == h[22], 'written length')
     require(stop in (blocks, blocks % 2**32), 'STOP')
@@ -50,7 +54,7 @@ def coordinate(record, n, pre, divider, coarse):
     require((group, rem, unit, divider) ==
             (t['referenceGroup'], t['groupNumerator'], t['groupDenominator'], t['divisor']), 'TDC position')
     first = 2 * group - pre
-    earliest = (blocks + 1) // 2 * 32 - (n + 288)
+    earliest = (blocks + 1) // 2 * 32 - (n + 288) if deep else 0
     require(0 <= earliest <= first and first + n + 64 <= blocks * 16, 'slot guards')
     zero = (2 * group - first) + 2 * rem / unit
     require(0 <= zero < n and abs(zero - pre) < 2 and
@@ -117,7 +121,7 @@ def check_arm(record, s, index, physical, previous):
     tag = 0x59 if not s['dual'] else (0x5a if not preset else 0x60 + 4*(preset-1))
     quarter = {250: 1, 500: 2, 750: 3}.get(s['position'], 4)
     require(h[2] >> 56 == tag and (h[2] >> 53) & 7 == 3+quarter and
-            (h[2] >> 48) & 31 == 4 and (h[2] >> 16) & 0xffffffff == u, 'group ticket')
+            (h[2] >> 48) & 31 == (4 if s['points'] > 65536 else s['points']//4096) and (h[2] >> 16) & 0xffffffff == u, 'group ticket')
     require(u == a['ordinal'] == a['armed'] == a['stopped'] and a['io'] == io and a['role'] == role and
             a['count'] == physical and 0 < a['armedUS'] == e['armedUS'] <= a['stoppedUS'] and
             e['missed'] == e['run'] == 0 and e['record'] == index % physical and
@@ -157,13 +161,13 @@ def verify(folder, square=False, receiver=False):
     records = meta['records']
     role, segments = s.get('bus', 0), (2 if s['dual'] else 1)
     grouped = bool(role or s['dual'])
-    slots = 2**29 // (n + 288)
+    slots = {4096: 8192, 16384: 8192, 65536: 2048}.get(n, 2**29 // (n + 288))
     physical = 2 if s['dual'] and slots >= 2 else 1
     capacity = max(segments, (min(32, slots) if role else slots) // segments * segments)
     require(role in (0, 1, 2) and (role == 2) == receiver and s['holdoff'] in range(5) and
             (not s['holdoff'] or s['dual']) and meta['format'] ==
             ('ScopeDesk.Records.3' if grouped else 'ScopeDesk.Records.2'), 'record mode')
-    require((n in (2**29-288, 2**28-288) or (2**18 <= n <= 2**28 and n & (n - 1) == 0)) and d in DIVIDERS and
+    require(((grouped and n in (4096, 16384, 65536)) or n in (2**29-288, 2**28-288) or (2**18 <= n <= 2**28 and n & (n - 1) == 0)) and d in DIVIDERS and
             0 <= position <= 1000 and 1 <= len(records) <= capacity and not len(records) % segments, 'geometry')
     if grouped:
         totals = meta['counters']
@@ -174,7 +178,8 @@ def verify(folder, square=False, receiver=False):
     require(meta['layout'] == 'chronological int16 LE, signed 10-bit << 6, ' + layout, 'ADC layout')
     if square:
         require(s['input'] == 0 and s['source'] == 0 and s['steps'] == 60 and not s['reject'], 'test setup')
-    pre = 16*min(n//16 - 256, max(256, (n//16*position+500)//1000))
+    deep = n > 65536
+    pre = 16*min(n//16 - (256 if deep else 1), max(256 if deep else 0, (n//16*position+500)//1000))
     pages = (4*(n+288)-256+491519)//491520
     digest = hashlib.sha256()
     path = folder/'samples.i16le'
@@ -194,9 +199,9 @@ def verify(folder, square=False, receiver=False):
                 check_arm(record, s, i, physical, last)
             zero, half = coordinate(record, n, pre, d, role == 2 or s['source'] in (2, 3))
             require(h[1] == s['id']['registryID'] and (h[3] & 0xffffffff) == n//2 and
-                    h[3] >> 32 == e['transfers'] == pages + 1, 'binding or page count')
+                    h[3] >> 32 == e['transfers'] and (e['transfers'] == pages + 1 if deep else 1 <= e['transfers'] <= 4), 'binding or page count')
             require(0 < record['ordinal'] <= 0xffffffff and record['segment'] == i % segments and
-                    0 <= e['missed'] < e['number'] and 0 <= e['record'] < (1 if 2**29//(n+288) == 1 else 2*(2**29//(n+288))) and
+                    0 <= e['missed'] < e['number'] and 0 <= e['record'] < (1 if slots == 1 else 2*slots) and
                     min(e['run'], e['backlog'], e['dmaUS']) >= 0 and
                     0 <= e['armedUS'] <= e['observedUS'] <= e['readUS'] <= e['publishedUS'], 'event order')
             if last is not None:
@@ -215,7 +220,7 @@ def verify(folder, square=False, receiver=False):
             odd += half
             last = record
     report = dict(records=len(records), points=n, divider=d, before=pre, after=n-pre,
-                  odd_stops=odd, raw_bytes=4*n*len(records), receipts_per_record=pages+1)
+                  odd_stops=odd, raw_bytes=4*n*len(records), receipts_per_record=pages+1 if deep else 1)
     if offsets:
         report.update(crossing_minus_ref_ns=[round(min(offsets), 3), round(max(offsets), 3)],
                       checked_tail_samples=tail, checked_tail_blocks=blocks_checked)

@@ -44,7 +44,7 @@ enum {
     PXIeRecordRingDepthProtocol = 2,
     // One finite hardware ARM per group member. With only one DRAM
     // slot the host requests a second arm after both readers return.
-    PXIeRecordGroupProtocol = 1,
+    PXIeRecordGroupProtocol = 2,
     PXIeRecordGroupProbe = 0x50464931,
     PXIeRecordGroupProbeUS = 900000,
     PXIeRecordGroupGraceUS = 750000,
@@ -194,7 +194,7 @@ static inline uint32_t PXIeRecordRingTotal(uint32_t points,uint32_t policy,uint3
 // maximum pair mode and the two existing single-slot lengths are distinct.
 static inline uint32_t PXIeRecordGroupCount(uint32_t points,int dual) {
     const uint32_t slots=PXIeRecordRingSlots(points);
-    return PXIeRecordRingPaged(points) && slots ? (dual && slots>=2 ? 2u:1u):0u;
+    return slots ? (dual && slots>=2 ? 2u:1u):0u;
 }
 static inline uint32_t PXIeRecordGroupArmed(const PXIeRecordRingHeader *h) {return PXIeRecordGroupLoad(&h->group.armed);}
 static inline uint32_t PXIeRecordGroupReady(const PXIeRecordRingHeader *h) {return PXIeRecordGroupLoad(&h->group.ready);}

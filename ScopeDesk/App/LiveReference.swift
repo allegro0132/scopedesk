@@ -94,7 +94,7 @@ struct LiveRefSettings: Equatable, Sendable {
     }
     // Check the same input path before arming and after the final DMA receipt.
     func matchesFront(_ row:[String:Int])->Bool {
-        guard let preset=io.frontPreset,!grouped || (row["RecordGroupProtocol"]==Int(PXIeRecordGroupProtocol) &&
+        guard let preset=io.frontPreset,!grouped || (row["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol) &&
             row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row)) else {return false}
         if row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row) {
             return preset.field==PXIeRollingFront && !diagnostic && hold && batch &&
@@ -187,7 +187,7 @@ struct LiveRefSettings: Equatable, Sendable {
     var holdoff:InputHoldoff = .off
     var io=LiveRefIO()
     var segments:Int {dual ? 2:1}
-    var headerWords:Int {dual && !paged ? PXIeLiveRefPairWords:PXIeLiveRefWords}
+    var headerWords:Int {dual && !grouped ? PXIeLiveRefPairWords:PXIeLiveRefWords}
     var diagnosticSteps:Int {diagnostic ? (incompleteTest ? 1:segments):0}
     var source:LiveRefComparator {LiveRefComparator(input:input,rising:rising)}
     // Explicit widths must leave the requested reset threshold within
@@ -200,8 +200,10 @@ struct LiveRefSettings: Equatable, Sendable {
     static let largestRecord=Int(PXIeRecordMaxPoints)
     static let largestPair=Int(PXIeRecordPairPoints)
     static let recordSizes=sizes + (18...27).map {1 << $0} + [largestPair,1<<28,largestRecord]
-    /// One shared REF or a pair of REFs. Short captures use their compact receipts.
-    var grouped:Bool {paged && (dual || io.bus != nil)}
+    /// Short captures retain the optimized Live receiver unless a grouped
+    /// multi-record arm is explicitly requested.
+    var compactGroup=false
+    var grouped:Bool {(paged || compactGroup) && (dual || io.bus != nil)}
     var armRecords:Int {grouped ? Int(PXIeRecordGroupCount(UInt32(points),dual ? 1:0)):segments}
     var splitPair:Bool {grouped && dual && armRecords==1}
     /// Only the source comparator can suppress REF. No second onboard slot
@@ -248,7 +250,8 @@ struct LiveRefSettings: Equatable, Sendable {
               io.source == .local || input==0,
               !io.digital || (steps==0 && hysteresis == .automatic),
               io.analogCorrection || correction==nil else {return nil}
-        guard id.valid,Self.sizes.contains(points) || (paged && RecordRing.passive(self)),placed,!batch || (diagnostic != hold && !traverse),
+        guard id.valid,Self.sizes.contains(points) || (paged && RecordRing.passive(self)),
+              !compactGroup || (!paged && RecordRing.passive(self)),placed,!batch || (diagnostic != hold && !traverse),
               !dual || (batch && quarter>0),
               holdoff == .off || (dual && holdoff.fits(.two,deadline:.long)),
               !incompleteTest || (dual && diagnostic),
@@ -267,7 +270,7 @@ struct LiveRefSettings: Equatable, Sendable {
                                    steps:steps+(correction?.shift(steps) ?? 0),hysteresis:hysteresis,preset:preset)
     }
     func request(_ ordinal:Int,multiRecord:Bool=false) throws -> UInt64 {
-        guard !paged || multiRecord,let number=UInt32(exactly:ordinal),let key=choice?.key else {throw LiveRefFrame.invalid}
+        guard (!paged && !grouped) || multiRecord,let number=UInt32(exactly:ordinal),let key=choice?.key else {throw LiveRefFrame.invalid}
         let token=batch ? PXIeLiveRefBatch(number,UInt32(key),paged ? 4:UInt32(points/4096),diagnostic ? 1:0) :
             traverse ? PXIeLiveRefSpan(number,UInt32(key),UInt32(points/4096)) :
             hold ? PXIeLiveRefHold(number,UInt32(key),UInt32(points/4096)) :
@@ -862,6 +865,7 @@ struct LiveRefFrame: Sendable, Identifiable {
         }
     }
     func verified(_ p:[String:Int],epoch:Int) -> Bool {
+        guard event==nil,!settings.grouped else {return false}
         // Each arm uses an isolated timestamp pool. On the first hit the
         // witness and full transfer get separate empty buffer sets too.
         let resident=header.count==34 && header[0]&0xffffffff==UInt64(PXIeDeepSignature)

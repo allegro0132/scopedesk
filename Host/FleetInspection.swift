@@ -17,7 +17,7 @@ enum FleetInspection {
             let liveFreePosition:Bool
             // Onboard memory for multi-record Live.
             let liveBufferMiB:Int?
-            let liveAllRecordDepths,passiveSquare:Bool
+            let liveAllRecordDepths,liveRecordGroups,passiveSquare:Bool
             // Last terminal receipt and in-progress request are distinct.
             // A nil ordinal means the bound driver did not publish it.
             let liveReferenceHandoffPending:Bool
@@ -58,6 +58,7 @@ enum FleetInspection {
                 liveFreePosition=d.freePosition
                 liveBufferMiB=d.recordRing ? d.recordMemory.rawValue:nil
                 liveAllRecordDepths=d.recordDepths
+                liveRecordGroups=d.recordGroups
                 passiveSquare=d.passiveSquare
                 liveReferenceHandoffPending=d.liveRefPending
                 liveReferenceInFlight=probe?["LiveRefInFlight"]

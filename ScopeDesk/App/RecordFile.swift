@@ -31,7 +31,7 @@ enum RecordFile {
             source=s.io.source.rawValue;reject=s.io.reject.rawValue;bus=s.io.bus?.rawValue
             divider=s.io.divider;bandMHz=s.io.bandMHz;correction=s.correction
         }
-        func settings()throws->LiveRefSettings {
+        func settings(grouped:Bool=false)throws->LiveRefSettings {
             guard LiveRefSettings.recordSizes.contains(points),(0...1000).contains(position),
                   (0...1).contains(input),(-100...100).contains(steps),
                   let width=InputHysteresis(rawValue:hysteresis),let wait=InputHoldoff(rawValue:holdoff),
@@ -39,8 +39,9 @@ enum RecordFile {
             var s=LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
                                   correction:correction,hysteresis:width,dual:dual,holdoff:wait)
             s.position=position
+            s.compactGroup=grouped && !s.paged
             if let bus {
-                guard s.paged,let role=LiveRefIO.Bus(rawValue:bus) else {throw invalid}
+                guard grouped,let role=LiveRefIO.Bus(rawValue:bus) else {throw invalid}
                 s.io.bus=role
             }
             s.io.source=source
@@ -101,6 +102,11 @@ enum RecordFile {
             guard h[19]>>61==5,t.minCode>=60,t.maxCode<=200,t.minCode<t.maxCode,
                   t==AnalogTiming(start:start,reference:h[15],fine:h[19]&mask,bounds:t.minCode...t.maxCode,
                                   divisor:s.io.divider,triggered:true) else {throw invalid}
+        }
+        if !s.paged {
+            guard s.grouped,(1...4).contains(event.transfers),
+                  h[3]==UInt64(s.points/2)|UInt64(event.transfers)<<32 else {throw invalid}
+            return Double(s.visibleBefore)+2*t.groupFraction
         }
         let slot=try RecordRing.Slot(s,t,written:written)
         guard event.transfers==slot.pages+1,h[3]==UInt64(s.points/2)|UInt64(slot.pages+1)<<32 else {throw invalid}
@@ -191,7 +197,7 @@ enum RecordFile {
                 guard let timing=frame.timing else {throw invalid}
                 let record=Record(ordinal:frame.ordinal,segment:frame.segment,triggerSample:frame.zero,timing:timing,
                               header:frame.header,cycle:frame.cycle,event:frame.event,continuedTrigger:frame.continuedTrigger,arm:frame.recordArm)
-                if s.paged {guard try position(s,record)==frame.zero else {throw invalid}}
+                if s.paged || s.grouped {guard try position(s,record)==frame.zero else {throw invalid}}
                 return record
             }
             let info=Manifest(format:s.grouped ? groups:s.paged ? fullSlots:format,created:Date(),sampleRateHz:RecordStorage.sampleRate(s.io.divider),
@@ -237,7 +243,7 @@ enum RecordFile {
             return url
         }
         let info=try json.decode(Manifest.self,from:Data(contentsOf:regular(manifest,limit:32<<20)))
-        let settings=try info.setup.settings(),size=settings.points*4
+        let settings=try info.setup.settings(grouped:info.format==groups),size=settings.points*4
         guard info.format==(settings.grouped ? groups:settings.paged ? fullSlots:format),info.scales.count==2,!info.records.isEmpty,
               info.records.count<=(settings.grouped ? RecordGroupPlan.capacity(settings):RecordRing.Memory.mib2048.slots(settings.points)),
               info.sampleRateHz==RecordStorage.sampleRate(settings.io.divider),
@@ -256,7 +262,7 @@ enum RecordFile {
             guard record.ordinal>0,record.ordinal<=Int(UInt32.max),record.header.count==settings.headerWords,(0..<settings.segments).contains(record.segment),
                   t.divisor==settings.io.divider,t.groupDenominator>0,(0..<t.groupDenominator).contains(t.groupNumerator)
             else {throw invalid}
-            if settings.paged,i>0 {
+            if settings.paged || settings.grouped,i>0 {
                 let last=info.records[i-1]
                 guard let a=last.event,let b=record.event,b.number>a.number,
                       b.publishedUS>=a.publishedUS,record.header[14]==last.timing.referenceTicks,
@@ -281,6 +287,9 @@ enum RecordFile {
                       i==0 || info.records[i-1].ordinal<record.ordinal else {throw invalid}
                 frame.continuedTrigger=number
             } else if i>0 && info.records[i-1].continuedTrigger != nil {throw invalid}
+            if settings.grouped && !settings.paged {
+                guard frame.zero==(try position(settings,record)) else {throw invalid}
+            }
             if settings.paged {
                 frame.slotZero=try position(settings,record)
                 frame.slotIdentity=UUID()

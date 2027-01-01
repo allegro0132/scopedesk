@@ -771,6 +771,17 @@ enum FleetDesktopTests {
         _=recordStages(depthRx.settings)
         depthRx.selectPoints(previousLive.points)
         precondition(depthRx.settings==previousLive)
+        // The real driver advertises grouping even before the first trim.
+        // That must leave the one-shot cold front gate intact.
+        var capabilities=["MultiRecordGroupProtocol":Int(PXIeRecordGroupProtocol),
+                          "MultiRecordDepthProtocol":Int(PXIeRecordRingDepthProtocol),
+                          "MultiRecordProtocol":Int(PXIeRecordRingProtocol)]
+        precondition(TopazClient.untouchedModuleFront(capabilities))
+        for busy in ["RecordReady","TrimFailure","InputOrdinal","RingFront","GateReady","StreamPage"] {
+            capabilities[busy]=0
+            precondition(!TopazClient.untouchedModuleFront(capabilities))
+            capabilities[busy]=nil
+        }
         // One policy for all settings. The capacity follows the points.
         let policyRx=DeskLiveReceiver(armRows[0].id)
         precondition(policyRx.bufferPolicy == .circular && policyRx.recordMemory == .mib512)

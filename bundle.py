@@ -35,7 +35,7 @@ def bundle(path, name, identifier, kind, **extra):
     (contents / 'MacOS').mkdir(parents=True, exist_ok=True)
     shutil.copy2(BUILD / name, contents / 'MacOS' / name)
     # Host-only releases keep the original fleet extension and wire ABI.
-    build = {'APPL': '418', 'DEXT': '418'}[kind] if FLEET else VERSION[0]
+    build = {'APPL': '419', 'DEXT': '419'}[kind] if FLEET else VERSION[0]
     info = dict(CFBundleIdentifier=identifier, CFBundleName=extra.get("CFBundleDisplayName", name),
                 CFBundleExecutable=name, CFBundlePackageType=kind,
                 CFBundleVersion=os.environ.get('BUILD_NUMBER', build),

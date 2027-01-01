@@ -1714,7 +1714,7 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     const uint64_t route=args->scalarInputCount>=4 ? args->scalarInput[3]:0;
     if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=PXIeRecordRingWords ||
         (args->scalarInputCount==4 && !route) || (args->scalarInputCount==5 && !args->scalarInput[4]) ||
-        !s->liveRef.select(args->scalarInput[2],false,choice,route,args->scalarInputCount==5 ? args->scalarInput[4]:0) ||
+        !s->liveRef.select(args->scalarInput[2],false,choice,route,args->scalarInputCount==5 ? args->scalarInput[4]:0,true) ||
         !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
         PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
         return kIOReturnBadArgument;
@@ -1722,7 +1722,10 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     const auto *wish=PXIeRecordRingControlAt(client->refStop);
     const uint32_t count=PXIeRecordRingTotal(geometry.points,__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE),
                                            __atomic_load_n(&wish->limit,__ATOMIC_RELAXED));
-    if (!count || !multi::RecordGroup::accepts(choice,client->refStop,wish,count) ||
+    // The loopback is a single diagnostic restricted to the P3 receiver.
+    // The shared trigger itself works on arbitrary eligible module pairs.
+    const bool probeOutput=s->attachment.port==3 && PXIeRecordGroupLoad(&wish->fixture)==PXIeRecordGroupProbe;
+    if (!count || !multi::RecordGroup::accepts(choice,client->refStop,wish,count,probeOutput) ||
         (geometry.grouped && count!=geometry.board.total)) return kIOReturnBadArgument;
     if (s->livePhase.active()) return kIOReturnBusy;
     // The same conditions as a passive batch. No front setting is changed
@@ -1749,9 +1752,16 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     bool announced=false;
     // Announce the request only. Any other Live field would describe an arm
     // that a refused request never made.
-    if (auto m=OSDictionary::withCapacity(3)) {
+    if (auto m=OSDictionary::withCapacity(10)) {
         announced=put(m,"PXIeLiveRefInFlight",choice.ordinal) && put(m,"PXIeMultiRecordIO",choice.io) &&
-            put(m,"PXIeMultiRecordInFlight",choice.ordinal) && probe->SetProperties(m)==kIOReturnSuccess;
+            put(m,"PXIeMultiRecordInFlight",choice.ordinal) &&
+            put(m,"PXIeMultiRecordGroupRequest",geometry.grouped ? choice.token():0) &&
+            put(m,"PXIeMultiRecordGroupPoints",geometry.grouped ? geometry.points:0) &&
+            put(m,"PXIeMultiRecordGroupDivider",geometry.grouped ? choice.divider:0) &&
+            put(m,"PXIeMultiRecordGroupPermille",geometry.grouped ? choice.permille:0) &&
+            put(m,"PXIeMultiRecordGroupPrior",s->liveRef.ordinal) &&
+            put(m,"PXIeMultiRecordGroupProbe",probeOutput) &&
+            probe->SetProperties(m)==kIOReturnSuccess;
         m->release();
     }
     if (!announced || !__atomic_load_n(&s->online,__ATOMIC_ACQUIRE) || pci->Open(probe)!=kIOReturnSuccess) {
@@ -1767,7 +1777,8 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (present) {
         auto *session=new multi::Session<IOPCIDevice,Port,Backend,Backend>(
             pci,port.bar,port,&s->online,r,*waves,*stamps,client->recordRing,client->refStop);
-        if (session) session->run(s->calibration,nullptr,choice,s->liveRef,s->recordings.rollingStop,s->attachment.entry);
+        if (session) session->run(s->calibration,nullptr,choice,s->liveRef,s->recordings.rollingStop,
+                                  s->attachment.entry,PXIeRecordRingRun,probeOutput);
         delete session;
     }
     pci->Close(probe);
@@ -1781,7 +1792,7 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     const bool clean=present && r.restored() && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
     const bool committed=clean && multi::commit(journal,choice,r);
     bool published=false;
-    if (auto m=OSDictionary::withCapacity(56)) {
+    if (auto m=OSDictionary::withCapacity(64)) {
         const auto &t=r.totals;
         const auto &io=r.front.edge.io;
         published=put(m,"PXIeLiveRefInFlight",0) && put(m,"PXIeMultiRecordInFlight",0) &&
@@ -1798,8 +1809,10 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
             put(m,"PXIeMultiRecordSlots",r.geometry.board.slots) &&
             put(m,"PXIeMultiRecordPolicy",r.filling ? PXIeRecordRingFill:PXIeRecordRingCircular) &&
             put(m,"PXIeMultiRecordRequested",r.geometry.board.total) &&
-            put(m,"PXIeRecordGroupRole",r.geometry.role) &&
-            put(m,"PXIeRecordGroupHoldoff",r.geometry.spacing.ticks()) &&
+            put(m,"PXIeMultiRecordGroupRole",r.geometry.role) &&
+            put(m,"PXIeMultiRecordGroupHoldoff",r.geometry.spacing.ticks()) &&
+            put(m,"PXIeMultiRecordGroupIdleChecks",reinterpret_cast<const PXIeRecordRingHeader*>(client->recordRing)->group.idleChecks) &&
+            put(m,"PXIeMultiRecordGroupProbeChecks",reinterpret_cast<const PXIeRecordRingHeader*>(client->recordRing)->group.testChecks) &&
             put(m,"PXIeMultiRecordArms",t.runs) &&
             put(m,"PXIeMultiRecordTriggers",registryCounter(t.triggers)) &&
             put(m,"PXIeMultiRecordPublished",registryCounter(t.published)) &&

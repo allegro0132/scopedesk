@@ -196,7 +196,7 @@ enum RecordGroupRun {
         let inventory=try Chassis.scan()
         for s in plan.members {
             let p=try inventory.fleetEndpoint(s.id).probe
-            guard s.matchesFront(p),p["RecordGroupProtocol"]==Int(PXIeRecordGroupProtocol),
+            guard s.matchesFront(p),p["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol),
                   p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol),
                   RecordRing.Memory(p) == .mib2048 else {throw SD200Plan.changed}
         }

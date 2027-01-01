@@ -274,7 +274,7 @@ struct DeskRecordHistory:View {
     private func load(_ request:Request) async {
         let pair=rx.matchedGroup,shown=rx.presentation
         let deep:(any RecordSamples)?=pair.flatMap {MemoryRecord($0.source)} ?? rx.windowedRecord
-        guard request.key != nil,let frame=deep?.arm ?? shown?.source.frame else {wave=nil;return}
+        guard request.key != nil,let frame=deep?.arm ?? pair?.source ?? shown?.source.frame else {wave=nil;return}
         let other=pair?.listener ?? (deep==nil ? shown?.listener?.frame:nil)
         do {
             let view=try await sampler.read(frame,deep:deep,other:other,range:request.range)

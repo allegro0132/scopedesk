@@ -22,6 +22,7 @@ struct Setup {
         c.permille=permille;
         c.dual=dual;
         c.holdoff=holdoff;
+        c.compactGroup=!points && (dual || pxieLiveBusRole(io));
         if (points) assert(multi::selectDepth(c,points));
         return c;
     }
@@ -195,7 +196,7 @@ struct Run {
         multi::Session<MultiBus,MultiBus,MultiBus::Backend,MultiBus::Backend>
             session(&bus,7,bus,&bus.live,*out,waves,stamps,ring(),control());
         // Only a circular run can be shortened from outside.
-        session.run(&cal,nullptr,choice,book,rolling,entry,policy==PXIeRecordRingFill ? uint32_t(PXIeRecordRingRun):total);
+        session.run(&cal,nullptr,choice,book,rolling,entry,policy==PXIeRecordRingFill ? uint32_t(PXIeRecordRingRun):total,bus.permitFixture);
         bus.host=nullptr;
         if (header()->signature!=PXIeRecordRingSignature) explain();
         assert(header()->signature==PXIeRecordRingSignature);
@@ -409,6 +410,10 @@ static void fixture(AnalogCal cal,const char *path) {
     Setup rx=pair,tx=pair;
     rx.io=0x53ca0000;tx.io=0x53ac0000;
     rx.divider=tx.divider=25;
+    Setup compact=pair,listen=rx,lead=tx;
+    compact.points=listen.points=lead.points=0;
+    compact.tiles=1;
+    listen.tiles=lead.tiles=16;
     // Plain, wrapped slots, a prior reference, a pin trigger, records lost
     // on the card behind a slow host, and two software arms. Then the
     // same engine stops by itself: when full, after one, and early.
@@ -418,7 +423,8 @@ static void fixture(AnalogCal cal,const char *path) {
         {f,300,70,400,0},{g,2300,24,400,0},{h,130000,24,400,MultiBus::tickOrigin-1000},
         {full,800,0,400,0,true,5},{slow,1000,0,400,0,true,2},
         {pin,2000,0,400,0,true,3},{full,20,4,100,0},{pair,200,0,400,0,true,2},
-        {rx,80000,0,400,0,true,2},{tx,80000,0,400,0,true,2}};
+        {rx,80000,0,400,0,true,2},{tx,80000,0,400,0,true,2},
+        {compact,80000,0,400,0,true,2},{listen,80000,0,400,0,true,2},{lead,80000,0,400,0,true,2}};
     write(uint64_t(std::size(shots)));
     uint32_t ordinal=7;
     uint64_t peerReady=0;
@@ -717,20 +723,22 @@ static void fullSlots(const AnalogCal &cal,bool large) {
 
 static void groups(const AnalogCal &cal) {
     Setup s;
-    s.tiles=4;s.points=262144;
     unsigned tested=0;
+    for (unsigned depth:{4096u,16384u,65536u,262144u})
     for (unsigned role:{0u,1u,2u}) for (bool dual:{true,false}) for (unsigned spacing=0;spacing<=4;++spacing) {
         if (role && !PXIeSharedClock) continue;
         if (!dual && (!role || spacing)) continue;
         s.io=role==1 ? 0x53ac0000u:role==2 ? 0x53ca0000u:0;
+        s.points=depth>65536 ? depth:0;
+        s.tiles=s.points ? 4:depth/4096;
         s.dual=dual;s.holdoff=spacing;s.divider=spacing==2 ? 16:1;
         Run r(s);
         lr::Choice decoded{};
-        assert(lr::Journal{}.select(r.choice.token(),false,decoded,r.choice.route(),s.points) && decoded.groupInput());
+        assert(lr::Journal{}.select(r.choice.token(),false,decoded,r.choice.route(),s.points,true) && decoded.groupInput());
         r.bus.permitFixture=role==2 && spacing%2;
         r.run(cal);r.finished(End::full);
         const auto &m=r.header()->group;
-        assert(m.version==1 && m.role==role && m.io==s.io && m.armed==1 && m.stopped==1 &&
+        assert(m.version==PXIeRecordGroupProtocol && m.role==role && m.io==s.io && m.armed==1 && m.stopped==1 &&
                m.count==1+unsigned(dual) && m.count==r.taken && r.bus.arm==1 && !r.totals().gapUS);
         assert(m.holdoffTicks==(role==2 || !spacing ? 0u:390625u<<(spacing-1)));
         assert(m.armedUS && m.stoppedUS>=m.armedUS && !r.bus.reg(0x20a10));
@@ -782,7 +790,10 @@ static void groups(const AnalogCal &cal) {
             PXIeRecordRingChoose(r.counters(),PXIeRecordRingCircular,0);assert(!accepts());
             PXIeRecordRingChoose(r.counters(),PXIeRecordRingFill,1);assert(!accepts());
             PXIeRecordRingChoose(r.counters(),PXIeRecordRingFill,2);assert(accepts());
-            PXIeRecordGroupChoose(r.counters(),true);assert(accepts()==(role==2));
+            assert(!multi::RecordGroup::accepts(r.choice,r.control(),r.counters(),2,true));
+            PXIeRecordGroupChoose(r.counters(),true);
+            assert(!accepts());
+            assert(multi::RecordGroup::accepts(r.choice,r.control(),r.counters(),2,true)==(role==2));
             PXIeRecordGroupChoose(r.counters(),false);PXIeRecordGroupTestReady(r.counters(),1);assert(!accepts());
         }
         {

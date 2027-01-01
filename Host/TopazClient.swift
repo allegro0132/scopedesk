@@ -3233,6 +3233,15 @@ extension TopazClient {
               try call(conn,card,PXIeReleaseReset,count:1)==[module.registryID] else {throw SD200Plan.changed}
     }
 
+    /// This gate runs before any front-end or trim writes. An advertised
+    /// MultiRecord capability must not look like a prior Record receipt.
+    static func untouchedModuleFront(_ fields:[String:Int])->Bool {
+        !fields.keys.contains {key in
+            ["Trim","Analog","Edge","Record","Ring","Rolling","Cross","Stream","Input","Launch",
+             "Tick","Sense","Manual","Joint","Depth","Listen","Gate","Comparator"].contains(where:key.hasPrefix)
+        }
+    }
+
     /// A one-time apply and readback of the board's own EEPROM coefficients
     /// and Live preset. Never reuse the table or DAC words of a peer.
     func initializeModuleFront(_ lease:FleetCoordinator.Lease,preset:TomicFrontPreset,passive:Bool,progress:(String)->Void) throws {
@@ -3241,10 +3250,7 @@ extension TopazClient {
         let card=try target(Chassis.scan(),cold:false)
         let p=card.probe
         guard FleetNative.prepared(card),p["CalReady"]==1,p["CalMatched"]==63,p["CalRestored"]==1,
-              !p.keys.contains(where:{key in
-                  ["Trim","Analog","Edge","Record","Ring","Rolling","Cross","Stream","Input","Launch",
-                   "Tick","Sense","Manual","Joint","Depth","Listen","Gate","Comparator"].contains(where:key.hasPrefix)
-              }),try Chassis.driverBinding(card.registryID)==module.serviceID,
+              Self.untouchedModuleFront(p),try Chassis.driverBinding(card.registryID)==module.serviceID,
               !preset.split,TomicFrontPreset(rangeMV:preset.rangeMV,bandMHz:preset.bandMHz,version:Self.version)==preset else {
             throw StreamFrontPlan.invalid
         }
@@ -3901,8 +3907,8 @@ extension TopazClient {
         if let group {
             try group.verify(settings,ordinal:ordinal+1,stamp:memory.assumingMemoryBound(to:PXIeRecordRingHeader.self).pointee.group,
                              end:end.summary)
-            guard after["RecordGroupRole"]==Int(settings.io.bus?.rawValue ?? 0),
-                  after["RecordGroupHoldoff"]==Int(settings.comparatorTicks) else {throw SD200Plan.changed}
+            guard after["MultiRecordGroupRole"]==Int(settings.io.bus?.rawValue ?? 0),
+                  after["MultiRecordGroupHoldoff"]==Int(settings.comparatorTicks) else {throw SD200Plan.changed}
         }
         guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
               !settings.paged || (after["MultiRecordPoints"]==settings.points &&
