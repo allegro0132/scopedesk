@@ -26,6 +26,9 @@ xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACK
     tests/clock_relock.cpp -o "$out/clock-relock"
 "$out/clock-relock"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    tests/one_channel.cpp -o "$out/one-channel"
+"$out/one-channel"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
     -DPXIE_FLEET=1 tests/tomic_readback.cpp -o "$out/fleet-trim-access"
 "$out/fleet-trim-access"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \

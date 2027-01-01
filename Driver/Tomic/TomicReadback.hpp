@@ -24,8 +24,10 @@ struct TrimProof {
     static uint32_t pack(const PXIeTomicTrim &v) {
         return v.offset|(v.gain<<10)|(v.phase<<20);
     }
-    bool resolve(const calibration::Result &cal) {
-        if (!cal.ok()) return false;
+    // Mode 4 is the resident two-input adjustment. The one-channel rows
+    // additionally need evidence of a factory adjustment on this card.
+    bool resolve(const calibration::Result &cal,uint32_t mode=4) {
+        if (!cal.ok() || (mode!=4 && !pxieTomicOneCalibrated(cal.image,sizeof cal.image,mode))) return false;
         // Only numeric sections survive redaction. Recheck the entire
         // section containing the four triples immediately before use.
         constexpr auto area=calibration::sections[5];
@@ -34,7 +36,7 @@ struct TrimProof {
         if (sum!=cal.actual[5] || sum!=cal.expected[5]) return false;
         uint32_t any=0,all=0x3fffffff;
         for (unsigned i=0;i<4;++i) {
-            if (!pxieTomicTrim(cal.image,sizeof cal.image,i,&expected[i])) return false;
+            if (!pxieTomicTrimFor(cal.image,sizeof cal.image,mode,i,&expected[i])) return false;
             any|=pack(expected[i]); all&=pack(expected[i]);
         }
         // A completely blank or saturated group is not a usable factory set.
@@ -160,7 +162,7 @@ template<class PCI,class Timer> class ApplyTrim {
     bool identity() {
         return serial.identity() && serial.is(0x21030,0xd3) &&
                serial.is(fifo::configReg,0) && serial.is(fifo::statusReg,0x60202004) &&
-               is(0,0x41c) && is(1,0x180|PXIeADCMode);
+               is(0,0x41c) && is(1,0x180|dma::converterMode(c.timer,0));
     }
     bool snapshot(bool post) {
         for (unsigned lane=0;lane<4;++lane) {
@@ -208,7 +210,9 @@ public:
     void run(const calibration::Result *cal) {
         if (!r.begin()) return;
         r.finished=true;
-        if (!cal || !p.resolve(*cal) || !c.online) { r.fail(Error::context); return; }
+        // The row always belongs to the mode this port aligned.
+        const uint32_t mode=dma::converterMode(c.timer,0);
+        if (!cal || !p.resolve(*cal,mode==PXIeADCMode ? 4u:mode) || !c.online) { r.fail(Error::context); return; }
         c.start=c.timer.nowUS();
         if (!inTime() || !serial.command(0)) return;
         // No further SPI on any fault, even if part of a core is staged.

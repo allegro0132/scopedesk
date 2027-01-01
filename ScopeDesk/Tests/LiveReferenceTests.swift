@@ -817,6 +817,159 @@ import Foundation
         }
         print("CLK IN: 12 complete trigger and DMA frames, 4 time scales and invalid clock receipts checked")
     }
+    /// Full records of the virtual card, taken through the production
+    /// decoder. The samples are then replaced by a known 5 GS/s waveform.
+    static func oneChannel(_ file:FullRecordInput,_ id:FleetBinding,_ front:StreamFrontPlan,band:Int)throws {
+        var checked=0
+        for input in 0...1 {for trigger in 0...1 {for quarter in 1...3 {
+            let one=OneChannel(input)!,points=[4096,16384,65536][quarter-1]
+            var io=LiveRefIO(oneChannel:one)
+            io.bandMHz=band==20 ? nil:UInt32(band)
+            let s=LiveRefSettings(id:id,input:trigger,rising:trigger==0,steps:trigger==0 ? 16:-16,points:points,
+                                  hold:true,quarter:quarter,io:io)
+            precondition(s.choice != nil && s.io.sampleNS==0.2 && s.density==2 && s.io.baseClock==0x10df)
+            precondition(s.route==UInt64(pxieLiveOneKey(UInt32(input),UInt32(band))) && !s.io.analogCorrection)
+            let decoder=try LiveRefDecoder(s,front:front)
+            var plain=s;plain.io=LiveRefIO(bandMHz:io.bandMHz)
+            let data=try file.read(256+points*4)
+            func decode(_ page:Data)throws->LiveRefFrame {
+                try decoder.decode(FullAnalogAudit.words(page,0,16),page,ordinal:1,prior:0)
+            }
+            let row=try decode(data)
+            precondition(row.hit && row.inputs==[input] && row.points==2*points && row.millivolts(input).count==2*points)
+            precondition(row.millivolts(1-input).isEmpty && row.value(0,input:1-input).isNaN)
+            // The factory row of this mode, not the two-input row.
+            if quarter==1 && band==20 {
+                let pair=try LiveRefDecoder(LiveRefSettings(id:id,input:trigger,rising:trigger==0,steps:16,points:4096),front:front)
+                let a=decoder.scales[input],b=pair.scales[input]
+                precondition(abs(a.mvPerCode/b.mvPerCode-(input==0 ? 1.0025:1.0035))<1e-6 &&
+                             abs(a.zeroMV-b.zeroMV-(input==0 ? 1.25:-6.5))<1e-4)
+                precondition(a.columns==[0,2,1,3] && a.offsetDAC==b.offsetDAC)
+                precondition(decoder.scales[1-input]==pair.scales[1-input])
+            }
+            // One instant: twice the index, half the interval.
+            let fraction=row.timing!.groupFraction
+            precondition(abs(row.zero-2*(Double(s.visibleBefore)+2*fraction))<1e-9)
+            precondition(abs(row.timeNS(4)-row.timeNS(0)-0.8)<1e-9)
+            let axis=LiveRefAxis(s,frame:row,zoom:1)
+            precondition(axis.width==Double(2*points) && abs(axis.timeNS(axis.marker))<1e-8)
+            precondition((row.measuredAtRef != nil)==(input==trigger))
+            reject {_=try LiveRefDisplay(row,enabled:true)}
+
+            // Cores A, C, B, D at 0, 200, 400 and 600 ps.
+            func record(_ late:[Double])->LiveRefFrame {
+                var words=[Int16]()
+                words.reserveCapacity(2*points)
+                for g in 0..<(points/2) {
+                    for column in 0..<4 {
+                        let t=(Double(g)*800+late[column])*1e-12
+                        words.append(Int16((300*sin(2*Double.pi*181.3e6*t)).rounded())<<6)
+                    }
+                }
+                return LiveRefFrame(settings:row.settings,ordinal:1,scales:row.scales,activeMV:row.activeMV,
+                    rearmMV:row.rearmMV,timing:row.timing,header:row.header,bytes:words.withUnsafeBytes {Data($0)})
+            }
+            let good=record([0,400,200,600]),scale=row.scales[input]
+            let mv=good.millivolts(input)
+            for i in stride(from:0,to:2*points,by:37) {
+                let ideal=300*sin(2*Double.pi*181.3e6*Double(i)*200e-12)
+                precondition(abs((mv[i]-scale.zeroMV)/scale.mvPerCode-ideal)<=0.51 && mv[i]==good.value(i,input:input))
+            }
+            if points>=16384 {
+                let exact=try OneChannel.Cores(good,toneHz:181e6)
+                precondition(exact.orderConfirmed==true && exact.worstPS!<1.5 && abs(exact.toneHz!-181.3e6)<2000)
+                let skewed=try OneChannel.Cores(record([0,412,193,600]),toneHz:181e6)
+                precondition(skewed.orderConfirmed==true && abs(skewed.worstPS!-12)<1.5)
+                // Lanes in column order, and two inputs that never changed mode.
+                for wrong in [[0.0,200,400,600],[0,400,0,400],[0,600,200,400]] {
+                    let cores=try OneChannel.Cores(record(wrong),toneHz:181e6)
+                    precondition(cores.orderConfirmed==false)
+                }
+            }
+            // Every CSV row carries the code and the core that sampled it.
+            let rows=one.csv(good).split(separator:"\n").map {$0.split(separator:",").map(String.init)}
+            precondition(rows.count==2*points+1 && rows[0]==["time_ns","CH\(input)_mV","code","core"])
+            for i in stride(from:0,to:2*points,by:101) {
+                let at=rows[i+1],column=OneChannel.order[i%4],group=i/4
+                let t=(Double(group)*800+[0.0,400,200,600][column])*1e-12
+                precondition(at.count==4 && at[3]==["A","C","B","D"][i%4])
+                precondition(Int(at[2])!==Int((300*sin(2*Double.pi*181.3e6*t)).rounded()))
+                precondition(abs(Double(at[0])!-good.timeNS(i))<=5.1e-5 && abs(Double(at[1])!-mv[i])<=5.1e-5)
+            }
+            precondition(OneChannel(1-input)!.csv(good).isEmpty)
+            let untuned=try OneChannel.Cores(good,toneHz:nil)
+            precondition(untuned.orderConfirmed==nil && untuned.worstPS==nil)
+
+            let line=["live-ref-5gs","2","0x1","2","ch\(input)","\(trigger)",trigger==0 ? "rising":"falling",trigger==0 ? "40":"-40",
+                      "\(2*points)","pre\(25*quarter)","band\(band)","record.csv"]
+            precondition(OneChannel.Request(line,id:id)!.settings==s && OneChannel.Request(line,id:id)!.toneHz==nil)
+            let tone=OneChannel.Request(line+["181.25"],id:id)?.toneHz
+            precondition(tone==(points>=16384 ? 181.25e6:nil))
+            for (k,value) in [(4,"0"),(5,"2"),(6,"up"),(7,"41"),(7,"252.5"),(7,"nan"),(7,"1e30"),(8,"\(points)"),(8,"262144"),
+                              (9,"pre0"),(10,"band350"),(11,"")] {
+                var bad=line;bad[k]=value;precondition(OneChannel.Request(bad,id:id)==nil)
+            }
+            for tail in [["1"],["501"],["nan"],["181.3","1"]] {precondition(OneChannel.Request(line+tail,id:id)==nil)}
+            precondition(OneChannel.Request(Array(line.dropLast()),id:id)==nil)
+
+            for byte in [8*10+4,8*26,8*26+4,8*28+4,256] {
+                var bad=data;bad[byte]^=1
+                reject {_=try decode(bad)}
+            }
+            // A two-input receipt never decodes as one input, or the reverse.
+            if band==20 {
+                let other=try LiveRefDecoder(plain,front:front)
+                reject {_=try other.decode(FullAnalogAudit.words(data,0,16),data,ordinal:1,prior:0)}
+            }
+            for k in 0...8 {
+                var bad=s
+                switch k {
+                case 0:bad.batch=true
+                case 1:bad.hold=false
+                case 2:bad.quarter=0
+                case 3:bad.io.clockOut=true
+                case 4:bad.io.source = .trig
+                case 5:bad.io.reject = .high
+                case 6:bad.io.divider=2
+                case 7:bad.io.dcSlot=3
+                default:bad.io.clockInput=ClockCheck.Request(.clk10,10_000_000)
+                }
+                precondition(bad.choice==nil)
+            }
+            let proof:[String:Int]=["OneChannelProtocol":1,"PCICommand":0,"OneChannelKey":Int(io.key),"OneChannelMode":input==0 ? 8:10,
+                "OneChannelLanes":0x01010101,"OneChannelPreAlignment":clockAlignment & ~1 & ~(511<<1) | (226<<1),
+                "OneChannelPostAlignment":clockAlignment & ~1 & ~(511<<1) | (226<<1),
+                "OneChannelPreAlignUS":860000,"OneChannelPostAlignUS":861000,"OneChannelStage":4,"OneChannelHomeStage":4,
+                "OneChannelError":0,"OneChannelHomeError":0,"OneChannelStatus":0,"OneChannelCaptureUS":52000,
+                "OneChannelElapsed":1800000,"OneChannelRestored":1,"OneChannelVerified":1]
+            precondition(OneChannel.supported(proof) && one.verifiedCapture(proof,io.key))
+            precondition(!one.verifiedCapture(proof,OneChannel(1-input)!.key(UInt32(band))) && !OneChannel(1-input)!.verifiedCapture(proof,io.key))
+            for key in proof.keys where key != "OneChannelProtocol" {
+                var bad=proof;bad[key]=Int.min;precondition(!one.verifiedCapture(bad,io.key))
+                bad[key]=nil;precondition(!one.verifiedCapture(bad,io.key))
+            }
+            var bad=proof
+            for lanes in [0x01010102,0x02050800,0x0b0b0b0b,0xffffffff] {
+                bad["OneChannelLanes"]=lanes;precondition(!one.verifiedCapture(bad,io.key))
+            }
+            // The refusal of an alignment is a complete receipt of its own.
+            var reply=[UInt64](repeating:0,count:16)
+            func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(a)|UInt64(b)<<32}
+            reply[0]=UInt64(PXIeStampAPI);reply[1]=id.registryID;reply[2]=pair(Int(io.key),one.mode)
+            reply[3]=pair(5,4);reply[4]=pair(0,proof["OneChannelPostAlignment"]!);reply[5]=pair(3000,860000)
+            reply[7]=pair(1,20);reply[9]=pair(4,0);reply[12]=900000;reply[14]=1;reply[15]=UInt64(PXIeLiveOneTag)
+            precondition(OneChannel.isRefusal(reply) && !OneChannel.isRefusal(Array(row.header.prefix(16))))
+            let refused=try one.refusal(reply,id:id,key:io.key)
+            precondition(refused == .refused(stage:1,fault:5))
+            for k in [1,2,3,9,11,14,15] {
+                var bad=reply;bad[k]^=(k==3 ? 1<<32:1)
+                reject {_=try one.refusal(bad,id:id,key:io.key)}
+            }
+            checked+=1
+        }}}
+        precondition(OneChannel(2)==nil && (0..<8).map(OneChannel.offset)==[0,4,2,6,8,12,10,14])
+        print("One-channel 5 GS/s at \(band) MHz: \(checked) records, core order, factory scale and receipts passed")
+    }
     static func panelOutputChecks(_ id:FleetBinding)throws {
         func pair(_ x:Int,_ y:Int)->UInt64 {UInt64(x)|UInt64(y)<<32}
         precondition(PanelOutput.Source.allCases.map(\.rawValue)==["pfi1-1k","clk-out"])
@@ -1146,6 +1299,7 @@ import Foundation
         try liveBus(file,id,config)
         try external(file,id,config)
         try frontIO(file,id,config,band:20)
+        try oneChannel(file,id,config,band:20)
         var bands:[(UInt32?,StreamFrontPlan)]=[(nil,config)]
         for band in [175,300] {
             let bytes=try file.read(128+PXIeAnalogBytes)
@@ -1154,6 +1308,7 @@ import Foundation
                      meta:FullAnalogAudit.words(bytes,0,16),words:FullAnalogAudit.words(bytes,128,PXIeAnalogBytes/8))
             let fast=StreamFrontPlan(binding:273,table:table,trim:trim,front:capture)
             try frontIO(file,id,fast,band:band)
+            try oneChannel(file,id,fast,band:band)
             bands.append((UInt32(band),fast))
         }
         for (band,front) in bands {try dcCalibration(file,id,front,band)}

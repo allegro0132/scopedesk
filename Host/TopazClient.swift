@@ -4094,6 +4094,9 @@ extension TopazClient {
         if let q=settings.io.clockInput {
             guard q.qualified(p),calibration==nil else {throw ClockCheck.unqualified}
         }
+        if settings.io.oneChannel != nil {
+            guard OneChannel.supported(p),bus==nil,calibration==nil,core==nil else {throw OneChannel.Failure.unsupported}
+        }
         guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
               let priorValue=UInt64(exactly:p["LiveRefReference"] ?? 0),
               try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
@@ -4198,6 +4201,17 @@ extension TopazClient {
                       try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
                 throw ClockCheck.Rejected(afterAlignment:declined.result == .armDrift)
             }
+            if let one=settings.io.oneChannel,OneChannel.isRefusal(reply) {
+                let cause=try one.refusal(reply,id:module,key:settings.io.key)
+                guard releaseControl() else {throw LiveRefFrame.invalid}
+                try map.finishDepth("Before one-channel arm")
+                let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe
+                guard new["LiveRefInFlight"]==0,new["OneChannelRestored"]==1,new["OneChannelVerified"]==0,
+                      ["LiveRefReference","LiveRefOrdinal","RollingRound","LiveRefIO","LiveRefBatch"].allSatisfy({p[$0]==new[$0]}),
+                      updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+                      try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+                throw cause
+            }
             let groups=Int(reply[3]&0xffffffff)
             guard !settings.dual,groups==0 || groups==settings.points/2 else {throw LiveRefFrame.invalid}
             let bytes=(settings.headerWords+groups)*8
@@ -4206,13 +4220,17 @@ extension TopazClient {
                                          prior:prior,stopRequested:stop.requested)
             let after=try Chassis.scan()
             let bound=try after.fleetEndpoint(module)
+            if settings.io.oneChannel != nil,bound.probe["OneChannelVerified"]==1,
+               let lanes=bound.probe["OneChannelLanes"],!OneChannel.aligned(lanes) {
+                throw OneChannel.Failure.lanes(lanes)
+            }
             guard frame.verified(bound.probe,epoch:epoch),FleetNative.failure(bound.probe)==nil,
                   try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
             if let core,core.receipt?.matches(bound.probe) != true {throw ADCMap.invalid}
             prior=frame.lastReference
             ordinal=frame.ordinal
             guard try receive(frame) else {break}
-            if settings.io.clockInput != nil {break}
+            if settings.io.clockInput != nil || settings.io.oneChannel != nil {break}
             if let calibration {
                 let hash=profile.sha256
                 do {

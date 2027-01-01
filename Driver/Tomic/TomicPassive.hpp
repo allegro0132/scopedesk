@@ -304,6 +304,14 @@ template<unsigned slots> struct SlotOutcome {
             !liveDepth.enabled() && !wait.window && !origin.code &&
             (code==pxieLiveIOWithBand(0,175) || code==pxieLiveIOWithBand(0,300));
     }
+    // One held one-channel record. Only the input filter may differ from
+    // the plain single hold. No route, output, extra step or shared front.
+    bool bandHold() const {
+        const auto code=frontend.edge.io.code;
+        return slots==1 && longLive() && heldReference && !parked && !traverse && !tested() &&
+            !liveDepth.resident && liveDepth.divider==1 && !origin.code &&
+            (code==pxieLiveIOWithBand(0,175) || code==pxieLiveIOWithBand(0,300));
+    }
     unsigned steps() const {return tested() ? (incompleteTest ? 1:slots):0;}
     // The second slot starts during the first return-to-centre settle.
     // Its cumulative progress spans TWO 30 ms DAC settles, exceeding the
@@ -400,7 +408,7 @@ template<unsigned slots> struct SlotOutcome {
             r.stoppedMask==link::all && r.afterMask==link::all && r.finalState==1 &&
             !e.active.output && !e.after.output && e.after.route==e.before.route &&
             (e.active.route==analogMux || e.fixedRoute()) &&
-            e.io.proof() && (!e.io.code || ((parked || bandSweep()) && e.fixedRoute())) &&
+            e.io.proof() && (!e.io.code || ((parked || bandSweep() || bandHold()) && e.fixedRoute())) &&
             e.clockBefore==e.io.baseClock && e.clockActive==e.io.clock() && e.clockAfter==e.clockBefore &&
             r.polls>0 && r.polls<=pollsAllowed() && doneUS>0 && doneUS>=armUS && doneUS<=r.elapsed &&
             (!heldReference || (longLive() && !tested())) && (!cancelled || (heldReference && expired &&
@@ -824,7 +832,7 @@ struct Transfer final: dma::EventBatch<slots> {
             e.previousReceiver=analogIdleRX;
         }
         const bool valid=(!e.io.code || (!Reference::paired &&
-            ((out.parked && out.longLive()) || out.bandSweep()))) &&
+            ((out.parked && out.longLive()) || out.bandSweep() || out.bandHold()))) &&
             c.online && __atomic_load_n(c.online,__ATOMIC_ACQUIRE) &&
             out.frontend.configure(cal,sweep,key,true,automatic && out.liveReference && out.heldReference) &&
             pxieTomicTDC(cal->image,sizeof cal->image,&e.bounds) &&

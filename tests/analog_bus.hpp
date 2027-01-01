@@ -65,6 +65,40 @@ static AnalogCal tableFixture(unsigned lo=80,unsigned hi=180) {
     return cal;
 }
 
+// Synthetic one-channel factory rows beside the resident row: ADC trims for
+// modes 8 and 10 with their fixed reference core, and the input cells four
+// paths ahead of the two-input cells. skip leaves one input unadjusted.
+static inline void oneChannelRows(AnalogCal &cal,unsigned skip=0) {
+    const auto put=[&](unsigned at,auto v){
+        static_assert(sizeof v==4);
+        std::memcpy(&cal.image[at],&v,4);
+    };
+    for (unsigned row=0;row<2;++row) for (unsigned i=0;i<4;++i) {
+        const bool blank=skip==row+1,reference=i==(row ? 2u:0u);
+        const unsigned at=17984+32*row+4*i;
+        put(at,blank ? 512u:440u+row*50+7*i);
+        put(at+96,blank || reference ? 512u:530u+row*9+i);
+        put(at+192,blank || reference ? 512u:470u+row*11+i);
+    }
+    for (unsigned input=0;input<2;++input) for (unsigned mhz:{20u,175u,0u}) {
+        PXIeTomicKeys k{};
+        assert(pxieTomicKeys(input,1000000,0,mhz,1000,0,&k)==PXIeTomicOK);
+        const float range=pxieTomicF32(cal.image,k.range),zero=pxieTomicF32(cal.image,k.zero);
+        put(k.range-528,range*(1.0025f+input*.001f));
+        put(k.zero-528,zero+(input ? -.0065f:.00125f));
+        put(k.mid-528,pxieTomicU32(cal.image,k.mid));
+    }
+    for (auto a:topaz::calibration::sections) {
+        uint16_t sum=0;
+        for (unsigned j=a.begin;j<a.end;++j) sum+=cal.image[j];
+        cal.image[a.checksum]=uint8_t(sum);
+        cal.image[a.checksum+1]=uint8_t(sum>>8);
+    }
+    cal.uniform=cal.matched=0;
+    cal.check();
+    assert(cal.ok());
+}
+
 // Rewrite only synthetic, already redacted numeric sections. Distinct
 // sentinels in adjacent range keys detect swapped channel and range indices.
 static inline AnalogCal withCaps(AnalogCal cal,unsigned mask,unsigned a,unsigned b) {

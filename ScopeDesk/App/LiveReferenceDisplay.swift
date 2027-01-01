@@ -155,7 +155,9 @@ struct LiveRefDisplay:Sendable {
     }
 
     init(_ frame:LiveRefFrame,enabled:Bool,calibration:LiveRefDC.Checked?=nil,prior:[LiveRefFrame]=[])throws {
-        guard frame.hit,frame.bytes.count==4*frame.settings.points,frame.settings.points>0,
+        // The pair fit below describes two cores per input, never four.
+        guard frame.hit,frame.settings.io.oneChannel==nil,
+              frame.bytes.count==4*frame.settings.points,frame.settings.points>0,
               frame.bytes.count%8==0,frame.scales.count==2 else {throw LiveRefFrame.invalid}
         self.frame=frame
         self.enabled=enabled

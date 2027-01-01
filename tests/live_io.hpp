@@ -192,6 +192,7 @@ static void frontIOCalibration(AnalogCal &cal) {
         set(8144+i,2033u);set(8176+i,2080u);set(8208+i,1540.5f);set(8240+i,1562.f);
     }
     resealModel(cal);
+    oneChannelRows(cal);
 }
 
 static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
@@ -375,6 +376,41 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     }
     assert(n==(band==20 ? 307u:308u) && bad==346);
     printf("Live front I/O at %u MHz: %u captures, %u rejected routes, event output fault cleanup passed\n",band,n,bad);
+    // All cores on one input. Same comparator, front and transfer layout as
+    // an ordinary single hold. Only the route in the record names the mode.
+    for (unsigned one:{0u,1u}) for (unsigned input:{0u,1u}) for (unsigned pos:{1u,2u,3u}) {
+        const auto route=pxieLiveOneKey(one,band);
+        const auto key=pxieInputSetpoint(1000,input?-16:16,input,!input,PXIeStampAPI);
+        const unsigned tiles=pos==1 ? 1:pos==2 ? 4:16;
+        const auto token=PXIeLiveRefPosition(PXIeLiveRefHold(1,key,tiles),pos);
+        lr::Choice choice{};
+        lr::Journal book{};
+        assert(!book.select(PXIeLiveRefHold(1,key,tiles),false,choice,route));
+        assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,tiles,0),pos),false,choice,route));
+        assert(!book.select(token,true,choice,route) && !book.select(token,false,choice,route|0xc000u));
+        assert(!book.select(token,false,choice,(0x5246ull<<48)|(2ull<<32)|route));
+        // The ordinary wideband route stays limited to a batched hold.
+        assert(band==20 || !book.select(token,false,choice,pxieLiveOneFront(route)));
+        assert(book.select(token,false,choice,route) && choice.oneInput()==one+1 && !choice.passiveInput() &&
+               choice.presetKey()==s.profile.key() && choice.baseClock()==PXIeClockControl);
+        auto bus=std::make_unique<IOBus>(s,choice,cal);
+        auto &d=*bus;
+        d.longMode=1;
+        auto run=std::make_unique<lr::Sweep>();
+        assert(run->start(book,0,choice));
+        run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,nullptr);
+        const auto &e=run->result.frontend.edge;
+        const bool valid=run->check(book);
+        if (!valid) fprintf(stderr,"one %x stage %u/%u ctl %u at %x=%x flags %x\n",route,run->stage,e.stage,
+            unsigned(e.control.error),e.control.errorAt,e.control.errorValue,e.control.flags);
+        assert(valid && run->hit() && !d.cmd && d.masterStarts==1 && !d.outputs);
+        auto page=readPage(run,book);
+        assert(run->header[28]>>32==route);
+        if (file.is_open()) {
+            file.write(reinterpret_cast<const char *>(page.get()),lr::words*8+4096*tiles*4);
+            assert(file);
+        }
+    }
     }
     assert(pxieLiveDCKey(0)==UINT32_MAX && pxieLiveDCKey(6)==UINT32_MAX);
     assert(pxieLiveDCWithBand(1,500)==UINT32_MAX && pxieLiveDCWithBand(1,0)==UINT32_MAX);

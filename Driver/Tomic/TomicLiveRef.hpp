@@ -187,7 +187,7 @@ struct Choice {
         return presetKey()==PXIeRollingFront && inputOnly();
     }
     bool inputOnly() const {
-        if (!hold || !batch || test || traverse || incomplete || clockSource() ||
+        if (!hold || !batch || test || traverse || incomplete || clockSource() || oneInput() ||
             pxieLiveBusRole(io) || io==PXIeLivePilotRoute || pxieLiveStepPilot(io) ||
             !valid()) return false;
         PXIeLiveIOPlan route{};
@@ -228,7 +228,9 @@ struct Choice {
     unsigned baseClock() const {
         return clockSource()==2 ? 0x20dfu:clockSource()==3 ? 0x10ddu:unsigned(PXIeClockControl);
     }
-    uint32_t frontCode() const {return clockSource() ? 0:io;}
+    // One-based input that owns all four converter cores, or zero.
+    unsigned oneInput() const {return pxieLiveOneInput(io);}
+    uint32_t frontCode() const {return clockSource() ? 0:oneInput() ? pxieLiveOneFront(io):io;}
     uint32_t presetKey() const {return pxieLiveIOPreset(frontCode());}
     record::LiveDepth depth() const {
         return quarter ? record::LiveDepth{tiles,quarter,divider,resident,residentGroups,permille}:record::LiveDepth{};
@@ -249,7 +251,7 @@ struct Choice {
             traverse || incomplete || clockSource() || (pxieLiveBusRole(io) && ((io>>16)!=0x53ac && (io>>16)!=0x53ca)) ||
             io==PXIeLivePilotRoute || pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
         if (divider!=1 && (!quarter || !depth().valid() || !hold || !batch || test ||
-            traverse || incomplete || clockSource() || (!resident && !compactGroup && pxieLiveBusRole(io)) || io==PXIeLivePilotRoute ||
+            traverse || incomplete || clockSource() || oneInput() || (!resident && !compactGroup && pxieLiveBusRole(io)) || io==PXIeLivePilotRoute ||
             pxieLiveStepPilot(io) || !presetKey())) return false;
         // A free position belongs to a passive input, on one card or two.
         if (permille && !freePosition()) return false;
@@ -267,6 +269,12 @@ struct Choice {
         if (clockSource()) {
             if (test || !hold || batch || dual || !quarter || incomplete || traverse ||
                 pxieLiveClockKey(clockSource(),pxieLiveClockHz(io))!=io) return false;
+        } else if (oneInput()) {
+            // One record per call. The comparators are ahead of the ADC,
+            // so the input that is not converted may still trigger it.
+            PXIeLiveIOPlan extra{};
+            if (test || !hold || batch || dual || !quarter || incomplete || traverse || holdoff ||
+                (frontCode() && !pxieLiveIOSetting(frontCode(),key,&extra))) return false;
         } else if (io) {
             PXIeLiveIOPlan extra{};
             if (!pxieLiveIOSetting(io,key,&extra) ||
@@ -290,7 +298,7 @@ struct Choice {
     bool plan(const uint8_t *data,unsigned bytes,PXIeTomicPlan &selected) const {
         if (!valid() || !pxieInputPlanForPreset(data,bytes,key,presetKey(),&selected)) return false;
         PXIeLiveIOPlan extra{};
-        if (frontCode() && !pxieLiveIOPlan(data,bytes,io,key,&extra)) return false;
+        if (frontCode() && !pxieLiveIOPlan(data,bytes,frontCode(),key,&extra)) return false;
         const auto width=pxieInputHysteresisPercent(key);
         if (!width) return true;
         PXIeSenseChoice p{};

@@ -489,7 +489,8 @@ enum LiveRefCLI {
             let count=x.count/8
             beforeMV=x.prefix(count).reduce(0,+)/Double(count)
             afterMV=x.suffix(count).reduce(0,+)/Double(count)
-            guard frame.settings.io.localComparator else {nearestCrossingNS=nil;return}
+            guard frame.settings.io.localComparator || frame.settings.io.oneChannel?.input==frame.settings.input
+            else {nearestCrossingNS=nil;return}
             let trigger=frame.activeMV,rising=frame.settings.rising
             var best:Double?
             for j in 1..<x.count {
@@ -529,7 +530,7 @@ enum LiveRefCLI {
             waitUS=f.waitUS
             elapsedUS=f.elapsedUS
             pointsPerInput=f.points
-            pretriggerPoints=f.settings.visibleBefore
+            pretriggerPoints=f.settings.visibleBefore*f.settings.density
             preTicks=f.settings.leadTicks
             postTicks=f.settings.trailTicks
             reads=f.transfers
@@ -539,7 +540,7 @@ enum LiveRefCLI {
             activeMV=f.settings.io.digital ? nil:f.activeMV
             rearmMV=f.settings.io.digital ? nil:f.rearmMV
             cycle=f.cycle
-            signals=f.hit ? [Signal(f,0),Signal(f,1)]:[]
+            signals=f.hit ? f.inputs.map {Signal(f,$0)}:[]
             proof=f.header.map {"0x"+String($0,radix:16)}
             diagnosticSamples=f.settings.diagnostic && f.hit ? f.bytes:nil
             diagnosticScales=f.settings.diagnostic && f.hit ? f.scales:nil
