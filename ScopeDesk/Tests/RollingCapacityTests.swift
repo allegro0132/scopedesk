@@ -5,6 +5,7 @@ extension RollingTests {
     /// files. Keep a formula for the expected data instead of a shadow ring.
     static func capacities() throws {
         precondition(RollingRate.allCases.allSatisfy {$0.windowSizes.last == 2048})
+        try autoreleasepool {try singleInputWrap()}
         var total=0
         for rate in [RollingRate.mb4,.mb200] {
             for size in rate.windowSizes where rate == .mb200 || size<16 {
@@ -13,6 +14,67 @@ extension RollingTests {
         }
         print("Rolling capacity · paired windows,",
               total,"retained bytes verified on four channels")
+    }
+
+    /// Cross 2^32 absolute bytes and 2^31 samples on the packed CH 1 path.
+    /// Never build a second copy of the full 2 GiB ring.
+    private static func singleInputWrap() throws {
+        let ring=try RollingMemory(rate:.singleD9,capacityMiB:2048,sampledInput:1)
+        let tile=RollingMemory.tile,perTile=tile/2
+        let wrap=2*ring.capacity/tile,end=wrap+13
+        func bias(_ block:Int)->Int {(37*block+block/257)%931-477}
+        var cursor=0,frame=0
+        while cursor<end {
+            let count=min(ring.rate.block/tile,end-cursor)
+            var bytes=Data(count:count*tile)
+            bytes.withUnsafeMutableBytes {raw in
+                let samples=raw.bindMemory(to:Int16.self)
+                for j in 0..<count {
+                    let base=bias(cursor+j)
+                    for i in 0..<perTile {samples[j*perTile+i]=Int16(base+(i&31))<<6}
+                }
+            }
+            frame+=1
+            let tail=cursor<wrap && cursor+count>=wrap ? min(3,count)*tile:0
+            try ring.append(Data(bytes.dropFirst(tail)),tail:Data(bytes.prefix(tail)),at:UInt64(cursor*tile),
+                            frames:frame,highWater:1,us:UInt64(frame)*1000) {true}
+            cursor+=count
+        }
+        let p=ring.progress
+        let first=end-ring.capacity/tile
+        precondition(p.firstSample==UInt64(first*perTile) && p.endSample==UInt64(end*perTile))
+        precondition(p.endSample>1<<31 && p.samples==1<<30 && p.samplesPerGroup==4)
+        precondition(ring.detailView(.init(samples:64,edge:.up0))==nil)
+        let view=ring.view(columns:1440)!
+        precondition(view.firstSample==p.firstSample && view.endSample==p.endSample && view.other==nil)
+        for (i,c) in view.columns.enumerated() {
+            let a=first+i*(end-first)/view.columns.count,b=first+(i+1)*(end-first)/view.columns.count
+            var lo=512,hi = -512
+            for k in a..<b {lo=min(lo,bias(k));hi=max(hi,bias(k)+31)}
+            precondition(c.lo0==0 && c.hi0==0 && Int(c.lo1)==lo && Int(c.hi1)==hi)
+        }
+        func check(_ offset:UInt64) {
+            let detail=ring.detailView(.init(samples:4096),at:offset)!
+            precondition(detail.firstSample==offset && detail.endSample==offset+4096)
+            for (i,c) in detail.columns.enumerated() {
+                let index=Int(offset)+i
+                let value=Int16(bias(index/perTile)+index%32)
+                precondition(c.lo0==0 && c.hi0==0 && c.lo1==value && c.hi1==value)
+            }
+        }
+        for phase in 0...3 {
+            check(p.firstSample+UInt64(phase))
+            check(UInt64(wrap*perTile-2048+phase))
+            check(p.endSample-4096-UInt64(phase))
+        }
+        try ring.resize(capacityMiB:64)
+        try ring.resize(capacityMiB:128)
+        let kept=ring.progress
+        precondition(kept.samples==32<<20 && kept.endSample==p.endSample)
+        precondition(ring.detailView(.init(samples:64),at:kept.firstSample-1)==nil)
+        check(kept.firstSample)
+        check(p.endSample-4096)
+        print("Packed CH 1: two 2 GiB wraps, 1440 envelope columns, four phases, absolute positions and resize passed")
     }
 
     private static func exerciseCapacity(_ size:Int,_ rate:RollingRate) throws -> Int {
