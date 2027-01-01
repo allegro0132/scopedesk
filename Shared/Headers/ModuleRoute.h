@@ -89,7 +89,8 @@ static inline uint32_t PXIeLiveRefRenewal(const PXIeLiveRefControl *c) {
 // receipt, and the end-of-page publisher. CPU-only, never device DMA.
 enum { PXIeLiveRefDataBytes=33*16384, PXIeLiveRefTrailerOffset=PXIeLiveRefDataBytes-80, PXIeLiveRefBatchLimit=4096,
        PXIeLiveRefBatchUS=60000000, PXIeLiveRefAckUS=500000,
-       PXIeLiveRefQuickUS=1000, PXIeLiveRefQuickPolls=32, PXIeLiveRefSteadyUS=5000 };
+       PXIeLiveRefQuickUS=1000, PXIeLiveRefQuickPolls=32, PXIeLiveRefSteadyUS=5000,
+       PXIeLiveRefSettleUS=50000 };
 typedef struct {
     uint64_t beganUS, armedUS, observedUS, capturedUS, readUS, publishedUS;
     uint32_t firstOrdinal, readyDelayUS, diagnosticBiasUS, ordinal;

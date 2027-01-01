@@ -80,8 +80,8 @@ struct JointRefBus:IOBus {
         IOBus::MemoryRead32(b,a,v);
         if (err>=21 && a==0x201a0 && board.arm && *v==5) {
             ++snapshots;
-            if (snapshots==(err==23 ? 1u:2u) || (err==22 && snapshots==3) ||
-                (err==25 && snapshots==5)) *v=14;
+            if (snapshots==(err==23 || err==28 ? 1u:2u) || (err==22 && snapshots==3) ||
+                (err==25 && snapshots==5)) *v=err>=27 ? 9:14;
         }
         if (notifyDuringPause && !latchAt && notifiedAt && a==0x201a0 && tx && board.arm) latchAt=time;
         if (err==11 && !notifyDuringPause && a==0x201a0 && time>=PXIeLiveBusPeerTime(&stop)+3705000)
@@ -289,7 +289,7 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
     listenerStopWatchTests();
     listenerLatchTests();
     stoppedReadTests();
-    for (unsigned trial=0;trial<=26;++trial) {
+    for (unsigned trial=0;trial<=28;++trial) {
         const unsigned mode=trial==26 ? 11:trial;
         const bool listener=mode==0 || mode==6 || mode==8 || mode==9 || mode>=21;
         const bool step=mode==13;
@@ -359,9 +359,14 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,&front,&page.bus);
         assert(!d.tx && !d.outputs && !d.pinValue && !d.cmd);
         if (overlaps) assert(d.waiting==7);
-        if (mode>=21) assert(d.shortReads==unsigned(mode!=23));
-        if (mode==21) assert(run->result.latch.after==5 && run->result.latch.elapsedUS>=5);
-        const bool rejected=(mode>=15 && mode!=21) || mode==1 || mode==2 || mode==4 || mode==5 || mode==6 || mode==9 || mode==10;
+        if (mode>=21) assert(d.shortReads==unsigned(mode!=23 && mode!=28));
+        // One 14, or one other state in between, but only after the ticket.
+        if (mode==21 || mode==27) {
+            const auto &latch=run->result.latch;
+            assert(latch.after==5 && latch.elapsedUS>=5 && latch.passed==(mode==27 ? 1u<<9:1u<<14));
+            assert(latch.count==unsigned(mode==21) && latch.others==unsigned(mode==27));
+        }
+        const bool rejected=(mode>=15 && mode!=21 && mode!=27) || mode==1 || mode==2 || mode==4 || mode==5 || mode==6 || mode==9 || mode==10;
         if (rejected) {
             assert(!run->check(book) && !d.masterStarts && !d.grants && !front.active);
             if (mode>=22) assert(run->result.inlineRelease);

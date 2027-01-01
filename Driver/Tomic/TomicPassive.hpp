@@ -82,33 +82,63 @@ constexpr uint32_t sealedStatus(unsigned mask) {
 }
 // The receiver can latch 14 during a slot transition (v360, arm 111).
 // k9947 releases that snapshot with 8. It is not a ready, progress,
-// completion or cancel sample. Allow ONE short, master-off re-latch.
+// completion or cancel sample. The state lasts about 2 us at the end of
+// each record. A held Live receiver can also be caught in shorter states
+// between these (9 on v411, arm 3384). Look again, master off, until the
+// state is settled: at most once per finished record for 14, and twice per
+// slot for all others. A state that does not pass is a fault.
 // A backplane listener still requires its verified state-5 ticket.
-// A local single-record comparator may transition before the first poll.
+// A local comparator may transition before the first poll.
 // Preserve the raw detour separately from the periodic status history.
+constexpr uint32_t holdoffState=13;
+struct LatchRules {
+    unsigned records=1;   // slots of this arm
+    bool spaced=false;    // a pair with a holdoff
+    bool live=false;      // any state in between, not only 14
+    bool local=false;     // no other card depends on the time of this look
+    constexpr unsigned limitUS() const {return local ? 100000u:1000u;}
+};
 struct ListenerLatch {
-    uint32_t after=0,elapsedUS=0;
-    static constexpr unsigned waitUS=5,limitUS=1000;
+    using Rules=LatchRules;
+    uint32_t after=0,elapsedUS=0,count=0,others=0,passed=0;
+    static constexpr unsigned waitUS=5;
+    // A pair may leave the first record straight into its holdoff.
+    static constexpr bool settled(uint32_t state,bool spaced) {
+        return state==3 || state==5 || state==6 || state==10 || (spaced && state==holdoffState);
+    }
+    // 0 and 1 mean that the engine is not armed.
+    static constexpr bool between(uint32_t state,bool live) {
+        return state==14 || (live && state>=2 && state<=16 && state!=holdoffState && !settled(state,false));
+    }
     template<class Clock,class Read>
-    bool resolve(uint32_t &state,bool ticket,uint64_t epoch,uint32_t deadline,Clock &clock,Read read) {
-        if (state!=14) return true;
+    bool resolve(uint32_t &state,bool ticket,uint64_t epoch,uint32_t deadline,Clock &clock,Read read,Rules rules={}) {
+        if (!between(state,rules.live)) return true;
         const auto start=clock.nowUS();
-        if (!ticket || after || start-epoch+waitUS>=deadline) return false;
-        after=14;
-        clock.delayUS(waitUS);
-        const auto at=clock.nowUS();
-        if (at-start<waitUS || at-start>=limitUS || at-epoch>=deadline || !read()) return false;
-        const auto end=clock.nowUS();
-        after=state;
-        if (end<at || end-start>=limitUS || end-epoch>=deadline ||
-            (state!=3 && state!=5 && state!=6 && state!=10)) return false;
+        uint64_t end=start;
+        do {
+            const auto from=end;
+            if (!ticket || from-epoch+waitUS>=deadline ||
+                (state==14 ? count>=rules.records:others>=2*rules.records)) return false;
+            ++(state==14 ? count:others);
+            passed|=1u<<state;
+            after=state;
+            clock.delayUS(waitUS);
+            const auto at=clock.nowUS();
+            if (at<from+waitUS || at-start>=rules.limitUS() || at-epoch>=deadline || !read()) return false;
+            end=clock.nowUS();
+            after=state;
+            if (end<at || end-start>=rules.limitUS() || end-epoch>=deadline) return false;
+        } while (rules.live && between(state,true));
+        if (!settled(state,rules.spaced)) return false;
         elapsedUS=uint32_t(end-start);
         return true;
     }
-    bool valid(bool eligible,uint64_t count) const {
-        if (!after) return !elapsedUS;
-        return eligible && count && elapsedUS>=waitUS && elapsedUS<limitUS &&
-            (after==3 || after==5 || after==6 || after==10);
+    // No more ends of a record than finished records.
+    bool valid(bool eligible,uint64_t records,Rules rules={}) const {
+        if (!count && !others) return !after && !elapsedUS && !passed;
+        return eligible && count<=records && others<=(rules.live ? 2*rules.records:0) &&
+            elapsedUS>=waitUS && elapsedUS<rules.limitUS() && settled(after,rules.spaced) &&
+            bool(passed&(1u<<14))==bool(count) && bool(passed&~(1u<<14))==bool(others);
     }
 };
 template<unsigned slots> struct SlotOutcome {
@@ -169,10 +199,22 @@ template<unsigned slots> struct SlotOutcome {
             pxieLiveBusRole(e.io.code)==PXIeLiveBusListener && (e.control.seen&(1u<<5));
     }
     bool relatchEligible() const {
-        // No remote ticket exists for a local analog edge. Only the held
-        // single-slot Live path with no routing or internal stimulus qualifies.
-        return readyListener() || (slots==1 && heldReference && parked && longLive() &&
-            !frontend.edge.io.code && !traverse && !incompleteTest && !tested());
+        // No remote ticket exists for a local edge. Any held Live receiver
+        // without internal stimulus qualifies, with one record or two.
+        if (pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusListener) return readyListener();
+        return slots<=2 && heldReference && parked && longLive() && !traverse && !incompleteTest && !tested();
+    }
+    ListenerLatch::Rules latchRules() const {
+        return {slots,spacingUS()!=0,true,!pxieLiveBusRole(frontend.edge.io.code)};
+    }
+    // State 13 follows the first record of a pair while the selected time
+    // since its REF runs. The comparator is blocked. This is neither ready,
+    // progress nor an end. Internal steps lie further apart and never see it.
+    unsigned spacingUS() const {
+        return slots==2 && heldReference && parked && longLive() ? wait.holdoff.us():0u;
+    }
+    uint32_t quietStates(uint64_t records) const {
+        return 0x68u | (spacingUS() && records ? 1u<<holdoffState:0u);
     }
     bool longLive() const {return liveDepth.supports(slots) && liveReference && wait.window==2;}
     // A deep record at a divided rate. Its pretrigger half fills before the
@@ -195,7 +237,7 @@ template<unsigned slots> struct SlotOutcome {
         // last observed state is then the highest one seen.
         if (paced() && cancelled) return (r.state==3 || r.state==5 || r.state==6) &&
             !(r.seen&~0x68u) && !(r.seen>>(r.state+1));
-        return r.state==5 && !(r.seen&~((longLive() && slots==2 && r.records==1)?0x68u:0x28u));
+        return r.state==5 && !(r.seen&~((longLive() && slots==2 && r.records==1)?quietStates(1):0x28u));
     }
     unsigned deadline() const {
         // Stop a quiet receiver before releasing the driven line. A
@@ -203,14 +245,16 @@ template<unsigned slots> struct SlotOutcome {
         if (heldReference && pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusListener)
             return PXIeLiveRefHoldUS-PXIeLiveBusReserveUS;
         if (paced()) return liveDepth.windowUS();
-        // Reserve enough of the original four seconds for an in-flight tail.
-        if (heldReference && (liveDepth.divider>1 || liveDepth.resident))
-            return PXIeLiveRefHoldUS-liveDepth.tailUS();
-        return heldReference ? unsigned(PXIeLiveRefHoldUS):wait.deadline();
+        // Reserve enough of the original four seconds for an in-flight tail
+        // and for a holdoff that began just before the end.
+        return heldReference ? PXIeLiveRefHoldUS-reservedTailUS()-spacingUS():wait.deadline();
+    }
+    unsigned reservedTailUS() const {
+        return liveDepth.divider>1 || liveDepth.resident ? liveDepth.tailUS():0u;
     }
     unsigned grace() const {
         if (paced()) return 20000u+liveDepth.tailUS()+liveDepth.driftUS();
-        return heldReference ? 20000u+(PXIeLiveRefHoldUS-deadline())*(liveDepth.divider>1 || liveDepth.resident):10000u;
+        return heldReference ? 20000u+reservedTailUS()+spacingUS():10000u;
     }
     unsigned period(unsigned elapsedPolls=PXIeLiveRefQuickPolls) const {
         if (heldReference && parked)
@@ -329,7 +373,7 @@ template<unsigned slots> struct SlotOutcome {
         PXIeTomicPreset cfg{};
         PXIeTomicPosition pos{};
         return pxieInputFromSweep(e.selection,e.profile.key(),PXIeStampAPI,&x,&pos,&cfg) &&
-            frontend.settingsMatch() && terminationOK() && latch.valid(relatchEligible(),r.records) &&
+            frontend.settingsMatch() && terminationOK() && latch.valid(relatchEligible(),r.records,latchRules()) &&
             latchProof==pxieTomicSweepProof(e.profile.key(),PXIeStampAPI,e.profile.acMask,e.profile.loadMask) &&
             serialProof() &&
             x.input==e.channel && x.rising==e.rising && frontend.choice.input==x.input &&
@@ -426,7 +470,7 @@ template<unsigned slots> struct SlotOutcome {
         const auto &d=timing;
         const auto &b=d.bus;
         return expired && restored() && latchedStatus<=65535 && r.status && r.status<=65535 &&
-            (r.seen&~0x68u)==0 && (r.state<32 && r.seen&(1u<<r.state)) &&
+            (r.seen&~quietStates(r.records))==0 && (r.state<32 && r.seen&(1u<<r.state)) &&
             (cancelled || busClosed || doneUS>=deadline()) && doneUS<deadline()+grace() &&
             (!busClosed || (!cancelled && heldReference && parked && longLive() && idleStop() &&
                 pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusSource &&
@@ -633,13 +677,20 @@ struct Transfer final: dma::EventBatch<slots> {
                 (r.state==10 || c.put(0x20184,8));
         };
         bool extending=false,resting=false;
+        const unsigned spacing=out.spacingUS();
+        uint64_t blockedAt=0;
         for (unsigned i=0;i<out.pollsAllowed();++i) {
             const auto polled=timer.nowUS();
             if (!latch()) return false;
-            if (r.state==14 && !out.latch.resolve(r.state,out.relatchEligible(),b.epoch,
-                    paced ? deadline+out.grace():deadline,timer,latch))
+            if (!out.latch.resolve(r.state,out.relatchEligible(),b.epoch,
+                    deadline+out.grace(),timer,latch,out.latchRules()))
                 return r.fail(Error::state);
-            if (r.state!=3 && r.state!=5 && r.state!=6 && r.state!=10) return r.fail(Error::state);
+            if (r.state==holdoffState) {
+                // The holdoff began at REF, before the first look at it. Two
+                // looks are therefore less than one holdoff apart.
+                if (!blockedAt) blockedAt=timer.nowUS();
+                if (!spacing || polled>=blockedAt+spacing+100u) return r.fail(Error::state);
+            } else if (r.state!=3 && r.state!=5 && r.state!=6 && r.state!=10) return r.fail(Error::state);
             if (!r.polls++) r.first=r.state;
             r.seen|=1u<<r.state;
             r.observe();
@@ -656,14 +707,15 @@ struct Transfer final: dma::EventBatch<slots> {
                 if (elapsed>=deadline && !(paced && r.state==6)) out.cancelled=false;
             }
             // One extra poll for the tail of an already triggered record.
-            // A partial event can never be reported as a quiet window.
-            const bool extended=out.liveDepth.divider>1 || out.liveDepth.resident;
-            const bool tail=out.longLive() && (!extending || extended) && r.state==6 &&
-                elapsed>=deadline && (paced || elapsed<(extended ? PXIeLiveRefHoldUS+10000u:deadline+out.grace()/2));
+            // A partial event can never be reported as a quiet window. A
+            // holdoff is waited out too: STOP is only proven from state 5.
+            const bool extended=out.liveDepth.divider>1 || out.liveDepth.resident || spacing;
+            const bool tail=out.longLive() && (!extending || extended) && (r.state==6 || r.state==holdoffState) &&
+                elapsed>=deadline && (paced || elapsed<deadline+(extended ? out.grace()-10000u:out.grace()/2));
             if (tail) extending=true;
             if (r.state==10 || out.cancelled || out.busClosed || (elapsed>=deadline && !tail)) {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;
-                if (!out.latch.valid(out.relatchEligible(),r.records)) return r.fail(Error::count);
+                if (!out.latch.valid(out.relatchEligible(),r.records,out.latchRules())) return r.fail(Error::count);
                 out.latchedStatus=r.status;
                 if ((r.status&0x100) || (out.load() && !record::inputMatches(r.status,out.load())) ||
                     b.serial.writes!=out.serialAtArm+out.serialWritesInArm()) return r.fail(Error::status);

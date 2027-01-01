@@ -347,6 +347,64 @@ import Foundation
         }
         print("Live REF: \(records) records at free positions decoded, \(refused) wrong positions refused")
     }
+    /// Pairs on a 1 kHz signal with a 5 ms holdoff. The engine was seen in
+    /// state 13 between the records, which no other arm may report.
+    static func holdoffs(_ file:FullRecordInput,_ id:FleetBinding,_ config:StreamFrontPlan)throws {
+        var clock:UInt64=1000,refused=0
+        for points in LiveRefSettings.sizes {
+            var s=LiveRefSettings(id:id,input:0,rising:true,steps:-16,points:points,hold:true,batch:true,dual:true,holdoff:.us5000)
+            s.position=900
+            let decoder=try LiveRefDecoder(s,front:config)
+            var prior:UInt64=0
+            for ordinal in 1...4 {
+                let hit=ordinal<3,stopped=ordinal==3
+                var data=try file.read(s.headerWords*8)
+                if hit {for _ in 0..<2 {data.append(try file.read(4*points))}}
+                let v=FullAnalogAudit.words(data,0,40),seen=Int(v[8]>>32),done=Int(v[4]&0xffffffff)
+                precondition(seen&0x2000 != 0 && v[7]&0xffffffff==(hit ? 10:5))
+                let proof=try cycle(v,decoder,ordinal:ordinal,hit:hit,&clock)
+                func decode(_ data:Data,_ reader:LiveRefDecoder?=nil)throws->LiveRefFrame {
+                    try (reader ?? decoder).decode(FullAnalogAudit.words(data,0,16),data,ordinal:ordinal,prior:prior,
+                                                   stopRequested:stopped,cycle:proof)
+                }
+                let f=try decode(data)
+                precondition(f.hit==hit && f.partial != hit && f.cancelled==stopped)
+                if hit {precondition(f.pair!.spacingNS>=5e6 && f.pair!.spacingNS<7.1e6)}
+                // The end of the last one lies beyond the shortened window.
+                if ordinal==4 {precondition(done>=3_995_000+4900 && done<4_015_000)}
+                // Without a holdoff this state is an error, on a hit or a stop.
+                // The ticket names the holdoff too, so restate it first.
+                var plain=s
+                plain.holdoff = .off
+                let reader=try LiveRefDecoder(plain,front:config)
+                var other=data
+                let ticket=try plain.request(ordinal)
+                withUnsafeBytes(of:ticket.littleEndian) {other.replaceSubrange(16..<24,with:$0)}
+                reject {_=try decode(other,reader)}
+                other[69] &= ~0x20   // word 8, upper half, state 13
+                precondition((try? decode(other,reader)) != nil || ordinal==4)
+                // States 12 and 14 never appear, and only a finished record leads to 13.
+                for bit:UInt8 in [0x10,0x40] {
+                    var bad=data
+                    bad[69] ^= bit
+                    reject {_=try decode(bad)}
+                    refused+=1
+                }
+                if !hit {
+                    var bad=data
+                    bad[30*8]=0
+                    reject {_=try decode(bad)}
+                    for late in [3_994_999,4_020_000] where ordinal==4 {
+                        var bad=data
+                        withUnsafeBytes(of:UInt32(late).littleEndian) {bad.replaceSubrange(32..<36,with:$0)}
+                        reject {_=try decode(bad)}
+                    }
+                }
+                prior=f.lastReference
+            }
+        }
+        print("Live REF: 12 pairs with a holdoff decoded, \(refused) foreign states refused")
+    }
     static func pairs(_ file:FullRecordInput,_ id:FleetBinding,_ config:StreamFrontPlan,
                       ordinal:inout Int,prior:inout UInt64) throws {
         var clock:UInt64=1000
@@ -1170,7 +1228,9 @@ import Foundation
                 reject {_=try quiet(next)}
             }
             if mode==2 {
-                precondition(frame.header[24]>UInt32.max && frame.waitUS<25000)
+                // The driver gives the arm 50 ms to finish by itself.
+                precondition(frame.header[24]>UInt32.max &&
+                             (Int(PXIeLiveRefSettleUS)..<Int(PXIeLiveRefSettleUS)+25000).contains(Int(frame.waitUS)))
                 reject {_=try decoder.decode(reply,data,ordinal:ordinal,prior:prior)}
             }
             if hit {precondition(frame.timing!.referenceGroup>Int(UInt32.max)/8)}
@@ -1357,5 +1417,6 @@ import Foundation
         }
         print("ADC map DMA: 16 independent trigger, STOP, rearm and readback receipts passed")
         try freePositions(file,id,config)
+        try holdoffs(file,id,config)
     }
 }

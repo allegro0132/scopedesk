@@ -15,7 +15,7 @@ struct HeldInput {
     const PXIeRecordRingControl *host=nullptr;
     uint64_t *status=nullptr;
     uint32_t pulse=0,seen=0;
-    uint64_t beatAt=0,since=0;
+    uint64_t beatAt=0,since=0,askedAt=0;
     template<class Run> bool acquire(Run &t) {
         return control && t.out.longLive() && t.out.heldReference &&
             t.out.paced()==(host!=nullptr) && (host!=nullptr)==(status!=nullptr) && t.observe();
@@ -36,8 +36,14 @@ struct HeldInput {
             t.out.cancelled=interrupted(now,seen,since,t.out.armedAt) && t.stoppable(now);
             return true;
         }
-        // Never discard a pending tail or an event to honour a stop.
-        t.out.cancelled=t.b.r.state==5 && PXIeLiveRefCancelled(control);
+        // Never discard a pending tail or an event to honour a stop. A record
+        // that ends between this look and STOP leaves the counts unproven,
+        // which is a fault. On a repeating signal the arm therefore gets
+        // some time to finish by itself. Only a quiet wait is cut short.
+        if (!PXIeLiveRefCancelled(control)) return true;
+        const auto now=t.b.c.timer.nowUS();
+        if (!askedAt) askedAt=now;
+        t.out.cancelled=t.b.r.state==5 && now-askedAt>=PXIeLiveRefSettleUS;
         return true;
     }
 };
@@ -511,7 +517,8 @@ struct BusInput {
         }
         if (test) return DisconnectedStep{}.sample(t);
         // A shared trigger is never a deep record, so no heartbeat applies.
-        if (!HeldInput{control}.sample(t)) return false;
+        // Both cards stop at once. Neither may fire while the other leaves.
+        t.out.cancelled=b.r.state==5 && PXIeLiveRefCancelled(control);
         if (!b.e.io.backplane() && b.r.state==5 && !t.out.cancelled &&
             PXIeLiveBusClosed(control)==ordinal) {
             if (PXIeLiveBusPermit(control)!=ordinal || c.timer.nowUS()-b.epoch<PXIeLiveBusMinimumUS)

@@ -559,16 +559,20 @@ struct LiveRefDecoder {
         let paced=resident && settings.deepPaced
         let post=resident ? settings.deepTailTicks:UInt64(settings.trailTicks)
         let reserve=settings.io.divider==1 && !resident ? 0:Int((post*4+624)/625)
-        let armUS=resident ? settings.deepDeadlineUS:hold ? PXIeLiveRefHoldUS-reserve-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:0):deadline.us
+        // A pair waits out a holdoff that began just before the end.
+        let spacing=hold && settings.batch && settings.dual ? settings.holdoff.us:0
+        let armUS=resident ? settings.deepDeadlineUS:hold ? PXIeLiveRefHoldUS-reserve-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:spacing):deadline.us
         let period=paced ? PXIeDeepPollUS:hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
-        let grace=resident ? settings.deepGraceUS:hold ? 20000+reserve:10000
+        let grace=resident ? settings.deepGraceUS:hold ? 20000+reserve+spacing:10000
         let quick=(hold && settings.batch) ? PXIeLiveRefQuickPolls:0
         // Slower polls of a divided deep record keep the same total.
         let maxPolls=paced ? PXIeLiveRefHoldUS/PXIeLiveRefSteadyUS+2+quick:
-            hold ? (armUS+reserve)/period+2+quick:(diagnostic && !settings.batch ? 81:82)
+            hold ? (armUS+reserve+spacing)/period+2+quick:(diagnostic && !settings.batch ? 81:82)
         let cancelled=hold && v[21]==1
         let closedByPeer=hold && settings.io.bus == .source && v[21]==2
         let hit=lo(3)>0,done=lo(4),duration=hi(4),polls=lo(12),seen=hi(8)
+        // State 13: the first record of the pair is complete and its holdoff runs.
+        let waiting=spacing>0 ? 1<<13:0
         let first=resident || cycle?.firstOrdinal==ordinal
         let commandsBefore=settings.batch ? (first ? entryCommands:0):commands
         let io=settings.io
@@ -642,7 +646,7 @@ struct LiveRefDecoder {
         var leading:LiveRefPair?
         if hit {
             guard done<armUS+(diagnostic ? 0:grace),
-                  hi(6)==0x7fff,lo(7)==10,seen & ~0x468==0,seen&0x400 != 0,seen.nonzeroBitCount<=polls,
+                  hi(6)==0x7fff,lo(7)==10,seen & ~(0x468|waiting)==0,seen&0x400 != 0,seen.nonzeroBitCount<=polls,
                   lo(11)==io.eventBytes*settings.segments,resident ? hi(12)==0:(1..<50000).contains(hi(12)),v[13]==0,hi(23)==4,v[29]==0,
                   lo(30)==settings.segments,(1..<50000).contains(lo(31)) else {throw bad}
             if settings.dual {
@@ -681,7 +685,7 @@ struct LiveRefDecoder {
                   // STOP can also end the fill or the tail of a divided deep
                   // record. The final state is then the highest one seen.
                   paced && cancelled ? ([3,5,6].contains(lo(7)) && seen & ~0x68==0 && seen>>lo(7)==1):
-                    (lo(7)==5 && seen & ~(lo(30)==1 ? 0x68:0x28)==0 && seen&32 != 0),
+                    (lo(7)==5 && seen & ~(lo(30)==1 ? 0x68|waiting:0x28)==0 && seen&32 != 0),
                   seen.nonzeroBitCount<=polls,lo(30)<settings.segments,
                   !settings.incompleteTest || lo(30)==1,!settings.dual || v[32...39].allSatisfy({$0==0}),
                   lo(11)==0,hi(12)==0,v[15...20].allSatisfy({$0==0}),hi(23)==3,

@@ -366,7 +366,8 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
         else assert(d.waited>=4000000 && d.waited<4006250);
     } else if (longMode) {
         assert(run->result.heldReference && run->result.cancelled==(longMode==2));
-        assert(d.pauses==(longMode==2?2u:longMode==3?451u:longMode==6?641u:640u));
+        // A quiet wait ends 50 ms after STOP.
+        assert(d.pauses==(longMode==2?2u+PXIeLiveRefSettleUS/PXIeLiveRefPeriodUS:longMode==3?451u:longMode==6?641u:640u));
         if (longMode>=5) {
             assert(PXIeLiveRefCancelled(&d.stop) && !run->result.cancelled);
             assert(run->result.doneUS>=PXIeLiveRefHoldUS && run->result.doneUS<PXIeLiveRefHoldUS+20000u);
@@ -512,6 +513,7 @@ static int comparatorPlans() {
 #include "deep_buffer.hpp"
 #include "deep_rates.hpp"
 #include "live_pair.hpp"
+#include "live_holdoff.hpp"
 #include "live_io.hpp"
 
 int main(int argc,char **argv) {
@@ -796,6 +798,7 @@ int main(int argc,char **argv) {
     }
     puts("Live REF: 3056 passive setpoints, 576 traverse requests and all four comparators at three explicit widths passed");
     pairTests(cal,s,book,argc==2?&file:nullptr);
+    holdoffTests(cal,s);
     test(cal,s,book,1,1,false,true,false,0,argc==2?&file:nullptr);
     // The map experiment always uses a fresh, non-batched half-depth
     // trigger. Exercise the restored journal across all sixteen leases.
@@ -816,4 +819,5 @@ int main(int argc,char **argv) {
                 pairRun(cal,s,free,tiles,4,0,mode,&file,0,nullptr,true,0,at);
         }
     }
+    holdoffFixture(cal,s,file);
 }

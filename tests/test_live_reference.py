@@ -265,6 +265,28 @@ class TestLiveReference(unittest.TestCase):
                     d["receipts"][0]["tdcOffsetPS"] = 0
                     self.assertRaises(ValueError, events, d)
 
+    def test_holdoff_state(self):
+        # State 13 belongs to a pair with a holdoff, on a hit or an expiry.
+        for src in (1, 2, 3, 4):
+            for slots in (1, 2):
+                for hold in (False, True):
+                    d = external_hit(src, slots)
+                    p = d["receipts"][0]["proof"]
+                    if hold:
+                        d["holdoffUS"] = 2500
+                        p[2] = hex(int(p[2], 16) + (6 << 56))
+                    for state, good in ((0, True), (1 << 13, slots == 2), (1 << 12, False), (1 << 14, False)):
+                        q = deepcopy(d)
+                        w = q["receipts"][0]["proof"]
+                        w[8] = hex(int(w[8], 16) | state << 32)
+                        w[12] = hex(int(w[12], 16) + 2)
+                        if hold and slots == 1:
+                            self.assertRaisesRegex(ValueError, "holdoff", events, q)
+                        elif good and (hold or not state):
+                            self.assertEqual(events(q)["segmentsPerArm"], slots)
+                        else:
+                            self.assertRaisesRegex(ValueError, "live event state", events, q)
+
     def test_pfi_fine_and_extended_outputs(self):
         for src in (1, 2, 3, 4):
             for pin in (0, 1):

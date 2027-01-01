@@ -1407,7 +1407,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
         external.q.token=(uint64_t(PXIeClockInputTag|request.clockSource())<<32)|pxieLiveClockHz(request.io);
     }
     bool good=false,abandoned=false,returned=!request.batch;
-    uint32_t relatches=0,relatchOrdinal=0,relatchUS=0,relatchState=0;
+    uint32_t relatches=0,relatchOrdinal=0,relatchUS=0,relatchState=0,transitions=0,transitionStates=0;
     for (;;) {
         const auto start=port.nowUS();
         auto progress=OSDictionary::withCapacity(map ? 9:7);
@@ -1481,8 +1481,10 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             pci->Close(probe);
         }
         const auto captured=port.nowUS();
-        if (const auto &latch=sweep->result.latch; latch.after) {
-            ++relatches;
+        if (const auto &latch=sweep->result.latch; latch.count+latch.others) {
+            relatches+=latch.count;
+            transitions+=latch.others;
+            transitionStates|=latch.passed;
             relatchOrdinal=request.ordinal;
             relatchState=latch.after;
             relatchUS=latch.elapsedUS;
@@ -1698,6 +1700,8 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefRelatchOrdinal",relatchOrdinal) &&
             put(fields,"PXIeLiveRefRelatchState",relatchState) &&
             put(fields,"PXIeLiveRefRelatchUS",relatchUS) &&
+            put(fields,"PXIeLiveRefTransitions",transitions) &&
+            put(fields,"PXIeLiveRefTransitionStates",transitionStates) &&
             put(fields,"PXIeLiveRefBefore",edge.before.input) &&
             put(fields,"PXIeLiveRefActive",edge.active.input) &&
             put(fields,"PXIeLiveRefAfter",edge.after.input) &&

@@ -44,6 +44,11 @@ VERSION = 16
 HOLDOFF = (0, 2500, 5000, 10000, 20000)
 
 
+def _states(d, slots):
+    # State 13 follows the first record of a passive pair while its holdoff runs.
+    return 0x2468 if slots == 2 and d.get("holdoffUS") else 0x468
+
+
 def _holdoff(d, version, slots):
     if version < 13:
         require("holdoffUS" not in d, "holdoff version")
@@ -451,7 +456,9 @@ def _passive(document, expect_hits, *, rolling_stop=None):
             require(64 <= p[29] < bound and not p[29] % 8 and
                     (p[13] == 0 or (p[29] <= p[13] < bound and not p[13] % 8)), "cursor")
             require(type(cancelled) is bool and p[21] == int(cancelled) and
-                    (hold and i+1 == len(rows) and lo[4] < limit if cancelled else limit <= lo[4] < limit+grace),
+                    # A pair stops waiting for its first edge one holdoff early.
+                    (hold and i+1 == len(rows) and lo[4] < limit if cancelled else
+                     limit-(d.get("holdoffUS", 0) if slots == 2 else 0) <= lo[4] < limit+grace),
                     "stop or expiry")
         quick = 32 if batch else 0
         if batch and hi[0] >= 5:
@@ -628,7 +635,7 @@ def _live_hit(d, row, proof, lo, hi, slots, source, points, trail):
     require(row["diagnosticStepUS"] == proof[22] == 0 and
             row["pointsPerInput"] == points == 2*lo[3] and row["reads"] == hi[3] and
             hi[6] == 0x7fff and proof[7] == 0x10000000a and hi[8] & 0x400 and
-            not hi[8] & ~0x468 and bin(hi[8]).count("1") <= lo[12] and
+            not hi[8] & ~_states(d, slots) and bin(hi[8]).count("1") <= lo[12] and
             proof[11] == slots*(32 if source in (2, 3) else 40) and 0 < hi[12] < 50000 and
             proof[13] == proof[29] == 0 and proof[23] == 0x400000001 and
             proof[30] == slots and 0 < lo[31] < 50000 and

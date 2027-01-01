@@ -195,9 +195,12 @@ def local(doc, row, side, prior, first):
             p[26] == (0x10df000010df if rx else 0x11df000010df), "routing or clock")
     require((not lo[5]) if rx else (0 < lo[5] & 65535 < 4095 and 0 < lo[5] >> 16 < 4095), "DAC")
     bound = 3700000 if rx else 4000000
+    # A pair waits out a holdoff. Its state is 13 meanwhile.
+    spacing = hold if slots == 2 else 0
+    waiting = 0x2000 if spacing else 0
     require(0 < lo[28] < 40000 and 0 < lo[12] <= bound//5000+34 and
             lo[4] >= lo[28]+(lo[12]-1)*5000-min(32, lo[12]-1)*4000 and
-            lo[4] < bound+20000 and hi[4] >= lo[4] and hi[4] <= 1500000+lo[4], "timing")
+            lo[4] < bound+20000+(spacing if rx else 0) and hi[4] >= lo[4] and hi[4] <= 1500000+lo[4], "timing")
     if test:
         require(hit and 64 <= p[21] < 1 << 29 and not p[21] % 8 and
                 (0 < lo[22] < 9000 if _settled(hi) else c["diagnosticBiasUS"] < lo[22] < 50000) and
@@ -211,14 +214,14 @@ def local(doc, row, side, prior, first):
                 p[21] == (1 if cancel else 0 if rx or hit else 2), "stop cause")
     if hit:
         require(not cancel and not row["partial"] and lo[3] == points//2 and hi[6] == 0x7fff and
-                p[7] == 0x10000000a and hi[8] & 0x400 and not hi[8] & ~0x468 and
+                p[7] == 0x10000000a and hi[8] & 0x400 and not hi[8] & ~(0x468 | waiting) and
                 p[11] == (32 if rx else 40)*slots and 0 < hi[12] < 50000 and not p[13] and
                 p[23] == 0x400000001 and not p[29] and p[30] == slots and 0 < lo[31] < 50000, "transfer")
         refs, fine_ps, sizes = segments(p, lo, hi, row, side, quarter, hold, points)
     else:
         require(p[3] == p[11] == hi[12] == lo[31] == 0 and not any(p[15:21]+p[32:]) and
                 p[23] == 0x300000001 and hi[6] == 0x7d7f and p[7] == 0x100000005 and
-                hi[8] & 32 and not hi[8] & ~(0x68 if row["partial"] else 0x28) and
+                hi[8] & 32 and not hi[8] & ~(0x68 | waiting if row["partial"] else 0x28) and
                 p[30] == int(row["partial"]) < slots and 64 <= p[29] < LIMIT and not p[29] % 8 and
                 (not p[13] or p[29] <= p[13] < LIMIT and not p[13] % 8) and
                 not any(side+k in row for k in ("First", "REF")), "quiet state")
