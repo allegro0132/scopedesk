@@ -277,9 +277,12 @@ struct DeskPage {
         var summaries=[String:Moments]()
         if !bins.isEmpty {
             for (i,name) in frame.channels.enumerated() {
-                let scale=scales?[i]
+                // A single CH 1 trace is displayed at index zero, while
+                // the extrema still describe physical input one.
+                let physical=frame.channels.count==1 && frame.metadata.details["sampledInput"]=="1" ? 1:i
+                let scale=scales?[scales?.count==frame.channels.count ? i:physical]
                 let stride=Int(frame.metadata.details["liveStride"] ?? "") ?? 1
-                let summary=Moments(tiles:bins[i/2],stride:stride,second:i%2==1,gain:scale?.mvPerCode ?? 1,zero:scale?.zeroMV ?? 0)
+                let summary=Moments(tiles:bins[i/2],stride:stride,second:physical%2==1,gain:scale?.mvPerCode ?? 1,zero:scale?.zeroMV ?? 0)
                 summaries[name]=summary
                 if let timing=stats[name] {
                     stats[name]=summary.measure(0..<frame.count,timing:timing,dt:frame.intervalS ?? 1)

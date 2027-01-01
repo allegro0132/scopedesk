@@ -28,6 +28,7 @@
 #include "Tomic/TomicCoreMap.hpp"
 #include "Tomic/TomicPanelOutput.hpp"
 #include "Tomic/TomicRelock.hpp"
+#include "Tomic/TomicOneChannel.hpp"
 #include "Tomic/TomicBufferTrace.hpp"
 #include "Tomic/TomicMultiRecord.hpp"
 #endif
@@ -238,7 +239,9 @@ struct Port {
     uint8_t bar;
     mach_timebase_info_data_t scale;
     uint32_t source=PXIeClockControl;
+    uint32_t converter=PXIeADCMode;
     uint32_t clockControl() const {return source;}
+    uint32_t converterMode() const {return converter;}
 
     uint64_t nowUS() const {
         const uint64_t t = mach_continuous_time();
@@ -814,6 +817,22 @@ static bool publishClockInput(PXIeProbe *probe,const topaz::clockInput::Report &
     }
     return published;
 }
+// Evidence for one 5 GS/s record. The lane words are four flash groups,
+// one byte per transfer column. The host must find them equal to weave.
+static bool putOneChannel(OSDictionary *m,const topaz::oneChannel::Report &r) {
+    return put(m,"PXIeOneChannelStreaming",r.streaming) && put(m,"PXIeOneChannelKey",r.key) && put(m,"PXIeOneChannelMode",r.mode()) &&
+        put(m,"PXIeOneChannelLanes",r.enter.lanes) && put(m,"PXIeOneChannelHomeLanes",r.leave.lanes) &&
+        put(m,"PXIeOneChannelPreAlignment",r.enter.summary()) &&
+        put(m,"PXIeOneChannelPostAlignment",r.leave.summary()) &&
+        put(m,"PXIeOneChannelPreAlignUS",r.enter.elapsed) &&
+        put(m,"PXIeOneChannelPostAlignUS",r.leave.elapsed) &&
+        put(m,"PXIeOneChannelStage",r.enter.stage) && put(m,"PXIeOneChannelHomeStage",r.leave.stage) &&
+        put(m,"PXIeOneChannelError",r.enter.error) && put(m,"PXIeOneChannelHomeError",r.leave.error) &&
+        put(m,"PXIeOneChannelAt",r.at) && put(m,"PXIeOneChannelValue",r.last) &&
+        put(m,"PXIeOneChannelStatus",uint32_t(r.fault)) &&
+        put(m,"PXIeOneChannelCaptureUS",r.captureUS) && put(m,"PXIeOneChannelElapsed",r.elapsed) &&
+        put(m,"PXIeOneChannelRestored",r.clean()) && put(m,"PXIeOneChannelVerified",r.captured());
+}
 static bool idleCheckAllowed(PXIeClient_IVars *client,PXIeProbe_IVars *s,bool mailbox=false,
                              unsigned preset=PXIeRollingFront,bool sensor=false) {
     // The LM83 transaction does not use the analog front. Keep every
@@ -1267,7 +1286,9 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         !s->liveRef.select(args->scalarInput[2],diagnostic || selector==PXIeLiveRefSelfTest,request,
                           diagnostic ? 0:extra) ||
         (diagnostic && (point.token()!=extra || !point.accepts(request))) ||
-        (request.clockSource() && s->livePhase.active()) ||
+        ((request.clockSource() || request.oneInput()) && s->livePhase.active()) ||
+        (request.oneInput() && (!s->calibration || !pxieTomicOneCalibrated(s->calibration->image,
+            sizeof s->calibration->image,pxieLiveOneMode(request.io)))) ||
         ((request.io==PXIeLivePilotRoute || pxieLiveStepPilot(request.io)) && (!s->livePhase.active() || s->livePhase.role!=PXIeLiveBusSource ||
             s->livePhase.pending || s->livePhase.step>=4 || s->livePhase.current==0)) ||
         (request.hold || request.batch)!=(client->refMemory!=nullptr) ||
@@ -1340,6 +1361,8 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     if (request.clockSource()) {
         external.q.token=(uint64_t(PXIeClockInputTag|request.clockSource())<<32)|pxieLiveClockHz(request.io);
     }
+    topaz::oneChannel::Report single{};
+    if (request.oneInput()) single.key=request.io;
     bool good=false,abandoned=false,returned=!request.batch;
     uint32_t relatches=0,relatchOrdinal=0,relatchUS=0,relatchState=0,transitions=0,transitionStates=0;
     for (;;) {
@@ -1389,6 +1412,27 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                             return input.read(wave);
                         }) && !s->quarantine;
                     });
+                } else if (request.oneInput()) {
+                    topaz::oneChannel::Scope<IOPCIDevice,Port,topaz::clockInput::Relock>
+                        gate{pci,port.bar,port,&s->online,single,{s->calibration,s->trim}};
+                    good=gate.acquire([&](uint32_t mode) {
+                        if (request.batch || N!=1 || mode==PXIeADCMode ||
+                            mode!=pxieLiveOneMode(request.io) || s->quarantine) return false;
+                        Port active=port;
+                        active.converter=mode;
+                        auto *backend=create();
+                        if (!backend) return false;
+                        sweep->acquire(pci,active.bar,active,&s->online,s->calibration,s->analog,*backend,
+                                       client->refStop,nullptr);
+                        if (bus.flags&topaz::dma::link::retained) s->quarantine=backend;
+                        else delete backend;
+                        if (s->quarantine || !sweep->check(journal)) return false;
+                        // Card memory is read before SYNC stops the converter clocks.
+                        return sweep->read([&](auto &wave) {
+                            BufferInput input(probe,active);
+                            return input.read(wave);
+                        }) && !s->quarantine;
+                    });
                 } else if (request.batch) {
                     good=objects.arms()==request.ordinal-leaseFirst &&
                         objects.arm(bus,s->quarantine,create,acquire,[&](){return sweep->check(journal);});
@@ -1431,7 +1475,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                 good=!s->quarantine && sweep->result.restored() &&
                     ref::awaitRead(port,trace,*client->refStop,request.ordinal,captured,&s->online,pairReads);
         }
-        if (good && !request.clockSource()) {
+        if (good && !request.clockSource() && !request.oneInput()) {
             // Do not carry a 64 KiB witness pool into the 512 KiB reader.
             // Both waveforms validate their own mapping and PCI restore.
             if (request.batch) {
@@ -1504,13 +1548,29 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
         delete sweep;
         return kIOReturnSuccess;
     }
+    // The one-channel alignment was refused, nothing was armed and the
+    // two-input mode is proven again. Return its receipt, not a dead card.
+    if (!good && request.oneInput() && !single.entered && single.clean() &&
+        returned && !front.active && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE)) {
+        auto fields=OSDictionary::withCapacity(20);
+        const bool told=fields && put(fields,"PXIeLiveRefInFlight",0) && put(fields,"PXIeLiveBusRequest",0) &&
+            put(fields,"PXIeLiveBusReadMode",0) && putOneChannel(fields,single) &&
+            probe->SetProperties(fields)==kIOReturnSuccess;
+        if (fields) fields->release();
+        if (told) {
+            page.clear();
+            single.encode(args->scalarOutput,s->attachment.entry);
+            delete sweep;
+            return kIOReturnSuccess;
+        }
+    }
     // Passive preparation never authorizes a subsequent clock or
     // calibration operation. Keep the committed STOP/REF and ordinal.
     if (!s->analog) journal.forgetBus();
     const auto &capture=sweep->result;
     const auto &edge=capture.frontend.edge;
     const auto &r=edge.control;
-    auto fields=OSDictionary::withCapacity(72);
+    auto fields=OSDictionary::withCapacity(84);
     if (fields) {
         const auto &bus=capture.timing.bus;
         // Diagnose only the already returned tags and relative intervals.
@@ -1550,6 +1610,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                       put(fields,"PXIeADCMapWrites",map->writes) &&
                       put(fields,"PXIeADCMapRestored",map->returned) &&
                       put(fields,"PXIeADCMapOK",good && map->stage==5 && map->returned))) &&
+            (!request.oneInput() || putOneChannel(fields,single)) &&
             put(fields,"PXIeLiveClockKey",request.clockSource() ? request.io:0u) &&
             (!request.clockSource() || (
                 put(fields,"PXIeLiveClockFirst",external.first) &&
@@ -1711,26 +1772,34 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (!lock.flag) return kIOReturnBusy;
     ref::Choice choice{};
     multi::Geometry geometry{};
+    const bool reference=args->scalarInputCount==5 && args->scalarInput[4]==PXIeQuadReferenceTag;
     const uint64_t route=args->scalarInputCount>=4 ? args->scalarInput[3]:0;
     if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=PXIeRecordRingWords ||
         (args->scalarInputCount==4 && !route) || (args->scalarInputCount==5 && !args->scalarInput[4]) ||
-        !s->liveRef.select(args->scalarInput[2],false,choice,route,args->scalarInputCount==5 ? args->scalarInput[4]:0,true) ||
+        !s->liveRef.select(args->scalarInput[2],false,choice,route,args->scalarInputCount==5 && !reference ? args->scalarInput[4]:0,true) ||
         !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
         PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
         return kIOReturnBadArgument;
     // The session reads both words again and checks them itself.
     const auto *wish=PXIeRecordRingControlAt(client->refStop);
-    const uint32_t count=PXIeRecordRingTotal(geometry.points,__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE),
-                                           __atomic_load_n(&wish->limit,__ATOMIC_RELAXED));
+    const uint32_t policy=__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE);
+    const uint32_t limit=__atomic_load_n(&wish->limit,__ATOMIC_RELAXED);
+    const uint32_t count=PXIeRecordRingTotal(geometry.points,policy,limit);
+    if (reference && !multi::referenceAllowed(choice,policy,limit)) return kIOReturnBadArgument;
     // The loopback is a single diagnostic restricted to the P3 receiver.
     // The shared trigger itself works on arbitrary eligible module pairs.
     const bool probeOutput=s->attachment.port==3 && PXIeRecordGroupLoad(&wish->fixture)==PXIeRecordGroupProbe;
     if (!count || !multi::RecordGroup::accepts(choice,client->refStop,wish,count,probeOutput) ||
         (geometry.grouped && count!=geometry.board.total)) return kIOReturnBadArgument;
     if (s->livePhase.active()) return kIOReturnBusy;
-    // The same conditions as a passive batch. No front setting is changed
-    // apart from the trigger route, and that one is returned at the end.
-    if (s->analog || !s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,true) ||
+    // A prepared front is eligible only for the same four-core, high-Z
+    // preset selected by the request. The ordinary ring remains passive.
+    const bool passive=!s->analog;
+    if (choice.oneRecord && (!s->calibration || !pxieTomicOneCalibrated(s->calibration->image,
+        sizeof s->calibration->image,pxieLiveOneMode(choice.io)))) return kIOReturnBadArgument;
+    if ((passive ? choice.presetKey()!=PXIeRollingFront : (!choice.oneRecord ||
+            s->analog->profile.key()!=choice.presetKey() || s->analog->profile.acMask || s->analog->profile.loadMask)) ||
+        !s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,passive) ||
         s->fullPhase!=fast::Phase::fresh || s->comparator || s->jointGate || s->tick || s->launch || s->sense ||
         !client->fullMemory || !client->refPage || client->fullPage || client->pairPage || client->full ||
         client->jointMemory || client->controlMemory || client->ringMemory || s->quarantine || s->quarantineStamps)
@@ -1774,11 +1843,29 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     }
     auto &r=*report;
     const bool present=validTarget(pci,port.bar,s);
+    topaz::oneChannel::Report single{};
     if (present) {
+        Port active=port;
         auto *session=new multi::Session<IOPCIDevice,Port,Backend,Backend>(
-            pci,port.bar,port,&s->online,r,*waves,*stamps,client->recordRing,client->refStop);
-        if (session) session->run(s->calibration,nullptr,choice,s->liveRef,s->recordings.rollingStop,
-                                  s->attachment.entry,PXIeRecordRingRun,probeOutput);
+            pci,port.bar,active,&s->online,r,*waves,*stamps,client->recordRing,client->refStop);
+        auto run=[&]() {
+            session->run(s->calibration,s->analog,choice,s->liveRef,s->recordings.rollingStop,
+                         s->attachment.entry,PXIeRecordRingRun,probeOutput,reference);
+        };
+        if (session && choice.oneRecord) {
+            single.key=choice.io;
+            topaz::oneChannel::Scope<IOPCIDevice,Port,topaz::clockInput::Relock>
+                gate{pci,port.bar,port,&s->online,single,{s->calibration,s->trim}};
+            // A single alignment covers all hardware rearms. Never stop
+            // converter clocks under a DMA engine of unknown ownership.
+            gate.acquire([&](uint32_t mode) {
+                active.converter=mode;
+                run();
+                single.unsafe=!r.restored();
+                single.stoppedBeforeArm=r.stoppedBeforeArm();
+                return r.restored();
+            },true);
+        } else if (session) run();
         delete session;
     }
     pci->Close(probe);
@@ -1789,13 +1876,19 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
         waves=stamps=nullptr;
     }
     auto journal=s->liveRef;
-    const bool clean=present && r.restored() && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
+    const bool refused=choice.oneRecord && !single.entered && single.clean() && !r.attempted;
+    const bool clean=present && (refused || (r.restored() && (!choice.oneRecord || single.captured()))) &&
+        __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
     const bool committed=clean && multi::commit(journal,choice,r);
     bool published=false;
-    if (auto m=OSDictionary::withCapacity(64)) {
+    if (auto m=OSDictionary::withCapacity(choice.oneRecord ? 92:64)) {
         const auto &t=r.totals;
         const auto &io=r.front.edge.io;
         published=put(m,"PXIeLiveRefInFlight",0) && put(m,"PXIeMultiRecordInFlight",0) &&
+            (!choice.oneRecord || putOneChannel(m,single)) &&
+            put(m,"PXIeQuadReferenceTag",r.reference ? uint32_t(PXIeQuadReferenceTag):0) &&
+            put(m,"PXIeQuadReferenceSelected",r.referenceSelected) &&
+            put(m,"PXIeQuadReferenceReleased",r.referenceReleased) &&
             put(m,"PXIeMultiRecordOrdinal",choice.ordinal) &&
             put(m,"PXIeMultiRecordFault",uint32_t(r.fault)) &&
             put(m,"PXIeMultiRecordStep",uint32_t(r.failedStep)) &&
@@ -1855,6 +1948,13 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
         // The card was not proved idle. Require a new load before any use.
         s->verified=s->compatible=false;
         status=kIOReturnError;
+    } else if (refused) {
+        // A restored refusal is a tagged scalar receipt. Neither DMA nor
+        // the reference selector ran. Never manufacture an empty record.
+        static_assert(PXIeRecordRingWords==16);
+        uint64_t words[PXIeRecordRingWords]{};
+        single.encode(words,s->attachment.entry);
+        for (unsigned i=0;i<PXIeRecordRingWords;++i) args->scalarOutput[i]=words[i];
     } else {
         // A stopped run with a fault is still a complete answer: the words
         // say which check failed and whether the ordinal was used.
@@ -2841,7 +2941,10 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         // DMA target. Only the owner of both passive Live mappings adds it.
         if (!localMemory || !ivars->refMemory || !ivars->refPage || !ivars->fullMemory) return kIOReturnBusy;
         if (!ivars->recordMemory) {
-            if (state->quarantine || state->analog || !state->verified || !state->compatible ||
+            // Only receiveRecords can use this CPU buffer. A prepared
+            // front still has to pass the four-core checks in that method.
+            if (state->quarantine || (state->analog && (!state->analog->ok() || state->analog->profile.split() ||
+                state->analog->profile.acMask || state->analog->profile.loadMask)) || !state->verified || !state->compatible ||
                 !state->inputLease.fresh() || state->fullPhase!=fast::Phase::fresh) return kIOReturnNotReady;
             IOBufferMemoryDescriptor *d=nullptr;
             auto rc=IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut,PXIeRecordRingBytes,0,&d);

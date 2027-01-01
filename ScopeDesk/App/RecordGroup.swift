@@ -114,14 +114,17 @@ struct RecordGroupUpdate:Sendable {
         let bad=RecordRing.invalid
         guard (listener != nil)==(plan.bus != nil) else {throw bad}
         func validate(_ m:Member,_ s:LiveRefSettings)throws {
+            // A STOP below reclassifies the current frames from received
+            // to discarded. Never consume more than the session reported.
             guard m.arms.count<=plan.calls,m.frames.count<=plan.segments,
+                  m.counters.received>=m.frames.count,
                   m.frames.count==m.arms.reduce(0,{$0+Int($1.count)}),
                   m.counters.triggers==m.counters.received+m.counters.overwritten+m.counters.discarded
             else {throw bad}
             for (i,f) in m.frames.enumerated() {
                 let arm=m.arms[i/s.armRecords]
                 guard let event=f.event,f.settings==s,f.hit,f.ordinal==arm.ordinal,
-                      event.armedUS==arm.armedUS,event.run==0,event.missed==0,
+                      f.header.count==PXIeLiveRefWords,event.armedUS==arm.armedUS,event.run==0,event.missed==0,
                       event.record==i%s.armRecords,f.segment==i,f.recordArm==arm else {throw bad}
                 if i>0 {
                     let previous=m.frames[i-1]

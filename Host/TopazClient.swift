@@ -455,10 +455,15 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
 
     private func call(_ connection: io_connect_t, _ card: Endpoint,
                       _ selector: Int, count: Int, sequence: UInt64? = nil,
-                      route: UInt64? = nil, recordPoints:Int? = nil) throws -> [UInt64] {
+                      route: UInt64? = nil, recordPoints:Int? = nil, quadReference:Bool=false) throws -> [UInt64] {
         var input = [Self.api, card.registryID]
         if let sequence { input.append(sequence) }
-        if let recordPoints {
+        if quadReference {
+            guard selector==PXIeMultiRecord,sequence != nil,let route,route != 0,recordPoints==nil
+            else {throw RecordRing.invalid}
+            input.append(route)
+            input.append(UInt64(PXIeQuadReferenceTag))
+        } else if let recordPoints {
             guard selector==PXIeMultiRecord,sequence != nil,let points=UInt32(exactly:recordPoints),
                   PXIeRecordRingPaged(points) != 0 else {throw RecordRing.invalid}
             input.append(route ?? 0)
@@ -3821,7 +3826,7 @@ extension TopazClient {
             if !restarts.permits(received:totals.received-before,at:ProcessInfo.processInfo.systemUptime) {
                 // Retain the short circular history through a change of
                 // rearm method. A nonempty fill stays on its original arm.
-                guard !settings.paged && (buffer.policy == .circular || totals.received==0) else {
+                guard !settings.paged && settings.io.oneChannel==nil && (buffer.policy == .circular || totals.received==0) else {
                     throw ScopeError("The trigger engine stopped after \(totals.received) records and could not be restarted (\(end.summary.code)). The captured records were kept")
                 }
                 guard try receive(.softwareRearm(end.summary.code)) else {return}
@@ -3829,6 +3834,8 @@ extension TopazClient {
             }
         }
         guard !stop.requested,!lease.cancelled(settings.id) else {return}
+        // A two-input Live session cannot take over a four-core ring.
+        guard settings.io.oneChannel==nil else {throw SD200Plan.changed}
         guard !settings.paged else {throw ScopeError("Long records require a driver with multi-record depth support")}
         var held=0
         let capacity=buffer.capacity(settings.points)
@@ -3841,7 +3848,7 @@ extension TopazClient {
     /// One multi-record request on its own connection. Returns nil without
     /// contacting the card if this driver or module does not offer it.
     func liveRecords(_ settings:LiveRefSettings,buffer:RecordRing.Buffer,lease:FleetCoordinator.Lease,stop:StreamStop,
-                             first:inout Bool,base:RecordRing.Counters,group:RecordGroupExchange?=nil,
+                             first:inout Bool,base:RecordRing.Counters,group:RecordGroupExchange?=nil,quadReference:Bool=false,
                              receive:([LiveRefFrame],RecordRing.Counters)throws->Bool) throws
         -> (summary:RecordRing.Summary,counters:RecordRing.Counters,again:Bool)? {
         guard let module,module==settings.id,name=="A",settings.grouped==(group != nil),
@@ -3855,7 +3862,10 @@ extension TopazClient {
               !settings.paged || (memory == .mib2048 &&
                   p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol) &&
                   p["MultiRecordPolicyProtocol"]==Int(PXIeRecordRingPolicyProtocol)) else {return nil}
-        guard SD200Target.passiveReady(p),settings.matchesFront(p),memory==buffer.memory,
+        let passive=SD200Target.passiveReady(p)
+        guard !quadReference || (p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol) &&
+                  QuadReference.accepts(settings) && buffer==QuadReference.buffer && group==nil),
+              (passive || settings.io.oneChannel != nil),settings.matchesFront(p),memory==buffer.memory,
               settings.io.divider==1 || p["PassiveRateProtocol"]==1,
               !settings.freePosition || p["FreePositionProtocol"]==PXIeFreePositionProtocol,
               !settings.io.needsIO2 || p["LiveIOProtocol"]==2,
@@ -3867,16 +3877,22 @@ extension TopazClient {
         guard (0..<Int(UInt32.max)-1).contains(ordinal),
               ordinal==0 ? prior==0:(p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 && p["LiveRefRetained"]==0 &&
                 p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
-        let (table,trim)=try passiveCalibration(card,binding:module.serviceID)
-        guard let profile=StreamPreviewScale.passiveProfile(table,trim:trim,binding:module.serviceID,row:p)
-        else {throw StreamFrontPlan.invalid}
+        let profile:TomicProfile
+        if passive {
+            let (table,trim)=try passiveCalibration(card,binding:module.serviceID)
+            guard let resolved=StreamPreviewScale.passiveProfile(table,trim:trim,binding:module.serviceID,row:p)
+            else {throw StreamFrontPlan.invalid}
+            profile=resolved
+        } else {
+            profile=try captureFront(card,binding:module.serviceID).qualified()
+        }
         if let correction=settings.correction {
             guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,bandMHz:settings.io.bandMHz,
                                              steps:settings.steps)==correction
             else {throw LiveRefAlignment.invalid}
         }
         let decoder=try RecordRing.Decoder(LiveRefDecoder(settings,profile:profile,binding:module.serviceID),
-                                           ordinal:ordinal+1,prior:prior,buffer:buffer,base:base)
+                                           ordinal:ordinal+1,prior:prior,buffer:buffer,base:base,reference:quadReference)
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw SD200Plan.changed}
@@ -3897,23 +3913,47 @@ extension TopazClient {
         guard !stop.requested,!cancellation.requested,!lease.cancelled(module) else {throw CancellationError()}
         try group?.prepare(settings,ordinal:ordinal+1,control:word)
         if first {try lease.beginTransfer(module);first=false}
-        let end=try RecordRing.drain(decoder,ring:memory,control:word,poll:group.map {g in
-            {h,c in try g.poll(settings,h,c)}
-        },call:{
-            try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
-                          route:settings.route,recordPoints:settings.paged ? settings.points:nil)
-        },receive:receive)
+        let end:(summary:RecordRing.Summary,counters:RecordRing.Counters,again:Bool)
+        do {
+            end=try RecordRing.drain(decoder,ring:memory,control:word,poll:group.map {g in
+                {h,c in try g.poll(settings,h,c)}
+            },call:{
+                try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
+                              route:settings.route,recordPoints:settings.paged ? settings.points:nil,quadReference:quadReference)
+            },receive:receive)
+        } catch let unarmed as OneChannel.Unarmed {
+            let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe
+            guard let one=settings.io.oneChannel,group?.plan.bus==nil,settings.matchesFront(new),
+                  FleetNative.failure(new)==nil,
+                  updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+                  try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+            let reason=try one.restoredRefusal(unarmed.words,id:module,key:settings.io.key,ordinal:ordinal+1,
+                                                before:p,after:new)
+            throw reason
+        }
         let after=try Chassis.scan().fleetEndpoint(module).probe
+        guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
+              (after["QuadReferenceTag"] ?? 0)==(quadReference ? Int(PXIeQuadReferenceTag):0),
+              !quadReference || end.summary.stoppedBeforeArm ||
+                  (after["QuadReferenceSelected"]==1 && after["QuadReferenceReleased"]==1),
+              settings.io.oneChannel?.verifiedCapture(after,settings.io.key,streaming:true) ?? true,
+              settings.io.oneChannel==nil || (settings.matchesFront(after) &&
+                  after["MultiRecordProof"]==PXIeRecordRingIdleProof &&
+                  after["MultiRecordEnd"]==end.summary.end.rawValue),
+              !settings.paged || (after["MultiRecordPoints"]==settings.points &&
+                  after["MultiRecordSlots"]==decoder.slots && after["MultiRecordRequested"]==decoder.total),
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        if settings.io.oneChannel != nil,end.summary.end == .failed || end.summary.end == .abandoned {
+            // No automatic converter transition after a failed or abandoned
+            // session. A new user request is needed even after clean release.
+            throw OneChannel.Failure.stopped(end.summary.code)
+        }
         if let group {
             try group.verify(settings,ordinal:ordinal+1,stamp:memory.assumingMemoryBound(to:PXIeRecordRingHeader.self).pointee.group,
                              end:end.summary)
             guard after["MultiRecordGroupRole"]==Int(settings.io.bus?.rawValue ?? 0),
                   after["MultiRecordGroupHoldoff"]==Int(settings.comparatorTicks) else {throw SD200Plan.changed}
         }
-        guard end.summary.verified(after,ordinal:ordinal+1,buffer:buffer),FleetNative.failure(after)==nil,
-              !settings.paged || (after["MultiRecordPoints"]==settings.points &&
-                  after["MultiRecordSlots"]==decoder.slots && after["MultiRecordRequested"]==decoder.total),
-              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
         return end
     }
 
@@ -4095,6 +4135,9 @@ extension TopazClient {
         if let q=settings.io.clockInput {
             guard q.qualified(p),calibration==nil else {throw ClockCheck.unqualified}
         }
+        if settings.io.oneChannel != nil {
+            guard OneChannel.supported(p),bus==nil,calibration==nil,core==nil else {throw OneChannel.Failure.unsupported}
+        }
         guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
               let priorValue=UInt64(exactly:p["LiveRefReference"] ?? 0),
               try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
@@ -4199,6 +4242,17 @@ extension TopazClient {
                       try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
                 throw ClockCheck.Rejected(afterAlignment:declined.result == .armDrift)
             }
+            if let one=settings.io.oneChannel,OneChannel.isRefusal(reply) {
+                let cause=try one.refusal(reply,id:module,key:settings.io.key)
+                guard releaseControl() else {throw LiveRefFrame.invalid}
+                try map.finishDepth("Before one-channel arm")
+                let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe
+                guard new["LiveRefInFlight"]==0,new["OneChannelRestored"]==1,new["OneChannelVerified"]==0,
+                      ["LiveRefReference","LiveRefOrdinal","RollingRound","LiveRefIO","LiveRefBatch"].allSatisfy({p[$0]==new[$0]}),
+                      updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+                      try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+                throw cause
+            }
             let groups=Int(reply[3]&0xffffffff)
             guard !settings.dual,groups==0 || groups==settings.points/2 else {throw LiveRefFrame.invalid}
             let bytes=(settings.headerWords+groups)*8
@@ -4207,13 +4261,17 @@ extension TopazClient {
                                          prior:prior,stopRequested:stop.requested)
             let after=try Chassis.scan()
             let bound=try after.fleetEndpoint(module)
+            if settings.io.oneChannel != nil,bound.probe["OneChannelVerified"]==1,
+               let lanes=bound.probe["OneChannelLanes"],!OneChannel.aligned(lanes) {
+                throw OneChannel.Failure.lanes(lanes)
+            }
             guard frame.verified(bound.probe,epoch:epoch),FleetNative.failure(bound.probe)==nil,
                   try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
             if let core,core.receipt?.matches(bound.probe) != true {throw ADCMap.invalid}
             prior=frame.lastReference
             ordinal=frame.ordinal
             guard try receive(frame) else {break}
-            if settings.io.clockInput != nil {break}
+            if settings.io.clockInput != nil || settings.io.oneChannel != nil {break}
             if let calibration {
                 let hash=profile.sha256
                 do {

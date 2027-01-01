@@ -1455,6 +1455,12 @@ struct DeskSquareOutput:View {
                 Divider()
                 #endif
                 DeskSelfTest(desk:desk)
+                #if PXIE_NATIVE_DESK && os(macOS)
+                if desk.hardwareCanvas || !desk.showingLive {
+                    DeskInterleavingMenu(scope:desk.scopeGroup,console:desk.fleet)
+                        .disabled(desk.devicesSleeping || desk.replacingDriver)
+                }
+                #endif
                 hardwareOptions
             }
             Menu(L("PFI 1 square wave")) {

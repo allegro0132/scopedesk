@@ -37,6 +37,7 @@ enum class Fault:uint32_t { none, request, pci, offline, busy, baselineClock, se
 // internal pattern and factory trim readback separately from mux writes.
 struct Alignment {
     uint32_t initial=0,writes=0,pattern=0,trim=0,verified=0,stage=0,error=0,at=0,value=0;
+    uint32_t lanes=0xffffffff;
     uint64_t elapsed=0;
     bool ok() const {
         return (initial==0x10805 || initial==0x8e0) && writes==PXIeAlignFixedWrites+200u+(initial==0x10805) &&

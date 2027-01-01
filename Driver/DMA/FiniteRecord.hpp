@@ -436,7 +436,7 @@ struct Capture {
     bool adcPattern(bool on) {
         uint32_t value=0;
         auto ready=[&]() { return waitFor(0x20e58,1,1,value,r.readyPolls,Error::serial); };
-        if (!ready() || !put(0x20e5c,(on?0x811180:0x810180)|PXIeADCMode) || !put(0x20e54,0x02021710)) return false;
+        if (!ready() || !put(0x20e5c,(on?0x811180:0x810180)|dma::converterMode(timer,0)) || !put(0x20e54,0x02021710)) return false;
         serialTouched=true;
         if (!ready()) return false;
         const uint64_t t=timer.nowUS();

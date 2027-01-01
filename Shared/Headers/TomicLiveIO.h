@@ -61,6 +61,27 @@ static inline uint32_t pxieLiveIOWithBand(uint32_t base,uint32_t mhz) {
     return mhz==20 ? base:0x51600000u|base|(preset&0xc000u);
 }
 
+// A held record or a bounded DMA ring with all four cores on one input. This
+// names an input, never a converter mode. Bits 14 and 15 are the filter of
+// the prepared high impedance front, as above. The key is disjoint from
+// every clock, panel, bus and rate code. pxieLiveOneInput() is one-based.
+enum { PXIeLiveOneProtocol=1, PXIeOneRecordProtocol=1, PXIeLiveOneTag=0x4f4e4531 };
+static inline uint32_t pxieLiveOneKey(uint32_t input,uint32_t mhz) {
+    const uint32_t preset=pxieTomicLivePreset(1000,mhz);
+    return input<2 && preset ? 0xd0050000u|(preset&0xc000u)|input : UINT32_MAX;
+}
+static inline uint32_t pxieLiveOneInput(uint32_t key) {
+    return key!=UINT32_MAX && key==pxieLiveOneKey(key&1u,pxieLiveIOBand(key)) ? 1u+(key&1u) : 0u;
+}
+static inline uint32_t pxieLiveOneMode(uint32_t key) {
+    const uint32_t input=pxieLiveOneInput(key);
+    return input==1 ? 8u : input==2 ? 10u : 0u;
+}
+// The comparator, filter and pins are those of the same local acquisition.
+static inline uint32_t pxieLiveOneFront(uint32_t key) {
+    return pxieLiveOneInput(key) ? pxieLiveIOWithBand(0,pxieLiveIOBand(key)) : UINT32_MAX;
+}
+
 // The chassis route is a separate protocol. No combination of pin,
 // event, clock output or diagnostic DAC flags can request a bus driver.
 // Source selects a local comparator or the dedicated TRIG input. The

@@ -86,11 +86,12 @@ def verify(entries, two_channel=True):
 
 def trim_cell(mode, field, adc):
     """Byte offset of a converter adjustment in the two-input numeric image."""
-    if (type(mode) is not int or mode not in (0, 4) or
+    if (type(mode) is not int or mode not in (0, 4, 8, 10) or
             type(field) is not int or field not in (90, 91, 92) or
             type(adc) is not int or not 0 <= adc < 4):
         raise ValueError("unknown ADC adjustment key")
-    return 18048 + 96*(field-90) + (16 if mode == 0 else 0) + 4*adc
+    # Modes 9 and 11 have no physical path on a two-input card.
+    return {8: 17984, 10: 18016, 4: 18048, 0: 18064}[mode] + 96*(field-90) + 4*adc
 
 
 def control_keys():

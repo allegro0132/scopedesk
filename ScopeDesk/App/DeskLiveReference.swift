@@ -7,8 +7,9 @@ struct DeskPointPicker:View {
     @Binding var count:Int
     let choices:[Int]
     let dual:Bool
+    var density:Int=1
     private func pointLabel(_ n:Int)->String {
-        let count=n.formatted(.number.grouping(.automatic))
+        let count=(n*density).formatted(.number.grouping(.automatic))
         if n==LiveRefSettings.largestPair {return count+" · "+L("Largest single-arm pair")}
         if dual && n>LiveRefSettings.largestPair {return count+" · "+L("Two arms")}
         return n<=65536 ? count:count+" · "+RecordRing.capacity(n)
@@ -32,13 +33,21 @@ struct DeskHardwareRate:View {
     var body:some View {
         let plan=console.selected
         let receivers=pin.map {id in [scope.pointReceiver(id,in:plan)].compactMap {$0}} ?? scope.armers(plan)
-        let values=Set(receivers.map {$0.io.divider})
+        let values=Set(receivers.map(\.rateHz))
         let choices=scope.triggerRates(plan,on:pin,console:console)
-        let divisor=values.count==1 ? values.first:nil
+        let rate=values.count==1 ? values.first:nil
+        let divisor=rate==nil ? nil:receivers.first?.io.divider
         let fixed=choices.isEmpty || (choices.count==1 && choices.first==divisor)
-        let changed=displayed.map {abs($0*2.5e9-Double(divisor ?? 0))>0.00001} ?? false
+        let changed=displayed.map {abs($0*(rate ?? 0)-1)>0.00001} ?? false
         HStack(spacing:6) {
-            if let pin {
+            if receivers.contains(where:{$0.io.oneChannel != nil}) {
+                if pin != nil {Text(L("Sample rate"))}
+                if changed,let displayed {Text(verbatim:compact(1/displayed,"S/s")).font(mono())}
+                let title=rate.map {compact($0,"S/s",digits:5)} ?? L("Per-card rates")
+                Text(verbatim:(changed && rate != nil ? L("Next record")+" · ":"")+title)
+                    .font(mono()).foregroundStyle(DeskColor.accent)
+                    .accessibilityIdentifier(pin.map {"fleet.trigger.rate.\($0.port)"} ?? "desk.liveRef.rate")
+            } else if let pin {
                 Text(L("Sample rate"))
                 Picker(L("Sample rate"),selection:Binding(get:{divisor ?? 1},set:{
                     scope.setTriggerRate($0,on:pin,plan:plan,console:console)
@@ -83,7 +92,8 @@ struct DeskGroupPoints:View {
                 DeskHardwareRate(scope:scope,console:console,pin:id)
                 DeskPointPicker(count:Binding(get:{rx.points},set:{
                     scope.setPoints($0,on:id,plan:plan,console:console)
-                }),choices:rx.pointChoices(console,phase:plan.source==rx.id && scope.mode(plan) == .phase),dual:rx.dual)
+                }),choices:rx.pointChoices(console,phase:plan.source==rx.id && scope.mode(plan) == .phase),
+                    dual:rx.dual,density:rx.settings.density)
                     .frame(width:370)
                     .disabled(!scope.canSetPoints(id,console:console))
                     .accessibilityIdentifier("fleet.trigger.points.\(id.port)")
@@ -117,6 +127,203 @@ struct DeskTriggerModePicker:View {
     }
 }
 
+/// Results are indexed by raw DMA column. The chronological position of
+/// each column is measured. A physical converter letter is never inferred.
+struct DeskQuadDetails:View {
+    let model:QuadCalibration
+    // Show the weakest image suppression and the largest error of
+    // each kind over all independent checks, including re-entry.
+    private var result:QuadInterleave.Result {
+        model.checks.max {$0.afterDBc<$1.afterDBc} ?? model.result
+    }
+    var body:some View {
+        let fit=model.result.fit
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text(L("Four-core calibration")).font(.headline)
+                Spacer()
+                Text(verbatim:"\(model.binding.label) · CH \(Int(pxieLiveOneInput(model.key))-1)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.accent)
+            }
+            Text(L("Relative to the four-column mean · {0} MHz",String(format:"%.3f",result.validationHz/1e6)))
+                .foregroundStyle(DeskColor.muted)
+            Grid(alignment:.trailing,horizontalSpacing:20,verticalSpacing:7) {
+                GridRow {
+                    Text(L("Sample"))
+                    Text(verbatim:"DMA")
+                    Text(L("Gain error"))
+                    Text(L("Offset · codes"))
+                    Text(L("Skew"))
+                }.foregroundStyle(DeskColor.muted)
+                ForEach(0..<4,id:\.self) {i in
+                    let column=fit.order[i]
+                    GridRow {
+                        Text(verbatim:"\(i*200) ps")
+                        Text(verbatim:String(column)).foregroundStyle(DeskColor.accent)
+                        Text(verbatim:String(format:"%+.3f%%",(fit.gain[column]-1)*100))
+                        Text(verbatim:String(format:"%+.2f",fit.offsetCode[column]))
+                        Text(verbatim:String(format:"%+.2f ps",fit.skewPS[column]))
+                    }
+                }
+            }.font(.system(.caption,design:.monospaced))
+            Divider()
+            if model.qualified {
+                Text(L("Two ADC alignments · four records · same coefficients"))
+                    .foregroundStyle(DeskColor.accent)
+            }
+            Text(L("After correction · image {0} → {1} dBc",
+                   String(format:"%.1f",result.beforeDBc),String(format:"%.1f",result.afterDBc)))
+            Text(L("Max residual · gain {0}% · skew {1} ps · offset {2} codes",
+                   String(format:"%.3f",(model.checks.map(\.maxGainError).max() ?? 0)*100),
+                   String(format:"%.2f",model.maximumSkewPS),
+                   String(format:"%.2f",model.checks.map(\.maxOffsetCode).max() ?? 0)))
+                .foregroundStyle(DeskColor.muted)
+            Text(L("Positive skew means a later sample. These are relative measurements. Absolute voltage and timebase are unverified."))
+                .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+        }.font(.caption.monospacedDigit()).padding(16).frame(width:428,alignment:.leading)
+    }
+}
+
+@MainActor private func chooseLiveFolder(_ message:String,creating:Bool)->URL? {
+    let panel=NSOpenPanel()
+    panel.canChooseDirectories=true
+    panel.canChooseFiles=false
+    panel.canCreateDirectories=creating
+    panel.allowsMultipleSelection=false
+    panel.message=message
+    return panel.runModal() == .OK ? panel.url:nil
+}
+
+/// Editing this control only changes the next hardware trigger request.
+/// The toolbar edits a physical receiver, independently of plot focus.
+/// The software stream always retains both of its original inputs.
+struct DeskInterleavingMenu:View {
+    @ObservedObject var scope:DeskScopeGroup
+    @ObservedObject var console:DeskFleetConsole
+
+    var body:some View {
+        let devices=console.rows.filter {$0.supportsOneRecord || scope.receivers[$0.id]?.io.oneChannel != nil}
+        if !devices.isEmpty {
+            Menu(L("5 GS/s interleaving")) {
+                ForEach(devices) {row in
+                    if let rx=scope.receivers[row.id] {
+                        Section(row.id.label+" · PXIe-5160") {
+                            DeskInterleavingChoice(scope:scope,console:console,rx:rx,inline:true)
+                        }
+                    }
+                }
+            }.accessibilityIdentifier("desk.hardware.interleave")
+        }
+    }
+}
+
+private struct DeskInterleavingChoice:View {
+    @ObservedObject var scope:DeskScopeGroup
+    @ObservedObject var console:DeskFleetConsole
+    @ObservedObject var rx:DeskLiveReceiver
+    var inline=false
+    var body:some View {
+        let enable=scope.canSetSampling(OneChannel(0),on:rx.id,console:console)
+        let restore=scope.canSetSampling(nil,on:rx.id,console:console)
+        let selected=Binding<Int>(get:{rx.io.oneChannel?.input ?? -1},set:{index in
+            guard (-1...1).contains(index) else {return}
+            scope.setSampling(OneChannel(index),on:rx.id,console:console)
+        })
+        let picker=Picker(L("ADC input"),selection:selected) {
+            Text(L("CH 0 + CH 1 · up to 2.5 GS/s")).tag(-1)
+            Text(verbatim:"CH 0 · 5 GS/s").tag(0).disabled(!enable)
+            Text(verbatim:"CH 1 · 5 GS/s").tag(1).disabled(!enable)
+        }
+        Group {
+            if inline {picker.pickerStyle(.inline).labelsHidden()}
+            else {picker.pickerStyle(.menu)}
+        }
+        .accessibilityIdentifier("desk.liveRef.adcInput.\(rx.id.port)")
+        .disabled(!enable && !restore)
+        .help(L("Hardware trigger and acquisition use the selected input."))
+    }
+}
+
+struct DeskQuadPicker:View {
+    @ObservedObject var scope:DeskScopeGroup
+    @ObservedObject var rx:DeskLiveReceiver
+    @ObservedObject var console:DeskFleetConsole
+    @State private var confirming=false
+    @State private var details=false
+    let row:FleetDevice
+    var body:some View {
+        let blocked=scope.mode(console.selected) != .independent || console.squareModules.contains(row.id) ||
+            !rx.canSelectQuad || !row.supportsOneRecord || row.livePhaseStep != 0
+        VStack(alignment:.leading,spacing:5) {
+            DeskInterleavingChoice(scope:scope,console:console,rx:rx)
+            if blocked {
+                Text(L("5 GS/s requires an independent module with a local edge trigger and no panel outputs."))
+                    .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+            } else if let one=rx.io.oneChannel {
+                Text(L("Experimental · four cores on CH {0} · 200 ps per sample",one.input))
+                    .font(.caption).foregroundStyle(DeskColor.amber)
+                let model=QuadCalibrationCache.shared.current(rx.settings)
+                if let model {
+                    Button {details=true} label:{
+                        HStack(spacing:5) {
+                            Text(L("DMA order {0} · residual {1} ps",model.order.map(String.init).joined(separator:" → "),
+                                String(format:"%.2f",model.maximumSkewPS)))
+                            Image(systemName:"info.circle")
+                        }
+                    }.font(.caption.monospacedDigit()).buttonStyle(.plain).foregroundStyle(DeskColor.accent)
+                        .accessibilityIdentifier("desk.liveRef.quadDetails.\(rx.id.port)")
+                        .help(L("Show relative gain, offset and skew by DMA column."))
+                        .popover(isPresented:$details) {DeskQuadDetails(model:model)}
+                } else {
+                    Text(L("Unverified DMA order. Showing nominal timing and factory scaling."))
+                        .font(.caption).foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+                }
+                if row.supportsQuadReference {
+                    HStack {
+                        Button(L("Calibrate four cores…")) {confirming=true}
+                            .accessibilityIdentifier("desk.liveRef.quadReference.\(rx.id.port)")
+                            .disabled(!rx.canCheckQuad(console))
+                            .alert(L("Calibrate {0} CH {1} at 5 GS/s?",rx.id.label,one.input),isPresented:$confirming) {
+                                Button(L("Cancel"),role:.cancel) {}
+                                Button(L("Cables disconnected · calibrate")) {rx.checkQuad(console)}
+                            } message:{
+                                Text(L("Disconnect all cables from this module. At 1 MΩ, two ADC alignments and four internal records check DMA order, gain and phase. Starting clears the previous correction for this channel and bandwidth. Existing records are unchanged."))
+                            }
+                        if model != nil {
+                            Button(L("Clear correction")) {rx.clearQuad()}
+                                .disabled(rx.running || rx.openingRecords)
+                        }
+                    }.controlSize(.small)
+                    if let note=rx.quadNote {
+                        Text(verbatim:note).foregroundStyle(model==nil ? DeskColor.amber:DeskColor.muted)
+                            .font(.caption.monospacedDigit()).fixedSize(horizontal:false,vertical:true)
+                    }
+                    if !rx.checkingQuad,let check=rx.quadMeasurement,check.count>0 {
+                        HStack {
+                            Button(L("Export reference…")) {
+                                if let root=chooseLiveFolder(L("Choose a folder for these records."),creating:true) {
+                                    rx.saveQuad(in:root)
+                                }
+                            }.accessibilityIdentifier("desk.liveRef.quadExport.\(rx.id.port)")
+                             .disabled(rx.savingQuad || rx.running)
+                            if rx.savingQuad {ProgressView().controlSize(.small)}
+                            else if let folder=rx.savedQuad {
+                                Button(L("Show in Finder")) {NSWorkspace.shared.activateFileViewerSelecting([folder])}
+                            } else {
+                                Text(L("{0} raw reference records in RAM",check.count))
+                                    .font(.caption).foregroundStyle(DeskColor.muted)
+                            }
+                        }.controlSize(.small)
+                        if let error=rx.quadSaveError {
+                            Text(verbatim:error).foregroundStyle(DeskColor.amber).font(.caption)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct DeskLiveReferenceButton:View {
     @ObservedObject var desk:DeskModel
     var body:some View {
@@ -145,6 +352,46 @@ struct DeskLiveReferenceButton:View {
     let id:FleetBinding
     @Published var input=0 {didSet {changeSource()}}
     @Published var io=LiveRefIO()
+    private var previousDivider=1
+    // Keep wire depth, trigger level and fraction. The scope presents a
+    // single connector in quad mode, even when CH 1 was selected.
+    var samplingLabel:String {io.oneChannel.map {"CH \($0.input)"} ?? "CH 0 + CH 1"}
+    var canSelectQuad:Bool {
+        listenerID==nil && !io.drives && !outputUncertain && !balanceUnconfirmed &&
+        io.source == .local && io.reject == .off && io.bus==nil && io.dcSlot==nil &&
+        io.clockInput==nil && !io.clockPilot && !io.stepPilot
+    }
+    @discardableResult func selectSampling(_ one:OneChannel?,on row:FleetDevice)->Bool {
+        guard !running,!openingRecords,row.id==id,row.adcCheckNotice==nil,row.outputNotice==nil else {return false}
+        if let one {
+            guard canSelectQuad,row.supportsOneRecord,row.livePhaseStep==0 else {return false}
+            if io.oneChannel==nil {previousDivider=io.divider}
+            var next=io
+            next.oneChannel=one
+            next.divider=1
+            guard next.key != .max else {return false}
+            io=next
+            input=one.input
+        } else if io.oneChannel != nil {
+            var next=io
+            next.oneChannel=nil
+            next.divider=row.passiveRate && LiveRefSettings.dividers(extended:row.extendedTriggerRates)
+                .contains(previousDivider) ? previousDivider:1
+            io=next
+            if fullSlot && !row.recordDepths {points=65536}
+        }
+        changeSource()
+        return true
+    }
+    func acceptsRecords(_ s:LiveRefSettings,on row:FleetDevice)->Bool {
+        if s.io.oneChannel != nil {
+            return row.supportsOneRecord && row.livePhaseStep==0 && row.recordMemory == .mib2048 &&
+                row.outputNotice==nil && listenerID==nil && canSelectQuad &&
+                (s.grouped ? s.dual && s.choice != nil:RecordRing.supports(s))
+        }
+        return !s.paged || (row.recordDepths && row.recordMemory == .mib2048 &&
+            (row.passiveRate || s.io.divider==1) && (groupSelection.grouped ? row.recordGroups:RecordRing.supports(s)))
+    }
     @Published var listenerID:FleetBinding? {
         didSet {if oldValue != listenerID {pilotMessage=nil;timeAxis = .local}}
     }
@@ -153,6 +400,7 @@ struct DeskLiveReferenceButton:View {
     private var runListeners:[FleetBinding]?
     func listenerChoices(_ rows:[FleetDevice])->[FleetBinding] {
         if let runListeners {return runListeners}
+        if io.oneChannel != nil {return []}
         let needsGroup=fullSlot || io.divider != 1
         guard let source=rows.first(where:{$0.id==id}),source.supportsLiveBus,
               !needsGroup || source.recordGroups else {return []}
@@ -196,8 +444,7 @@ struct DeskLiveReferenceButton:View {
               row.accepts(position:s.position,deep:s.paged),
               pxieExtendedTriggerDivider(UInt32(clamping:s.io.divider))==0 || row.extendedTriggerRates,
               s.io.divider==1 || row.passiveRate else {return false}
-        return !s.paged || (row.recordDepths && row.recordMemory == .mib2048 &&
-            (groupSelection.grouped ? row.recordGroups:RecordRing.supports(s)))
+        return acceptsRecords(s,on:row)
     }
     func canShare(_ console:DeskFleetConsole)->Bool {
         guard let busPlan else {return listenerID==nil}
@@ -205,7 +452,7 @@ struct DeskLiveReferenceButton:View {
     }
     var connector:Int {io.source == .local ? input:Int(io.source.rawValue)+1}
     func selectConnector(_ index:Int) {
-        guard !running,(0...5).contains(index),index != connector else {return}
+        guard !running,(0...5).contains(index),index != connector,io.oneChannel==nil || index<2 else {return}
         let previous=io
         io.source = index<2 ? .local:index==2 ? .trig:index==3 ? .pfi0:index==4 ? .pfi1:.pfi0Fine
         if io.digital {
@@ -219,7 +466,7 @@ struct DeskLiveReferenceButton:View {
         input=index==1 ? 1:0
     }
     func setEvent(_ event:LiveRefIO.Event) {
-        guard !running,!(io.coarse && event == .reference) else {return}
+        guard !running,io.oneChannel==nil,!(io.coarse && event == .reference) else {return}
         io.event=event
         if event == .off {io.pin=0}
         else if let pin=io.inputPin {io.pin=1-pin}
@@ -250,6 +497,7 @@ struct DeskLiveReferenceButton:View {
     func pointChoices(_ console:DeskFleetConsole,phase:Bool)->[Int] {
         let row=console.rows.first {$0.id==id}
         if phase {return LiveRefSettings.sizes}
+        if io.oneChannel != nil,row?.supportsOneRecord==true {return LiveRefSettings.recordSizes}
         guard row?.recordDepths==true,io.bandwidth==20,!io.drives,io.clockInput==nil else {return LiveRefSettings.sizes}
         if let peer=listenerID {
             guard row?.recordGroups==true,console.rows.contains(where:{$0.id==peer && $0.recordGroups})
@@ -277,7 +525,7 @@ struct DeskLiveReferenceButton:View {
         return groupProgress ?? history.stream?.progress ?? .waiting
     }
     var rateHz:Double {1e9/settings.io.sampleNS}
-    var recordSeconds:Double {Double(points)/rateHz}
+    var recordSeconds:Double {Double(settings.samples)/rateHz}
     private func openArchive(_ directory:URL) {
         let port=id.port
         openingRecords=true
@@ -423,6 +671,17 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var checkingTemperature=false
     @Published private(set) var balanceReport:ADCBalance?
     @Published private(set) var balanceStep:Int?
+    @Published private(set) var checkingQuad=false
+    // One check per input and band. The immutable observations belong
+    // to this receiver, independently of whether correction is enabled.
+    @Published private var quadChecks=[UInt32:QuadReference.Measurement]()
+    @Published private var quadExports=[UInt32:URL]()
+    @Published private var quadErrors=[UInt32:String]()
+    @Published private(set) var savingQuad=false
+    var quadMeasurement:QuadReference.Measurement? {quadChecks[io.key]}
+    var quadSurvey:QuadReference.Survey? {quadMeasurement?.survey}
+    var savedQuad:URL? {quadExports[io.key]}
+    var quadSaveError:String? {quadErrors[io.key]}
     @Published private(set) var balanceUnconfirmed=false
     @Published private(set) var outputUncertain=false
     var adc:LiveRefDC.Checked? {calibrationReport?.adc}
@@ -707,6 +966,7 @@ struct DeskLiveReferenceButton:View {
         }
         if checkingClock {return L("Checking clock and restoring PXI_Clk10…")}
         if checkingTemperature {return L("Reading local sensor…")}
+        if checkingQuad {return L("Internal reference · checking all four cores…")}
         if let step=balanceStep {
             return step<0 ? L("Checking internal sine · 50 Ω") :
                 L("Identifying ADC cores · {0} / {1}",step,Int(PXIeADCMapSteps))
@@ -793,6 +1053,85 @@ struct DeskLiveReferenceButton:View {
             } catch {message=error.scopeDescription}
             await console.endReference(module,stop:cancel)
             checkingTemperature=false
+            stopping=false
+            stop=nil
+        }
+    }
+    var quadNote:String? {
+        guard !checkingQuad,let survey=quadSurvey,survey.binding==id,survey.input==io.oneChannel?.input,
+              survey.bandwidthMHz==io.bandwidth else {return nil}
+        if let model=survey.candidate,model.qualified,
+           let result=model.confirmation?.checks.suffix(2).max(by:{$0.afterDBc<$1.afterDBc}) {
+            guard QuadCalibrationCache.shared.current(settings)==model else {return nil}
+            return L("Re-entry verified · {0} MHz · images {1} → {2} dBc",
+                     String(format:"%.3f",result.validationHz/1e6),String(format:"%.1f",result.beforeDBc),
+                     String(format:"%.1f",result.afterDBc))
+        }
+        if survey.records<QuadReference.buffer.limit || survey.rejection=="missingRearm" {
+            return L("Internal reference incomplete. Four-core correction is off.")
+        }
+        return L("The reference failed validation. Four-core correction is off.")
+    }
+    func canCheckQuad(_ console:DeskFleetConsole)->Bool {
+        guard canSelectQuad,let one=io.oneChannel,!running,!savingQuad,!openingRecords,!console.reserved.contains(id),
+              QuadReference.accepts(QuadReference.settings(id,one:one,band:io.bandMHz)),
+              let row=console.rows.first(where:{$0.id==id}) else {return false}
+        return row.liveRefAvailable && row.state == .ready && row.front==io.frontPreset &&
+            row.supportsQuadReference && row.livePhaseStep==0 && row.adcCheckNotice==nil && row.outputNotice==nil
+    }
+    func clearQuad() {
+        guard !running,!openingRecords,io.oneChannel != nil else {return}
+        objectWillChange.send()
+        QuadCalibrationCache.shared.remove(id,key:io.key)
+    }
+    func saveQuad(in folder:URL) {
+        guard !savingQuad,!running,let check=quadMeasurement,check.count>0 else {return}
+        let key=io.key
+        savingQuad=true
+        quadErrors[key]=nil
+        Task {
+            defer {savingQuad=false}
+            do {quadExports[key]=try await Task.detached(priority:.utility) {try check.save(in:folder)}.value}
+            catch {quadErrors[key]=error.scopeDescription}
+        }
+    }
+    func rememberQuad(_ check:QuadReference.Measurement) {
+        let report=check.survey
+        guard report.binding==id,report.input==io.oneChannel?.input,report.bandwidthMHz==io.bandwidth,
+              io.key != .max,!savingQuad else {return}
+        if let model=report.candidate,model.qualified {QuadCalibrationCache.shared.install(model)}
+        quadChecks[io.key]=check
+        quadExports[io.key]=nil
+        quadErrors[io.key]=nil
+    }
+    func checkQuad(_ console:DeskFleetConsole) {
+        guard canCheckQuad(console),let one=io.oneChannel else {return}
+        let s=QuadReference.settings(id,one:one,band:io.bandMHz)
+        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
+        stop=cancel
+        checkingQuad=true
+        message=nil
+        Task {
+            var submitted=false
+            do {
+                try await console.ownReference(module,stop:cancel,label:L("Internal ADC check · do not connect inputs"))
+                if !cancel.requested {
+                    submitted=true
+                    let worker=Task.detached(priority:.userInitiated) {
+                        QuadCalibrationCache.shared.remove(module,key:s.io.key)
+                        return try LiveRefRun.quadReference(s,stop:cancel,generation:generation,confirmReentry:true)
+                    }
+                    let check=try await worker.value
+                    if !cancel.requested,io==s.io,stop === cancel {rememberQuad(check)}
+                }
+            } catch is CancellationError where cancel.requested {
+                // A clean user STOP has already been verified in liveRecords.
+            } catch {
+                if submitted,(error as? OneChannel.Failure)?.restored != true {balanceUnconfirmed=true}
+                message=error.scopeDescription
+            }
+            await console.endReference(module,stop:cancel)
+            checkingQuad=false
             stopping=false
             stop=nil
         }
@@ -974,9 +1313,7 @@ struct DeskLiveReferenceButton:View {
         guard !running,!openingRecords,request.choice != nil,!console.reserved.contains(id),
               let row=console.rows.first(where:{$0.id==id && $0.liveRefAvailable && $0.front==request.io.frontPreset}),
               row.accepts(position:request.position,deep:request.paged),
-              !request.paged || (row.recordDepths && row.recordMemory == .mib2048 &&
-                  (row.passiveRate || request.io.divider==1) &&
-                  (groupSelection.grouped ? row.recordGroups:RecordRing.supports(request))) else {return}
+              acceptsRecords(request,on:row) else {return}
         recordMemory=row.recordMemory
         let selected=bus?.source ?? request
         var requestedBuffer=self.buffer(once:once)
@@ -1462,7 +1799,7 @@ private struct LivePilotPanel:View {
             guard let plan else {return}
             let s=plan.source
             let edge=s.io.label(s.input)+(s.rising ? " ↑ ":" ↓ ")+SenseChoice.text(mv:s.levelMV)+" mV"
-            var settings=L("{0} · {1} points × {2} · {3}% pretrigger",edge,s.points,s.segments,String(format:"%g",Double(s.position)/10))
+            var settings=L("{0} · {1} points × {2} · {3}% pretrigger",edge,s.samples,s.segments,String(format:"%g",Double(s.position)/10))
             if s.programmedMV != s.levelMV {
                 settings+="\n"+L("Calibrated command {0} mV",SenseChoice.text(mv:s.programmedMV))
             }
@@ -1634,6 +1971,7 @@ struct HardwareTriggerSource:Hashable {
                 let source=Self(card:target.id,connector:connector)
                 let selected=target === current && connector==target.connector
                 if !selected && connector==5 && row?.supportsLiveIO2 != true {continue}
+                if let one=target.io.oneChannel,connector != one.input {continue}
                 if connector<2 {local.append(source)} else {external.append(source)}
             }
         }
@@ -1710,8 +2048,11 @@ struct DeskLiveRefDetails:View {
     private var blocked:String? {
         if rx.running {return nil}
         guard let row else {return L("Driver service disconnected.")}
-        if rx.groupSelection.grouped && !row.recordGroups {return L("Update the driver to use long edge pairs and shared triggers.")}
-        if rx.fullSlot && !row.recordDepths {return L("All record lengths require the 2 GiB multi-record driver.")}
+        if rx.io.oneChannel != nil && (shared || !rx.acceptsRecords(rx.settings,on:row)) {
+            return L("5 GS/s requires an independent module with a local edge trigger and no panel outputs.")
+        }
+        if rx.io.oneChannel==nil && rx.groupSelection.grouped && !row.recordGroups {return L("Update the driver to use long edge pairs and shared triggers.")}
+        if rx.io.oneChannel==nil && rx.fullSlot && !row.recordDepths {return L("All record lengths require the 2 GiB multi-record driver.")}
         if console.reserved.contains(rx.id) {return L("{0} is busy.",rx.id.label)}
         if row.liveRefAvailable {
             if rx.listenerID != nil {
@@ -1755,15 +2096,6 @@ struct DeskLiveRefDetails:View {
     private var recordCounts:[Int] {
         [2,3,4,5,8,10,16,20,32,50,64,100,128,200,256,500,512,1000,1024,2000,5000].filter {$0<rx.bufferCapacity && $0%rx.settings.segments==0}
     }
-    private func chooseFolder(_ message:String,creating:Bool)->URL? {
-        let panel=NSOpenPanel()
-        panel.canChooseDirectories=true
-        panel.canChooseFiles=false
-        panel.canCreateDirectories=creating
-        panel.allowsMultipleSelection=false
-        panel.message=message
-        return panel.runModal() == .OK ? panel.url:nil
-    }
     private var groupLimitReady:Bool {
         guard let scope else {return true}
         return scope.armers(console.selected).count==1 && scope.reason(console)==nil
@@ -1786,10 +2118,10 @@ struct DeskLiveRefDetails:View {
                 Button(L("Save this record as CSV…")) {rx.save()}.disabled(!rx.canExport)
             }
             Button(L("Save all {0} records…",rx.history.frames.count)) {
-                if let folder=chooseFolder(L("Choose a folder for these records."),creating:true) {rx.saveRecords(in:folder)}
+                if let folder=chooseLiveFolder(L("Choose a folder for these records."),creating:true) {rx.saveRecords(in:folder)}
             }.disabled(!rx.canSaveRecords)
             Button(L("Open saved records…")) {
-                if let folder=chooseFolder(L("Choose a folder that contains records.json or capture.json."),creating:false) {rx.openRecords(folder)}
+                if let folder=chooseLiveFolder(L("Choose a folder that contains records.json or capture.json."),creating:false) {rx.openRecords(folder)}
             }.disabled(rx.running || rx.openingRecords)
             if let scope {
                 Button(L("View recordings…")) {scope.showRecordings(console)}
@@ -1864,8 +2196,10 @@ struct DeskLiveRefDetails:View {
         let inputs=joint ? frame.channels.filter {$0.hasPrefix(card)} : frame.channels
         let local=rx.io.source == .local
         let matches=joint || frame.metadata.details["card"]==card
-        let channel=local && matches && frame.unit==ScopeFrame.estimatedMV && inputs.indices.contains(rx.input)
-            ? inputs[rx.input]:nil
+        let selected=frame.metadata.details["sampledInput"].flatMap(Int.init)
+        let index=selected==nil ? rx.input:(selected==rx.input ? 0:-1)
+        let channel=local && matches && frame.unit==ScopeFrame.estimatedMV && inputs.indices.contains(index)
+            ? inputs[index]:nil
         let editable=controlsEnabled && row?.adcCheckNotice==nil && rx.canAdjustAxes
         return HardwareTriggerAxes(channel:channel,steps:rx.steps,limits:rx.levelRange,
             position:rx.recordPosition,place:rx.triggerPlace,
@@ -1969,7 +2303,7 @@ struct DeskLiveRefDetails:View {
         DeskLiveStage(analysis:analysis,language:language,navigation:AnyView(navigation),
             actions:AnyView(toolbarActions),link:liveLink,
             receiving:rx.running && !frozen && !rx.held,hardwareAxes:hardwareAxes,hold:hold,
-            analysisMenu:AnyView(canvasMenus),sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil,
+            analysisMenu:AnyView(canvasMenus),sampleRateMenu:rateAvailable || rx.io.oneChannel != nil ? AnyView(triggerRateMenu):nil,
             progress:recordProgress,controls:AnyView(acquisition.disabled(!controlsEnabled)),
             hardwareControls:AnyView(triggerSettings.disabled(!controlsEnabled)),
             waitingControls:AnyView(previewSummary))
@@ -2178,7 +2512,7 @@ struct DeskLiveRefDetails:View {
 
     // Device capabilities affect menu actions only, never the trigger layout.
     private var panes:[DeskLiveReceiver.Pane] {
-        guard !rx.fullSlot,let device=row,!device.passiveTrigger else {return []}
+        guard rx.io.oneChannel==nil,!rx.fullSlot,let device=row,!device.passiveTrigger else {return []}
         var items:[DeskLiveReceiver.Pane]=[.outputs]
         if row?.supportsClockCheck==true || rx.checkingClock || rx.runningClock != nil ||
             (row?.supportsLivePilot==true && (rx.listenerID != nil || row?.livePhaseStep != 0)) || rx.pilotMode != nil {
@@ -2313,8 +2647,8 @@ struct DeskLiveRefDetails:View {
             .foregroundStyle(h.full && !rx.single ? DeskColor.accent:DeskColor.muted)
     }
     private var hardwareRearm:Bool {
-        rx.bufferCapacity>1 && row?.recordRing==true && RecordRing.supports(rx.settings) && rx.history.softwareRearm==nil && rx.listenerID==nil &&
-            (rx.bufferPolicy == .circular || row?.recordPolicy==true)
+        rx.bufferCapacity>1 && (rx.io.oneChannel != nil ? row?.supportsOneRecord==true:row?.recordRing==true) && RecordRing.supports(rx.settings) && rx.history.softwareRearm==nil && rx.listenerID==nil &&
+            (rx.bufferPolicy == .circular || row?.recordPolicy==true || rx.io.oneChannel != nil)
     }
     private var differentTrigger:Bool {
         guard let saved=rx.windowedRecord?.arm.settings ?? rx.showing?.settings else {return false}
@@ -2360,9 +2694,9 @@ struct DeskLiveRefDetails:View {
                 triggerLevel
             }
             triggerPosition
-            Text(verbatim:"CH 0 + CH 1 · "+compact(rx.rateHz,"S/s")+" · "+compact(rx.recordSeconds,"s"))
+            Text(verbatim:rx.samplingLabel+" · "+compact(rx.rateHz,"S/s")+" · "+compact(rx.recordSeconds,"s"))
                 .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
-            if !rx.fullSlot || row?.recordGroups==true || rx.dual {
+            if !rx.fullSlot || rx.io.oneChannel != nil || row?.recordGroups==true || rx.dual {
                 Picker(L("Records per group"),selection:$rx.dual) {
                     Text(L("One edge")).tag(false)
                     Text(L("Edge pair")).tag(true)
@@ -2379,7 +2713,8 @@ struct DeskLiveRefDetails:View {
                 }.pickerStyle(.menu)
                     .accessibilityIdentifier("desk.liveRef.holdoff")
                     .help(L("Minimum time between the two hardware references in one pair. Does not delay the first edge."))
-                Text(rx.settings.splitPair ? L("Use 268,435,168 points or fewer for an uninterrupted pair.") :
+                Text(rx.settings.splitPair ? (rx.io.oneChannel==nil ? L("Use 268,435,168 points or fewer for an uninterrupted pair."):
+                     L("Use 536,870,336 samples or fewer for an uninterrupted pair.")) :
                      rx.groupSelection.grouped ? L("Wait for both edges. Stop discards incomplete groups.") :
                      L("Two edges in 4 s. Incomplete pairs are counted and discarded."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
@@ -2417,7 +2752,7 @@ struct DeskLiveRefDetails:View {
     }
     private var phaseMode:Bool {scope?.mode(console.selected) == .phase}
     private var rateAvailable:Bool {
-        guard owner != nil,row?.passiveRate==true else {return false}
+        guard owner != nil,row?.passiveRate==true,rx.io.oneChannel==nil else {return false}
         if let peer=rx.listenerID {
             guard row?.recordGroups==true,
                   console.rows.contains(where:{$0.id==peer && $0.recordGroups && $0.passiveRate}) else {return false}
@@ -2433,6 +2768,8 @@ struct DeskLiveRefDetails:View {
         if let scope {
             DeskHardwareRate(scope:scope,console:console,displayed:showsCanvas ? analysis.acquiredIntervalS:nil)
                 .disabled(!controlsEnabled)
+        } else if rx.io.oneChannel != nil {
+            Text(verbatim:compact(rx.rateHz,"S/s")).font(mono())
         } else if let owner {
             let rates=LiveRefSettings.dividers(extended:false)
             let current=analysis.acquiredIntervalS
@@ -2472,19 +2809,19 @@ struct DeskLiveRefDetails:View {
     }
     @ViewBuilder private var triggerPointMenu:some View {
         // The window can hide a part of the record. Show its full length.
-        let displayedCount = !showsCanvas ? rx.recordPoints:frozen ?
+        let displayedCount = !showsCanvas ? rx.settings.samples:frozen ?
             analysis.frame.metadata.details["onboardSamplesPerInput"].flatMap(Int.init)
             ?? analysis.historyTrace?.span ?? analysis.frame.count:rx.recordShape.points
         Group {
             if scope==nil {
                 DeskPointPicker(count:Binding(get:{rx.points},set:{rx.selectPoints($0)}),
-                    choices:rx.pointChoices(console,phase:false),dual:rx.dual)
+                    choices:rx.pointChoices(console,phase:false),dual:rx.dual,density:rx.settings.density)
                     .disabled(rx.running || !controlsEnabled || row?.adcCheckNotice != nil)
             }
-            if displayedCount != rx.recordPoints {
+            if displayedCount != rx.settings.samples {
                 VStack(spacing:3) {
                     LabeledContent(L("Display"),value:pointCount(displayedCount))
-                    LabeledContent(L("Next record"),value:pointCount(rx.recordPoints))
+                    LabeledContent(L("Next record"),value:pointCount(rx.settings.samples))
                 }.font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
             }
         }
@@ -2504,7 +2841,7 @@ struct DeskLiveRefDetails:View {
                 .accessibilityLabel(L("Trigger position"))
                 .accessibilityIdentifier("desk.liveRef.position")
         }
-        let s=rx.nextRecord,points=rx.recordPoints,before=s.visibleBefore
+        let s=rx.nextRecord,points=s.samples,before=s.sampleBefore
         Text(L("Before {0} · After {1}",compact(Double(before)*s.io.sampleNS*1e-9,"s"),
                compact(Double(points-before)*s.io.sampleNS*1e-9,"s")))
             .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
@@ -2515,7 +2852,7 @@ struct DeskLiveRefDetails:View {
             Text(L("Off")).tag(LiveRefIO.Reject.off)
             Text(L("HF reject")).tag(LiveRefIO.Reject.high)
             Text(L("LF reject")).tag(LiveRefIO.Reject.low)
-        }.pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.filter")
+        }.pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.filter").disabled(rx.io.oneChannel != nil)
         if rx.io.reject != .off {
             Text(L("150 kHz nominal. Only the trigger path is filtered."))
                 .font(.caption).foregroundStyle(DeskColor.muted)
@@ -2822,7 +3159,7 @@ struct DeskLiveRefDetails:View {
     }
     private var recordReady:Bool {
         canStart && !rx.openingRecords && row?.adcCheckNotice==nil && rx.pointChoices(console,phase:phaseMode).contains(rx.points) &&
-            (!rx.fullSlot || (rx.groupSelection.grouped ? row?.recordGroups==true:RecordRing.supports(rx.settings)))
+            (row.map {rx.acceptsRecords(rx.settings,on:$0)} ?? false)
     }
     private var fills:Bool {rx.bufferPolicy == .fill}
     private func runLabel(_ policy:RecordRing.Policy)->String {policy == .fill ? L("Fill"):L("Continuous")}
@@ -2996,7 +3333,7 @@ struct DeskLiveRefDetails:View {
             Toggle(L("Interleaved ADC correction"),isOn:$rx.compensateADC)
                 .accessibilityIdentifier("desk.liveRef.interleave")
                 .help(L("Estimate gain, offset and timing skew on each trace. Apply only if independent samples improve. Raw samples are retained."))
-            if rx.compensateADC && !rx.windowed && rx.showing?.settings.io.clockInput==nil {
+            if rx.compensateADC && !rx.windowed && rx.showing?.settings.io.clockInput==nil && rx.showing?.settings.io.oneChannel==nil && rx.io.oneChannel==nil {
                 Toggle(L("Use two prior frames for weak clocks"),isOn:$rx.usePrevious)
                     .accessibilityIdentifier("desk.liveRef.prior2")
                     .help(L("Only after a single-frame fit fails. Same input, same segment and three consecutive arms within one second. The current frame must verify the correction."))
@@ -3011,14 +3348,23 @@ struct DeskLiveRefDetails:View {
                 }
             }
             if rx.compensateADC,rx.windowed,analysis.deepFit==nil {
-                Text(L("Zoom in to {0} samples or fewer to correct the trace.",DeepBufferView.detailLimit.formatted()))
+                let active=rx.archive?.arm ?? rx.showing
+                let limit=DeepBufferView.detailLimit.formatted()
+                Text(active?.settings.io.oneChannel==nil ?
+                     L("Zoom in to {0} samples or fewer to correct the trace.",limit):
+                     (active?.quad==nil ? L("This record has no four-core calibration. Showing raw data."):
+                       L("Raw overview. Zoom in to {0} samples or fewer for four-core correction.",limit)))
                     .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
             }
             if rx.compensateADC,let preview=rx.windowed ? analysis.deepFit:rx.preview,preview.enabled {
-                ForEach(0...1,id:\.self) {i in
+                ForEach(preview.frame.inputs,id:\.self) {i in
                     Text(verbatim:"CH \(i)   "+fitSummary(preview.tracks[i]))
                         .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.trace("A\(i)"))
                         .fixedSize(horizontal:false,vertical:true)
+                }
+                if !rx.windowed,preview.tracks.contains(where:{$0.usedQuad}) {
+                    Text(L("The corrected trace omits 160 samples at each end. CSV retains every raw sample."))
+                        .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
                 }
                 if !rx.windowed,preview.tracks.contains(where:{$0.fit != nil}) {
                     Text(L("Corrected traces omit 80 samples per end. CSV includes all raw samples."))
@@ -3028,6 +3374,7 @@ struct DeskLiveRefDetails:View {
         }
     }
     private func fitSummary(_ track:LiveRefDisplay.Track)->String {
+        if track.usedQuad {return L("Four-core correction applied")}
         if let dc=track.dc {
             return L("DC self-cal · {0}% · {1} mV",String(format:"%+.2f",(dc.ratio-1)*100),
                      String(format:"%+.2f",dc.offsetMV))

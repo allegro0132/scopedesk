@@ -147,6 +147,7 @@ struct ScopeTrace:Sendable {
     let card:FleetBinding
     let clock:ScopeClock
     let lanes:[String]
+    var inputs:[Int]=[0,1]
     var frame:LiveRefFrame?
     var display:LiveRefDisplay?
     var deep:(any RecordSamples)?
@@ -180,12 +181,12 @@ struct ScopeTrace:Sendable {
         let deep=archive ?? frame.flatMap(MemoryRecord.init)
         let actual=deep?.arm ?? frame
         let setup=actual?.settings ?? s
-        let points=deep?.points ?? actual?.points ?? setup.points
-        let trigger=deep?.triggerSample ?? actual?.zero ?? Double(setup.visibleBefore)
+        let points=deep?.points ?? actual?.points ?? setup.samples
+        let trigger=deep?.triggerSample ?? actual?.zero ?? Double(setup.sampleBefore)
         let offset=shift.flatMap {$0.isFinite && abs($0)<204800 ? $0:nil} ?? 0
         let clock=ScopeClock(samples:points,stepNS:setup.io.sampleNS,zero:trigger,shiftPS:offset)
         return .init(card:s.id,clock:clock,lanes:setup.io.divider==1 ? ScopeFrame.pairNames:
-            ScopeFrame.streamPairLabels(setup.io.divider),frame:actual,display:view,deep:deep,
+            ScopeFrame.streamPairLabels(setup.io.divider),inputs:setup.inputs,frame:actual,display:view,deep:deep,
             corrected:corrected,calibration:calibration,revision:revision)
     }
     static func stream(_ member:FleetPlan.Member,_ memory:RollingMemory,_ p:RollingMemory.Progress)->Self {
@@ -240,7 +241,7 @@ actor ScopeSampler {
     }
 
     private func tracks(_ view:LiveRefDisplay,_ trace:ScopeTrace,_ range:Range<Int>,base:Int=0)->[ScopeLine] {
-        (0...1).map {channel in
+        trace.inputs.map {channel in
             let track=view.tracks[channel]
             let valid=track.mv.indices.clamped(to:(range.lowerBound-base)..<(range.upperBound-base))
             let strideSize=max(1,(valid.count+4095)/4096)
@@ -255,13 +256,13 @@ actor ScopeSampler {
                 bands.append(.init(first:i+base,last:end+base-1,low:a,high:b))
             }
             return ScopeLine(input:.init(card:trace.card,channel:channel),clock:trace.clock,bands:bands,
-                millivolts:true,corrected:track.fit != nil || track.dc != nil,lanes:trace.lanes[channel])
+                millivolts:true,corrected:track.usedQuad || track.fit != nil || track.dc != nil,lanes:trace.lanes[channel])
         }
     }
 
     private func fromTiles(_ tiles:[PXIeRollingTile],trace:ScopeTrace,scales:[CenteredLevels.Scale]?,
                            bounds:(Int)->(Int,Int))->[ScopeLine] {
-        (0...1).map {channel in
+        trace.inputs.map {channel in
             let scale=scales.flatMap {$0.count==2 ? $0[channel]:nil}
             let k=scale?.mvPerCode ?? 1,bias=scale?.zeroMV ?? 0
             var bands=[ScopeBand]()
@@ -514,7 +515,7 @@ extension ScopeSampler {
             } else if let frame=trace.frame,frame.hit {
                 let view:LiveRefDisplay,base:Int
                 if let deep=trace.deep {
-                    let margin=trace.corrected && range.count<=DeepBufferView.detailLimit ? 80:0
+                    let margin=trace.corrected && range.count<=DeepBufferView.detailLimit ? DeepBufferView.margin(frame.settings):0
                     base=max(0,range.lowerBound-margin) & ~1
                     let end=min(deep.points,range.upperBound+margin+1) & ~1
                     guard end-base<=RecordStorage.detail else {continue}
@@ -526,7 +527,7 @@ extension ScopeSampler {
                 }
                 let slice=(range.lowerBound-base)..<(range.upperBound-base)
                 guard slice.clamped(to:view.common)==slice else {continue}
-                samples=view.tracks.map {Array($0.mv[slice])}
+                samples=view.tracks.map {$0.mv.isEmpty ? []:Array($0.mv[slice])}
             } else {continue}
             for (i,x) in samples.enumerated() where x.count>=2 {
                 values[ScopeInput(card:trace.card,channel:i)]=try ScopeDSP.measure(x[...],intervalS:trace.clock.stepNS*1e-9)

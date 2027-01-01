@@ -17,12 +17,19 @@ import SwiftUI
     }
     static func frame(_ s:LiveRefSettings,_ number:Int,prior:LiveRefFrame?,event:Bool=true)->LiveRefFrame {
         var words=[Int16](repeating:0,count:s.points*2)
-        for n in 0..<s.points {
+        if let one=s.io.oneChannel {
+            for i in 0..<s.samples {
+                let t=Double(i-s.sampleBefore)*0.2
+                let value=30+220*sin(2*Double.pi*0.07*t)+18*sin(2*Double.pi*0.21*t)
+                words[i/4*4+[0,2,1,3][i%4]]=Int16(value.rounded())<<6
+            }
+            precondition(s.inputs==[one.input])
+        } else {for n in 0..<s.points {
             for ch in 0...1 {
                 let at=n/2*4+(s.io.divider==1 ? ch*2+n%2:n%2*2+ch)
                 words[at]=Int16(code(ch,n,number,s.visibleBefore)<<6)
             }
-        }
+        }}
         var header=[UInt64](repeating:0,count:s.headerWords)
         header[14]=prior?.reference ?? 0
         header[15]=UInt64(number)*100_000+1000
@@ -31,7 +38,7 @@ import SwiftUI
             timing:AnalogTiming(digitalStart:UInt64(number)*100_000,reference:header[15],divisor:s.io.divider),header:header,
             bytes:words.withUnsafeBytes {Data($0)},tableSHA256:String(repeating:"0",count:64))
         if s.paged {
-            frame.slotZero=Double(s.visibleBefore)
+            frame.slotZero=Double(s.sampleBefore)
             frame.slotIdentity=UUID()
         }
         if event {

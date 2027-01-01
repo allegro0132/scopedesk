@@ -32,6 +32,15 @@ static_assert((maxRun*5+1)*8<=PXIeBulkWindowBytes && PXIeBulkWindowBytes<=PXIeBu
 static_assert((uint64_t(PXIeRecordRingMiB)<<20)/PXIeRecordRingShortSpan<=maxRun);
 static_assert(PXIeStreamWindowBytes>witnessBytes);
 
+// An explicit, isolated two-record reference. As with the ordinary
+// one-input mode, no pin, low impedance or clock change is available.
+inline bool referenceAllowed(const liveRef::Choice &c,uint32_t policy,uint32_t limit) {
+    return c.oneRecord && c.recordInput() && !c.resident && !c.compactGroup && !c.dual && !c.holdoff &&
+        c.tiles==16 && c.quarter==2 && c.divider==1 &&
+        c.key==pxieInputSetpoint(1000,50,c.oneInput()-1,1,PXIeStampAPI) &&
+        policy==PXIeRecordRingFill && limit==PXIeQuadReferenceRecords;
+}
+
 struct Geometry {
     LiveDepth depth{};
     SlotRing board{};
@@ -51,7 +60,7 @@ struct Geometry {
     }
     bool make(const liveRef::Choice &c,uint32_t total) {
         grouped=c.groupInput();
-        if (!c.quarter || (!grouped && (!c.passiveInput() || c.dual || c.holdoff))) return false;
+        if (!c.quarter || (!grouped && (!c.recordInput() || c.dual || c.holdoff))) return false;
         role=pxieLiveBusRole(c.io);
         if (grouped && total!=PXIeRecordGroupCount(length(c),c.dual)) return false;
         // The listener takes REF directly. Only the source comparator
@@ -81,7 +90,7 @@ inline bool selectDepth(liveRef::Choice &choice,uint64_t points) {
     if (choice.resident || points>UINT32_MAX || !PXIeRecordRingPaged(uint32_t(points)) || choice.tiles!=4) return false;
     choice.resident=true;
     choice.residentGroups=uint32_t(points/2);
-    return choice.groupInput() || choice.passiveInput();
+    return choice.groupInput() || choice.recordInput();
 }
 
 // NI k8844 stores each timestamp word by the occurrence of its tag. The
@@ -264,6 +273,8 @@ struct Report {
     static constexpr uint32_t proof=(unmapped<<1)-1;
     static_assert(proof==PXIeRecordRingIdleProof);
     bool attempted=false,finished=false,retained=false,committed=false,filling=false;
+    bool reference=false,referenceSelected=false,referenceReleased=false;
+    uint64_t referenceAt=0;
     sense::Report front{};
     Geometry geometry{};
     Fault fault=Fault::none;
@@ -278,6 +289,10 @@ struct Report {
     Timeline timeline{};
     bool restored() const {return attempted && finished && !retained && flags==proof;}
     bool ok() const {return restored() && fault==Fault::none && end!=End::none && end!=End::failed;}
+    bool stoppedBeforeArm() const {
+        return ok() && end==End::cancelled && !totals.runs && !totals.triggers && !totals.published &&
+            !totals.overwritten && !totals.discarded;
+    }
 };
 
 template<class PCI,class Timer,class Waves,class Events>
@@ -363,10 +378,16 @@ class Session {
         if (!wave.select() || !stamp.select()) return fail(Fault::select);
         entered=true;
         c.board=out.geometry.board;
-        const bool ready=sense::prepare(b,{},out.geometry.spacing,false,2,nullptr,out.geometry.depth);
+        const bool ready=sense::prepare(b,{},out.geometry.spacing,false,2,nullptr,out.geometry.depth,out.reference);
         configured=(r.flags&record::memory)!=0;
         if (!ready) return fail(Fault::front,uint32_t(r.error));
         if (!b.e.active.route && !b.e.fixedSelection()) return fail(Fault::front,uint32_t(record::Error::mode));
+        if (out.reference) {
+            if (s.sourceBase!=toneSource || !s.selecting || s.uncertain || s.touched!=3 || s.loadMask ||
+                s.loadAC || !s.identity(b.e.io.clock()) || !s.is(0x2024c,16)) return fail(Fault::front);
+            out.referenceSelected=true;
+            out.referenceAt=c.timer.nowUS();
+        }
         if (!group.open(b)) return fail(Fault::routing);
         uint32_t v=0;
         renew();
@@ -761,7 +782,10 @@ class Session {
             renew();
             if (!online()) return fail(Fault::offline);
             const auto now=c.timer.nowUS();
-            if (PXIeLiveRefCancelled(control)) {
+            // Bound the wait even for a disconnected or filtered-out
+            // internal source. Preserve the terminal STOP count.
+            const bool expired=out.reference && now-out.referenceAt>=PXIeQuadReferenceUS;
+            if (PXIeLiveRefCancelled(control) || expired) {
                 const auto action=PXIeRecordRingStopAction(host);
                 if (action==PXIeRecordRingAbort || (!out.filling && action!=PXIeRecordRingKeepClosed)) {
                     out.end=End::cancelled;
@@ -900,7 +924,9 @@ class Session {
         const bool narrow=off && wave.release();
         prove(off && stamp.release() && narrow && ioSafe,Report::routes,Fault::release);
         renew();
-        prove(!entered || (off && b.restore(false)),Report::frontend,Fault::restore);
+        const bool restored=!entered || (off && b.restore(false));
+        out.referenceReleased=out.reference && restored && s.returned && !s.uncertain && !s.touched;
+        prove(restored && (!out.referenceSelected || out.referenceReleased),Report::frontend,Fault::restore);
         prove(s.set(0),Report::decodeOff,Fault::command);
         out.retained=!(clean && halted && !windowed && (out.flags&Report::erased) && (out.flags&Report::decodeOff));
     }
@@ -924,17 +950,23 @@ public:
         header(reinterpret_cast<PXIeRecordRingHeader*>(memory)) {}
 
     void run(const calibration::Result *cal,const Sweep *sweep,const liveRef::Choice &choice,
-             const liveRef::Journal &book,uint64_t rollingStop,uint64_t registry,uint32_t run=maxRun,bool allowProbe=false) {
+             const liveRef::Journal &book,uint64_t rollingStop,uint64_t registry,uint32_t run=maxRun,bool allowProbe=false,bool reference=false) {
         if (out.attempted) return;
         out.attempted=out.finished=true;
         auto &e=b.e;
         const auto began=c.timer.nowUS();
         const uint32_t policy=control ? __atomic_load_n(&host->policy,__ATOMIC_ACQUIRE):0;
         const uint32_t limit=control ? __atomic_load_n(&host->limit,__ATOMIC_RELAXED):0;
+        out.reference=reference;
         out.filling=policy==PXIeRecordRingFill;
         const uint32_t records=PXIeRecordRingTotal(Geometry::length(choice),policy,limit);
         // Tests shorten a circular run. The FPGA count of Fill is the limit.
+        const uint32_t expectedMode=choice.oneRecord ? pxieLiveOneMode(choice.io):uint32_t(PXIeADCMode);
         if (!ring || !control || !c.online || !cal || !cal->ok() || !records ||
+            (reference && !referenceAllowed(choice,policy,limit)) ||
+            dma::converterMode(c.timer,0)!=expectedMode ||
+            (choice.oneRecord && (!pxieTomicOneCalibrated(cal->image,sizeof cal->image,expectedMode) ||
+                (!sweep && choice.presetKey()!=PXIeRollingFront))) ||
             !RecordGroup::accepts(choice,control,host,records,allowProbe) ||
             !out.geometry.make(choice,out.filling || run==maxRun ? records:run) ||
             !r.begin() || PXIeRecordRingConsumed(host)) {
@@ -963,6 +995,8 @@ public:
         const auto &g=out.geometry;
         const auto &p=e.profile;
         h.registry=registry;
+        h.converterKey=choice.oneRecord ? choice.io:0;
+        h.referenceTag=reference ? uint32_t(PXIeQuadReferenceTag):0;
         h.ticket=choice.token();
         h.points=g.points;
         h.capacity=g.capacity;

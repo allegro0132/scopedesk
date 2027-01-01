@@ -290,9 +290,54 @@ enum LiveRefRun {
             try SD200Plan.checkedHost()
             return receipt
         } catch {
-            if let reason=lease.failure(error,for:id) {failures[id]=reason}
+            if (error as? OneChannel.Failure)?.restored != true,
+               let reason=lease.failure(error,for:id) {failures[id]=reason}
             throw error
         }
+    }
+
+    /// The CLI reads one diagnostic arm. To install coefficients, ScopeDesk
+    /// also checks them across an exit and re-entry under the same exclusive
+    /// lease. Never retry a missing trigger or a failed qualification.
+    static func quadReference(_ s:LiveRefSettings,stop:StreamStop,generation:UUID,
+                              confirmReentry:Bool=false)throws->QuadReference.Measurement {
+        guard QuadReference.accepts(s) else {throw RecordRing.invalid}
+        typealias Arm=QuadReference.Measurement.Arm
+        let capture:QuadReference.Measurement?=try inspect(s.id,generation:generation) {client,lease in
+            var first=true
+            func arm()throws->Arm? {
+                guard !stop.requested,!lease.cancelled(s.id) else {return nil}
+                var frames=[LiveRefFrame]()
+                // On return, liveRecords has checked the STOP proof,
+                // ordinary mode, reference release and driver identity.
+                let result=try client.liveRecords(s,buffer:QuadReference.buffer,lease:lease,stop:stop,
+                    first:&first,base:.init(),quadReference:true) {batch,_ in
+                    guard frames.count+batch.count<=QuadReference.buffer.limit else {throw RecordRing.invalid}
+                    frames.append(contentsOf:batch)
+                    return !stop.requested && !lease.cancelled(s.id)
+                }
+                guard !stop.requested,!lease.cancelled(s.id) else {return nil}
+                guard let counters=result?.counters,let end=result?.summary,end.committed,end.arms==1,end.discarded==0,
+                      end.published==frames.count,end.triggers==frames.count,
+                      end.end==(frames.count==QuadReference.buffer.limit ? .full:.cancelled) else {throw RecordRing.invalid}
+                return (frames,counters)
+            }
+            do {
+                guard let initial=try arm() else {return nil}
+                var result=try QuadReference.Measurement(s,initial)
+                if confirmReentry,result.survey.candidate != nil {
+                    guard let next=try arm() else {return nil}
+                    try result.confirm(s,next)
+                }
+                return result
+            } catch is CancellationError where stop.requested || lease.cancelled(s.id) {
+                // A pre-arm cancellation must not flag a clean lease as
+                // faulty. A failed restore is always a driver error.
+                return nil
+            }
+        }
+        guard let capture,!stop.requested else {throw CancellationError()}
+        return capture
     }
 
     /// Hardware trigger into a record buffer, with the FPGA's own rearm if
@@ -327,6 +372,7 @@ enum LiveRefRun {
             try SD200Plan.checkedHost()
         } catch {
             if !(error is LiveRefAlignment.Rejected),!(error is LiveRefDC.Rejected),!(error is ClockCheck.Rejected),
+               (error as? OneChannel.Failure)?.restored != true,
                let reason=lease.failure(error,for:id) {failures[id]=reason}
             throw error
         }
@@ -489,7 +535,8 @@ enum LiveRefCLI {
             let count=x.count/8
             beforeMV=x.prefix(count).reduce(0,+)/Double(count)
             afterMV=x.suffix(count).reduce(0,+)/Double(count)
-            guard frame.settings.io.localComparator else {nearestCrossingNS=nil;return}
+            guard frame.settings.io.localComparator || frame.settings.io.oneChannel?.input==frame.settings.input
+            else {nearestCrossingNS=nil;return}
             let trigger=frame.activeMV,rising=frame.settings.rising
             var best:Double?
             for j in 1..<x.count {
@@ -529,7 +576,7 @@ enum LiveRefCLI {
             waitUS=f.waitUS
             elapsedUS=f.elapsedUS
             pointsPerInput=f.points
-            pretriggerPoints=f.settings.visibleBefore
+            pretriggerPoints=f.settings.visibleBefore*f.settings.density
             preTicks=f.settings.leadTicks
             postTicks=f.settings.trailTicks
             reads=f.transfers
@@ -539,7 +586,7 @@ enum LiveRefCLI {
             activeMV=f.settings.io.digital ? nil:f.activeMV
             rearmMV=f.settings.io.digital ? nil:f.rearmMV
             cycle=f.cycle
-            signals=f.hit ? [Signal(f,0),Signal(f,1)]:[]
+            signals=f.hit ? f.inputs.map {Signal(f,$0)}:[]
             proof=f.header.map {"0x"+String($0,radix:16)}
             diagnosticSamples=f.settings.diagnostic && f.hit ? f.bytes:nil
             diagnosticScales=f.settings.diagnostic && f.hit ? f.scales:nil
@@ -634,13 +681,33 @@ enum LiveRefCLI {
         guard (9...17).contains(args.count) else {throw LiveRefFrame.invalid}
         return try settings(args,id:pin(args))
     }
-    static func settings(_ args:[String],id:FleetBinding,records:Bool=false)throws->(LiveRefSettings,Int) {
+    // The command line, like the scope, always takes actual samples
+    // per selected input. Convert to the dual-input DMA length only here.
+    static func recordSettings(_ options:[String],id:FleetBinding)throws->LiveRefSettings {
+        guard options.count>=9,options[0]=="live-ref-fast" else {throw LiveRefFrame.invalid}
+        var args=options
+        var one:OneChannel?
+        if let label=args.last,let channel=["adc0":0,"adc1":1][label] {
+            guard let count=Int(args[7]),count>0,count%2==0 else {throw LiveRefFrame.invalid}
+            one=OneChannel(channel)
+            args[7]=String(count/2)
+            args.removeLast()
+            if args.last=="band20" {args.removeLast()}
+        }
+        if args[7]==String(2*PXIeDeepGroups) {args[7]=String(LiveRefSettings.largestRecord)}
+        var (s,_)=try settings(args,id:id,records:true,sampled:one)
+        if s.dual && !s.paged && one==nil {s.compactGroup=true}
+        guard s.choice != nil,s.grouped || RecordRing.supports(s) else {throw LiveRefFrame.invalid}
+        return s
+    }
+    static func settings(_ args:[String],id:FleetBinding,records:Bool=false,sampled:OneChannel?=nil)throws->(LiveRefSettings,Int) {
         guard (9...18).contains(args.count) else {throw LiveRefFrame.invalid}
         let diagnostic=args[0].hasSuffix("-disconnected")
         let bench=args[0]=="live-ref-bench-disconnected",fast=args[0]=="live-ref-fast"
         let span=args[0]=="live-ref-span-disconnected"
         let timed=args[0]=="live-ref-clock"
-        var io=LiveRefIO()
+        guard sampled==nil || (records && fast) else {throw LiveRefFrame.invalid}
+        var io=LiveRefIO(oneChannel:sampled)
         let input:Int
         switch args[4] {
         case "0","1":input=args[4]=="1" ? 1:0

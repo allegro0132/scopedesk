@@ -16,6 +16,9 @@ struct ADCBus {
     bool fifoEarly = false, fifoNoEdge = false;
     bool afterFault = false, blocked = false, shutdown = false, reset = false;
     bool shortWait = false, noClock = false, noRestore = false;
+    unsigned mode = PXIeADCMode;
+    // Groups 1, 12 and 23 flash on all four lanes, as on both real cards.
+    bool sameGroup = false;
     uint64_t time = 0;
     std::vector<Word> log;
     uint64_t nowUS() { return time; }
@@ -46,7 +49,9 @@ struct ADCBus {
             case 0x2016c: *out = fifoConfig; break;
             case 0x20170:
                 assert(!shutdown && (fifoState & 2) && fifoCount < 96 && fifoConfig == 0x02000301);
-                *out = fifoCount++ % 11 ? 0 : 1023;
+                if (sameGroup) *out = (fifoCount/4)%11 == 1 ? 1023 : 0;
+                else *out = fifoCount % 11 ? 0 : 1023;
+                ++fifoCount;
                 break;
             case 0x20e14:
                 ++lockReads;
@@ -82,7 +87,7 @@ struct ADCBus {
                 } else if (value == 0x10000) adc &= ~0x10000;
                 else assert(value == 0x80 || value == 0x100);
                 break;
-            case 0x20e5c: if (value == (0x810180|PXIeADCMode)) shutdown = true; break;
+            case 0x20e5c: if (value == (0x810180|mode)) shutdown = true; break;
             case 0x20e54: case 0x20104: case 0x20134: case 0x20e28: break;
             default: assert(false);
         }

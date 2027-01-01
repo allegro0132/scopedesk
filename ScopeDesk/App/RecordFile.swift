@@ -2,12 +2,23 @@ import CryptoKit
 import Foundation
 
 /// All records of one hardware trigger run. The folder has the unchanged
-/// codes of both inputs and the settings, scales and receipt of each record,
+/// raw DMA columns and the settings, scales and receipt of each record,
 /// so it opens again like the run itself. A grouped run stores the listener
 /// below the source and publishes both through a single directory rename.
 enum RecordFile {
     static let format="ScopeDesk.Records.1",fullSlots="ScopeDesk.Records.2",manifest="records.json",codes="samples.i16le"
     static let groups="ScopeDesk.Records.3",receiver="receiver"
+    static let single="ScopeDesk.Records.4"
+    static func tag(_ s:LiveRefSettings)->String {
+        s.io.oneChannel != nil ? single:s.grouped ? groups:s.paged ? fullSlots:format
+    }
+    private static func layout(_ s:LiveRefSettings)->String {
+        if let one=s.io.oneChannel {return "CH\(one.input) int16 LE, signed 10-bit << 6, raw DMA columns 0 1 2 3"}
+        return RecordStorage.layout(s.io.divider)
+    }
+    private static func rate(_ s:LiveRefSettings)->Int {
+        s.io.oneChannel==nil ? RecordStorage.sampleRate(s.io.divider):Int(OneChannel.hz)
+    }
     static var invalid:ScopeError {ScopeError("Saved trigger records are damaged or incomplete")}
 
     /// Panel outputs are left out: a replay never drives a connector.
@@ -22,6 +33,7 @@ enum RecordFile {
         let bus:UInt32?
         let divider:Int
         let bandMHz:UInt32?
+        let sampledInput:Int?
         let correction:LiveRefCorrection?
 
         init(_ s:LiveRefSettings)throws {
@@ -30,6 +42,7 @@ enum RecordFile {
             hysteresis=s.hysteresis.rawValue;dual=s.dual;holdoff=s.holdoff.rawValue
             source=s.io.source.rawValue;reject=s.io.reject.rawValue;bus=s.io.bus?.rawValue
             divider=s.io.divider;bandMHz=s.io.bandMHz;correction=s.correction
+            sampledInput=s.io.oneChannel?.input
         }
         func settings(grouped:Bool=false)throws->LiveRefSettings {
             guard LiveRefSettings.recordSizes.contains(points),(0...1000).contains(position),
@@ -48,6 +61,10 @@ enum RecordFile {
             s.io.reject=reject
             s.io.divider=divider
             s.io.bandMHz=bandMHz
+            if let sampledInput {
+                guard let one=OneChannel(sampledInput),bus==nil else {throw invalid}
+                s.io.oneChannel=one
+            }
             guard s.choice != nil else {throw invalid}
             return s
         }
@@ -73,6 +90,8 @@ enum RecordFile {
         let activeMV,rearmMV:Double
         let tableSHA256:String?
         let counters:RecordRing.Counters?
+        let quad:QuadCalibration?
+        let internalReferenceHz:Double?
         let sha256:String
         let records:[Record]
     }
@@ -88,6 +107,7 @@ enum RecordFile {
               event.armedUS<=event.observedUS,event.observedUS<=event.readUS,event.readUS<=event.publishedUS,
               h[0]==UInt64(PXIeRecordRingSignature)|UInt64(PXIeRecordRingProtocol)<<32,
               h[1]==s.id.registryID,h[2]==(try s.request(record.ordinal,multiRecord:true)),
+              s.io.oneChannel==nil || h[21]==UInt64(s.io.key),
               h[16]>>61==2,h[17]>>61==3,h[18]>>61==7,h[20]>>61==4,
               h[15]==t.referenceTicks,h[17]&mask==h[15],h[18]&mask==h[15],
               let written=Int(exactly:h[22]),written<1<<56,written%64==0 else {throw invalid}
@@ -104,17 +124,58 @@ enum RecordFile {
                                   divisor:s.io.divider,triggered:true) else {throw invalid}
         }
         if !s.paged {
-            guard s.grouped,(1...4).contains(event.transfers),
+            guard s.grouped || s.io.oneChannel != nil,(1...4).contains(event.transfers),
                   h[3]==UInt64(s.points/2)|UInt64(event.transfers)<<32 else {throw invalid}
-            return Double(s.visibleBefore)+2*t.groupFraction
+            return (Double(s.visibleBefore)+2*t.groupFraction)*Double(s.density)
         }
         let slot=try RecordRing.Slot(s,t,written:written)
         guard event.transfers==slot.pages+1,h[3]==UInt64(s.points/2)|UInt64(slot.pages+1)<<32 else {throw invalid}
-        return slot.trigger
+        return slot.trigger*Double(s.density)
+    }
+
+    private static func quadScales(_ s:LiveRefSettings,_ scales:[CenteredLevels.Scale],_ digest:String?)->Bool {
+        guard let one=s.io.oneChannel else {return true}
+        guard scales.count==2,scales[one.input].columns==OneChannel.order,
+              let digest,digest.utf8.count==64,
+              digest.utf8.allSatisfy({(48...57).contains($0) || (97...102).contains($0)}) else {return false}
+        return scales.enumerated().allSatisfy {i,scale in
+            scale.input==i && (24576...40960).contains(scale.offsetDAC) &&
+            scale.mvPerCode>0 && scale.mvPerCode<10 && abs(scale.zeroMV)<500
+        }
+    }
+
+    /// Use the live decoder's 10-bit alignment rule even if an external
+    /// writer recomputed the file checksum after changing the packing.
+    private static func checkWords(_ bytes:Data)throws {
+        try bytes.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            guard let p=raw.bindMemory(to:UInt8.self).baseAddress,raw.count>0 else {throw invalid}
+            let packet=Int(PXIeRecordRingPacketBytes)
+            for at in stride(from:0,to:raw.count,by:packet) {
+                try Task.checkCancellation()
+                guard PXIeRecordRingCodes(p+at,UInt32(min(packet,raw.count-at))) != 0 else {throw invalid}
+            }
+        }
     }
 
     private static func check(_ history:LiveRefHistory)throws {
-        guard let s=history.frames.first?.settings else {throw invalid}
+        guard let first=history.frames.first else {throw invalid}
+        let s=first.settings
+        if s.io.oneChannel != nil {
+            let tag=first.internalQuadReference ? UInt64(PXIeQuadReferenceTag):0
+            guard quadScales(s,first.scales,first.tableSHA256),first.quad?.qualified ?? true,
+                  history.frames.allSatisfy({$0.header.count==PXIeLiveRefWords && $0.header[23]==tag})
+            else {throw invalid}
+            if first.internalQuadReference {
+                guard QuadReference.accepts(s),history.frames.count<=QuadReference.buffer.limit,
+                      let totals=history.stream,totals.arms==1,totals.received==history.frames.count,
+                      totals.triggers==totals.received,totals.discarded==0,totals.overwritten==0,
+                      totals.restarts==0 else {throw invalid}
+                for (i,frame) in history.frames.enumerated() {
+                    guard frame.quad==nil,frame.ordinal==first.ordinal,frame.event?.run==0,
+                          frame.event?.number==i+1,frame.event?.record==i,frame.event?.missed==0 else {throw invalid}
+                }
+            }
+        }
         guard s.grouped else {
             guard history.frames.allSatisfy({$0.recordArm==nil}) else {throw invalid}
             return
@@ -168,7 +229,8 @@ enum RecordFile {
         guard let first=history.frames.first,let last=history.frames.last,
               history.frames.allSatisfy({$0.hit && $0.settings==first.settings && $0.scales==first.scales &&
                   $0.activeMV==first.activeMV && $0.rearmMV==first.rearmMV && $0.tableSHA256==first.tableSHA256 &&
-                  $0.bytes.count==first.settings.points*4}) else {throw invalid}
+                  $0.bytes.count==first.settings.points*4 && $0.quad==first.quad}),
+              first.quad?.matches(first.settings,digest:first.tableSHA256,ordinal:first.ordinal,scales:first.scales) ?? true else {throw invalid}
         let s=first.settings,setup=try Setup(s)
         try RecordStorage.prepare(at:root,bytes:history.frames.count*s.points*4)
         let tag=UUID().uuidString,fs=FileManager.default
@@ -197,12 +259,13 @@ enum RecordFile {
                 guard let timing=frame.timing else {throw invalid}
                 let record=Record(ordinal:frame.ordinal,segment:frame.segment,triggerSample:frame.zero,timing:timing,
                               header:frame.header,cycle:frame.cycle,event:frame.event,continuedTrigger:frame.continuedTrigger,arm:frame.recordArm)
-                if s.paged || s.grouped {guard try position(s,record)==frame.zero else {throw invalid}}
+                if s.paged || s.grouped || s.io.oneChannel != nil {guard try position(s,record)==frame.zero else {throw invalid}}
                 return record
             }
-            let info=Manifest(format:s.grouped ? groups:s.paged ? fullSlots:format,created:Date(),sampleRateHz:RecordStorage.sampleRate(s.io.divider),
-                layout:RecordStorage.layout(s.io.divider),setup:setup,scales:first.scales,activeMV:first.activeMV,
-                rearmMV:first.rearmMV,tableSHA256:first.tableSHA256,counters:history.stream,
+            let info=Manifest(format:Self.tag(s),created:Date(),sampleRateHz:rate(s),
+                layout:layout(s),setup:setup,scales:first.scales,activeMV:first.activeMV,
+                rearmMV:first.rearmMV,tableSHA256:first.tableSHA256,counters:history.stream,quad:first.quad,
+                internalReferenceHz:first.internalQuadReference ? QuadReference.nominalHz:nil,
                 sha256:RecordStorage.hex(hash.finalize()),records:list)
             let json=JSONEncoder()
             json.outputFormatting=[.sortedKeys]
@@ -244,10 +307,13 @@ enum RecordFile {
         }
         let info=try json.decode(Manifest.self,from:Data(contentsOf:regular(manifest,limit:32<<20)))
         let settings=try info.setup.settings(grouped:info.format==groups),size=settings.points*4
-        guard info.format==(settings.grouped ? groups:settings.paged ? fullSlots:format),info.scales.count==2,!info.records.isEmpty,
+        guard info.format==tag(settings),info.scales.count==2,!info.records.isEmpty,
+              info.quad?.matches(settings,digest:info.tableSHA256,ordinal:info.records[0].ordinal,scales:info.scales) ?? true,
+              quadScales(settings,info.scales,info.tableSHA256),info.quad?.qualified ?? true,
+              settings.io.oneChannel==nil || info.records.allSatisfy({$0.event != nil && $0.continuedTrigger==nil && $0.cycle==nil}),
               info.records.count<=(settings.grouped ? RecordGroupPlan.capacity(settings):RecordRing.Memory.mib2048.slots(settings.points)),
-              info.sampleRateHz==RecordStorage.sampleRate(settings.io.divider),
-              info.layout==RecordStorage.layout(settings.io.divider) else {throw invalid}
+              info.sampleRateHz==rate(settings),
+              info.layout==layout(settings) else {throw invalid}
         // Keep the verified samples independent of later edits or truncation
         // of the original file. A whole slot may exceed one read(2) call.
         let total=size*info.records.count
@@ -262,7 +328,7 @@ enum RecordFile {
             guard record.ordinal>0,record.ordinal<=Int(UInt32.max),record.header.count==settings.headerWords,(0..<settings.segments).contains(record.segment),
                   t.divisor==settings.io.divider,t.groupDenominator>0,(0..<t.groupDenominator).contains(t.groupNumerator)
             else {throw invalid}
-            if settings.paged || settings.grouped,i>0 {
+            if settings.paged || settings.grouped || settings.io.oneChannel != nil,i>0 {
                 let last=info.records[i-1]
                 guard let a=last.event,let b=record.event,b.number>a.number,
                       b.publishedUS>=a.publishedUS,record.header[14]==last.timing.referenceTicks,
@@ -276,18 +342,22 @@ enum RecordFile {
                 hash.update(data:part)
                 bytes.append(part)
             }
+            if settings.io.oneChannel != nil {try checkWords(bytes)}
             var frame=LiveRefFrame(settings:settings,ordinal:record.ordinal,scales:info.scales,activeMV:info.activeMV,
                 rearmMV:info.rearmMV,timing:t,header:record.header,bytes:bytes,
                 cycle:record.cycle,segment:record.segment,tableSHA256:info.tableSHA256)
             frame.event=record.event
             frame.recordArm=record.arm
+            frame.quad=info.quad
+            guard info.internalReferenceHz==(frame.internalQuadReference ? QuadReference.nominalHz:nil)
+            else {throw invalid}
             if let number=record.continuedTrigger {
                 guard let totals=info.counters,!settings.paged,RecordRing.supports(settings),
                       record.event==nil,number>0,number<=totals.triggers,
                       i==0 || info.records[i-1].ordinal<record.ordinal else {throw invalid}
                 frame.continuedTrigger=number
             } else if i>0 && info.records[i-1].continuedTrigger != nil {throw invalid}
-            if settings.grouped && !settings.paged {
+            if (settings.grouped || settings.io.oneChannel != nil) && !settings.paged {
                 guard frame.zero==(try position(settings,record)) else {throw invalid}
             }
             if settings.paged {
@@ -301,5 +371,55 @@ enum RecordFile {
         let history=try LiveRefHistory(saved:frames,counters:info.counters)
         try check(history)
         return history
+    }
+}
+
+extension QuadReference {
+    /// Keep at most four small reference records. The report can be encoded
+    /// independently. Neither measurement nor a successful fit writes a file.
+    struct Measurement:Sendable {
+        typealias Arm=(frames:[LiveRefFrame],counters:RecordRing.Counters)
+        private let first:Arm
+        private var rearm:Arm?
+        private(set) var survey:Survey
+        var count:Int {first.frames.count+(rearm?.frames.count ?? 0)}
+
+        init(_ s:LiveRefSettings,_ initial:Arm)throws {
+            survey=try Survey(s,frames:initial.frames)
+            first=initial
+        }
+        mutating func confirm(_ s:LiveRefSettings,_ next:Arm)throws {
+            try survey.confirm(s,frames:next.frames)
+            rearm=next
+        }
+
+        /// The original single-arm export remains a plain record folder.
+        /// Publish both arms together for a repeated check. Each subfolder
+        /// reopens on its own and carries the unmodified raw DMA columns.
+        func save(in root:URL)throws->URL {
+            guard count>0 else {throw RecordRing.invalid}
+            func write(_ arm:Arm,_ parent:URL)throws->URL {
+                var history=LiveRefHistory(capacity:buffer.limit,policy:.fill)
+                try history.append(arm.frames,arm.counters,seconds:Double(arm.counters.armedUS)*1e-6)
+                return try RecordFile.save(history,in:parent)
+            }
+            guard let rearm,!rearm.frames.isEmpty else {return try write(first,root)}
+            try RecordStorage.prepare(at:root,bytes:count*65536*4)
+            let fs=FileManager.default,tag=UUID().uuidString
+            let part=root.appendingPathComponent(".partial-\(tag)",isDirectory:true)
+            let name="Quad-\(survey.binding.label)-CH\(survey.input)-\(survey.bandwidthMHz)MHz-\(tag.prefix(8))"
+            let output=root.appendingPathComponent(name,isDirectory:true)
+            try fs.createDirectory(at:part,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+            do {
+                for (arm,name) in [(first,"first"),(rearm,"rearm")] {
+                    try fs.moveItem(at:write(arm,part),to:part.appendingPathComponent(name,isDirectory:true))
+                }
+                let json=JSONEncoder()
+                json.outputFormatting=[.sortedKeys,.prettyPrinted]
+                try json.encode(survey).write(to:part.appendingPathComponent("report.json"),options:.withoutOverwriting)
+                try fs.moveItem(at:part,to:output)
+                return output
+            } catch {try? fs.removeItem(at:part);throw error}
+        }
     }
 }

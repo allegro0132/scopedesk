@@ -57,7 +57,12 @@ extension Chassis {
             if let fault=FleetNative.failure(p) {return row(.fault,fault)}
             if p["ConfigStatus"]==1,p["FPGAProbe"]==1,p["FPGASignature"]==0,p["TopazStage"]==nil,
                !["Recheck","StartStage","AlignStage","SurveyFailure","CalReady","AnalogReady","RollingRound"]
-                .contains(where:{p[$0] != nil}) {return row(.cold,"")}
+                .contains(where:{p[$0] != nil}) {
+                var result=row(.cold,"")
+                result.canChooseHardwareBand=result.routeCapacity>0 && OneChannel.supported(p) &&
+                    p["OneRecordProtocol"]==Int(PXIeOneRecordProtocol)
+                return result
+            }
             if locked,FleetNative.prepared(card),SD200Target.passiveReady(p),
                let n=SD200Target.nextRollingRound(p,version:TopazClient.version),n<=65535 {
                 var result=row(.ready,"PXI_Clk10 · 1 Vpp · 20 MHz · DC · 1 MΩ")
@@ -77,6 +82,8 @@ extension Chassis {
                 result.recordGroups=result.recordDepths && p["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol)
                 result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
+                result.supportsOneRecord=result.liveRefAvailable && OneChannel.supportsRing(p)
+                result.supportsQuadReference=result.supportsOneRecord && p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol)
                 result.passiveSquare=result.liveRefAvailable && SD200Target.passivePFI(p)
                 result.liveRefPending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
                 result.supportsLiveIO2=result.liveRefAvailable && p["LiveIOProtocol"]==2
@@ -134,6 +141,10 @@ extension Chassis {
                 result.supportsStepPilot=result.supportsLivePilot && p["LiveStepPilotProtocol"]==PXIeLiveStepPilotProtocol
                 result.supportsClockCheck=result.livePhaseStep==0 && p["ClockInputProtocol"]==2 && preset.field==PXIeRollingFront
                 result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==2
+                result.supportsOneChannel=refFront && result.livePhaseStep==0 && OneChannel.supported(p)
+                result.supportsOneRecord=refFront && result.livePhaseStep==0 && OneChannel.supportsRing(p)
+                result.supportsQuadReference=result.supportsOneRecord && p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol)
+                if result.supportsOneRecord {result.recordMemory = .mib2048}
                 result.liveAvailable=live && result.livePhaseStep==0
                 result.manualRound=local
                 result.edgeAvailable=edge
@@ -229,7 +240,10 @@ enum FleetNative {
                 let prior=try role.target(before,cold:step == .load || step == .access)
                 guard !lease.cancelled(id),try Chassis.driverBinding(id.registryID)==id.serviceID,
                       self.failure(prior.probe)==nil else {throw SD200Plan.changed}
-                if step == .load {started=true}
+                if step == .load {
+                    QuadCalibrationCache.shared.invalidate(id)
+                    started=true
+                }
                 let accepted=try NativePrepare.perform(.init(role:role,step:step),id:identity,
                     before:before,program:program) {_,_ in}
                 let after=try role.target(Chassis.scan(),cold:false)
@@ -372,6 +386,7 @@ extension FleetNative {
         let reservation=try FleetReservation([id],shared:false)
         defer {withExtendedLifetime(reservation) {}}
         try TopazClient(module:id).retireModule(lease)
+        QuadCalibrationCache.shared.invalidate(id)
         let deadline=DispatchTime.now()+DispatchTimeInterval.seconds(8)
         while DispatchTime.now()<deadline {
             Thread.sleep(forTimeInterval:0.2)

@@ -14,7 +14,8 @@ enum RecordRing {
         s.batch && s.hold && !s.diagnostic && !s.traverse && !s.incompleteTest &&
             (s.grouped || (!s.dual && s.holdoff == .off && s.io.bus==nil)) &&
             s.quarter>0 && s.io.clockInput==nil &&
-            s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot && s.io.bandwidth==20
+            s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot &&
+            (s.io.oneChannel != nil ? s.io.divider==1 && s.io.key != .max:s.io.bandwidth==20)
     }
     static func supports(_ s:LiveRefSettings)->Bool {
         !s.grouped && passive(s) && PXIeRecordRingCapacity(UInt32(clamping:s.points)) != 0 && s.choice != nil
@@ -199,6 +200,8 @@ enum RecordRing {
     /// and the locked settings instead of trusting the driver's geometry.
     struct Decoder {
         let live:LiveRefDecoder
+        private let quad:QuadCalibration?
+        private let reference:Bool
         let ordinal:Int
         let ticket:UInt64
         let buffer:Buffer
@@ -211,13 +214,17 @@ enum RecordRing {
         private(set) var lastReference:UInt64
         private var overwritten=0,run = -1,opened=false,publishedUS:UInt64=0
 
-        init(_ decoder:LiveRefDecoder,ordinal:Int,prior:UInt64,buffer:Buffer = .circular,base:Counters=Counters()) throws {
+        init(_ decoder:LiveRefDecoder,ordinal:Int,prior:UInt64,buffer:Buffer = .circular,base:Counters=Counters(),reference:Bool=false) throws {
             let points=UInt32(clamping:decoder.settings.points)
             let s=decoder.settings
             guard RecordRing.supports(s) || (s.grouped && s.choice != nil &&
                     buffer==Buffer(policy:.fill,limit:s.armRecords)),ordinal>0,prior<1<<61,
                   let total=buffer.total(decoder.settings.points) else {throw RecordRing.invalid}
+            guard !reference || (QuadReference.accepts(s) && buffer==QuadReference.buffer && base==Counters())
+            else {throw RecordRing.invalid}
             live=decoder
+            self.reference=reference
+            quad=reference ? nil:QuadCalibrationCache.shared.snapshot(decoder,ordinal:ordinal)
             self.ordinal=ordinal
             self.prior=prior
             self.base=base
@@ -236,6 +243,8 @@ enum RecordRing {
                   h.registry==s.id.registryID,h.ticket==ticket,h.points==s.points,h.capacity==capacity,
                   !s.grouped || (h.group.version==PXIeRecordGroupProtocol && Int(h.group.ordinal)==ordinal &&
                     h.group.role==(io.bus?.rawValue ?? 0) && h.group.io==io.key && UInt64(h.group.holdoffTicks)==s.comparatorTicks),
+                  h.converterKey==(io.oneChannel==nil ? 0:io.key),
+                  h.referenceTag==(reference ? UInt32(PXIeQuadReferenceTag):0),
                   h.boardSlots==slots,h.boardSpan==span,h.divider==io.divider,
                   h.depthProtocol==(s.paged ? UInt32(PXIeRecordRingDepthProtocol):0),
                   UInt64(h.leadHigh)<<32 | UInt64(h.leadTicks)==UInt64(s.leadTicks),
@@ -330,7 +339,8 @@ enum RecordRing {
                 assembling=nil
             } else {
                 guard x.bytes==s.points*4,x.page==0,x.pages==0,x.seek==0,x.overlap==0,x.written==0,
-                      timing.referenceGroup>=s.visibleBefore/2 else {throw bad}
+                      timing.referenceGroup>=s.visibleBefore/2,
+                      s.io.oneChannel==nil || PXIeRecordRingCodes(source,x.bytes) != 0 else {throw bad}
                 let first=timing.referenceGroup-s.visibleBefore/2,begin=first/16*128,size=s.transferGroups*8
                 guard let reads=parts(begin,size,written),x.skipGroups==first%16,
                       (x.flags&UInt32(PXIeRecordRingWrapped) != 0)==(reads==2) else {throw bad}
@@ -360,7 +370,11 @@ enum RecordRing {
             header[1]=s.id.registryID
             header[2]=ticket
             header[3]=UInt64(s.points/2)|UInt64(transfers)<<32
-            if s.paged || s.grouped {header[22]=UInt64(written)}
+            if s.io.oneChannel != nil {
+                header[21]=UInt64(s.io.key)
+                header[23]=reference ? UInt64(PXIeQuadReferenceTag):0
+            }
+            if s.paged || s.grouped || s.io.oneChannel != nil {header[22]=UInt64(written)}
             header[14]=lastReference
             header[15]=ref
             for i in 0..<5 {header[16+i]=words[i]}
@@ -376,7 +390,8 @@ enum RecordRing {
                                    timing:timing,header:header,bytes:bytes)
             frame.tableSHA256=live.tableSHA256
             frame.event=event
-            frame.slotZero=zero
+            frame.quad=quad
+            frame.slotZero=zero.map {$0*Double(s.density)}
             if zero != nil {frame.slotIdentity=UUID()}
             return frame
         }
@@ -463,7 +478,15 @@ enum RecordRing {
                 }
                 if joined,Int(PXIeRecordRingProduced(header))==decoder.packets {break}
             }
-            let (summary,final)=try decoder.finish(job.finish(),stopRequested:PXIeLiveRefCancelled(control) != 0)
+            let words=try job.finish()
+            if let one=decoder.live.settings.io.oneChannel,OneChannel.isRefusal(words) {
+                guard !opened,decoder.packets==0,PXIeRecordRingConsumed(host)==0,
+                      PXIeRecordRingPhase(header)==PXIeRecordRingIdle.rawValue,
+                      PXIeRecordRingProduced(header)==0 else {throw invalid}
+                _=try one.refusal(words,id:decoder.live.settings.id,key:decoder.live.settings.io.key)
+                throw OneChannel.Unarmed(words:words)
+            }
+            let (summary,final)=try decoder.finish(words,stopRequested:PXIeLiveRefCancelled(control) != 0)
             if try !receive([],final) {again=false}
             return (summary,final,again && summary.end != .cancelled && summary.end != .full)
         } catch {

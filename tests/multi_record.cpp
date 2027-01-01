@@ -1,4 +1,6 @@
 #include "multi_bus.hpp"
+#include "passive_bus.hpp"
+#include "../Driver/Tomic/TomicOneChannel.hpp"
 #include <cstdio>
 #include <cmath>
 #include <fstream>
@@ -18,6 +20,7 @@ struct Setup {
     lr::Choice choice(uint32_t ordinal) const {
         lr::Choice c{ordinal,pxieInputSetpoint(1000,int(level),input,rising,PXIeStampAPI),tiles,false,true,true,false,quarter};
         c.io=io;
+        c.oneRecord=c.oneInput()!=0;
         c.divider=divider;
         c.permille=permille;
         c.dual=dual;
@@ -28,6 +31,28 @@ struct Setup {
     }
 };
 
+// one_channel.cpp exercises the full converter and SPI transaction list.
+// Substitute only that list here. PCI state, DMA preflight, the live
+// session and both guard transitions run on the same virtual device.
+struct SimAlignment {
+    bool run(MultiBus *pci,uint8_t bar,topaz::oneChannel::ModeTimer<MultiBus> &t,
+             uint32_t *up,topaz::oneChannel::Alignment &a) {
+        assert(&pci->live==up && *up && bar==7 && pci->quiet());
+        // A fresh controller or an early STOP still has the power-on
+        // receiver code 2. Once touched it must be back at 0x4000.
+        if (pci->commands) assert(pci->frontReleased());
+        else assert(pci->reg0(0x20a58)==2 && pci->source==0x80);
+        const auto mode=t.converterMode();
+        assert(mode==4 ? pci->converter==8 || pci->converter==10:
+                         pci->converter==4 && (mode==8 || mode==10));
+        t.delayUS(910000);
+        a.writes=PXIeAlignFixedWrites+200;a.pattern=4;a.trim=236;a.verified=15;
+        a.lanes=0x02020202;a.stage=4;
+        pci->converter=mode;
+        return true;
+    }
+};
+
 struct Run {
     MultiBus bus;
     std::vector<uint64_t> memory=std::vector<uint64_t>(PXIeRecordRingBytes/8,0x5a5a5a5a5a5a5a5aull);
@@ -35,6 +60,7 @@ struct Run {
     std::unique_ptr<multi::Report> out=std::make_unique<multi::Report>();
     Setup setup{};
     lr::Choice choice{};
+    topaz::oneChannel::Report adc{};
     PXIeTomicTDC tdc{80,180};
     // Host behaviour.
     uint32_t taken=0,packets=0,stopAfter=20,partial=0,aborted=0;
@@ -42,7 +68,7 @@ struct Run {
     uint64_t hostEveryUS=400,nextHost=0,stopAtUS=UINT64_MAX,stallFrom=UINT64_MAX,stallTo=0;
     std::function<void(const PXIeRecordRingReceipt&,const uint8_t*)> log;
     bool beats=true,badAck=false,stopInTail=false;
-    bool closePeer=true,grantFixture=true,supplyREF=true;
+    bool closePeer=true,grantFixture=true,supplyREF=true,reference=false;
     uint64_t stopAfterArm=UINT64_MAX;
     unsigned malform=0;
     uint32_t packetStop=UINT32_MAX;
@@ -71,7 +97,7 @@ struct Run {
 
     explicit Run(Setup s,uint32_t ordinal=1):setup(s),choice(s.choice(ordinal)) {
         multi::Geometry g;
-        assert((choice.passiveInput() || choice.groupInput()) && g.make(choice));
+        assert((choice.recordInput() || choice.groupInput()) && g.make(choice));
         bus.divider=s.divider;
         bus.fullSlot=choice.resident;
         total=g.board.total;
@@ -196,10 +222,38 @@ struct Run {
         multi::Session<MultiBus,MultiBus,MultiBus::Backend,MultiBus::Backend>
             session(&bus,7,bus,&bus.live,*out,waves,stamps,ring(),control());
         // Only a circular run can be shortened from outside.
-        session.run(&cal,nullptr,choice,book,rolling,entry,policy==PXIeRecordRingFill ? uint32_t(PXIeRecordRingRun):total,bus.permitFixture);
+        analog::Sweep front{};
+        const bool wide=choice.oneRecord && pxieLiveIOBand(choice.io)!=20;
+        if (wide) front=frontCheck(cal,1000,pxieLiveIOBand(choice.io));
+        auto body=[&] {
+            session.run(&cal,wide ? &front:nullptr,choice,book,rolling,entry,
+                policy==PXIeRecordRingFill ? uint32_t(PXIeRecordRingRun):total,bus.permitFixture,reference);
+        };
+        if (!choice.oneRecord) body();
+        else {
+            adc.key=choice.io;
+            topaz::oneChannel::Scope<MultiBus,MultiBus,SimAlignment> gate{&bus,7,bus,&bus.live,adc,{}};
+            const bool ok=gate.acquire([&](uint32_t mode) {
+                assert(mode==bus.converter && mode==pxieLiveOneMode(choice.io));
+                body();
+                adc.unsafe=!out->restored();
+                adc.stoppedBeforeArm=out->stoppedBeforeArm();
+                return !adc.unsafe;
+            },true);
+            if (!ok && !adc.unsafe) {
+                explain();
+                std::fprintf(stderr,"mode fault %u at %x led to %x%c",unsigned(adc.fault),adc.at,adc.last,10);
+            }
+            assert(adc.entered && adc.streaming && ok==out->restored());
+            assert(ok ? adc.captured() && bus.converter==4 && adc.elapsed-adc.captureUS>=1820000:
+                        !adc.clean() && adc.leave.stage==0 && bus.converter!=4);
+        }
         bus.host=nullptr;
         if (header()->signature!=PXIeRecordRingSignature) explain();
         assert(header()->signature==PXIeRecordRingSignature);
+        assert(header()->converterKey==(choice.oneRecord ? choice.io:0));
+        assert(header()->referenceTag==(reference ? uint32_t(PXIeQuadReferenceTag):0));
+        if (!reference) assert(std::none_of(bus.sourceLog.begin(),bus.sourceLog.end(),[](auto v){return v>=0xe0;}));
         if (bus.live && !bus.gone) while (packets!=PXIeRecordRingProduced(header())) take(packets++);
         assert(out->finished);
         if (out->retained) for (auto *m:bus.maps) m->prepared=false; // kept by the driver object
@@ -383,7 +437,12 @@ static AnalogCal calibration() {
 
 // Header, receipts, samples and reply exactly as the driver leaves them, in
 // the order of publication. The Swift test plays them back through a ring.
-static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false) {
+static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false,unsigned quadBand=0) {
+    const bool quad=quadBand!=0;
+    if (quad) {
+        cal=withBands(cal);
+        oneChannelRows(cal);
+    }
     cal.elapsed=7011;
     std::ofstream file(path,std::ios::binary);
     const auto write=[&](const auto &x) {file.write(reinterpret_cast<const char*>(&x),sizeof x);};
@@ -438,15 +497,39 @@ static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false) {
         selected.push_back({rx,80000,0,400,0,true,2});
         selected.push_back({tx,80000,0,400,0,true,2});
     }
+    if (quad) {
+        selected.clear();
+        // Each calibration must survive a complete exit and re-entry.
+        // Emit both reference arms before ordinary mixed-depth captures.
+        for (unsigned input:{0u,1u}) {
+            Setup s;
+            s.tiles=16;s.level=50;s.input=input;s.io=pxieLiveOneKey(input,quadBand);
+            for (int arm=0;arm<2;++arm) selected.push_back({s,2000,0,400,0,true,2});
+        }
+        for (unsigned input:{0u,1u}) for (auto s:{c,compact,full,pair}) {
+            s.io=pxieLiveOneKey(input,quadBand);
+            s.input=1-input;
+            selected.push_back({s,2000,0,400,0,true,2});
+        }
+    }
     write(uint64_t(selected.size()));
     uint32_t ordinal=7;
     uint64_t peerReady=0;
+    lr::Journal previous{};
     for (const auto &x:selected) {
         Run r(x.s,ordinal);
+        r.reference=quad && x.s.level==50;
         lr::Journal book{};
         book.ordinal=ordinal-1;
         book.lastReference=x.prior;
         if (x.prior) book.lastTrailTicks=1553;
+        if (quad && ordinal>7) {
+            book=previous;
+            r.bus.warm=true;
+            r.bus.retainedRaw=book.stopped.raw;
+            r.bus.ns+=uint64_t(ordinal-7)*1000000000;
+        }
+        const auto prior=book.lastReference;
         r.bus.periodUS=x.period;
         r.bus.periodic=r.bus.role!=0;
         if (r.bus.role==2) r.entry++;
@@ -469,11 +552,12 @@ static void fixture(AnalogCal cal,const char *path,bool scopeOnly=false) {
         r.finished(x.fills && !x.records ? End::full:End::cancelled);
         const bool committed=multi::commit(book,r.choice,*r.out);
         assert(committed && r.totals().published==r.taken && r.taken);
+        if (quad) previous=book;
         uint64_t reply[PXIeRecordRingWords]{};
         if (r.bus.role==2) peerReady=r.header()->group.readyUS;
         multi::encode(*r.out,r.entry,r.choice.token(),reply);
         const uint64_t about[]={x.s.tiles,x.s.quarter,x.s.divider,x.s.level,x.s.input,x.s.rising,x.s.io,
-            ordinal,x.prior,r.taken,r.policy,r.limit,x.s.permille,r.packets,x.s.points,x.s.dual,x.s.holdoff};
+            ordinal,prior,r.taken,r.policy,r.limit,x.s.permille,r.packets,x.s.points,x.s.dual,x.s.holdoff};
         write(about);write(reply);
         file.write(reinterpret_cast<const char*>(r.ring()),PXIeRecordRingReceiptOffset);
         file.write(reinterpret_cast<const char*>(samples.data()),std::streamsize(samples.size()));
@@ -870,13 +954,147 @@ static void groups(const AnalogCal &cal) {
     std::printf("Multi-record: %u finite groups, both pulse routes and all holdoffs passed\n",tested);
 }
 
+static void references(const AnalogCal &cal) {
+    for (unsigned input:{0u,1u}) for (unsigned band:{20u,175u,300u}) {
+        Setup s;
+        s.tiles=16;s.level=50;s.input=input;s.io=pxieLiveOneKey(input,band);
+        auto approved=[](const lr::Choice &c) {return multi::referenceAllowed(c,PXIeRecordRingFill,2);};
+        auto c=s.choice(1);
+        assert(approved(c) && !multi::referenceAllowed(c,PXIeRecordRingCircular,0));
+        for (unsigned n:{0u,1u,3u,4u,256u}) assert(!multi::referenceAllowed(c,PXIeRecordRingFill,n));
+        for (unsigned k=0;k<9;++k) {
+            auto bad=c;
+            if (k==0) bad.io=pxieLiveOneKey(1-input,20);
+            if (k==1) bad.tiles=4;
+            if (k==2) bad.quarter=3;
+            if (k==3) bad.resident=true;
+            if (k==4) bad.key^=0x400u;
+            if (k==5) bad.dual=bad.compactGroup=true;
+            if (k==6) bad.oneRecord=false;
+            if (k==7) bad.io=0;
+            if (k==8) bad.key=pxieInputSetpoint(1000,50,input,0,PXIeStampAPI);
+            assert(!approved(bad));
+        }
+        for (unsigned pass=0;pass<4;++pass) {
+            Run r(s);
+            r.reference=true;r.fill(2);
+            r.bus.periodUS=1000;
+            r.bus.triggers=pass==0 || pass==3;
+            if (pass==2) r.stopAfterArm=20000;
+            if (pass==3) r.bus.bad=MultiBus::wrongSync;
+            r.run(cal);
+            if (pass==3) r.failed(Reason::plan);
+            else r.finished(pass ? End::cancelled:End::full);
+            const std::vector<uint32_t> path{0xe0u,0xe0u,0xe0u,0xe1u+input,0xa0u,0x80u};
+            assert(r.bus.sourceLog==path && r.out->referenceSelected && r.out->referenceReleased);
+            if (pass==0) assert(r.taken==2);
+            if (pass==1 || pass==2) {
+                const auto elapsed=r.bus.nowUS()-r.adc.leave.elapsed-r.out->referenceAt;
+                assert(!r.taken && elapsed<PXIeQuadReferenceUS+100000);
+                assert((pass==1)==(elapsed>=PXIeQuadReferenceUS));
+            }
+        }
+        Run early(s);
+        early.reference=true;early.fill(2);
+        PXIeLiveRefCancel(early.control());
+        early.run(cal);
+        assert(early.adc.captured() && early.adc.stoppedBeforeArm && !early.adc.captureUS);
+        assert(early.out->ok() && early.out->end==End::cancelled && !early.out->referenceSelected &&
+            !early.out->referenceReleased && early.bus.sourceLog.empty());
+    }
+    std::puts("Quad reference: explicit selector only, fixed record plan, both paths, timeout, cancel and fault restoration passed");
+}
+
+static void oneRecords(AnalogCal cal,bool all=false) {
+    cal=withBands(cal);
+    oneChannelRows(cal);
+    references(cal);
+    unsigned cases=0;
+    for (unsigned input:{0u,1u}) for (unsigned mhz:{20u,175u,300u}) {
+        for (unsigned k=0;k<16;++k) for (bool dual:{false,true}) {
+            Setup s;
+            s.input=1-input; // comparator and ADC source are independent
+            s.io=pxieLiveOneKey(input,mhz);
+            s.dual=dual;s.holdoff=dual ? 1+k%3:0;
+            s.quarter=k%2 ? PXIeFreePosition:2;
+            s.permille=k%2 ? 317:0;
+            s.tiles=k<3 ? 1u<<(k*2):4;
+            s.points=k<3 ? 0:k==14 ? uint32_t(PXIeRecordMaxPoints):k==15 ? uint32_t(PXIeRecordPairPoints):1u<<(k+15);
+            auto c=s.choice(1);
+            lr::Choice d{};
+            multi::Geometry g;
+            assert(c.recordInput() && !c.passiveInput() && c.groupInput()==dual);
+            assert(!lr::Journal{}.select(c.token(),false,d,c.route(),s.points));
+            assert(lr::Journal{}.select(c.token(),false,d,c.route(),s.points,true));
+            assert(d.oneRecord && d.io==s.io && d.presetKey()==c.presetKey() && d.dual==dual);
+            assert(g.make(d) && g.grouped==dual);
+            d.divider=2;
+            assert(!d.valid());
+            ++cases;
+            if (k>3 && !all) continue;
+            Run r(s);
+            r.bus.periodUS=1000;
+            // Limit the extended check to the largest record or pair
+            // that fits in one arm. Full-slot reads are verified in
+            // take() without keeping a second 2 GiB copy in RAM.
+            const unsigned requested=dual ? g.board.total:(k>3 ? 1:3);
+            if (!dual) r.fill(requested);
+            r.run(cal);r.finished(End::full);
+            assert(r.taken==requested && r.header()->converterKey==s.io);
+            if (k>3) {
+                assert(r.witnesses==r.taken && !r.partial && !r.totals().discarded);
+                std::printf("quad CH%u, %u MHz, %u samples, %u record(s), %u packets verified%c",
+                    input,mhz,g.points*2,r.taken,r.packets,10);
+                std::fflush(stdout);
+            }
+        }
+        if (mhz==20) {
+            Setup s;
+            s.io=pxieLiveOneKey(input,20);
+            Run live(s);
+            live.stopAfter=16;live.stopAction=PXIeRecordRingKeepClosed;
+            live.run(cal);live.finished();
+            assert(live.taken>=16 && !live.totals().discarded);
+            // Never change the ADC while a DMA stop, PCI restore or board
+            // cleanup is unproven. An unsafe DMA path also retains pages.
+            // Neutral-count failure alone follows successful unmapping
+            // prerequisites but still forbids a converter transition.
+            for (const auto &fault : {
+                std::make_pair(MultiBus::noMasterOff,Reason::master),
+                std::make_pair(MultiBus::noModeBack,Reason::revert),
+                std::make_pair(MultiBus::neutralCount,Reason::neutral)}) {
+                Run failed(s);
+                failed.bus.bad=fault.first;
+                failed.fill(1);
+                failed.run(cal);
+                failed.failed(fault.second,false);
+                assert(failed.adc.unsafe && !failed.adc.leave.stage);
+                assert(failed.out->retained==(fault.first!=MultiBus::neutralCount));
+                if (!failed.out->retained)
+                    assert(!(failed.bus.cmd&6) && (failed.out->flags&multi::Report::unmapped));
+            }
+        }
+    }
+    std::printf("One-channel Multi-Record: %u plans, compact/full DMA, dual, fill and circular STOP passed\n",cases);
+}
+
 int main(int argc,char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--compare")) return compare() ? 0:1;
     const auto cal=calibration();
+    if ((argc==3 || argc==4) && !std::strcmp(argv[1],"--quad-fixture")) {
+        const unsigned band=argc==3 || !std::strcmp(argv[3],"20") ? 20:
+                            !std::strcmp(argv[3],"175") ? 175:!std::strcmp(argv[3],"300") ? 300:0;
+        if (!band) return 2;
+        fixture(cal,argv[2],false,band);
+        return 0;
+    }
     if (argc==3 && !std::strcmp(argv[1],"--scope-fixture")) {
         fixture(cal,argv[2],true);
         return 0;
     }
+    const bool quadFull=argc==2 && !std::strcmp(argv[1],"--quad-full");
+    oneRecords(cal,quadFull);
+    if (quadFull || (argc==2 && !std::strcmp(argv[1],"--one"))) return 0;
     groups(cal);
     if (argc==2 && !std::strcmp(argv[1],"--groups")) return 0;
     if (argc==2 && !std::strcmp(argv[1],"--full")) {fullSlots(cal,true);return 0;}

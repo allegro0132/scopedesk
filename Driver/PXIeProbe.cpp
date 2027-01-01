@@ -234,6 +234,9 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIePreparedRateProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassivePFIProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassivePFIAfterRef", attachment.entry ? 1 : 0) ||
+            !put(props, "PXIeOneChannelProtocol", attachment.entry ? PXIeLiveOneProtocol : 0) ||
+            !put(props, "PXIeQuadReferenceProtocol", attachment.entry ? PXIeQuadReferenceProtocol : 0) ||
+            !put(props, "PXIeOneRecordProtocol", attachment.entry ? PXIeOneRecordProtocol : 0) ||
             !put(props, "PXIeIdleTemperatureProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIePassiveLiveProtocol", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeLiveRefProtocol", attachment.entry ? PXIeLiveRefVersion : 0) ||

@@ -154,7 +154,7 @@ struct DeskRecordSelector:View {
 
 /// History has its own viewport. Navigating it never edits the analysis window.
 struct HistoryMotion {
-    mutating func track(_ event:NSEvent,_ point:CGPoint,_ size:CGSize,points:Int,view:RollingMemory.View?,automatic:Bool)->Bool {
+    mutating func track(_ event:NSEvent,_ point:CGPoint,_ size:CGSize,points:Int,view:RollingMemory.View?,automatic:Bool,sampledInput:Int?=nil)->Bool {
         guard let view=view else {return false}
         let anchor=point.x/size.width
         switch event.type {
@@ -168,7 +168,7 @@ struct HistoryMotion {
             let momentum = !event.momentumPhase.isEmpty
             scroll(points,view:view,automatic:automatic,location:point,size:size,dx:event.scrollingDeltaX,
                           dy:event.isDirectionInvertedFromDevice ? -event.scrollingDeltaY:event.scrollingDeltaY,
-                          began:event.phase.contains(.began) || (event.phase.isEmpty && !momentum),momentum:momentum)
+                          began:event.phase.contains(.began) || (event.phase.isEmpty && !momentum),momentum:momentum,sampledInput:sampledInput)
         default:return false
         }
         return true
@@ -203,13 +203,13 @@ struct HistoryMotion {
         if ended {pinch=nil}
     }
     mutating func scroll(_ points:Int,view:RollingMemory.View,automatic:Bool,location:CGPoint,size:CGSize,
-                         dx:Double,dy:Double,began:Bool,momentum:Bool) {
+                         dx:Double,dy:Double,began:Bool,momentum:Bool,sampledInput:Int?=nil) {
         if began {pan=ScopePan();axis=nil}
         guard dx != 0 || dy != 0 else {return}
         if axis==nil {
             guard !momentum else {return}
             let count=view.other==nil ? 2:4
-            let lane=min(count-1,max(0,Int(location.y/size.height*Double(count))))
+            let lane=sampledInput ?? min(count-1,max(0,Int(location.y/size.height*Double(count))))
             axis=abs(dx)>abs(dy) ? .time:.channel(lane)
         }
         switch axis {
@@ -242,6 +242,7 @@ struct DeskRecordHistory:View {
         let view:RollingMemory.View
         let scales:[CenteredLevels.Scale]
         let card,peer:String
+        let sampledInput:Int?
     }
     @ObservedObject var rx:DeskLiveReceiver
     let navigation:AnyView
@@ -272,7 +273,7 @@ struct DeskRecordHistory:View {
     private func reset() {motion=HistoryMotion()}
 
     private func track(_ event:NSEvent,_ point:CGPoint,_ size:CGSize)->Bool {
-        motion.track(event,point,size,points:rx.recordShape.points,view:wave?.view,automatic:automatic)
+        motion.track(event,point,size,points:rx.recordShape.points,view:wave?.view,automatic:automatic,sampledInput:wave?.sampledInput)
     }
 
     private func load(_ request:Request) async {
@@ -284,7 +285,7 @@ struct DeskRecordHistory:View {
             let view=try await sampler.read(frame,deep:deep,other:other,range:request.range)
             guard !Task.isCancelled else {return}
             wave=Wave(view:view,scales:frame.scales+(other?.scales ?? []),card:Self.name(frame.settings.id),
-                      peer:other.map {Self.name($0.settings.id)} ?? "")
+                      peer:other.map {Self.name($0.settings.id)} ?? "",sampledInput:frame.settings.io.oneChannel?.input)
             failure=nil
         } catch {if !Task.isCancelled {failure=error.scopeDescription}}
     }
@@ -355,7 +356,8 @@ struct DeskRecordHistory:View {
                                  marker:linked || wave==nil || selection.isEmpty ? nil:start...end,
                                  choose:{fraction in
                                      rx.moveWindow(to:(Double(shown.lowerBound)+fraction*Double(shown.count))/Double(shape.points))
-                                 },peer:wave?.peer ?? "B",vertical:motion.vertical,selectable:!linked && wave != nil)
+                                 },peer:wave?.peer ?? "B",vertical:motion.vertical,selectable:!linked && wave != nil,
+                                 sampledInput:wave?.sampledInput)
                         .background(PlotTrackpad(history:track))
                         .frame(minHeight:224)
                     times

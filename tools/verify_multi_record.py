@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline verification of ScopeDesk.Records.2 and grouped .3. No driver, NI software or NumPy."""
+"""Offline verification of ScopeDesk.Records.2, grouped .3 and single-input .4. No driver, NI software or NumPy."""
 import argparse
 import hashlib
 import json
@@ -17,7 +17,102 @@ def require(ok, label):
         raise ValueError(label)
 
 
-def coordinate(record, n, pre, divider, coarse):
+def quad_key(s):
+    ch = s['sampledInput']
+    band = s.get('bandMHz', 20)
+    require(type(ch) is int and ch in (0, 1) and type(band) is int and band in (20, 175, 300) and
+            s['divider'] == 1 and 'bus' not in s and s['source'] == 0 and not s['reject'] and
+            type(s['input']) is int and s['input'] in (0, 1) and type(s['steps']) is int and
+            -100 <= s['steps'] <= 100 and type(s['rising']) is bool, 'ADC selection')
+    return 0xd0050000 | {20: 0, 175: 0x4000, 300: 0x8000}[band] | ch
+
+
+def quad_ticket(s, ordinal):
+    # Rebuild the complete comparator selector from the 1 Vpp setup.
+    # A quad arm cannot take a dual-input comparator correction.
+    require(type(ordinal) is int and 0 < ordinal < 0xffffffff and 'correction' not in s and
+            s['hysteresis'] in range(4), 'quad ordinal or comparator')
+    step = s['steps']
+    n = abs(step)
+    side = s['input'] | (not s['rising']) << 1 | (step < 0) << 2
+    if n % 2:
+        key = 0xe000 | n << 3 | side
+    elif n < 40:
+        key = 512 + n*4 + side
+    elif not n % 20:
+        key = 1 + (n//20-2)*8 + side
+    else:
+        key = 256 + (n-40)*4 + side
+    preset = s['holdoff']
+    tag = 0x59 if not s['dual'] else (0x5a if not preset else 0x60 + 4*(preset-1))
+    tiles = 4 if s['points'] > 65536 else s['points']//4096
+    quarter = {250: 1, 500: 2, 750: 3}.get(s['position'], 4)
+    return (tag << 56 | (3+quarter) << 53 | tiles << 48 | ordinal << 16 | s['hysteresis'] << 10 | key)
+
+
+def check_quad(meta):
+    s = meta['setup']
+    ch = s['sampledInput']
+    key = quad_key(s)
+    require(meta['layout'] == f'CH{ch} int16 LE, signed 10-bit << 6, raw DMA columns 0 1 2 3'
+            and meta['sampleRateHz'] == 5_000_000_000, 'single-input DMA layout or sample rate')
+    require(len(meta['scales']) == 2 and meta['scales'][ch]['columns'] == [0, 2, 1, 3] and
+            all(row['input'] == k and 0 < row['mvPerCode'] < 10 and 24576 <= row['offsetDAC'] <= 40960
+                and abs(row['zeroMV']) < 500 for k, row in enumerate(meta['scales'])), 'input scale')
+    require(len(meta['tableSHA256']) == 64 and all(c in '0123456789abcdef' for c in meta['tableSHA256']),
+            'factory table identifier')
+    internal = 'internalReferenceHz' in meta
+    if internal:
+        totals = meta['counters']
+        require(meta['internalReferenceHz'] == 193_700_000 and 'quad' not in meta and
+                s['points'] == 65536 and not s['dual'] and not s['holdoff'] and
+                s['rising'] and s['position'] == 500 and s['steps'] == 50 and s['input'] == ch and
+                1 <= len(meta['records']) <= 2 and totals['arms'] == 1 and not totals['restarts'] and
+                not totals['discarded'] and not totals['overwritten'] and
+                totals['triggers'] == totals['received'] == len(meta['records']), 'internal reference')
+        for i, rec in enumerate(meta['records']):
+            e = rec['event']
+            require(e['run'] == e['missed'] == 0 and e['record'] == i and e['number'] == i+1 and
+                    rec['ordinal'] == meta['records'][0]['ordinal'], 'internal reference sequence')
+    if 'quad' in meta:
+        check_calibration(meta, meta['quad'])
+    return key
+
+
+def check_calibration(meta, p, *, reference=False):
+    """A saved fit must match the measuring arm or predate a corrected waveform."""
+    s = meta['setup']
+    ch, key = s['sampledInput'], quad_key(s)
+    scale = meta['scales'][ch]
+    require(p['binding'] == s['id'] and p['key'] == key and p['digest'] == meta['tableSHA256'] and
+            p['scale'] == scale and
+            type(p['ordinal']) is int and 0 < p['ordinal'] < 0xffffffff-2 and
+            abs(p['zeroCode']) < 128 and p['zeroCode'] == -scale['zeroMV']/scale['mvPerCode'],
+            'quad calibration binding')
+    r = p['result']
+    fit = r['fit']
+    require(all(type(c) is int for c in fit['order']) and sorted(fit['order']) == [0, 1, 2, 3] and
+            all(len(fit[k]) == 4 for k in ('gain', 'offsetCode', 'skewPS')) and
+            all(0.85 <= x <= 1.18 for x in fit['gain']) and abs(math.prod(fit['gain'])-1) < 1e-6 and
+            all(abs(x) <= 24 for x in fit['offsetCode']) and
+            all(abs(x) <= 55 for x in fit['skewPS']) and abs(sum(fit['skewPS'])) < 1e-5, 'quad coefficients')
+    proof = p['confirmation']
+    ordinal = meta['records'][0]['ordinal']
+    require(p['ordinal'] == ordinal if reference else proof['ordinal'] < ordinal, 'calibration arm')
+    require(type(proof['ordinal']) is int and proof['ordinal'] == p['ordinal'] + 1 and
+            len(proof['checks']) == 3 and abs(r['trainingHz']-193.7e6) <= 3e6, 'rearm proof')
+    for j, result in enumerate([r, *proof['checks']]):
+        require(result['fit'] == fit and result['trainingHz'] == r['trainingHz'] and
+                result['groupsPerSet'] == (32768 if j else 16384) and
+                abs(result['validationHz']-193.7e6) <= 3e6 and
+                abs(r['trainingHz']-result['validationHz']) <= max(10000, r['trainingHz']*1e-4) and
+                -240 <= result['beforeDBc'] <= 0 and
+                -240 <= result['afterDBc'] <= max(-58, result['beforeDBc']-6) and
+                0 <= result['maxGainError'] <= .004 and 0 <= result['maxOffsetCode'] <= .6 and
+                0 <= result['maxSkewPS'] <= 3, 'quad validation')
+
+
+def coordinate(record, n, pre, divider, coarse, density=1):
     """Recover time zero from START, REF, SYNC, TDC and STOP, including odd STOPs."""
     h, t = record['header'], record['timing']
     require(len(h) == 32 and h[0] == 0x14D524543 and
@@ -58,7 +153,7 @@ def coordinate(record, n, pre, divider, coarse):
     require(0 <= earliest <= first and first + n + 64 <= blocks * 16, 'slot guards')
     zero = (2 * group - first) + 2 * rem / unit
     require(0 <= zero < n and abs(zero - pre) < 2 and
-            math.isclose(zero, record['triggerSample'], rel_tol=0, abs_tol=1e-7), 'sample coordinate')
+            math.isclose(zero*density, record['triggerSample'], rel_tol=0, abs_tol=1e-7), 'sample coordinate')
     return zero, blocks % 2
 
 
@@ -118,6 +213,8 @@ def check_arm(record, s, index, physical, previous):
     ticks = (0, 390625, 781250, 1562500, 3125000)[preset]
     flags = (0x1002 if s['source'] == 4 else s['source']) | (s['reject'] << 2)
     io = ((0x51600000 if flags else 0), 0x53ac0000, 0x53ca0000)[role] | flags
+    if 'sampledInput' in s:
+        io = quad_key(s)
     tag = 0x59 if not s['dual'] else (0x5a if not preset else 0x60 + 4*(preset-1))
     quarter = {250: 1, 500: 2, 750: 3}.get(s['position'], 4)
     require(h[2] >> 56 == tag and (h[2] >> 53) & 7 == 3+quarter and
@@ -161,21 +258,27 @@ def verify(folder, square=False, receiver=False):
     records = meta['records']
     role, segments = s.get('bus', 0), (2 if s['dual'] else 1)
     grouped = bool(role or s['dual'])
+    quad = 'sampledInput' in s
+    density = 2 if quad else 1
     slots = {4096: 8192, 16384: 8192, 65536: 2048}.get(n, 2**29 // (n + 288))
     physical = 2 if s['dual'] and slots >= 2 else 1
     capacity = max(segments, (min(32, slots) if role else slots) // segments * segments)
     require(role in (0, 1, 2) and (role == 2) == receiver and s['holdoff'] in range(5) and
             (not s['holdoff'] or s['dual']) and meta['format'] ==
-            ('ScopeDesk.Records.3' if grouped else 'ScopeDesk.Records.2'), 'record mode')
-    require(((grouped and n in (4096, 16384, 65536)) or n in (2**29-288, 2**28-288) or (2**18 <= n <= 2**28 and n & (n - 1) == 0)) and d in DIVIDERS and
+            ('ScopeDesk.Records.4' if quad else 'ScopeDesk.Records.3' if grouped else 'ScopeDesk.Records.2'), 'record mode')
+    require((((grouped or quad) and n in (4096, 16384, 65536)) or n in (2**29-288, 2**28-288) or (2**18 <= n <= 2**28 and n & (n - 1) == 0)) and d in DIVIDERS and
             0 <= position <= 1000 and 1 <= len(records) <= capacity and not len(records) % segments, 'geometry')
     if grouped:
         totals = meta['counters']
         require(not totals['overwritten'] and totals['triggers'] == totals['received'] + totals['discarded']
                 and totals['received'] == records[-1]['event']['number'] >= len(records), 'group totals')
-    require(meta['sampleRateHz'] == (5_000_000_000+d)//(2*d), 'rate')
-    layout = 'CH0[n,n+1] CH1[n,n+1]' if d == 1 else 'CH0[n] CH1[n] CH0[n+1] CH1[n+1]'
-    require(meta['layout'] == 'chronological int16 LE, signed 10-bit << 6, ' + layout, 'ADC layout')
+    if quad:
+        require(not square, 'the two-input square check does not accept single-input records')
+        key = check_quad(meta)
+    else:
+        require('quad' not in meta and 'internalReferenceHz' not in meta and meta['sampleRateHz'] == (5_000_000_000+d)//(2*d), 'rate')
+        layout = 'CH0[n,n+1] CH1[n,n+1]' if d == 1 else 'CH0[n] CH1[n] CH0[n+1] CH1[n+1]'
+        require(meta['layout'] == 'chronological int16 LE, signed 10-bit << 6, ' + layout, 'ADC layout')
     if square:
         require(s['input'] == 0 and s['source'] == 0 and s['steps'] == 60 and not s['reject'], 'test setup')
     deep = n > 65536
@@ -197,7 +300,11 @@ def verify(folder, square=False, receiver=False):
             h, e = record['header'], record['event']
             if grouped:
                 check_arm(record, s, i, physical, last)
-            zero, half = coordinate(record, n, pre, d, role == 2 or s['source'] in (2, 3))
+            zero, half = coordinate(record, n, pre, d, role == 2 or s['source'] in (2, 3), density)
+            if quad:
+                require(h[2] == quad_ticket(s, record['ordinal']), 'single-input trigger ticket')
+                require(h[21] == key and h[23] == (0x35524731 if 'internalReferenceHz' in meta else 0),
+                        'ADC mode, input or internal reference mismatch')
             require(h[1] == s['id']['registryID'] and (h[3] & 0xffffffff) == n//2 and
                     h[3] >> 32 == e['transfers'] and (e['transfers'] == pages + 1 if deep else 1 <= e['transfers'] <= 4), 'binding or page count')
             require(0 < record['ordinal'] <= 0xffffffff and record['segment'] == i % segments and
@@ -219,8 +326,11 @@ def verify(folder, square=False, receiver=False):
                 tail += checked
             odd += half
             last = record
-    report = dict(records=len(records), points=n, divider=d, before=pre, after=n-pre,
+    report = dict(records=len(records), points=n*density, divider=d, before=pre*density, after=(n-pre)*density,
                   odd_stops=odd, raw_bytes=4*n*len(records), receipts_per_record=pages+1 if deep else 1)
+    if quad:
+        report.update(sampled_input=s['sampledInput'], rate_hz=5_000_000_000, correction='quad' in meta,
+                      internal_reference='internalReferenceHz' in meta)
     if offsets:
         report.update(crossing_minus_ref_ns=[round(min(offsets), 3), round(max(offsets), 3)],
                       checked_tail_samples=tail, checked_tail_blocks=blocks_checked)

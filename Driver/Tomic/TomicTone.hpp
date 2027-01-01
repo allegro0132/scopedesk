@@ -7,7 +7,7 @@ namespace topaz::tone {
 using record::Error;
 using dma::pair;
 constexpr unsigned count=PXIeToneFrames;
-constexpr uint32_t source=0xe0, fifoIdle=0x60202004;
+constexpr uint32_t source=analog::toneSource, fifoIdle=0x60202004;
 constexpr uint32_t waitUS=20500+4*(42650+1000)+2*(100+500)+500+10000;
 constexpr uint32_t latches=0x088aaa22;
 static_assert(count==8 && PXIeADCMode==4 && fifo::count==96 && waitUS==206800);

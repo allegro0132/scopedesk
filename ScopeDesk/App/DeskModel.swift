@@ -2839,7 +2839,8 @@ final class DeskModel: ObservableObject {
     // The raw archive names remain untouched.
     var liveGrid:(page:UUID,axis:ScopeGrid)?
     func liveProbes(_ factors:[Int]) {
-        guard factors.count==2,frame.channels.count==2,liveProbeFactors != factors else {return}
+        guard factors.count==frame.channels.count,liveProbeFactors != factors,
+              factors.count==2 || (factors.count==1 && frame.metadata.details["sampledInput"] != nil) else {return}
         liveProbeFactors=factors
     }
     func openGroupStream(automatic:Bool=false) {

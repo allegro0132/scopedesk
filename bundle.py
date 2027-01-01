@@ -16,7 +16,8 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
                                                     'com.apple.developer.system-extension.install']])
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
 FLEET = os.getenv('TOPAZ_FLEET') == '1'
-FLEET_BUILDS = {'APPL': '448', 'DEXT': '436'}
+# Both halves must advertise the single-input converter protocol.
+FLEET_BUILDS = {'APPL': '449', 'DEXT': '449'}
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')
@@ -89,9 +90,16 @@ def refresh_desk(app):
     # build number. Advance the matching stock app independently.
     probes = list((app / "Contents/Library/SystemExtensions").glob("*.dext/Contents/Info.plist"))
     probe_build = plistlib.loads(probes[0].read_bytes()).get("CFBundleVersion") if len(probes) == 1 else None
-    if (info.get("PXIeFleetProtocol") == 1 and probe_build == FLEET_BUILDS["DEXT"]
-            and info.get("CFBundleVersion") in {FLEET_BUILDS["DEXT"],"437","438","439","440","441","442","443","444","445","446","447"}):
-        info["CFBundleVersion"] = FLEET_BUILDS["APPL"]
+    if info.get("PXIeFleetProtocol") == 1:
+        stock = info.get("CFBundleVersion")
+        if probe_build == FLEET_BUILDS["DEXT"] and stock == probe_build:
+            info["CFBundleVersion"] = FLEET_BUILDS["APPL"]
+        elif probe_build == "436" and stock in {str(n) for n in range(436, 449)}:
+            # The last stock host for the extended-rate dual-input driver.
+            info["CFBundleVersion"] = "448"
+        elif probe_build == "420" and stock in {str(n) for n in range(420, 434)}:
+            # A desk-only refresh cannot add converter mode to v420.
+            info["CFBundleVersion"] = "434"
     documents = desk_document_types()
     info.update(CFBundleName="ScopeDesk", CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns",
                 CFBundleDocumentTypes=documents["CFBundleDocumentTypes"],

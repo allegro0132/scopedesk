@@ -151,15 +151,75 @@ static inline uint32_t pxieTomicKeys(uint32_t input, uint32_t ohm, uint32_t ac,
 // input 1 owns 2/3. These indices say nothing about DMA column order.
 // Invalid high bits must never be truncated to a plausible trim.
 typedef struct { uint32_t offset, gain, phase; } PXIeTomicTrim;
-static inline int pxieTomicTrim(const uint8_t *data, size_t length, uint32_t adc,
-                                 PXIeTomicTrim *out) {
-    if (!data || !out || length != 0x7000 || adc > 3) return 0;
+// Each of the three fields holds six rows of four cores. The rows are in
+// the order of modes 8, 9, 10, 11, 4 and 0. Modes 8 and 10 put all four
+// cores on converter input A (logical input 0) or C (logical input 1).
+// Rows 9 and 11 are blank on a two-input board and never selectable.
+static inline uint32_t pxieTomicTrimRow(uint32_t mode) {
+    return mode==8 ? 17984u : mode==10 ? 18016u : mode==4 ? 18048u : 0u;
+}
+static inline int pxieTomicTrimFor(const uint8_t *data, size_t length, uint32_t mode, uint32_t adc,
+                                    PXIeTomicTrim *out) {
+    const uint32_t row = pxieTomicTrimRow(mode);
+    if (!data || !out || length != 0x7000 || adc > 3 || !row) return 0;
     PXIeTomicTrim word;
-    word.offset = pxieTomicU32(data,18048+4*adc);
-    word.gain = pxieTomicU32(data,18144+4*adc);
-    word.phase = pxieTomicU32(data,18240+4*adc);
+    word.offset = pxieTomicU32(data,row+4*adc);
+    word.gain = pxieTomicU32(data,row+96+4*adc);
+    word.phase = pxieTomicU32(data,row+192+4*adc);
     if ((word.offset | word.gain | word.phase) > 1023) return 0;
     *out = word;
+    return 1;
+}
+static inline int pxieTomicTrim(const uint8_t *data, size_t length, uint32_t adc,
+                                 PXIeTomicTrim *out) {
+    return pxieTomicTrimFor(data,length,4,adc,out);
+}
+// A card that was never adjusted for one-channel sampling keeps 512 in
+// all twelve cells. The reference core is fixed at 512 in gain and phase
+// by the factory procedure. Anything else is not this kind of row.
+static inline int pxieTomicOneCalibrated(const uint8_t *data, size_t length, uint32_t mode) {
+    if (mode != 8 && mode != 10) return 0;
+    const uint32_t reference = mode==8 ? 0u : 2u;
+    uint32_t adjusted = 0;
+    for (uint32_t adc=0; adc<4; ++adc) {
+        PXIeTomicTrim v;
+        if (!pxieTomicTrimFor(data,length,mode,adc,&v)) return 0;
+        if (adc==reference ? (v.gain!=512 || v.phase!=512) : (!v.gain || !v.phase)) return 0;
+        adjusted |= (v.offset^512u) | (v.gain^512u) | (v.phase^512u);
+    }
+    return adjusted != 0;
+}
+
+// The one-channel cells sit four paths ahead of the two-input cells of the
+// same input, band and range. Only the high impedance paths are used. The
+// DAC word stays the one the two-input plan selected. This row says which
+// input voltage it centres, and the span of all four cores together.
+// Logical CH1 + ADC mode 10 resolves to path 5, not path 6 (raw ADC 2).
+// The voltage keys use logical channel 1. The converter trims above really
+// do use mode 10. See tools/trace_quad_reference.py for both resolutions.
+// NI populates it on two-input boards but documents no 5160 limits for it.
+static inline int pxieTomicOneScale(const uint8_t *data, size_t length, uint32_t input,
+                                    uint32_t filterMHz, uint32_t rangeMV, uint32_t dac,
+                                    double *range, double *zero) {
+    PXIeTomicKeys k;
+    if (!data || length != 0x7000 || !range || !zero || dac > 65535 ||
+        !pxieTomicOneCalibrated(data,length,input ? 10u : 8u) ||
+        pxieTomicKeys(input,1000000,0,filterMHz,rangeMV,0,&k) != PXIeTomicOK) return 0;
+    const uint32_t back = 4*4*3*11;
+    const double slope = pxieTomicF32(data,k.slope);
+    const double span = pxieTomicF32(data,k.range-back), same = pxieTomicF32(data,k.range);
+    const double origin = pxieTomicF32(data,k.zero-back), other = pxieTomicF32(data,k.zero);
+    const uint32_t mid = pxieTomicU32(data,k.mid-back), pair = pxieTomicU32(data,k.mid);
+    if (!(slope >= 100.0 && slope <= 2000000.0) || !(span > 0.0) || !(same > 0.0) || mid > 65535 || pair > 65535)
+        return 0;
+    // Same amplifier, same reference. A row that disagrees with the
+    // two-input row by more than 5% is blank or not this quantity.
+    const double centre = origin-((double)dac-(double)mid)/slope;
+    const double shift = centre-(other-((double)dac-(double)pair)/slope);
+    if (!(span >= 0.95*same && span <= 1.05*same) ||
+        !(shift >= -0.05*same && shift <= 0.05*same)) return 0;
+    *range = span;
+    *zero = centre;
     return 1;
 }
 

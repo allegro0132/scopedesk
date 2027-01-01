@@ -14,6 +14,10 @@ enum RecordRingCLI {
         let splitPair:Bool
         let seconds:Double
         let points,divider:Int
+        let sampledInput:Int?
+        let triggerInput:Int
+        let nominalRateHz:Double
+        let dmaOrderVerified:Bool?
         let policy:String
         // Records that fit the buffer, or the smaller requested count.
         let capacity,retained,replaced:Int
@@ -51,16 +55,13 @@ enum RecordRingCLI {
             }
             args.removeLast()
         }
-        guard (9...16).contains(args.count),args[0]=="live-ref-stream",let seconds=Int(args[8]),
+        guard (9...17).contains(args.count),args[0]=="live-ref-stream",let seconds=Int(args[8]),
               (1...600).contains(seconds) else {throw LiveRefFrame.invalid}
-        // Accept the nominal 2 GiB depth too. The report and export
-        // always give the number of valid points after guard removal.
-        if args[7]==String(2*PXIeDeepGroups) {args[7]=String(LiveRefSettings.largestRecord)}
         let extra=Array(args[9...]),placed=extra.first.map {$0.hasPrefix("pre")} ?? false
         let options=["live-ref-fast"]+Array(args[1...7])+["1"]+(placed ? extra:["pre50"]+extra)
         let id=try LiveRefCLI.pin(args)
-        var (settings,_)=try LiveRefCLI.settings(options,id:id,records:true)
-        if settings.dual && !settings.paged {settings.compactGroup=true}
+        let settings=try LiveRefCLI.recordSettings(options,id:id)
+        let sampled=settings.io.oneChannel?.input
         buffer.memory=try RecordRing.Memory(Chassis.scan().fleetEndpoint(id).probe) ?? .mib512
         let plan=settings.grouped ? try RecordGroupPlan(settings,buffer:buffer):nil
         guard plan != nil || (RecordRing.supports(settings) && buffer.total(settings.points) != nil) else {throw LiveRefFrame.invalid}
@@ -95,7 +96,7 @@ enum RecordRingCLI {
                     if latency.count<200_000 {
                         latency.append(Int(event.latencyUS))
                         positions.append(frame.zero)
-                        func mean(_ first:Int)->Double {(first..<first+64).reduce(0) {$0+frame.value($1,input:settings.input)}/64}
+                        func mean(_ first:Int)->Double {(first..<first+64).reduce(0) {$0+frame.value($1,input:sampled ?? settings.input)}/64}
                         if let level=frame.measuredAtRef {reference.append(level)}
                         start.append(mean(0));end.append(mean(frame.points-64))
                     }
@@ -128,7 +129,10 @@ enum RecordRingCLI {
         let saved=try destination.flatMap {history.frames.isEmpty ? nil:try RecordFile.save(history,in:$0).path}
         return Report(recordsPerGroup:settings.segments,recordsPerArm:plan==nil ? 0:settings.armRecords,
                       holdoffUS:settings.holdoff.us,comparatorTicks:settings.comparatorTicks,splitPair:settings.splitPair,
-                      seconds:time,points:settings.points,divider:settings.io.divider,policy:buffer.policy == .fill ? "fill":"circular",capacity:capacity,
+                      seconds:time,points:settings.samples,divider:settings.io.divider,
+                      sampledInput:sampled,triggerInput:settings.input,nominalRateHz:1e9/settings.io.sampleNS,
+                      dmaOrderVerified:sampled==nil ? nil:(last?.fourCoreOrderMeasured ?? false),
+                      policy:buffer.policy == .fill ? "fill":"circular",capacity:capacity,
                       retained:history.frames.count,replaced:history.hits-history.frames.count,
                       firstRetainedTrigger:history.frames.first?.id,lastRetainedTrigger:history.frames.last?.id,
                       savedFolder:saved,armedUS:counters.armedUS,gapUS:counters.gapUS,

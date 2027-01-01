@@ -28,7 +28,312 @@ import SwiftUI
         await result.refresh()
         return result
     }
+    static func quadCommand(_ id:FleetBinding)throws {
+        let reference=[QuadReference.command,"2","0x130","802"]
+        for channel in 0...1 {
+            for width in [20,175,300] {
+                let args=reference+["ch\(channel)","band\(width)"]
+                for tail in [[],["--save","example"],["--rearm"],["--rearm","--save","example"]] {
+                    guard let request=QuadReference.Request(args+tail) else {fatalError("reference syntax")}
+                    let settings=QuadReference.settings(id,one:request.one,band:request.band)
+                    precondition(QuadReference.accepts(settings) && settings.input==channel &&
+                                 settings.io.bandwidth==width && request.confirmReentry==tail.contains("--rearm") &&
+                                 (request.destination != nil)==tail.contains("--save"))
+                }
+            }
+        }
+        for tail in [[],["ch1"],["ch2","band20"],["ch0","band500"],["ch1","band20","--save"],
+                     ["ch1","band20","--save",""],["ch1","band20","--write","path"],
+                     ["ch0","band300","--rearm","--rearm"],["ch1","band175","--rearm","--save"],
+                     ["ch1","band175","--save","example","--rearm"]] {
+            precondition(QuadReference.Request(reference+tail)==nil)
+        }
+        let base=["live-ref-fast","2","0x130","802","0","rising","40"]
+        for channel in [0,1] {
+            for n in LiveRefSettings.recordSizes {
+                let s=try LiveRefCLI.recordSettings(base+[String(2*n),"1","pre25","band300","adc\(channel)"],id:id)
+                precondition(s.samples==2*n && s.points==n && s.input==0 && s.io.oneChannel?.input==channel &&
+                             s.io.bandwidth==300 && s.sampleBefore==2*s.visibleBefore && s.io.divider==1)
+            }
+        }
+        let huge=try LiveRefCLI.recordSettings(base+["1073741824","1","pre50","pair","adc1"],id:id)
+        precondition(huge.samples==1073741248 && huge.splitPair)
+        let short=try LiveRefCLI.recordSettings(base+["8192","1","pre50","pair","adc0"],id:id)
+        precondition(short.samples==8192 && short.grouped && !short.splitPair && short.armRecords==2)
+        let normal=try LiveRefCLI.recordSettings(base+["4096","1","pre50","pair"],id:id)
+        precondition(normal.grouped && normal.samples==4096 && normal.io.oneChannel==nil)
+        for extra in [["8193","1","pre50","adc0"],["8192","1","pre50","adc2"],
+                      ["8192","1","pre50","div2","adc1"],["8192","1","pre50","clk-out","adc1"],
+                      ["8192","1","pre50","reject-hf","adc0"],["8192","1","pre50","adc0","adc1"]] {
+            if let _=try? LiveRefCLI.recordSettings(base+extra,id:id) {fatalError("Invalid ADC option accepted")}
+        }
+    }
+    /// Timing, DC and gain errors stay fixed when the input changes.
+    /// Use a different order from the provisional decoder and a different
+    /// signal on the deep record from the one used to fit coefficients.
+    private static let testOrder=[1,3,0,2]
+    private static func testWave(_ ps:Double)->Double {
+        let t=ps*2*Double.pi*1e-6
+        return 10+130*cos(22.43*t)+78*sin(108.71*t)+42*sin(286.13*t)
+    }
+    private static func quadFrame(_ s:LiveRefSettings,index:Int,profile:QuadCalibration?=nil)->LiveRefFrame {
+        let ch=s.io.oneChannel!.input
+        let ref=profile==nil
+        let gain=[0.979,1.015,1/0.979,1/1.015],skew=[5.0,-14,11,-2],offset=[2.0,-1,3,-4]
+        var words=[Int16](repeating:0,count:s.samples)
+        for k in 0..<(s.samples/4) {
+            for (phase,col) in testOrder.enumerated() {
+                let ps=Double(k*800+phase*200)+skew[col]
+                let tone=ref ? 225*cos((ps+Double(index*1137))*2*Double.pi*193.7e-6):testWave(ps)
+                words[k*4+col]=Int16((gain[col]*tone+offset[col]).rounded())<<6
+            }
+        }
+        let scales=(0...1).map {CenteredLevels.Scale(input:$0,columns:$0==ch ? OneChannel.order:[],
+                                                      offsetDAC:32768,mvPerCode:0.9765625,zeroMV:0)}
+        var header=[UInt64](repeating:0,count:s.headerWords)
+        if ref {header[23]=UInt64(PXIeQuadReferenceTag)}
+        let trigger=UInt64(index+1)*100_000
+        header[15]=trigger
+        header[14]=trigger-100_000
+        let stamp=AnalogTiming(digitalStart:trigger-10_000,reference:trigger,divisor:1)
+        var frame=LiveRefFrame(settings:s,ordinal:ref ? 1+index/2:3,scales:scales,activeMV:s.levelMV,
+            rearmMV:s.levelMV-25,timing:stamp,header:header,bytes:words.withUnsafeBytes {Data($0)},
+            tableSHA256:String(repeating:"0",count:64),event:.init(number:index%2+1,missed:0,run:0,
+                record:index%2,armedUS:10,observedUS:trigger,readUS:trigger+1,publishedUS:trigger+2,
+                dmaUS:1,transfers:1,backlog:0),quad:profile)
+        if s.paged {frame.slotZero=Double(s.sampleBefore)+0.375;frame.slotIdentity=UUID()}
+        return frame
+    }
+    private static func quadMeasurement(_ id:FleetBinding,_ input:Int,_ band:UInt32?)throws->QuadReference.Measurement {
+        let s=QuadReference.settings(id,one:OneChannel(input)!,band:band)
+        var reference=try QuadReference.Measurement(s,([quadFrame(s,index:0),quadFrame(s,index:1)],.init()))
+        try reference.confirm(s,([quadFrame(s,index:2),quadFrame(s,index:3)],.init()))
+        return reference
+    }
+    private static func quadFit(_ id:FleetBinding,_ input:Int)throws->QuadCalibration {
+        let reference=try quadMeasurement(id,input,300)
+        guard let model=reference.survey.candidate,model.qualified else {fatalError("synthetic reference")}
+        precondition(model.order==testOrder)
+        return model
+    }
+    private static func quadDetail(_ id:FleetBinding,_ input:Int)throws {
+        let model=try quadFit(id,input)
+        let s=LiveRefSettings(id:id,input:1-input,rising:true,steps:16,points:262144,hold:true,
+            batch:true,quarter:2,io:LiveRefIO(oneChannel:OneChannel(input),bandMHz:300))
+        let frame=quadFrame(s,index:0,profile:model),name=ScopeFrame.pairNames[input]
+        let memory=MemoryRecord(frame)!
+        var view=ScopeViewport(0..<memory.points)
+        let overview=try DeepBufferView(memory,view:view,corrected:true)
+        precondition(overview.detail==nil && overview.window.frame.channels==[name])
+        precondition(overview.window.frame.metadata.details["adcOrder"]=="1,3,0,2")
+        // Pan across the former 8192-sample cache boundary at maximum
+        // detail. The larger quad filter must never shift the viewport.
+        precondition(DeepBufferView.detailLimit==57184)
+        for first in [8271,8272,8273,8192*17+8271] {
+            view.set(first:first,count:DeepBufferView.detailLimit)
+            let part=try DeepBufferView(memory,view:view,corrected:true)
+            precondition(part.window.frame.first==first && part.window.frame.count==57184 &&
+                         part.window.frame.metadata.details["quadCorrection"]=="true")
+        }
+        var last:DeepBufferView.Detail?
+        var worst=0.0
+        for first in [0,32768,32769,32770,32771,65535,65536,262144,memory.points-4096] {
+            view.set(first:first,count:4096)
+            let part=try DeepBufferView(memory,view:view,corrected:true,reusing:last)
+            let page=part.window.frame
+            precondition(page.count==4096 && page.channels==[name] && page.metadata.details["quadCorrection"]=="true")
+            precondition(page.first==min(memory.points-4096-160,max(160,first)) && part.guide.band==nil)
+            precondition(abs(part.guide.edge+Double(page.first)-memory.triggerSample)<1e-8)
+            let y=page.values[name]!
+            var sum=0.0
+            for i in y.indices {
+                let error=y[i]/frame.scales[input].mvPerCode-testWave(Double(page.first+i)*200)
+                sum+=error*error
+            }
+            worst=max(worst,sqrt(sum/Double(y.count)))
+            last=part.detail
+        }
+        let raw=try DeepBufferView(memory,view:view,corrected:false,reusing:last)
+        precondition(raw.window.frame.first==memory.points-4096 &&
+                     raw.window.frame.metadata.details["quadCorrection"]=="false")
+        precondition(worst<0.34)
+        print("Quad deep CH \(input): independent three-tone signal, four phases, both ends and raw restore, worst RMS \(worst) codes")
+    }
+
+    private static func coldQuad(_ id:FleetBinding,available:Bool=true)->FleetDevice {
+        var row=FleetDevice(id:id,state:.cold,referenceLocked:false,canReset:true,detail:"",
+                            version:TomicFrontPreset.current,routeCapacity:8)
+        row.canChooseHardwareBand=available
+        return row
+    }
+    private static func quadBand(_ id:FleetBinding,_ other:FleetBinding)async throws {
+        let panel=await console([coldQuad(id),coldQuad(other,available:false)])
+        let initial=panel.selected
+        precondition(panel.initializationPreset(id).bandMHz==20)
+        for band in [175,20,300] {
+            panel.chooseHardwareBand(id,band)
+            precondition(panel.initializationPreset(id)==TomicFrontPreset(rangeMV:1000,bandMHz:band))
+            precondition(panel.preset(id).bandMHz==20 && panel.selected==initial && !panel.usingHardware)
+        }
+        panel.chooseHardwareBand(other,175)
+        panel.chooseHardwareBand(id,500)
+        precondition(panel.initializationPreset(other).bandMHz==20 && panel.initializationPreset(id).bandMHz==300)
+        let rx=DeskLiveReceiver(id)
+        precondition(!rx.selectSampling(OneChannel(0),on:panel.rows[0]))
+        await panel.refresh(force:true)
+        precondition(panel.initializationPreset(id).bandMHz==300)
+        panel.toggle(id)
+        panel.chooseHardwareBand(id,175)
+        precondition(panel.initializationPreset(id).bandMHz==20)
+        panel.toggle(id)
+        precondition(panel.initializationPreset(id).bandMHz==300)
+        // A manually prepared front has the quad protocol, but never
+        // advertises the passive two-input ring or its group/depth flags.
+        for band in [175,300,20] {
+            var warm=device(id)
+            warm.supportsOneRecord=true
+            warm.supportsQuadReference=true
+            warm.recordDepths=false;warm.recordGroups=false;warm.recordRing=false
+            warm.liveAvailable=band==20
+            warm.passiveRate=false
+            warm.front=TomicFrontPreset(rangeMV:1000,bandMHz:band)
+            let panel=await console([warm]),scope=DeskScopeGroup()
+            scope.reconcile(panel)
+            let receiver=scope.receivers[id]!
+            for channel in 0...1 {
+                precondition(scope.setSampling(OneChannel(channel),on:id,console:panel))
+                precondition(receiver.connector==channel && receiver.settings.samples==2*receiver.points)
+                precondition(receiver.pointChoices(panel,phase:false)==LiveRefSettings.recordSizes)
+                precondition(scope.triggerRates(panel.selected,console:panel).isEmpty)
+                receiver.selectConnector(1-channel)
+                precondition(receiver.canCheckQuad(panel))
+                for points in LiveRefSettings.recordSizes {
+                    receiver.selectPoints(points)
+                    for dual in [false,true] {
+                        receiver.dual=dual
+                        receiver.pairHoldoff = .us5000
+                        let s=receiver.settings
+                        precondition(s.io.bandwidth==band && s.samples==2*points && s.inputs==[channel])
+                        precondition(s.input==1-channel && receiver.canArm(panel) && scope.reason(panel)==nil)
+                        if dual {
+                            let pair=try RecordGroupPlan(s,buffer:.init(policy:.fill,limit:2))
+                            precondition(pair.capacity==2 && pair.source.samples==2*points)
+                        } else {precondition(RecordRing.supports(s))}
+                    }
+                }
+            }
+            precondition(!panel.usingHardware && receiver.selectSampling(nil,on:warm))
+            precondition(!receiver.fullSlot && receiver.settings.io.oneChannel==nil)
+        }
+        print("Manually prepared quad inputs: 192 plans at 20, 175 and 300 MHz, no passive ring, no acquisition")
+    }
+
+    static func quadReceiver()async throws {
+        var devices=rows([2,7])
+        try await quadBand(devices[0].id,devices[1].id)
+        devices[0].supportsOneRecord=true
+        devices[0].supportsQuadReference=true
+        devices[0].extendedTriggerRates=true
+        let panel=await console(devices),scope=DeskScopeGroup()
+        scope.reconcile(panel)
+        let row=devices[0],peer=devices[1],rx=scope.receivers[row.id]!
+        let ordinary=scope.receivers[peer.id]!
+        try quadCommand(row.id)
+        for input in 0...1 {try quadDetail(row.id,input)}
+        precondition(!ordinary.selectSampling(OneChannel(0),on:peer))
+        precondition(!rx.selectSampling(OneChannel(0),on:peer))
+        scope.setTriggerRate(2,on:row.id,plan:panel.selected,console:panel)
+        precondition(rx.io.divider==2)
+        precondition(scope.setSampling(OneChannel(1),on:row.id,console:panel))
+        precondition(scope.setSampling(nil,on:row.id,console:panel) && rx.io.divider==2)
+        rx.io.divider=RollingRate.mb80.divisor
+        rx.selectConnector(3)
+        precondition(!rx.canCheckQuad(panel))
+        precondition(!rx.selectSampling(OneChannel(0),on:row))
+        rx.selectConnector(0)
+        rx.io.clockOut=true
+        precondition(!rx.selectSampling(OneChannel(0),on:row))
+        rx.io.clockOut=false
+        for input in [1,0,1] {
+            precondition(scope.setSampling(OneChannel(input),on:row.id,console:panel))
+            let sources=HardwareTriggerSource.choices([rx,ordinary],console:panel,current:rx)
+            precondition(rx.connector==input && sources.filter {$0.card==row.id}.map(\.connector)==[input])
+            precondition(scope.triggerRates(panel.selected,on:row.id,console:panel).isEmpty)
+            precondition(scope.triggerRates(panel.selected,on:peer.id,console:panel).contains(125))
+            scope.setTriggerRate(125,plan:panel.selected,console:panel)
+            precondition(ordinary.io.divider==1)
+            precondition(rx.io.divider==1 && rx.settings.inputs==[input] && rx.rateHz==5e9)
+            // The low-level diagnostic path can still capture on the other
+            // comparator, for replaying and checking earlier CLI archives.
+            rx.selectConnector(1-input)
+            rx.selectConnector(2)
+            precondition(rx.input==1-input && rx.io.oneChannel?.input==input && rx.io.source == .local)
+            precondition(rx.canCheckQuad(panel) && !ordinary.canCheckQuad(panel) && !rx.running)
+            precondition(rx.quadSurvey==nil && rx.quadNote==nil && !rx.checkingQuad)
+            for points in LiveRefSettings.recordSizes {
+                rx.selectPoints(points)
+                for paired in [false,true] {
+                    rx.dual=paired
+                    rx.pairHoldoff = .us5000
+                    precondition(rx.canArm(panel) && scope.reason(panel)==nil)
+                    precondition(rx.recordShape.points==points*2 && rx.settings.grouped==paired)
+                    precondition(abs(rx.recordSeconds-Double(points)/2.5e9)<1e-14)
+                }
+            }
+        }
+        precondition(panel.claimSquare(row.id))
+        precondition(!rx.canArm(panel) && !rx.canCheckQuad(panel) && scope.reason(panel) != nil)
+        panel.releaseSquare(row.id)
+        precondition(panel.claimSquare(peer.id))
+        precondition(rx.canArm(panel) && rx.canCheckQuad(panel) && scope.reason(panel) != nil)
+        panel.releaseSquare(peer.id)
+        precondition(rx.canArm(panel) && rx.canCheckQuad(panel) && scope.reason(panel)==nil)
+        let key=ScopeInput(card:row.id,channel:1)
+        scope.select(row.id,console:panel)
+        precondition(scope.activeInputs(panel.selected).count==3 && scope.analysisInput(panel.selected)==key)
+        precondition(scope.activeInputs(panel.selected,rolling:true).count==4)
+        // Both controls share the hardware page. A software stream edit
+        // must not change the ADC clock, trigger source or hardware depth.
+        let before=rx.settings
+        scope.changeStream(row.id,console:panel,rate:.mb200)
+        scope.changeStream(row.id,console:panel,window:2048)
+        scope.reconcile(panel)
+        let rolling=panel.selected.members.first {$0.id==row.id}!
+        precondition(rolling.rate == .mb200 && rolling.windowMiB==2048 && rx.settings==before &&
+                     rx.rateHz==5e9 && !rx.running && !panel.usingHardware)
+        scope.choose(.shared,console:panel)
+        precondition(scope.mode(panel.selected) == .independent)
+        ordinary.selectPoints(4096)
+        ordinary.history=try RecordWindowTests.run(ordinary.settings,1...1,capacity:4)
+        rx.dual=false
+        for depth in [16384,262144] {
+            rx.selectPoints(depth)
+            rx.history=try RecordWindowTests.run(rx.settings,1...2,capacity:4)
+            try await FleetDesktopTests.awaitState {ordinary.preview != nil && (rx.fullSlot || rx.preview?.frame.settings==rx.settings)}
+            let scene=scope.scene(panel.selected),sampler=ScopeSampler()
+            let lines=try await sampler.read(scene,window:.init(lower:-6,upper:6))
+            precondition(lines.count==3 && lines[key]?.clock.stepNS==0.2 && lines[key]?.clock.samples==depth*2)
+            precondition(lines[ScopeInput(card:row.id,channel:0)]==nil)
+            if let record=rx.windowedRecord {
+                let v=try DeepBufferView(record,view:ScopeViewport(0..<record.points),corrected:false)
+                let page=try DeskPage(v.window.frame,bins:v.window.bins,scales:record.arm.scales)
+                let name=ScopeFrame.pairNames[1]
+                precondition(page.frame.channels==[name] && page.moments[name]?.second==true)
+                precondition(page.moments[name]?.zero==3 && v.guide.band==nil)
+            } else {
+                let clip=try DeskFeed.Clip(reference:rx.preview!)
+                precondition(clip.reference?.band==nil && clip.scales?.first?.input==1 && clip.frame.channels==[ScopeFrame.pairNames[1]])
+                precondition(clip.frame.intervalS==rx.settings.io.sampleNS*1e-9)
+            }
+        }
+        precondition(rx.selectSampling(nil,on:row))
+        precondition(rx.io.divider==RollingRate.mb80.divisor && rx.settings.inputs==[0,1])
+        precondition(scope.activeInputs(panel.selected).count==3) // the display is still frozen on CH 1
+        print("Scope group: four-core ADC selection, rate restore, all depths, mixed cards and CH 1 only passed")
+    }
+
     static func run()async throws {
+        try await quadReceiver()
         let list=rows([9,2,12,7]),a=list[0].id,b=list[1].id,c=list[2].id,d=list[3].id
         let solo=await console([list[0]]),scope=DeskScopeGroup()
         scope.reconcile(solo)
@@ -1481,6 +1786,51 @@ import SwiftUI
         print("Three-module shared buffer: segment 2, page 2, native samples and one axis across every reader")
     }
 
+    // Enter the hardware page directly. Every scan is backed by the
+    // injected inventory and no call can reach a real acquisition.
+    static func quadHardwarePage(_ desk:DeskModel,_ panel:DeskFleetConsole,_ folder:URL)async throws {
+        let bounds=NSRect(x:0,y:0,width:1040,height:680)
+        let page=DeskFleetPanel(desk:desk,console:panel,pageMode:.devices)
+            .frame(width:bounds.width,height:bounds.height)
+            .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink).tint(DeskColor.accent)
+        let host=NSHostingView(rootView:page)
+        let window=NSWindow(contentRect:bounds,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        window.appearance=NSAppearance(named:.darkAqua)
+        defer {window.contentView=nil;window.close()}
+        let scope=desk.scopeGroup
+        precondition(scope.receivers.isEmpty)
+        host.frame=bounds;window.contentView=host
+        host.layoutSubtreeIfNeeded()
+        try await FleetDesktopTests.awaitState {!panel.scanning && scope.selected(panel.selected) != nil}
+        let row=panel.rows[0]
+        guard let rx=scope.selected(panel.selected),rx.selectSampling(OneChannel(1),on:row) else {
+            fatalError("Hardware page did not attach the ADC input")
+        }
+        // Wait across a full heartbeat. A stable inventory cannot reset
+        // the converter, move the comparator, or replace the receiver.
+        let expected=rx.settings
+        try await Task.sleep(nanoseconds:2_300_000_000)
+        host.layoutSubtreeIfNeeded()
+        precondition(scope.selected(panel.selected) === rx && rx.settings==expected &&
+                     rx.settings.inputs==[1] && !rx.running && !panel.usingHardware)
+        try FleetDesktopTests.save(host,"scope-quad-hardware",folder)
+        rx.rememberQuad(try quadMeasurement(row.id,0,nil))
+        rx.rememberQuad(try quadMeasurement(row.id,1,175))
+        precondition(rx.quadMeasurement==nil && rx.quadNote==nil)
+        rx.rememberQuad(try quadMeasurement(row.id,1,nil))
+        precondition(rx.quadMeasurement?.count==4 && rx.quadNote != nil && rx.savedQuad==nil &&
+                     QuadCalibrationCache.shared.current(rx.settings)?.order==testOrder)
+        try await Task.sleep(nanoseconds:200_000_000)
+        host.layoutSubtreeIfNeeded()
+        try FleetDesktopTests.save(host,"scope-quad-reference",folder)
+        rx.clearQuad()
+        precondition(rx.quadMeasurement?.count==4 && rx.quadNote==nil &&
+                     QuadCalibrationCache.shared.current(rx.settings)==nil)
+        precondition(rx.selectSampling(OneChannel(0),on:row) && rx.quadMeasurement==nil)
+        precondition(rx.selectSampling(OneChannel(1),on:row) && rx.quadMeasurement?.count==4)
+    }
+
     static func render(_ folder:URL)async throws {
         let settings=await console(rows([2,3]))
         settings.toggle(settings.rows[1].id)
@@ -1495,7 +1845,7 @@ import SwiftUI
             try await groupedBuffer(URL(fileURLWithPath:fixture).standardizedFileURL,folder:folder)
         }
         for (name,ports) in [("scope-pair",[2,3]),("scope-independent",[2,3]),("scope-phase",[2,3]),
-                             ("scope-solo",[9]),("scope-stream",[2,3,7]),("scope-joint",[2,3,7]),
+                             ("scope-quad",[9]),("scope-solo",[9]),("scope-stream",[2,3,7]),("scope-joint",[2,3,7]),
                              ("scope-recordings",[2,3]),("scope-many",[0,1,2,3,5,6,7,8,9])] {
             let desk=DeskModel(),scope=desk.scopeGroup
             let panel:DeskFleetConsole
@@ -1510,6 +1860,13 @@ import SwiftUI
                 precondition(scope.panel == .recordings && panel.shown==selection)
                 scope.panel=nil
                 try await FleetDesktopTests.render(panel,name:"scope-library",size:NSSize(width:1130,height:735),folder:folder)
+            } else if name=="scope-quad" {
+                var list=rows(ports);list[0].supportsOneRecord=true;list[0].supportsQuadReference=true
+                let cold=await console([coldQuad(list[0].id)])
+                cold.chooseHardwareBand(list[0].id,300)
+                try await FleetDesktopTests.render(cold,name:"scope-quad-band",size:NSSize(width:1040,height:680),folder:folder)
+                panel=await console(list)
+                try await quadHardwarePage(desk,panel,folder)
             } else {panel=await console(rows(ports))}
             scope.reconcile(panel)
             desk.hardwareCanvas = !["scope-stream","scope-recordings","scope-many"].contains(name)
@@ -1524,6 +1881,12 @@ import SwiftUI
                     rx.publish(history)
                     try await FleetDesktopTests.awaitState {rx.presentation?.listener != nil}
                 }
+            } else if name=="scope-quad",let rx=scope.selected(panel.selected) {
+                precondition(rx.settings.inputs==[1] && rx.io.oneChannel==OneChannel(1))
+                rx.selectConnector(1)
+                rx.selectPoints(16384)
+                rx.history=try RecordWindowTests.run(rx.settings,1...2,capacity:8)
+                try await FleetDesktopTests.awaitState {rx.preview != nil}
             } else if name=="scope-independent" || name=="scope-solo" {
                 for (i,rx) in scope.cards(panel.selected).enumerated() {
                     rx.selectPoints(i==0 ? 262144:65536)
@@ -1551,11 +1914,14 @@ import SwiftUI
             let plots=receivers(host)
             guard plots.count==1,let plot=plots.first else {fatalError("Expected one group time axis for \(name)")}
             guard let analysis=plot.desk,plot.history==nil else {fatalError("Separate group chart for \(name)")}
-            if ["scope-pair","scope-solo","scope-independent","scope-recordings"].contains(name) {
+            if ["scope-pair","scope-solo","scope-independent","scope-recordings","scope-quad"].contains(name) {
                 try await FleetDesktopTests.awaitState {analysis.serial>1 || scope.selected(panel.selected)?.message != nil}
                 precondition(analysis.serial>1 && analysis.livePort==scope.analysisInput(panel.selected)?.card.port,
                              "The regular analysis workspace did not receive \(name)")
-                precondition(DeskPlot.allCases.allSatisfy(analysis.canSelectPlot))
+                if name=="scope-quad" {
+                    precondition(analysis.frame.channels==[ScopeFrame.pairNames[1]])
+                    precondition(analysis.primary==analysis.frame.channels[0] && analysis.liveReferenceGuide?.band != nil)
+                } else {precondition(DeskPlot.allCases.allSatisfy(analysis.canSelectPlot))}
                 if name=="scope-recordings" {
                     precondition(analysis.frame.metadata.details["physicalPort"]==analysis.livePort.map(String.init))
                 }
@@ -1570,6 +1936,34 @@ import SwiftUI
             precondition(graph.minX >= -1 && graph.maxX<=bounds.width && graph.width>620 && graph.height>280,
                          "Group canvas clipped \(name) \(graph)")
             try FleetDesktopTests.save(host,name,folder)
+            if name=="scope-quad" {
+                analysis.zoomTime(64)
+                try await FleetDesktopTests.awaitState {
+                    guard let (page,axis)=analysis.liveGrid,page==analysis.page.id else {return false}
+                    return analysis.viewport.range.count<=520 && abs(axis.stepNS-0.2)<1e-12 &&
+                        abs(axis.display.width-Double(analysis.viewport.range.count-1)*0.2)<0.001
+                }
+                try await Task.sleep(nanoseconds:180_000_000)
+                try FleetDesktopTests.save(host,name+"-zoom",folder)
+                guard let rx=scope.selected(panel.selected) else {fatalError("Missing selected quad input")}
+                // Independent synthetic table. No profile is installed on
+                // the receiver or attached to the displayed user waveform.
+                let model=try quadFit(rx.id,1)
+                let detail=DeskQuadDetails(model:model)
+                    .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink)
+                    .background(DeskColor.background)
+                let preview=NSHostingView(rootView:detail)
+                let size=preview.fittingSize
+                precondition(size.width==428 && size.height>135 && size.height<420)
+                preview.frame=NSRect(origin:.zero,size:size)
+                let inspector=NSWindow(contentRect:preview.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+                inspector.isReleasedWhenClosed=false
+                inspector.appearance=NSAppearance(named:.darkAqua)
+                inspector.contentView=preview
+                preview.layoutSubtreeIfNeeded()
+                try FleetDesktopTests.save(preview,name+"-coefficients",folder)
+                inspector.close()
+            }
             if name=="scope-stream" {
                 let key=scope.analysisInput(panel.selected)!
                 analysis.trigger.mode = .negativePulse

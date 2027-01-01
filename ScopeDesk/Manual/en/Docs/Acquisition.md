@@ -73,6 +73,16 @@ After checking calibration, ADC readback and the front ends on both cards, choos
 
 Files ending in `.pxpassive` are synthetic pulse tests. The workbench labels them **SD200 simulation**.
 
+### Single-input 5 GS/s interleaving
+
+From v449, stop the independent group and choose CH 0 or CH 1 for each module in **Live → Hardware trigger → … → 5 GS/s interleaving**. The same setting is under **Devices → Hardware trigger → ADC input**. Prepare both inputs at 1 Vpp, DC and 1 MΩ, with the same 20, 175 or 300 MHz bandwidth. Trigger, display and measurements use only the selected connector. Changing this setting leaves acquisition idle. Choose **CH 0 + CH 1** to return to two inputs.
+
+On an uninitialized module, choose **Hardware trigger bandwidth** for manual initialization. Software trigger still initializes at 20 MHz. To keep the last check for each input and bandwidth, choose **Export reference…** before checking again, resetting the module or quitting. Open the `first` and `rearm` folders separately to inspect the two sets of raw records.
+
+The nominal interval is 200 ps. Analog bandwidth still depends on the front end. The 16 lengths span 8,192 to 1,073,741,248 samples. Circular overwrite, stop when full, pairs and holdoff use the hardware trigger settings. Above 536,870,336 samples per record the second arm follows readout of the first record. An edge during readout can be missed. Software trigger continues to use two inputs.
+
+**Disconnect every lead from this module** before choosing **Calibrate four cores…**. Starting clears the previous correction for this input and bandwidth. After two internal reference records the driver returns to dual input, realigns and tests the same coefficients on two more records. When all four pass, select the DMA order to inspect relative gain, offset and skew. A missing or unstable signal leaves new captures uncorrected. Zoom in for corrected samples. The overview keeps raw extrema and recordings preserve the original codes and their correction. This experimental mode has only been tested offline. Its column order, accuracy and physical operation still need verification.
+
 ### Automatic interleave correction for full-rate Buffer records
 
 Choose a Buffer recording, module and segment in **Acquisition groups**. **Interleaved ADC correction** is on by default in v339. Each ADC pair reports its gain mismatch, time skew and improvement on independent validation data. A weak periodic signal also shows the carrier frequency. For these signals, v351 estimates gain and phase with two sets of windows offset by half a window and reserves half of the record for independent checks. If a check fails, that input keeps its raw codes and displays the reason.

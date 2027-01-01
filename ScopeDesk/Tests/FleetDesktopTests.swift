@@ -71,12 +71,12 @@ enum FleetDesktopTests {
         do {_=try action();fatalError("Unexpected device eligibility",file:file,line:line)} catch {}
     }
 
-    static func awaitState(_ predicate:()->Bool) async throws {
+    static func awaitState(file:StaticString=#fileID,line:UInt=#line,_ predicate:()->Bool) async throws {
         for _ in 0..<500 {
             if predicate() {return}
             try await Task.sleep(nanoseconds:10_000_000)
         }
-        fatalError("Group editor did not settle")
+        fatalError("Group editor did not settle",file:file,line:line)
     }
 
     // Archive replay validates and decodes every sample. The unoptimized

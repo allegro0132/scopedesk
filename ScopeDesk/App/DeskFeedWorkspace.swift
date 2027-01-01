@@ -414,7 +414,8 @@ struct DeskLiveStage:View {
         .onChange(of:analysis.primary) {value in
             guard let link,ready,let id=link.focus,!analysis.hasDDC,analysis.pcmBus==nil,
                   let i=analysis.frame.channels.firstIndex(of:value),i<2 else {return}
-            link.scope.inspect(.init(card:id,channel:i),console:link.console)
+            let physical=analysis.frame.metadata.details["sampledInput"].flatMap(Int.init) ?? i
+            link.scope.inspect(.init(card:id,channel:physical),console:link.console)
         }
         .task(id:Work(held:link?.held ?? false,ready:ready,member:link?.focus,plot:analysis.plot)) {
             if let link {await project(link)}

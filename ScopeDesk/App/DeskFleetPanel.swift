@@ -33,6 +33,17 @@ struct DeskFleetPanel:View {
     @ObservedObject var console:DeskFleetConsole
     let pageMode:DeskFleetPage
     var close:(()->Void)?=nil
+    #if PXIE_NATIVE_DESK
+    @ObservedObject private var scope:DeskScopeGroup
+
+    init(desk:DeskModel,console:DeskFleetConsole,pageMode:DeskFleetPage,close:(()->Void)?=nil) {
+        self.desk=desk
+        self.console=console
+        self.pageMode=pageMode
+        self.close=close
+        self.scope=desk.scopeGroup
+    }
+    #endif
     @State private var editingName:UUID?
     // Browsing settings must never switch the scope or auto-start Live.
     @State private var hardwareTab:Bool?
@@ -91,8 +102,13 @@ struct DeskFleetPanel:View {
         .background(DeskColor.background)
         .onChange(of:console.shown) {_ in track=nil;page=0;estimate=false}
         #if PXIE_NATIVE_DESK
+        // A user can go straight to Hardware before Live has created any
+        // receivers. Keep one receiver per actual service in both views.
+        .onChange(of:console.rows) {_ in if pageMode == .devices {scope.reconcile(console)}}
+        .onChange(of:draft) {_ in if pageMode == .devices {scope.reconcile(console)}}
         .task(id:pageMode) {
             guard pageMode == .devices else {return}
+            scope.reconcile(console)
             while !Task.isCancelled {
                 if !desk.devicesSleeping && !desk.replacingDriver {await console.refresh()}
                 do {try await Task.sleep(nanoseconds:2_000_000_000)} catch {return}
@@ -100,13 +116,14 @@ struct DeskFleetPanel:View {
         }
         .alert(item:$maintenance) { request in
             let reset=request.task == .reset
-            let preset=console.preset(request.id)
+            let preset=console.initializationPreset(request.id)
             let settings=" · \(preset.rangeMV) mVpp · \(preset.bandMHz) MHz · DC · 1 MΩ"
             return Alert(title:Text(reset ? L("Reset {0}?",request.id.label):L("Initialize {0}?",request.id.label)),
                          message:Text(reset ? L("Only this module will lose its driver binding. Reselect it after reset.") :
                             L("Disconnect this module’s inputs, probes, external clocks and trigger cables first. Initialization sets the input paths and reads the calibration table.")+settings),
                          primaryButton:.default(Text(reset ? L("Reset"):L("Disconnected, initialize"))) {
                              guard !desk.replacingDriver,!desk.devicesSleeping,!desk.locked else {return}
+                             guard reset || console.initializationPreset(request.id)==preset else {return}
                              console.maintain(request.task,request.id)
                          },secondaryButton:.cancel(Text(L("Cancel"))))
         }
@@ -376,8 +393,23 @@ struct DeskFleetPanel:View {
                     .disabled(occupied || !row.canReset || desk.devicesSleeping || desk.replacingDriver)
             }
             if row.state == .cold && row.routeCapacity>0 {
-                DeskFleetFrontControls(console:console,id:id)
-                    .disabled(occupied || (draft.buffer==nil && member != nil))
+                if editingHardware,row.canChooseHardwareBand,draft.buffer==nil,member != nil {
+                    HStack(spacing:14) {
+                        Picker(L("Hardware trigger bandwidth"),selection:Binding(
+                            get:{console.initializationPreset(id).bandMHz},
+                            set:{console.chooseHardwareBand(id,$0)})) {
+                            ForEach(TomicFrontPreset.bands,id:\.self) {v in Text(verbatim:"\(v) MHz").tag(v)}
+                        }.fixedSize().accessibilityIdentifier("fleet.hardwareBand.\(id.port)")
+                        Text(verbatim:"CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ").foregroundStyle(DeskColor.muted)
+                        if console.initializationPreset(id).bandMHz != 20 {
+                            Text(L("Manual initialization only. RAM streaming needs 20 MHz."))
+                                .font(.caption).foregroundStyle(DeskColor.amber)
+                        }
+                    }.disabled(occupied || running || desk.devicesSleeping || desk.replacingDriver)
+                } else {
+                    DeskFleetFrontControls(console:console,id:id)
+                        .disabled(occupied || (draft.buffer==nil && member != nil))
+                }
             }
             if let member,draft.buffer?.analog==true {
                 if let source=draft.source,id != source {
@@ -412,6 +444,13 @@ struct DeskFleetPanel:View {
                         .id(id)
                 }
             }
+            #if PXIE_NATIVE_DESK
+            if editingHardware,draft.buffer==nil,let rx=scope.receivers[id],member != nil,
+               row.supportsOneRecord || rx.io.oneChannel != nil {
+                DeskQuadPicker(scope:scope,rx:rx,console:console,row:row)
+                    .disabled(running || occupied || desk.devicesSleeping || desk.replacingDriver)
+            }
+            #endif
             if !row.detail.isEmpty {
                 Text(row.detail).font(.caption).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)

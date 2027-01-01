@@ -23,6 +23,12 @@ enum class Failure : uint8_t {
 enum class Step : uint8_t { start, align };
 static_assert(PXIeADCMode == 0 || PXIeADCMode == 4);
 constexpr uint32_t maxAlignWrites = 2001 + PXIeAlignFixedWrites;
+// Startup only ever uses the build default. A scoped port can ask for all
+// four cores on input A (8) or C (10). The converter requires the same SYNC
+// sequence after every change, so a mode never changes without align().
+constexpr bool alignableMode(uint32_t mode) {
+    return mode == PXIeADCMode || (PXIeADCMode == 4 && (mode == 8 || mode == 10));
+}
 constexpr uint32_t pulseCount(uint32_t id) {
     return id == 0x418 ? 1000 : id == 0x41c ? 100 : 0;
 }
@@ -306,6 +312,8 @@ class Boot {
         return !(r.pll & 0xc) || fail(Failure::unlock);
     }
     void align() {
+        const uint32_t mode = dma::converterMode(timer,0);
+        if (!alignableMode(mode)) { fail(Failure::incompatible); return; }
         if (!lock()) return;
         r.stage = Stage::adcReady;
         if (!waitFor(0x20e08,0x80000000,0x80000000,r.clock,1000000,Failure::adcNotReady) ||
@@ -325,8 +333,8 @@ class Boot {
         // NI k11778 selects the cores before k11777 enters its test pattern.
         // Retain the independently checked identity guard above.
         if constexpr (PXIeADCMode == 4)
-            if (!send(0x02021710,0x810104)) return;
-        if (!send(0x02021710,0x850001) || !send(0x02021710,0x811180 | PXIeADCMode) ||
+            if (!send(0x02021710,0x810100 | mode)) return;
+        if (!send(0x02021710,0x850001) || !send(0x02021710,0x811180 | mode) ||
             !adcID(second)) return;
         if (second != r.id) { fail(Failure::unknownADC); return; }
         r.stage = Stage::pulses;
@@ -360,8 +368,8 @@ class Boot {
         // Leave the ADC's internal pattern mode. No user data is acquired.
         // k11776 reasserts the data format before clearing the pattern bit.
         if constexpr (PXIeADCMode == 4)
-            if (!send(0x02021710,0x811184)) return;
-        if (!send(0x02021710,0x810180 | PXIeADCMode) || !settle(500) || !checkImage() ||
+            if (!send(0x02021710,0x811180 | mode)) return;
+        if (!send(0x02021710,0x810180 | mode) || !settle(500) || !checkImage() ||
             !read(0x20100,r.adc) || !read(0x20e08,r.clock) ||
             !read(resetStatus,r.pll) || !read(memoryStatus,r.memory) || !active()) return;
         if ((r.adc & 0x10018) || !(r.clock & 0x80000000) || (r.pll & 0xc) ||

@@ -37,7 +37,7 @@ final class DeskScopeGroup: ObservableObject {
             dual=rx.dual;holdoff=rx.pairHoldoff;policy=rx.bufferPolicy
         }
         @MainActor func apply(_ rx:DeskLiveReceiver) {
-            guard !rx.running,!rx.io.drives,rx.io.clockInput==nil else {return}
+            guard !rx.running,!rx.io.drives,rx.io.clockInput==nil,rx.io.oneChannel==nil else {return}
             rx.selectPoints(points);rx.io.divider=divider;rx.pretrigger=position
             rx.dual=dual;rx.pairHoldoff=holdoff;rx.bufferPolicy=policy
         }
@@ -69,11 +69,23 @@ final class DeskScopeGroup: ObservableObject {
     // Picking a waveform is a display operation. In shared modes, the
     // member driving PXI_Trig0 changes only in the source control.
     @Published private var analysisInputs=[UUID:ScopeInput]()
-    func analysisInput(_ plan:FleetPlan)->ScopeInput? {
-        if let saved=analysisInputs[plan.id],plan.members.contains(where:{$0.id==saved.card}) {
-            return saved
+    func activeInputs(_ plan:FleetPlan,rolling:Bool=false)->[ScopeInput] {
+        let all=ScopeInput.list(plan.members.map(\.id))
+        guard !rolling,mode(plan) == .independent else {return all}
+        return all.filter {input in
+            guard let rx=receivers[input.card] else {return true}
+            // Frozen records keep the configuration that acquired them.
+            let setup=rx.windowedRecord?.arm.settings ?? rx.showing?.settings ?? rx.settings
+            return setup.inputs.contains(input.channel)
         }
-        return focus(plan).map {ScopeInput(card:$0,channel:0)}
+    }
+    func analysisInput(_ plan:FleetPlan,rolling:Bool=false)->ScopeInput? {
+        let available=activeInputs(plan,rolling:rolling)
+        if let saved=analysisInputs[plan.id],plan.members.contains(where:{$0.id==saved.card}) {
+            if available.contains(saved) {return saved}
+            return available.first {$0.card==saved.card}
+        }
+        return available.first {$0.card==focus(plan)}
     }
     func inspect(_ input:ScopeInput,console:DeskFleetConsole) {
         let plan=console.selected
@@ -242,7 +254,7 @@ final class DeskScopeGroup: ObservableObject {
         let targets=id.map {[$0]} ?? armers(plan).map(\.id)
         guard plan==console.selected,!targets.isEmpty,plan.buffer==nil,
               targets.allSatisfy({pin in
-                guard let rx=receivers[pin],!rx.io.drives,rx.io.clockInput==nil,
+                guard let rx=receivers[pin],!rx.io.drives,rx.io.clockInput==nil,rx.io.oneChannel==nil,
                       canSetPoints(pin,console:console) else {return false}
                 return true
               }) else {return []}
@@ -257,6 +269,25 @@ final class DeskScopeGroup: ObservableObject {
         guard triggerRates(plan,on:id,console:console).contains(divider) else {return}
         let targets=id.map {[$0]} ?? armers(plan).map(\.id)
         for pin in targets where receivers[pin]?.io.divider != divider {receivers[pin]?.io.divider=divider}
+    }
+    // Both the hardware menu and the device sheet edit the same receiver.
+    // Recheck the live binding when a menu item is invoked after a rescan.
+    func canSetSampling(_ one:OneChannel?,on id:FleetBinding,console:DeskFleetConsole)->Bool {
+        let plan=console.selected
+        guard let rx=receivers[id],!rx.running,!rx.openingRecords,!rx.savingQuad,
+              let row=console.rows.first(where:{$0.id==id}),row.state == .ready,
+              row.adcCheckNotice==nil,row.outputNotice==nil,!console.reserved.contains(id),
+              console.operations[id]==nil,!locked(console) else {return false}
+        if one==nil {return rx.io.oneChannel != nil}
+        let linked=plan.members.contains(where:{$0.id==id}) && (plan.buffer != nil || mode(plan) != .independent)
+        return !linked && !console.squareModules.contains(id) && rx.canSelectQuad &&
+            row.supportsOneRecord && row.livePhaseStep==0 && row.front==rx.io.frontPreset
+    }
+    @discardableResult func setSampling(_ one:OneChannel?,on id:FleetBinding,console:DeskFleetConsole)->Bool {
+        guard canSetSampling(one,on:id,console:console),let rx=receivers[id],
+              let row=console.rows.first(where:{$0.id==id}),rx.selectSampling(one,on:row) else {return false}
+        issue=nil
+        return true
     }
     func setStreamRate(_ rate:RollingRate,on id:FleetBinding?=nil,plan:FleetPlan,console:DeskFleetConsole,desk:DeskModel) {
         guard plan==console.selected,plan.buffer==nil,!plan.members.isEmpty,
@@ -288,6 +319,8 @@ final class DeskScopeGroup: ObservableObject {
             rx.$io.map { $0.divider }.removeDuplicates().dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$points.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$stop.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
+            rx.$io.map(\.oneChannel).removeDuplicates().dropFirst().map {_ in ()}.eraseToAnyPublisher(),
+            rx.$history.map {$0.latest?.settings.io.oneChannel}.removeDuplicates().dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$openingRecords.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$message.dropFirst().map {_ in ()}.eraseToAnyPublisher(),
             rx.$stopping.dropFirst().map {_ in ()}.eraseToAnyPublisher()
@@ -304,7 +337,7 @@ final class DeskScopeGroup: ObservableObject {
         }
         for row in console.rows {receivers[row.id]?.reflectFront(row)}
         for (id,rx) in receivers where !ids.contains(id) && !rx.running && !rx.outputUncertain &&
-            !rx.balanceUnconfirmed && !rx.savingRecords && !rx.openingRecords &&
+            !rx.balanceUnconfirmed && !rx.savingRecords && !rx.savingQuad && !rx.openingRecords &&
             rx.archive==nil && rx.history.frames.isEmpty {
             receivers[id]=nil;subscriptions[id]=nil
         }
@@ -357,6 +390,10 @@ final class DeskScopeGroup: ObservableObject {
         let plan=console.selected
         guard !locked(console),next != mode(plan),plan.members.count>=2,
               next != .phase || plan.members.count==2 else {return}
+        if !rolling,next != .independent,cards(plan).contains(where:{$0.io.oneChannel != nil}) {
+            issue=L("Choose dual input on each module before linking hardware triggers.")
+            return
+        }
         if next != .independent,plan.timing == .independent {
             independent[plan.id]=Dictionary(uniqueKeysWithValues:plan.members.map {($0.id,$0)})
         }
@@ -454,6 +491,9 @@ final class DeskScopeGroup: ObservableObject {
         guard !locked(console) else {return L("Stop the group before changing its setup.")}
         if let member=plan.members.first(where:{console.squareModules.contains($0.id)}) {
             return L("Turn off PFI 1 on {0} before hardware triggering.",member.id.label)
+        }
+        if mode(plan) != .independent,cards(plan).contains(where:{$0.io.oneChannel != nil}) {
+            return L("Choose dual input on each module before linking hardware triggers.")
         }
         if plan.members.count>2 && mode(plan) != .independent {return console.reason(plan)}
         let all=cards(plan)

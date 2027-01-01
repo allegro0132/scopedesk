@@ -39,7 +39,7 @@ constexpr uint64_t preset(uint64_t key) {
     }
 }
 constexpr uint32_t mid = 0x8000, latch = 0xa;
-constexpr uint32_t selectCommand=0x02520701, startupSource=0x80, normalSource=0xa0;
+constexpr uint32_t selectCommand=0x02520701, startupSource=0x80, normalSource=0xa0, toneSource=0xe0;
 enum Step : unsigned { center, up, down };
 constexpr uint32_t packed(uint32_t a, uint32_t b) { return a | (b << 16); }
 
@@ -330,15 +330,21 @@ template<class Control,bool steps=false,unsigned records=4> struct Serial {
     }
     // Expert default 10230, kernel selection 10. Only this trace is
     // available here. The caller has already set the event register.
-    bool selectNormal() {
+    // The selector's upper bits choose the source. Keep them through
+    // the comparator write (NI frontend commit, virtual route 1).
+    uint32_t sourceBase=normalSource;
+    bool selectNormal(bool reference=false) {
         if (selecting || touched || !is(0x2024c,16)) return false;
         selecting=true;
+        sourceBase=reference ? toneSource:normalSource;
         for (unsigned i=0;i<2;++i)
-            if (!send(selectCommand,normalSource) || !delay(10000)) return false;
-        return send(selectCommand,normalSource) && delay(500);
+            if (!send(selectCommand,sourceBase) || !delay(10000)) return false;
+        return send(selectCommand,sourceBase) && delay(500);
     }
     bool restoreSource() {
-        if (!selecting || returned || !send(selectCommand,startupSource) || !delay(10000)) return false;
+        if (!selecting || returned) return false;
+        if (sourceBase==toneSource && (!send(selectCommand,normalSource) || !delay(500))) return false;
+        if (!send(selectCommand,startupSource) || !delay(10000)) return false;
         returned=true;
         return true;
     }

@@ -102,6 +102,9 @@ struct DeskScopeStrip:View {
             let label=HStack(spacing:6) {
                 Text(verbatim:id.label).font(mono(12,.semibold))
                 Text(verbatim:"5160").font(mono(11)).foregroundStyle(DeskColor.muted)
+                if !rolling,let one=scope.receivers[id]?.io.oneChannel {
+                    Text(verbatim:"CH \(one.input)").font(mono(11))
+                }
                 if stale {Text(row==nil ? L("Offline"):L("Unavailable")).font(.caption)}
                 else if row?.state == .cold {Text(L("Cold")).font(.caption)}
                 Circle().fill(DeskColor.accent).frame(width:6,height:6).opacity(reserved ? 1:0)
@@ -268,6 +271,7 @@ struct DeskScopeCardStatus:View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(active ? DeskColor.accent:DeskColor.ink)
                 Spacer(minLength:1)
+                if let one=rx.io.oneChannel {Text(verbatim:"CH \(one.input)").font(mono(11))}
                 Text(verbatim:compact(rx.rateHz,"S/s")).font(mono(11))
                 if rx.running {
                     Button {rx.halt()} label:{Image(systemName:"stop.fill")}
