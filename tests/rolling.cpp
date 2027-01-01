@@ -188,7 +188,7 @@ struct RollingBus:PresetBus {
         if (a==0x21098 && v==1) {
             if (arm) {
                 const auto start=duo ? pulsed:epoch;
-                running=start ? 64+(((time-start)*10000/sampleDivisor())&~63ull):0;
+                running=start ? 64+(((time-start)*(rollingInput ? 5000:10000)/sampleDivisor())&~63ull):0;
                 if (reads==1 && fault==LiveFault::behind) running+=PXIeRingStride;
             }
             const auto cursor=armed ? running:previous;
@@ -211,6 +211,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     auto board=std::make_unique<RollingBus>();
     auto &c=*board;
     c.ringMode=c.clockPair=true;
+    c.rollingInput=PXIeRollingInput(method);
     c.streamPeriodNS=(4*divider+4)/5;  // Upper bound used by the generic bus model.
     if (divider%5) c.fractionalDivider=divider;
     assert(PXIeRollingDivisor(method)==divider);
@@ -387,6 +388,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
         if (fault==LiveFault::falseAck && i==1) c.consume=[] {};
     };
     run.run(true,*pair,fetch);
+    if (fault==LiveFault::none) assert(!c.reg(0x20424) && s.result.ratio==PXIeRollingRatio(method));
     if (calibration) assert(!c.squareOn && !c.pinValue && c.pinWrites==(stop>=3 ? 10u:5u) && !PXIeCalibrationActive(&control));
     uint64_t report[16]{};
     s.finish(book,report,!held);
@@ -586,6 +588,36 @@ int main(int argc,char **argv) {
     trial<18>(PXIeRolling556,book,6);
     trial<16>(PXIeRolling625,book,6);
     trial<15>(PXIeRolling667,book,6);
+    assert(!PXIeRollingSingleMethod(PXIeRollingPair4,0) && !PXIeRollingSingleMethod(PXIeRolling4,2));
+    assert(!PXIeRollingDivisor(PXIeRollingCH0-1) && !PXIeRollingDivisor(PXIeRollingCH0+16) &&
+           !PXIeRollingDivisor(PXIeRollingCH1+16) && !PXIeRollingDivisor((1ull<<32)|PXIeRollingCH0));
+    for (auto input:{0u,1u}) {
+        auto single=[input](unsigned base) {
+            auto method=PXIeRollingSingleMethod(base,input);
+            assert(PXIeRollingBase(method)==base && !PXIeRollingPaired(method) && PXIeRollingInput(method)==input+1);
+            return method;
+        };
+        trial<2500>(single(PXIeRolling4),book,3);
+        trial<500>(single(PXIeRolling20),book,3);
+        trial<125>(single(PXIeRolling80),book,6);
+        trial<80>(single(PXIeRolling125),book,6);
+        trial<50>(single(PXIeRolling200),book,6);
+        trial<40>(single(PXIeRolling250),book,6);
+        trial<38>(single(PXIeRolling263),book,6);
+        trial<37>(single(PXIeRolling270),book,6);
+        trial<36>(single(PXIeRolling278),book,6);
+        trial<25>(single(PXIeRolling400),book,6);
+        trial<20>(single(PXIeRolling500),book,6);
+        trial<19>(single(PXIeRolling526),book,6);
+        trial<18>(single(PXIeRolling556),book,6);
+        trial<17>(single(PXIeRolling588),book,6);
+        trial<16>(single(PXIeRolling625),book,6);
+        trial<15>(single(PXIeRolling667),book,PXIeRollingLapSize(PXIeRolling667)-2);
+        auto broken=book;
+        trial<125>(single(PXIeRolling80),broken,6,LiveFault::clock);
+    }
+    trial<125>(PXIeRolling80,book,3);
+    puts("Independent Live: 2 inputs x 16 logical rates, cold/dual handoff, lap and clock faults passed");
     for (auto f:{LiveFault::stall,LiveFault::falseAck,LiveFault::drop,LiveFault::shortRead,LiveFault::seam,LiveFault::behind,
                 LiveFault::control,LiveFault::stale,LiveFault::retained,LiveFault::staleHigh,LiveFault::clock,LiveFault::wrongWidth,
                 LiveFault::late,LiveFault::noAck}) {

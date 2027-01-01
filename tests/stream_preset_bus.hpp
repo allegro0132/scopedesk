@@ -33,7 +33,7 @@ struct PresetBus:Controller {
         if (removed) {++afterLost;*v=UINT32_MAX;return;}
         if (++total==failAt) {removed=true;*v=UINT32_MAX;return;}
         Controller::MemoryRead32(b,a,v);
-        if (issue==10 && a==0x20420) *v&=~0x02000000u;
+        if (issue==10 && a==0x20420) *v&=~0x03000000u;
         if (a==0x201f8 && *v!=UINT32_MAX && serial.loadMask) {
             if (serial.selectors==3) *v&=~serial.loadMask;
             if (++statusReads==badRead) *v^=xorBits;

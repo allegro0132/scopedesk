@@ -124,7 +124,9 @@ typedef struct {
 
 // This tag cannot be a legal point count. No mutable field in the
 // consumer page can change an ordinary acquisition into a reference.
-enum { PXIeQuadReferenceProtocol=1, PXIeQuadReferenceTag=0x35524731,
+// v1 waited for an analog edge. v2 has a separate, internal REF pulse
+// and no TDC word. A calibration must never impersonate an input event.
+enum { PXIeQuadReferenceProtocol=2, PXIeQuadLegacyTag=0x35524731, PXIeQuadReferenceTag=0x35524732,
        PXIeQuadReferenceRecords=2, PXIeQuadReferenceUS=250000 };
 
 enum { PXIeRecordRingFirst = 1, PXIeRecordRingWitnessed = 2, PXIeRecordRingWrapped = 4 };

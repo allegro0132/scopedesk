@@ -31,7 +31,7 @@ struct FleetRecording: Sendable {
             try item.validateForReplay()
             let member=members[i]
             guard item.registryID=="0x"+String(member.id.registryID,radix:16),
-                  item.rate==member.rate,item.capacityBytes==member.windowMiB<<20,
+                  item.rate==member.rate,item.sampledInput==member.liveInput,item.capacityBytes==member.windowMiB<<20,
                   item.parallelDMA==nil || (shared && members.count==2),
                   (item.launch != nil)==shared,item.card==(shared && i>0 ? "B":"A") else {
                 throw RollingMemory.invalid

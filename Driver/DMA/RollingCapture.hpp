@@ -129,7 +129,7 @@ struct RollingState {
             !PXIeRollingWithin(&p,raw) || (q.next && !PXIeRollingWithin(&last,raw)) ||
             before>after || after>begin || begin>=end || before<latest ||
             wave.seek!=p.seek || wave.streamBlock!=p.ordinal || result.clockSteps!=15 ||
-            result.ratio!=(0x02000000u|q.header->divisor))
+            result.ratio!=PXIeRollingRatio(method))
             return result.fail(record::Error::context);
         auto page=reinterpret_cast<uint8_t*>(q.header);
         if (paired()) {
@@ -308,7 +308,7 @@ struct RollingRun {
     uint64_t now() const {return capture.timer.nowUS()-s.started;}
     bool timely() {
         return capture.available() &&
-            (now()-s.latest<PXIeRollingLeaseUS || r.fail(record::Error::timeout));
+            (now()-s.latest<PXIeRollingWindowUS(s.method) || r.fail(record::Error::timeout));
     }
     // All waiting is with master disabled. A stopped or descheduled
     // reader has only the four CPU slots and a bounded grace period.
@@ -340,7 +340,7 @@ struct RollingRun {
     bool wait(const PXIeRollingPath &p) {
         if (s.paired() && !ticket()) return false;
         const uint64_t target=p.ready+5120;
-        const auto when=latched+(s.raw<target ? ((target-s.raw)*divisor+9999)/10000:0);
+        const auto when=latched+(s.raw<target ? ((target-s.raw)*divisor*(capture.rollingInput ? 2:1)+9999)/10000:0);
         for (;;) {
             if (!timely() || !s.observe()) return false;
             if (s.stopHere()) return true;
@@ -499,7 +499,7 @@ struct RollingRun {
             (r.handoff.fromBuffer ? !r.handoff.matches(r.initialRaw,r.initialRecords) :
                 (r.initialRecords || (r.initialRaw && r.initialRaw!=s.previous))) ||
             r.before!=1 || r.state!=5 || r.finalState!=1 || (r.seen!=32 && r.seen!=40) ||
-            r.clockSteps!=31 || r.ratio!=(Capture::rate|0x02000000u) ||
+            r.clockSteps!=31 || r.ratio!=PXIeRollingRatio(s.method) ||
             !record::inputMatches(r.status,0) || r.emitted || r.sources!=4 ||
             r.routeTrace!=15 || r.biasTrace!=PXIeStreamBiasProof || !front.ok() ||
             r.readyPolls<4+PXIeStreamBiasMinReads || r.event!=16 ||
@@ -511,7 +511,7 @@ struct RollingRun {
             (s.startup>1 && r.history[1]!=((s.startup<<8)|5))) return false;
         // One post-DMA cursor per window in addition to the usual
         // startup, pacing, final and two stopped latches.
-        const auto extraW=s.paired() ? (s.source()?25u:16u)+2*s.launch.activePolls:0;
+        const auto extraW=s.paired() ? (s.source()?25u:16u)+2*s.launch.activePolls:(capture.rollingInput==2 ? 1u:0u);
         const auto extraR=s.paired() ? (s.source()?66u:59u)+s.launch.activePolls:0;
         return (!s.paired() || (q.launchClosed && q.highWater==1 && q.granted==n &&
                     q.acknowledged==n && PXIeDuoOffer(q.header)==n+1)) &&
@@ -525,6 +525,7 @@ struct RollingRun {
         r.rearmed=s.previous!=0;
         capture.start=capture.timer.nowUS();
         capture.clockPair=true;
+        capture.rollingInput=PXIeRollingInput(s.method);
         if (!target || (s.paired() && !canPair) || PXIeRollingDivisor(s.method)!=divisor || !capture.available() || !command(0) ||
             q.next || q.stopping || !s.observe() || !front.ready() || front.key()!=PXIeRollingFront ||
             front.probeRequested || front.paired || front.gate.tag || front.profile.loadMask ||

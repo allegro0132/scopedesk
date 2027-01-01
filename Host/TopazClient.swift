@@ -914,8 +914,10 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
         for (i,role) in roles.enumerated() {
             let memory=memories[i],preset=plans[i],name=role.name
             guard let round=try nextRound(role,snapshot),
-                  let method=paired ? memory.rate.pairSelector:memory.rate.selector else {throw RollingMemory.invalid}
+                  let method=paired ? memory.rate.pairSelector:memory.selector else {throw RollingMemory.invalid}
             let card=try role.target(snapshot,cold:false)
+            guard memory.sampledInput==nil || (!paired && card.probe["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol))
+            else {throw RollingMemory.invalid}
             let previous=UInt64(card.probe["RollingStop"] ?? 0)
             let id=Self.id(card)
             guard !memory.stopRequested,stop?.requested != true,Self.api>=PXIeRollingAPI,

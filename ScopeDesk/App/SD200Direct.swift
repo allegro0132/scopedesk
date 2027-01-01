@@ -2769,7 +2769,8 @@ extension SD200Target {
         }
         guard let n=p["RollingRound"],(1...65535).contains(n),
               let selector=p["RollingMethod"],selector>0,
-              let rate=RollingRate.allCases.first(where:{Int($0.method)==selector ||
+              PXIeRollingInput(UInt64(selector))==0 || p["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol),
+              let rate=RollingRate.allCases.first(where:{$0.selector==PXIeRollingBase(UInt64(selector)) ||
                   (version>=RollingRate.pairVersion && $0.pairSelector==UInt64(selector) && p["RollingHighWater"]==1)}),
               version>=rate.firstVersion,
               let frames=p["RollingFrames"],(1...Int(PXIeRollingMaxFrames)).contains(frames),
@@ -2777,7 +2778,7 @@ extension SD200Target {
               let old=p["RollingPrevious"],old>=0,old%64==0,(n==1)==(old==0),
               p["RollingReady"]==1,p["RollingRestored"]==1,p["RollingReturned"]==1,
               p["RollingFailure"]==0,p["RollingRetained"]==0,p["RollingIssue"]==0,
-              p["RollingClock"]==31,p["RollingRatio"]==0x02000000|rate.divisor,
+              p["RollingClock"]==31,p["RollingRatio"]==Int(PXIeRollingRatio(UInt64(selector))),
               p["RollingFront"]==PXIeRollingFront,
               (1...PXIeBulkSlots).contains(p["RollingHighWater"] ?? 0),
               PXIeRollingBoundary(rate.selector,UInt32(frames))==1 else {return nil}

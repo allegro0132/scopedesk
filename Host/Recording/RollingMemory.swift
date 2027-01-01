@@ -28,6 +28,12 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
         }
     }
     var selector:UInt64 {UInt64(method)}
+    func selector(for input:Int?)->UInt64? {
+        guard let input else {return selector}
+        guard (0...1).contains(input) else {return nil}
+        let code=PXIeRollingSingleMethod(selector,UInt32(input))
+        return code==0 ? nil:UInt64(code)
+    }
     var pairSelector:UInt64? {
         switch self {
         case .mb4: return UInt64(PXIeRollingPair4)
@@ -141,6 +147,9 @@ struct RollingReceipt: Codable, Equatable, Sendable {
     // A grown ring may still be filling after its old head was overwritten.
     var resizeFloor:UInt64? = nil
     var parallelDMA:RollingParallelDMA? = nil
+    var sampledInput:Int? = nil
+    var samplesPerGroup:Int {sampledInput==nil ? 2:4}
+    var retainedSamples:Int {retainedBytes/8*samplesPerGroup}
 
     /// Validate archive geometry independently of any current service.
     /// The file carries the final retained interval, possibly starting in
@@ -154,7 +163,9 @@ struct RollingReceipt: Codable, Equatable, Sendable {
                   acquiredBytes-floor>=UInt64(rate.minimumWindowMiB)<<20,acquiredBytes-floor<UInt64(max(0,capacityBytes))
             else {throw RollingMemory.invalid}
         }
-        guard (rate.firstVersion...TomicFrontPreset.current).contains(version),["A","B"].contains(card),
+        guard let method=rate.selector(for:sampledInput),
+              sampledInput==nil || (launch==nil && version>=309),
+              (rate.firstVersion...TomicFrontPreset.current).contains(version),["A","B"].contains(card),
               registryID.hasPrefix("0x"),let entry=UInt64(registryID.dropFirst(2),radix:16),
               entry>0,registryID=="0x"+String(entry,radix:16),
               (1...65535).contains(round),restored,centers.count==2,
@@ -177,10 +188,10 @@ struct RollingReceipt: Codable, Equatable, Sendable {
               PXIeRollingWithin(&path,stopCursor) != 0,
               (version>=RollingBacklog.firstVersion) == (backlog != nil),
               backlog?.valid(rate:rate,frames:frames,last:path,cursor:finalCursor) != false,
-              elapsedUS>0,elapsedHostUS>0,elapsedUS<UInt64(frames)*UInt64(PXIeRollingLeaseUS),
+              elapsedUS>0,elapsedHostUS>0,elapsedUS<UInt64(frames)*UInt64(PXIeRollingWindowUS(method)),
               parallelDMA?.valid(self) != false,
               sampleIntervalNS==Double(rate.period)*0.5,
-              abs(nominalBytesPerSecond/rate.bytesPerSecond-1)<1e-14,
+              abs(nominalBytesPerSecond*Double(samplesPerGroup)/2/rate.bytesPerSecond-1)<1e-14,
               abs(measuredBytesPerSecond*Double(elapsedUS)/Double(acquiredBytes)*1e-6-1)<1e-14
         else {throw RollingMemory.invalid}
         if let launch {
@@ -295,6 +306,12 @@ final class RollingMemory: @unchecked Sendable {
     static var invalid:ScopeError {ScopeError("Invalid live capture data, read/write order or device state")}
     static let tile=Int(PXIeRollingTileBytes)
     let rate:RollingRate
+    let sampledInput:Int?
+    let selector:UInt64
+    var samplesPerGroup:Int {sampledInput==nil ? 2:4}
+    var bytesPerSample:Int {8/samplesPerGroup}
+    var activeInputs:[Int] {sampledInput.map {[$0]} ?? [0,1]}
+    var nominalBytesPerSecond:Double {rate.samplesPerSecond*Double(bytesPerSample)}
     private var limit:Int
     var capacity:Int {lock.withLock {limit}}
     private var floor:UInt64=0
@@ -417,7 +434,11 @@ final class RollingMemory: @unchecked Sendable {
         }
     }
 
-    init(rate:RollingRate,capacityMiB:Int,paired:Bool=false,bufferSamples:Int?=nil) throws {
+    init(rate:RollingRate,capacityMiB:Int,paired:Bool=false,bufferSamples:Int?=nil,sampledInput:Int?=nil) throws {
+        guard let method=rate.selector(for:sampledInput),
+              sampledInput==nil || (!paired && bufferSamples==nil) else {throw Self.invalid}
+        self.selector=method
+        self.sampledInput=sampledInput
         if let samples=bufferSamples {
             guard samples>0,samples<=524288,samples%2==0 else {throw Self.invalid}
             stopAfterBytes=UInt64(samples)*4
@@ -585,7 +606,7 @@ final class RollingMemory: @unchecked Sendable {
     /// return complete tiles and finish the digest check before returning.
     static func restore(_ r:RollingReceipt,scales:[CenteredLevels.Scale]?=nil,load:(_ write:(Data)throws->Void)throws->Void) throws -> RollingMemory {
         try r.validateForReplay()
-        let memory=try RollingMemory(rate:r.rate,capacityMiB:r.capacityBytes>>20)
+        let memory=try RollingMemory(rate:r.rate,capacityMiB:r.capacityBytes>>20,sampledInput:r.sampledInput)
         if let scales {
             try memory.installPreview(.init(card:r.card,registryID:r.registryID,version:r.version,round:r.round,scales:scales))
         }
@@ -611,7 +632,7 @@ final class RollingMemory: @unchecked Sendable {
     func seal(_ receipt:RollingReceipt) throws {
         lock.lock()
         defer {lock.unlock()}
-        guard !failed,ended==nil,receipt.restored,receipt.rate==rate,receipt.acquiredBytes==written,
+        guard !failed,ended==nil,receipt.restored,receipt.rate==rate,receipt.sampledInput==sampledInput,receipt.acquiredBytes==written,
               receipt.retainedBytes==metrics().retained,receipt.firstGroup==metrics().groups.lowerBound,
               receipt.capacityBytes==limit,receipt.frames==frameCount,frameCount>0,
               receipt.backlog==backlog,preview?.matches(receipt) != false else {throw Self.invalid}

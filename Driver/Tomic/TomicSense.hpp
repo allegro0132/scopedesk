@@ -232,8 +232,19 @@ bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},boo
     if (held && held->active) {
         if (!r.handoff.fromRef || !idleReceiver(e.before) || !held->take(b) ||
             !c.put(0x20e0c,e.io.mode(e.rising))) return r.fail(Error::context);
-    } else if (!s.selectNormal(reference) || !s.enable(e.profile) || !b.select()) return false;
-    if (!b.mux()) return false;
+    } else if (reference) {
+        // Like the two-record local software reference, leave the TDC,
+        // comparator and all outward routes off. Select the internal source
+        // only after both conditioners have settled.
+        if (!c.put(trigger::rx,0x18000) || !s.selectNormal() || !s.enable(e.profile) ||
+            !s.identity() || !s.is(0x2024c,16)) return false;
+        s.sourceBase=toneSource;
+        if (!s.send(selectCommand,toneSource) || !s.delay(100) || !s.delay(500)) return false;
+        for (unsigned i=0;i<2;++i)
+            if (!s.command(2) || !e.active.read(c) || e.active.output || e.active.route ||
+                e.active.input!=3) return r.fail(Error::mode);
+    } else if (!s.selectNormal() || !s.enable(e.profile) || !b.select()) return false;
+    if (!reference && !b.mux()) return false;
     for (unsigned i=0;i<2;++i)
         if (s.offsets[i]!=e.profile.bias[i][center] || s.capacitors[i]!=e.profile.cap[i])
             return r.fail(Error::context);

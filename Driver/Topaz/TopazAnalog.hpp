@@ -333,10 +333,10 @@ template<class Control,bool steps=false,unsigned records=4> struct Serial {
     // The selector's upper bits choose the source. Keep them through
     // the comparator write (NI frontend commit, virtual route 1).
     uint32_t sourceBase=normalSource;
-    bool selectNormal(bool reference=false) {
+    bool selectNormal() {
         if (selecting || touched || !is(0x2024c,16)) return false;
         selecting=true;
-        sourceBase=reference ? toneSource:normalSource;
+        sourceBase=normalSource;
         for (unsigned i=0;i<2;++i)
             if (!send(selectCommand,sourceBase) || !delay(10000)) return false;
         return send(selectCommand,sourceBase) && delay(500);

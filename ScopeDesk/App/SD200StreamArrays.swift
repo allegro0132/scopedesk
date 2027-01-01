@@ -355,28 +355,30 @@ final class SD200LiveRecording:Sendable {
             details["card"]=label
             details["physicalPort"]=String(port)
         }
-        ScopeFrame.describeStreamPairs(rate.divisor,in:&details)
+        ScopeFrame.describeStreamPairs(rate.divisor,in:&details,sampledInput:receipt.sampledInput)
         if let scale {
             details["tableSHA256"]=scale.tableSHA256
             if estimate {details["levelEstimate"]="fixedOffsetTable"}
         }
         var values=[String:[Double]]()
+        let samples=receipt.samplesPerGroup
         raw.withUnsafeBytes { (src:UnsafeRawBufferPointer) in
-            for i in 0...1 {
+            for i in memory.activeInputs {
                 let v=estimate ? scale?.scales[i]:nil
                 let gain=v?.mvPerCode ?? 1,zero=v?.zeroMV ?? 0
-                var row=[Double](repeating:0,count:n*2)
+                var row=[Double](repeating:0,count:n*samples)
                 for j in row.indices {
-                    let word=src.loadUnaligned(fromByteOffset:4*j+i*2,as:Int16.self)
+                    let offset=receipt.sampledInput==nil ? 4*j+i*2:2*j
+                    let word=src.loadUnaligned(fromByteOffset:offset,as:Int16.self)
                     row[j]=Double(Int16(littleEndian:word)>>6)*gain+zero
                 }
                 values[labels[i]]=row
             }
         }
         let dt=Double(rate.period)*0.5e-9
-        return try ScopeFrame(channels:labels,values:values,unit:estimate ? ScopeFrame.estimatedMV:"code",
-            startS:Double(start*2)*dt,intervalS:dt,source:"PXIe-5160 · \(label) · Live",
-            first:2*start,metadata:.init(format:"live",origin:replay ? "archive":"SD200",totalSamples:2*groups,details:details))
+        return try ScopeFrame(channels:memory.activeInputs.map {labels[$0]},values:values,unit:estimate ? ScopeFrame.estimatedMV:"code",
+            startS:Double(start*samples)*dt,intervalS:dt,source:"PXIe-5160 · \(label) · Live",
+            first:samples*start,metadata:.init(format:"live",origin:replay ? "archive":"SD200",totalSamples:samples*groups,details:details))
     }
 
     /// Saving is a separate operation on a sealed ring. Copy chronological

@@ -114,7 +114,7 @@ final class RollingReader: @unchecked Sendable {
         let v=UnsafeBufferPointer(start:meta,count:PXIeRingWords)
         let receipt=Int(v[6]&0xffffffff)
         guard v[0]==UInt64(index)|(UInt64(path.seek)<<32),
-              v[1]>=last,v[1]<=v[2],v[2]<=v[4],v[4]<v[5],v[5]-last<UInt64(PXIeRollingLeaseUS),
+              v[1]>=last,v[1]<=v[2],v[2]<=v[4],v[4]<v[5],v[5]-last<UInt64(PXIeRollingWindowUS(selector)),
               v[3]>oldCursor,PXIeRollingWithin(&path,v[3]) != 0,
               index==0 || PXIeRollingWithin(&oldPath,v[3]) != 0,
               v[6]>>32==0xc03,receipt>=ack,receipt<=index,index-receipt<PXIeBulkSlots,
@@ -217,7 +217,8 @@ final class RollingReader: @unchecked Sendable {
               (durationUS ?? 1)>0,PXIeRingState(header)==0,PXIeRingCount(header)==0,
               PXIeRingCopied(control)==0,PXIeRingStopping(control)==0,
               PXIeDuoOffer(header)==0,PXIeDuoCancelled(control)==0,PXIeDuoReleased(control)==0,
-              let method=paired ? rate.pairSelector:rate.selector else {throw RollingMemory.invalid}
+              !paired || memory.sampledInput==nil,
+              let method=paired ? rate.pairSelector:memory.selector else {throw RollingMemory.invalid}
         memory.updateCalibration(control)
         selector=method
         used=true
@@ -284,7 +285,7 @@ final class RollingReader: @unchecked Sendable {
               x[4]>oldCursor,x[5]>=x[4],PXIeRollingWithin(&final,x[4])==1,
               PXIeRollingWithin(&final,x[5])==1,x[6]==last,x[7]==consumed,
               x[8]==UInt64(high)|(UInt64(index)<<32),x[9]==0x1f00007c7f,
-              x[10]==UInt64(0x02000000|rate.divisor)|(1<<32),
+              x[10]==UInt64(PXIeRollingRatio(selector))|(1<<32),
               x[11]>UInt64(10*index),x[12]>UInt64(4*index),x[13]==UInt64(PXIeRollingComplete)<<32,x[14]==0,x[15]==0 else {
             let stage=x[13]>>32,code=x[13]&0xffffffff,issue=x[15]&0xffffffff
             throw ScopeError("Live DMA stop verification failed (\(index) frames, phase \(stage), error \(code), transfer \(issue))")
@@ -296,12 +297,12 @@ final class RollingReader: @unchecked Sendable {
                               droppedFromHistory:consumed-UInt64(metrics.retained),
                               frames:index,laps:Int(metrics.laps),peakOutstanding:high,maximumMasterUS:maximumMasterUS,
                               startCursor:x[3],previousStop:previous,finalCursor:x[4],stopCursor:x[5],
-                              elapsedUS:last,elapsedHostUS:elapsed,nominalBytesPerSecond:rate.bytesPerSecond,
+                              elapsedUS:last,elapsedHostUS:elapsed,nominalBytesPerSecond:memory.nominalBytesPerSecond,
                               measuredBytesPerSecond:Double(consumed)*1e6/Double(last),
                               sampleIntervalNS:Double(rate.period)/2,
                               centers:[Int(centers&65535),Int(centers>>16)],restored:true,backlog:backlog,launch:launch,
                               resizeFloor:metrics.retained<metrics.capacity && UInt64(metrics.retained)<consumed
-                                  ? consumed-UInt64(metrics.retained):nil)
+                                  ? consumed-UInt64(metrics.retained):nil,sampledInput:memory.sampledInput)
         try receipt.validateForReplay()
         return receipt
     }

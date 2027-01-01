@@ -84,12 +84,27 @@ static inline int PXIeRollingProgress(const PXIeRingHeader *h,uint32_t index,PXI
 static inline int PXIeRollingPaired(uint64_t method) {
     return method>=PXIeRollingPair4 && method<=PXIeRollingPair270;
 }
+// 0 is the standard pair, 1/2 select physical CH 0/1. Never accept an
+// arbitrary flag mask or extend a linked-start selector into this space.
+static inline uint32_t PXIeRollingInput(uint64_t method) {
+    if (method-PXIeRollingCH0<=PXIeRolling270-PXIeRolling4) return 1;
+    if (method-PXIeRollingCH1<=PXIeRolling270-PXIeRolling4) return 2;
+    return 0;
+}
+static inline uint32_t PXIeRollingSingleMethod(uint64_t base,uint32_t input) {
+    if (base<PXIeRolling4 || base>PXIeRolling270 || input>1) return 0;
+    return (input ? PXIeRollingCH1:PXIeRollingCH0)+(uint32_t)(base-PXIeRolling4);
+}
+static inline uint64_t PXIeRollingBase(uint64_t method) {
+    const unsigned input=PXIeRollingInput(method);
+    return !input ? method:PXIeRolling4+method-(input==1 ? PXIeRollingCH0:PXIeRollingCH1);
+}
 // In the two-input clock mode a group is one sample of each channel
 // and its second ADC code. The wire order stays 02 / 13 throughout.
 // Use the programmed integer divisor throughout. A group lasts D * 800 ps,
 // so fractional-ns periods must not be rounded to integer nanoseconds.
 static inline uint32_t PXIeRollingDivisor(uint64_t method) {
-    switch (method) {
+    switch (PXIeRollingBase(method)) {
     case PXIeRollingPair4: case PXIeRolling4: return 2500;
     case PXIeRollingPair20: case PXIeRolling20: return 500;
     case PXIeRollingPair80: case PXIeRolling80: return 125;
@@ -108,6 +123,18 @@ static inline uint32_t PXIeRollingDivisor(uint64_t method) {
     case PXIeRolling625: return 16;
     default: return 0;
     }
+}
+// For a single input the FPGA packs four successive samples per 64 bits.
+// The logical D, the sample spacing and the DMA byte geometry stay fixed.
+static inline uint32_t PXIeRollingRatio(uint64_t method) {
+    const uint32_t d=PXIeRollingDivisor(method);
+    if (!d) return 0;
+    return PXIeRollingInput(method) ? (0x01000000u|2*d):(0x02000000u|d);
+}
+static inline uint32_t PXIeRollingWindowUS(uint64_t method) {
+    // The slowest single input needs ~249 ms for the first guarded
+    // window. This allowance covers waiting for samples with BME off.
+    return PXIeRollingInput(method) && PXIeRollingBase(method)==PXIeRolling4 ? 400000u:(uint32_t)PXIeRollingLeaseUS;
 }
 static inline int PXIeRollingMapping(uint64_t method) {
     const unsigned d=PXIeRollingDivisor(method);
@@ -208,7 +235,7 @@ static inline const uint8_t *PXIeRollingRead(const PXIeRingHeader *h,const PXIeR
         h->limit!=PXIeRollingMaxFrames) return NULL;
     const PXIeRollingInfo *v=PXIeRollingClock(h);
     if (!v || v->registry!=registry || v->api!=h->api || v->method!=method ||
-        v->front!=PXIeRollingFront || v->ratio!=(0x02000000u|h->divisor) || v->steps!=15 ||
+        v->front!=PXIeRollingFront || v->ratio!=PXIeRollingRatio(method) || v->steps!=15 ||
         !PXIeRollingRequest(v->round) || (v->round==1)!=(v->previous==0) ||
         (v->previous&63u)) return NULL;
     return (const uint8_t*)h+PXIeRingPage+(index%PXIeBulkSlots)*bytes;

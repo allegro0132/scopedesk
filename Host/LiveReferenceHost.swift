@@ -471,11 +471,12 @@ enum LiveRefCLI {
     // Exercise the same independent RAM transport as the group panel.
     // A peer that is cold, busy or faulted has no part in this request.
     static func rolling(_ args:[String],stop:StreamStop) throws -> SD200LiveRecording {
-        guard args.count==7,args[0]=="module-live",let mb=Int(args[4]),let rate=RollingRate(rawValue:mb),
+        guard (7...8).contains(args.count),args.count==7 || ["ch0","ch1"].contains(args[7]),
+              args[0]=="module-live",let mb=Int(args[4]),let rate=RollingRate(rawValue:mb),
               let size=Int(args[5]),(32...512).contains(size),
               let duration=UInt64(args[6]),(500...60000).contains(duration) else {throw SD200Plan.changed}
         let id=try pin(args)
-        let member=FleetPlan.Member(id:id,rate:rate,windowMiB:size)
+        let member=FleetPlan.Member(id:id,rate:rate,windowMiB:size,liveInput:args.count==7 ? nil:(args[7]=="ch0" ? 0:1))
         let plan=FleetPlan(id:UUID(),name:id.label,members:[member])
         let result=try FleetRun(plan).run(durationUS:duration*1000,stop:stop)
         guard result.missing.isEmpty,result.tracks.count==1,result.tracks[0].id==id else {
@@ -503,7 +504,7 @@ enum LiveRefCLI {
         let inputs=try frame.channels.enumerated().map {i,channel in
             guard let samples=frame.values[channel],let lo=samples.min(),let hi=samples.max()
             else {throw RollingMemory.invalid}
-            return LevelCheck.Input(input:i,minMV:lo,maxMV:hi,meanMV:samples.reduce(0,+)/Double(samples.count))
+            return LevelCheck.Input(input:record.receipt.sampledInput ?? i,minMV:lo,maxMV:hi,meanMV:samples.reduce(0,+)/Double(samples.count))
         }
         return LevelCheck(receipt:record.receipt,pointsPerInput:frame.count,tableSHA256:scale.tableSHA256,inputs:inputs)
     }

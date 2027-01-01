@@ -14,6 +14,7 @@ struct RecordBus: LinkBus {
     unsigned armed=0, latches=0, starts=0, resets=0, adc=0, captures=0, stopCommands=0;
     unsigned injected=0, activePolls=0, response=10, unplug=0;
     bool clockPair=false;
+    unsigned rollingInput=0,rollingSelections=0;
     unsigned clockWrites=0;
     bool liveMode=false, blockMode=false, crossMode=false, ringMode=false;
     unsigned expectedBias() const { return blockMode ? unsigned(PXIeStreamBias) : liveMode ? 0 : rec::bias; }
@@ -161,14 +162,17 @@ struct RecordBus: LinkBus {
             ++clockWrites;
             break;
         case 0x20420:
-            if (clockPair) {
+            if (rollingInput) {
+                assert(clockPair && clockWrites==1 && reg(0x20424)==rollingInput-1 &&
+                       (v==(0x31000000|2*sampleDivisor()) || v==(0x09000000|2*sampleDivisor())));
+            } else if (clockPair) {
                 assert(clockWrites==1 && (v==(0x32000000|sampleDivisor()) || v==(0x0a000000|sampleDivisor())));
             } else assert(v==(0x30000000|sampleDivisor()) || v==(0x8000000|sampleDivisor()));
             v&=~(1u<<27); break;
         case 0x202a0: assert(v==expectedSlots && (v==2 || (crossMode && (v==1 || v==4 || v==8 || v==16)))); break;
         case 0x2042c: assert(v==1); break;
         case 0x20290: assert(v==(crossMode ? expectedPre : liveMode ? 128*sampleDivisor() : rec::preTicks)); break;
-        case 0x20298: assert(v==(crossMode ? expectedPost : liveMode ? 136*sampleDivisor()+1 : rec::postTicks)); break;
+        case 0x20298: assert(v==(crossMode ? expectedPost : liveMode ? (rollingInput ? 132:136)*sampleDivisor()+1 : rec::postTicks)); break;
         case 0x21098:
             assert(v==16 || v==1);
             if (v==16) assert(!resets++);
@@ -180,7 +184,8 @@ struct RecordBus: LinkBus {
             break;
         case 0x20294: assert(v==(crossMode ? preHigh:0)); break;
         case 0x2029c: assert(v==(crossMode ? postHigh:0)); break;
-        case 0x20424: case 0x21038:
+        case 0x20424: assert(v==(rollingInput==2 && !rollingSelections++ ? 1u:0u)); break;
+        case 0x21038:
         case 0x201c8: case 0x202a4: assert(!v); break;
         case 0x201cc: assert(!armed && v==expectedHoldoffTicks); ++holdoffWrites; break;
         case 0x201d0: assert(!armed && v==257); break;

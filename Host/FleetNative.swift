@@ -44,7 +44,8 @@ extension Chassis {
                             detail:detail,version:p["ProbeVersion"] ?? 0,
                             routeCapacity:p["FleetProtocol"]==1 ? p["FleetSlots"] ?? 0:0,
                             liveAvailable:check==nil && notice==nil,outputNotice:notice,adcCheckNotice:check,
-                            liveRefIncident:LiveRefIncident(p))
+                            liveRefIncident:LiveRefIncident(p),
+                            supportsSingleLive:p["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol))
             }
             do {_=try fleetEndpoint(id)}
             catch {return row(.unavailable,card.diagnostic ?? error.scopeDescription)}
@@ -525,7 +526,7 @@ final class FleetRun: @unchecked Sendable {
         do {
             try StreamMemory.require(plan.reservedBytes)
             for member in plan.members {
-                rings[member.id]=try RollingMemory(rate:member.rate,capacityMiB:member.windowMiB)
+                rings[member.id]=try RollingMemory(rate:member.rate,capacityMiB:member.windowMiB,sampledInput:member.liveInput)
             }
         } catch {
             coordinator.finish(lease)

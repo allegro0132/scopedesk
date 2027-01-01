@@ -168,13 +168,20 @@ struct ScopeFrame: Sendable {
         let subset=Set(names)
         return (streamDivisors+[16,17,18,19,36,37,38]).first { subset.isSubset(of:streamPairLabels($0)) }
     }
-    static func describeStreamPairs(_ divisor:Int, in details:inout [String:String]) {
+    static func describeStreamPairs(_ divisor:Int, in details:inout [String:String],sampledInput:Int?=nil) {
         details["divisor"]=String(divisor)
         details["nominalGroupsPerSecond"]=1_250_000_000%divisor==0 ?
             String(1_250_000_000/divisor):String(1.25e9/Double(divisor))
         details["layout"]="candidate02_13"
         details["streamInputLayout"]="02_13"
         details["samplesPerGroup"]="2"
+        if let sampledInput {
+            details["sampledInput"]=String(sampledInput)
+            details["samplesPerGroup"]="4"
+            details["layout"]="single"
+            details["streamInputLayout"]="ch"+String(sampledInput)
+            details["nominalGroupsPerSecond"]=String(625e6/Double(divisor))
+        }
         details["softwareReduction"]="none"
         for field in ["sampleOrderVerified","orderVerified","physicalChannelsVerified","timebaseVerified",
                       "calibrated","voltageVerified"] { details[field]="false" }

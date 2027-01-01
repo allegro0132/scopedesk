@@ -209,6 +209,7 @@ struct Run {
         PXIeLiveRefCancel(control());
     }
     void run(const AnalogCal &cal,lr::Journal book={},uint64_t rolling=0) {
+        if (reference) bus.digital=bus.internal=true;
         bus.host=[this]() {host();};
         bus.expectedRun=total;
         PXIeRecordRingChoose(counters(),policy,limit);
@@ -985,7 +986,9 @@ static void references(const AnalogCal &cal) {
             r.run(cal);
             if (pass==3) r.failed(Reason::plan);
             else r.finished(pass ? End::cancelled:End::full);
-            const std::vector<uint32_t> path{0xe0u,0xe0u,0xe0u,0xe1u+input,0xa0u,0x80u};
+            const std::vector<uint32_t> path{0xa0u,0xa0u,0xa0u,0xe0u,0xa0u,0x80u};
+            assert(!r.bus.refHigh && r.bus.refPulses<3);
+            if (pass!=3) assert(r.bus.refPulses==(pass ? 0u:2u));
             assert(r.bus.sourceLog==path && r.out->referenceSelected && r.out->referenceReleased);
             if (pass==0) assert(r.taken==2);
             if (pass==1 || pass==2) {

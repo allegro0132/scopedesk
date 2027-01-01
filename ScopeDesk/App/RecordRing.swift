@@ -248,7 +248,7 @@ enum RecordRing {
                   h.boardSlots==slots,h.boardSpan==span,h.divider==io.divider,
                   h.depthProtocol==(s.paged ? UInt32(PXIeRecordRingDepthProtocol):0),
                   UInt64(h.leadHigh)<<32 | UInt64(h.leadTicks)==UInt64(s.leadTicks),
-                  UInt64(h.trailHigh)<<32 | UInt64(h.trailTicks)==UInt64(s.trailTicks),h.eventWords==(io.coarse ? 4:5),
+                  UInt64(h.trailHigh)<<32 | UInt64(h.trailTicks)==UInt64(s.trailTicks),h.eventWords==(reference || io.coarse ? 4:5),
                   h.lowDAC==live.lowDAC,h.highDAC==live.highDAC,h.offsetDAC.0==live.scales[0].offsetDAC,
                   h.offsetDAC.1==live.scales[1].offsetDAC,h.minCode==live.tdc.lowerBound,h.maxCode==live.tdc.upperBound,
                   h.priorReference==prior,h.policy==buffer.policy.rawValue,
@@ -284,7 +284,7 @@ enum RecordRing {
                   Int(x.run)>=run,x.slot==x.record%UInt32(slots),x.backlog<UInt32(total)-x.record,
                   (x.flags&UInt32(PXIeRecordRingFirst) != 0)==(Int(x.run) != run),
                   words[0]>>61==2,words[1]>>61==3,words[2]>>61==7,words[4]>>61==4,
-                  s.io.coarse ? words[3]==0:words[3]>>61==5,
+                  (reference || s.io.coarse) ? words[3]==0:words[3]>>61==5,
                   publishedUS<=x.publishedUS,x.armedUS<=x.observedUS,x.observedUS<=x.readUS,x.readUS<=x.publishedUS
             else {throw bad}
             let start=words[0]&mask,ref=words[1]&mask,stop=words[4]&mask
@@ -295,7 +295,7 @@ enum RecordRing {
                   lastReference==0 || (start>lastReference && start-lastReference>=minimum),
                   sequence==0 || !s.grouped || ref-lastReference>=s.comparatorTicks else {throw bad}
             let timing:AnalogTiming
-            if s.io.coarse {
+            if reference || s.io.coarse {
                 // A record can wait for its trigger much longer than one
                 // bounded software arm. The counter itself has 61 bits.
                 guard let t=AnalogTiming(digitalStart:start,reference:ref,divisor:s.io.divider,limit:1<<49) else {throw bad}

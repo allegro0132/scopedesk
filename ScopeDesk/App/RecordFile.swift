@@ -116,7 +116,7 @@ enum RecordFile {
         let expected=(h[15]-start+UInt64(s.trailTicks))/UInt64(s.io.divider)
         guard (expected...expected+8).contains(h[22]/64),
               h[20]&mask==h[22]/64 || h[20]&mask==h[22]/64 & 0xffffffff else {throw invalid}
-        if s.io.coarse {
+        if s.io.coarse || (s.io.oneChannel != nil && h[23]==UInt64(PXIeQuadReferenceTag)) {
             guard h[19]==0,t==AnalogTiming(digitalStart:start,reference:h[15],divisor:s.io.divider,limit:1<<49) else {throw invalid}
         } else {
             guard h[19]>>61==5,t.minCode>=60,t.maxCode<=200,t.minCode<t.maxCode,
@@ -161,7 +161,7 @@ enum RecordFile {
         guard let first=history.frames.first else {throw invalid}
         let s=first.settings
         if s.io.oneChannel != nil {
-            let tag=first.internalQuadReference ? UInt64(PXIeQuadReferenceTag):0
+            let tag=first.internalQuadReference ? first.header[23]:0
             guard quadScales(s,first.scales,first.tableSHA256),first.quad?.qualified ?? true,
                   history.frames.allSatisfy({$0.header.count==PXIeLiveRefWords && $0.header[23]==tag})
             else {throw invalid}

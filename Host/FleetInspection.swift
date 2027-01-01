@@ -48,6 +48,7 @@ enum FleetInspection {
             let supportsClockCheck:Bool
             let supportsLiveClock:Bool
             let supportsOneChannel,supportsOneRecord,supportsQuadReference:Bool
+            let supportsSingleLive:Bool
             let detail:String
             init(_ d:FleetDevice,probe:[String:Int]?) {
                 port=d.id.port
@@ -57,7 +58,7 @@ enum FleetInspection {
                 liveHardwareRearm=d.recordRing
                 liveStopWhenFull=d.recordPolicy
                 liveFreePosition=d.freePosition
-                liveBufferMiB=d.recordRing ? d.recordMemory.rawValue:nil
+                liveBufferMiB=(d.recordRing || d.supportsOneRecord) ? d.recordMemory.rawValue:nil
                 liveAllRecordDepths=d.recordDepths
                 liveRecordGroups=d.recordGroups
                 passiveSquare=d.passiveSquare
@@ -103,6 +104,7 @@ enum FleetInspection {
                 supportsOneChannel=d.supportsOneChannel
                 supportsOneRecord=d.supportsOneRecord
                 supportsQuadReference=d.supportsQuadReference
+                supportsSingleLive=d.supportsSingleLive
                 detail=d.detail
             }
         }

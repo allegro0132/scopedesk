@@ -381,10 +381,10 @@ class Session {
         const bool ready=sense::prepare(b,{},out.geometry.spacing,false,2,nullptr,out.geometry.depth,out.reference);
         configured=(r.flags&record::memory)!=0;
         if (!ready) return fail(Fault::front,uint32_t(r.error));
-        if (!b.e.active.route && !b.e.fixedSelection()) return fail(Fault::front,uint32_t(record::Error::mode));
+        if (!out.reference && !b.e.active.route && !b.e.fixedSelection()) return fail(Fault::front,uint32_t(record::Error::mode));
         if (out.reference) {
             if (s.sourceBase!=toneSource || !s.selecting || s.uncertain || s.touched!=3 || s.loadMask ||
-                s.loadAC || !s.identity(b.e.io.clock()) || !s.is(0x2024c,16)) return fail(Fault::front);
+                s.loadAC || !s.identity() || !s.is(0x2024c,16)) return fail(Fault::front);
             out.referenceSelected=true;
             out.referenceAt=c.timer.nowUS();
         }
@@ -492,6 +492,30 @@ class Session {
         return true;
     }
     bool observe() {return latch() && collect();}
+    // A high-Z reference can sit entirely on one side of the comparator.
+    // Send one local pulse per waiting slot. Only the fixed two-record
+    // calibration can enter here. Never force an ordinary trigger.
+    uint32_t sent=0;
+    uint64_t observedAt=0,observedRaw=0;
+    bool referencePulse() {
+        if (!out.reference || sealed || !out.referenceSelected || sent>=PXIeQuadReferenceRecords ||
+            done<sent || r.state!=5 || PXIeLiveRefCancelled(control)) return true;
+        const uint64_t now=c.timer.nowUS();
+        if (done!=sent || total!=PXIeQuadReferenceRecords || !out.timeline.digital) return fail(Fault::state);
+        if (now-out.referenceAt>=PXIeQuadReferenceUS || (observedAt && now-observedAt<1000)) return true;
+        uint64_t raw=0,n=0;
+        if (!c.counts(raw,n) || n!=done || raw<64 || raw%8) return fail(Fault::count);
+        if (!observedAt) {observedAt=now; observedRaw=raw; return true;}
+        if (raw<=observedRaw) return fail(Fault::count);
+        auto &s=b.serial;
+        if (!s.command(6) || !s.is(0x20a30,0) || !s.is(0x20a34,0) || !s.is(trigger::tx,0))
+            return fail(Fault::routing);
+        if (PXIeLiveRefCancelled(control) || c.timer.nowUS()-out.referenceAt>=PXIeQuadReferenceUS) return true;
+        if (!c.put(trigger::rx,0x14000) || !c.put(trigger::rx,0x18000)) return fail(Fault::gate);
+        ++sent;
+        observedAt=0;
+        return true;
+    }
     bool seal() {
         if (sealed) return true;
         uint32_t state=0;
@@ -832,7 +856,7 @@ class Session {
                 if (!lateAt) lateAt=now;
                 if (now-lateAt>=50000) return fail(Fault::late,done-next);
             }
-            if (!healthy()) return false;
+            if (!healthy() || !referencePulse()) return false;
             c.timer.delayUS(idle++<32 ? 100:1000);
         }
     }
@@ -989,7 +1013,7 @@ public:
         }
         previous=out.lastReference=book.lastReference;
         out.lastTrailTicks=book.lastTrailTicks;
-        out.timeline.digital=e.io.coarse();
+        out.timeline.digital=reference || e.io.coarse();
         __builtin_memset(ring,0,PXIeRecordRingDataOffset);
         auto &h=*header;
         const auto &g=out.geometry;

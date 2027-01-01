@@ -825,7 +825,7 @@ struct LiveRefFrame: Sendable, Identifiable {
     var fourCoreOrderMeasured:Bool {quad != nil}
     var internalQuadReference:Bool {
         settings.io.oneChannel != nil && settings.batch && header.count==PXIeLiveRefWords &&
-            header[23]==UInt64(PXIeQuadReferenceTag)
+            (header[23]==UInt64(PXIeQuadReferenceTag) || header[23]==UInt64(PXIeQuadLegacyTag))
     }
     var packedOrder:UInt32 {
         columnOrder.enumerated().reduce(0) {$0 | UInt32($1.element) << (2*$1.offset)}

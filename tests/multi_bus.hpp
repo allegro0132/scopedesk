@@ -93,6 +93,8 @@ struct MultiBus {
     uint32_t requested=0,done=0,retained=0;
     uint64_t retainedRaw=0,stopTick=0,nextEdge=0;
     bool resetPending=false,software=false,latchedState=false;
+    bool internal=false,refHigh=false;
+    unsigned refPulses=0;
     uint32_t shownState=1;
     uint64_t tick() const {return tickOrigin+ns*10/64;}
     uint64_t periodTicks() {
@@ -129,7 +131,7 @@ struct MultiBus {
                     ready=std::max(ready,records[done-1].reference+reg(0x201cc));
                 if (now<ready) {state=fill;break;}
                 state=waiting;
-                if (software || !triggers) break;
+                if (software || internal || !triggers) break;
                 while (nextEdge<ready) nextEdge+=periodTicks();
                 if (now<nextEdge) break;
                 x.reference=nextEdge;
@@ -163,7 +165,7 @@ struct MultiBus {
         assert(state==idle && resetPending && reg(0x202a4)==0 && !reg(0x2102c));
         resetPending=false;
         requested=reg(0x202a0);
-        software=reg(0x20a58)==0x18000;
+        software=reg(0x20a58)==0x18000 && cmd==2;
         if (software) assert(requested==1 && cmd==2 && !stampOpen());
         else {
             assert(requested==expectedRun && reg(0x21014)==span && reg(0x21010)==span*slots &&
@@ -171,7 +173,9 @@ struct MultiBus {
                    engine[2].running && reg(0x26810)>=requested*(digital ? 32u:40u) &&
                    (uint64_t(reg(0x20294))<<32|reg(0x20290))==lead &&
                    (uint64_t(reg(0x2029c))<<32|reg(0x20298))==trail &&
-                   reg(0x20a58)==receiver && reg(0x20b1c)==0x6000f);
+                   (internal ? requested==2 && reg(0x20a58)==0x18000 && !reg(0x20b1c) &&
+                    reg(0x20e00)==PXIeClockControl && source==0xe0 :
+                    reg(0x20a58)==receiver && reg(0x20b1c)==0x6000f));
             for (uint32_t i=0;i<reg(0x26810);i+=8) assert(payload::read(engine[2].target+i)==payload::sentinel(i));
             if (!firstArm) firstArm=ns;
             if (arm) past[arm]=records;
@@ -321,7 +325,7 @@ struct MultiBus {
         if (a==0x2109c || a==0x210a0 || a==0x210a4 || a==0x210a8) x=reg(a);
         if (a==0x201f8) x=state==idle || state==complete || state==waiting ? 0xc03:0x803;
         if (a==0x201f8 && active(statusBit)) x|=0x100;
-        if (a==0x20a58) x=reg(0x20b1c)==0x6000f && selected ? (digital && role!=2 ? 3u:reg(0x20e00)==PXIeClockControl ? 0x3c076u:0x46u):
+        if (a==0x20a58) x=internal && reg(a)==0x18000 ? 3u:reg(0x20b1c)==0x6000f && selected ? (digital && role!=2 ? 3u:reg(0x20e00)==PXIeClockControl ? 0x3c076u:0x46u):
             warm || selected ? 0x3c076u:2u;
         if (a==0x21030) x=memoryStatus();
         *v=x;
@@ -438,7 +442,7 @@ struct MultiBus {
             else if (v==0x28) {
                 assert(!latchedState);
                 latchedState=true;
-                shownState=active(stateIdle) ? 1:state;
+                shownState=active(stateIdle) ? 1:internal && !triggers && state==waiting ? fill:state;
             } else if (v==0x24) {stopNow();shownState=active(noStop) ? 5:1;latchedState=true;}
             else {assert(v==4 || v==0);if (v==4) stopNow();latchedState=false;}
             reg(a)=v;
@@ -463,6 +467,21 @@ struct MultiBus {
         case 0x20e5c: lower=v;return;
         case 0x20e54: serial(v);return;
         case 0x20a58:
+            if (internal && cmd==6) {
+                assert(!software && digital && stampOpen() && !reg(0x20a10) && !reg(0x20a34) && !reg(0x20a30));
+                if (refHigh) {assert(v==0x18000);refHigh=false;}
+                else {
+                    assert(v==0x14000 && state==waiting && triggers && done==refPulses && refPulses<2);
+                    refHigh=true;
+                    ++refPulses;
+                    auto &x=records.back();
+                    x.reference=tick();
+                    state=post;
+                    event(3,x.reference);
+                    event(7,x.reference+(active(wrongSync) ? 1:0));
+                }
+                break;
+            }
             assert(state==idle);
             if (v==receiver || (role==1 && v==0x200148)) selected=true;
             break;

@@ -300,10 +300,13 @@ def verify(folder, square=False, receiver=False):
             h, e = record['header'], record['event']
             if grouped:
                 check_arm(record, s, i, physical, last)
-            zero, half = coordinate(record, n, pre, d, role == 2 or s['source'] in (2, 3), density)
+            internal = 'internalReferenceHz' in meta
+            pulsed = internal and h[23] == 0x35524732
+            zero, half = coordinate(record, n, pre, d, pulsed or role == 2 or s['source'] in (2, 3), density)
             if quad:
                 require(h[2] == quad_ticket(s, record['ordinal']), 'single-input trigger ticket')
-                require(h[21] == key and h[23] == (0x35524731 if 'internalReferenceHz' in meta else 0),
+                require(h[21] == key and h[23] in ((0x35524731, 0x35524732) if internal else (0,))
+                        and h[23] == records[0]['header'][23],
                         'ADC mode, input or internal reference mismatch')
             require(h[1] == s['id']['registryID'] and (h[3] & 0xffffffff) == n//2 and
                     h[3] >> 32 == e['transfers'] and (e['transfers'] == pages + 1 if deep else 1 <= e['transfers'] <= 4), 'binding or page count')

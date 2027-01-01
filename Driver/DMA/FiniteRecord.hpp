@@ -346,7 +346,11 @@ struct Capture {
     // Set once, before setup, by the multi-record controller only.
     SlotRing board{};
     uint32_t selectedRate=rate;
-    uint32_t rateWord() const {return selectedRate|(clockPair ? 0x02000000u:0u);}
+    uint32_t rollingInput=0;
+    uint32_t rateWord() const {
+        if (rollingInput) return 0x01000000u|(2*selectedRate);
+        return selectedRate|(clockPair ? 0x02000000u:0u);
+    }
     uint64_t transferStart=0;
     // Credit only the time actually observed during a bounded, master-off
     // Live REF hardware wait. This never extends cleanup or DMA time.
@@ -564,6 +568,8 @@ struct Capture {
         if (!origin.valid() || (origin.code && (!shared || !edgeInput || (!restoreAnalog && !(jointListener && origin.joint())))))
             return r.fail(Error::context);
         if (edgeInput && !blocks) return r.fail(Error::context);
+        if (rollingInput && (rollingInput>2 || !clockPair || !blocks || liveDepth.enabled() || board.enabled()))
+            return r.fail(Error::context);
         if (clockPair && (!ring || circular || edgeInput || r.clockSteps ||
             !(largeTurns || periodNS==40 || periodNS==64 || periodNS==80 || periodNS==100 || periodNS==400 || periodNS==2000 || periodNS==4000 || periodNS==10000)))
             return r.fail(Error::context);
@@ -591,13 +597,14 @@ struct Capture {
             r.clockSteps|=1;
         }
         selectedRate=liveDepth.enabled()?liveDepth.divider:rate;
-        if (!put(0x20424,0) || !put(0x20420,0x30000000|rateWord())) return false;
+        if (!put(0x20424,rollingInput==2 ? 1:0) || !put(0x20420,0x30000000|rateWord())) return false;
         if (clockPair) r.clockSteps|=2;
         // The isolated k803 timing probe transfers no waveform.
         // Both counts are 64-bit register pairs in base clock ticks. Only
         // the deepest records at the slowest rates use the upper words.
         const uint64_t lead=clockPulse ? 1u:liveDepth.enabled()?liveDepth.lead():(origin.code ? origin.lead():pre);
-        const uint64_t trail=clockPulse ? 66u:liveDepth.enabled()?liveDepth.trail():(origin.code ? origin.trail():post);
+        const uint64_t trail=rollingInput ? pre+1+64*rate/16 :
+            clockPulse ? 66u:liveDepth.enabled()?liveDepth.trail():(origin.code ? origin.trail():post);
         if (!put(0x2042c,1) || !put(0x20290,uint32_t(lead)) || !put(0x20294,uint32_t(lead>>32)) ||
             !put(0x20298,uint32_t(trail)) || !put(0x2029c,uint32_t(trail>>32)) ||
             !put(0x201cc,holdoff.ticks()) || !put(0x201c8,0) || !put(0x201d0,thirdInterval)) return false;
@@ -807,7 +814,8 @@ struct Capture {
         if (clockPair && (r.clockSteps&1)) {
             // Restore only the known aligned setting, never restart a
             // stopped controller. These are issued words, not a readback.
-            if ((r.flags&idle) && !lost && put(0x20134,0x6801e848u)) r.clockSteps|=16;
+            if ((r.flags&idle) && !lost && (rollingInput!=2 || put(0x20424,0)) &&
+                put(0x20134,0x6801e848u)) r.clockSteps|=16;
             else r.fail(Error::cleanup);
         }
         if (touched || serialTouched) {

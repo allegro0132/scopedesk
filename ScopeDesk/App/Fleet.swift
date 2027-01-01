@@ -206,6 +206,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     // the initialized front end, record memory and ring protocols.
     var canChooseHardwareBand=false
     var supportsOneRecord=false
+    var supportsSingleLive=false
     var supportsQuadReference=false
     var supportsLiveBus=false
     var supportsLivePhase=false
@@ -229,7 +230,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
             }
             return manualRound.map {$0==1 || spec.segments==2} ?? false
         }
-        return liveAvailable && member.rate.firstVersion<=version
+        return liveAvailable && member.rate.firstVersion<=version && (member.liveInput==nil || supportsSingleLive)
     }
     func blocked(_ message: String, reset: Bool = false) -> Self {
         Self(id:id, state:reset ? .fault : .unavailable, referenceLocked:false,
@@ -301,6 +302,11 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
         var windowMiB = 32
         var edge:Edge?
         var setup:Setup?
+        // nil keeps the original CH 0 + CH 1 payload. One input stays
+        // physically identified throughout Live, including a rate change.
+        var liveInput:Int?
+        var bytesPerSecond:Double {rate.bytesPerSecond/(liveInput==nil ? 1:2)}
+        var historySeconds:Double {Double(windowMiB<<20)/bytesPerSecond}
         var reservedBytes: Int {
             let n = windowMiB << 20
             return n + (1 << 20) + n / RollingMemory.tile * MemoryLayout<PXIeRollingTile>.stride +
@@ -328,7 +334,7 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
     /// Sustained payload before transport overhead. A finite acquisition
     /// drains on-board memory later and does not have a sustained wire rate.
     var liveBytesPerSecond:Double? {
-        buffer==nil ? members.reduce(0) {$0+$1.rate.bytesPerSecond}:nil
+        buffer==nil ? members.reduce(0) {$0+$1.bytesPerSecond}:nil
     }
     var ordered: [Member] {
         guard let source else {return members}
@@ -338,6 +344,7 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
     func validate() throws {
         guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, name.utf8.count <= 128,
               let first = members.first, members.count <= 255,
+              members.allSatisfy({$0.liveInput==nil || (buffer==nil && timing == .independent && (0...1).contains($0.liveInput ?? -1))}),
               members.allSatisfy({ $0.id.valid && $0.id.switchID == first.id.switchID &&
                   $0.id.controller == first.id.controller && $0.rate.windowSizes.contains($0.windowMiB) }),
               members.allSatisfy({member in
