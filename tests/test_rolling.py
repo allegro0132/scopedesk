@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.verify_rolling import check_start_idle_stop, geometry, receipt, window, throughput, PERIOD
+from tools.verify_rolling import check_start_idle_stop, from_module, geometry, receipt, window, throughput, PERIOD
 
 
 def example(rate=4, frame=1, *, round_no=1, previous=0):
@@ -35,6 +35,28 @@ def single_example(rate=4, divisor=2500, channel=1, frame=1):
 
 
 class RollingAudit(unittest.TestCase):
+    def test_module_levels_match_the_packed_input_and_final_page(self):
+        for r, channels in [(single_example(channel=0), [0]), (single_example(1111, 9, frame=4), [1]),
+                            (example(80), [0, 1]), (example(500, 4), [0, 1])]:
+            samples = r["retainedBytes"] // (2 * len(channels))
+            points = min(samples, 1048576 // len(channels))
+            rows = [dict(input=ch, minMV=-1.2, meanMV=0.1, maxMV=1.1) for ch in channels]
+            report = dict(receipt=r, inputs=rows, pointsPerInput=points, tableSHA256="b"*64)
+            status = from_module(report)
+            self.assertEqual(status.pop("levelPagePointsPerInput"), points)
+            self.assertEqual(from_module(r), status)
+            self.assertEqual(status["inputs"], channels)
+            self.assertAlmostEqual(status["historySeconds"], samples * r["sampleIntervalNS"] / 1e9)
+            self.assertAlmostEqual(status["nominalMSps"] * 2 * len(channels), status["nominalMBs"], places=4)
+            for change in [dict(pointsPerInput=points+1), dict(tableSHA256="broken"), dict(other=True),
+                           dict(inputs=rows+rows), dict(inputs=[]), dict(receipt=None)]:
+                with self.assertRaises(ValueError):
+                    from_module(dict(report, **change))
+            for edit in [dict(input=1-channels[0]), dict(input=False), dict(maxMV=-1),
+                         dict(meanMV=float("nan")), dict(minMV=float("-inf")), dict(meanMV=True)]:
+                with self.assertRaises(ValueError):
+                    from_module(dict(report, inputs=[dict(rows[0], **edit)] + rows[1:]))
+
     def test_single_selectors_and_history(self):
         rates = [(key, int(round(period*1.25))) for key, period in PERIOD.items()]
         rates += [(833, 12), (1000, 10), (1250, 8), (1111, 9)]

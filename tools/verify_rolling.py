@@ -377,6 +377,38 @@ def audit(root, cards=None, *, version=293, check_arrays=True, summarize=False):
     return results
 
 
+def from_module(data):
+    """Audit one module-live receipt, optionally with its last-page --levels summary.
+
+    A raw receipt has no voltage data. With --levels we can check the input
+    identities, range ordering and page length, but cannot recompute voltages
+    without the waveform and calibration table.
+    """
+    require(type(data) is dict, "module receipt")
+    levels = "receipt" in data
+    r = data["receipt"] if levels else data
+    require(type(r) is dict, "module transfer")
+    stats = throughput([r])
+    channels = [r["sampledInput"]] if "sampledInput" in r else [0, 1]
+    if levels:
+        require(set(data) == {"receipt", "inputs", "pointsPerInput", "tableSHA256"}
+                and type(data["tableSHA256"]) is str and re.fullmatch(r"[0-9a-f]{64}", data["tableSHA256"])
+                and type(data["inputs"]) is list and len(data["inputs"]) == len(channels), "module levels")
+        # Last 262,144 DMA groups, with four words per group.
+        points = min(stats["samplesPerChannel"], 1048576 // len(channels))
+        require(type(data["pointsPerInput"]) is int and data["pointsPerInput"] == points, "level page length")
+        for expected, row in zip(channels, data["inputs"]):
+            require(type(row) is dict and set(row) == {"input", "minMV", "meanMV", "maxMV"}
+                    and type(row["input"]) is int and row["input"] == expected, "level input")
+            values = [row[k] for k in ("minMV", "meanMV", "maxMV")]
+            require(all(type(v) in (int, float) and -math.inf < v < math.inf for v in values)
+                    and values[0] <= values[1] <= values[2], "level range")
+        stats["levelPagePointsPerInput"] = points
+    return dict(stats, registryID=r["registryID"], inputs=channels,
+                nominalMSps=1000 / r["sampleIntervalNS"],
+                historySeconds=stats["samplesPerChannel"] * r["sampleIntervalNS"] / 1e9)
+
+
 def from_group(rows):
     """Two receipt-only RAM rings, without writing or reopening a waveform."""
     require(type(rows) is list and len(rows) == 2, "two group receipts")
@@ -400,9 +432,15 @@ def main():
     parser.add_argument("--series", action="store_true", help="verify a full offline bench archive")
     parser.add_argument("--version", type=int, choices=VERSIONS, default=VERSIONS[-1])
     parser.add_argument("--throughput", action="store_true", help="summarize verified hardware runs in decimal MB/s")
-    parser.add_argument("--group", action="store_true", help="audit group-live JSON without waveform data")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--group", action="store_true", help="audit group-live JSON without waveform data")
+    source.add_argument("--module", action="store_true", help="audit module-live JSON with or without --levels")
     args = parser.parse_args()
-    if args.group:
+    if args.module:
+        if args.series or args.throughput:
+            parser.error("Use --module alone with a single module-live JSON file")
+        result = from_module(read(args.path))
+    elif args.group:
         result = from_group(read(args.path))
     elif args.throughput:
         result = dict(version=args.version, runs=audit(args.path, version=args.version, summarize=True))
