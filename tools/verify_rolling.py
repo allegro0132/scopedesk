@@ -25,13 +25,13 @@ STRIDE = 256 << 20
 # Keep the assigned v293 selector numbers, including 667 = 0x3ee07.
 # Use an integer divisor for every timing and register check.
 DIVIDER = {4: 2500, 20: 500, 80: 125, 125: 80, 200: 50, 400: 25, 500: 20, 667: 15, 556: 18, 625: 16,
-           250: 40, 278: 36, 526: 19, 588: 17, 263: 38, 270: 37}
+           250: 40, 278: 36, 526: 19, 588: 17, 263: 38, 270: 37, 370: 27}
 PERIOD = {key: div * 4 / 5 for key, div in DIVIDER.items()}
 METHOD = {rate: 0x3ee00 + i for i, rate in enumerate(DIVIDER)}
-# The first 16 rates also have a two-input selector. Keys are legacy
+# The first 17 rates also have a two-input selector. Keys are legacy
 # rate names, not physical MB/s. D9 was allocated after D8.
 SINGLE_DIVIDER = {**DIVIDER, 833: 12, 1000: 10, 1250: 8, 1111: 9}
-SINGLE_METHOD = {rate: (0x3ee40+i if i < 16 else 0x3ee80+i-16)
+SINGLE_METHOD = {rate: (0x3ee40+i if i < len(DIVIDER) else 0x3ee80+i-len(DIVIDER))
                  for i, rate in enumerate(SINGLE_DIVIDER)}
 PAIR = {4: 0x3ee20, 20: 0x3ee21, 80: 0x3ee22, 200: 0x3ee23, 250: 0x3ee24, 278: 0x3ee25, 263: 0x3ee26, 270: 0x3ee27}
 VERSIONS = (293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309)
@@ -101,7 +101,7 @@ def receipt(r, *, paired=False):
     require(r["card"] in ("A", "B") and re.fullmatch("0x[1-9a-f][0-9a-f]{0,15}", r["registryID"]) and
             r["version"] in VERSIONS and (r["version"] >= 296 or rate not in (556, 625)) and
             (r["version"] >= 300 or rate not in (250, 278, 526, 588)) and
-            (r["version"] >= 303 or rate not in (263, 270)) and
+            (r["version"] >= 303 or rate not in (263, 270)) and (r["version"] >= 309 or rate != 370) and
             1 <= r["round"] <= 65535 and rate in divisors and
             capacity in {1 << v for v in range(minimum, 32)} and 1 <= frames <= 0x3fffff00 and
             1 <= r["peakOutstanding"] <= min(frames, 4) and 0 < r["maximumMasterUS"] < 250000 and

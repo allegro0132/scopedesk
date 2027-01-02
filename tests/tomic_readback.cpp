@@ -57,13 +57,13 @@ int main(int argc,char **argv) {
             (n>=PXIeManualBegin && n<=PXIeManualQuery) ||
             (n>=PXIeRollingCH0D12 && n<=PXIeRollingCH0D9) ||
             (n>=PXIeRollingCH1D12 && n<=PXIeRollingCH1D9) ||
-            (n>=PXIeRollingCH0 && n<PXIeRollingCH0+16) ||
-            (n>=PXIeRollingCH1 && n<PXIeRollingCH1+16) ||
+            (n>=PXIeRollingCH0 && n<PXIeRollingCH0+17) ||
+            (n>=PXIeRollingCH1 && n<PXIeRollingCH1+17) ||
             n==PXIeClockAlign || n==PXIeRolling4 || n==PXIeRolling20 || n==PXIeRolling80 || n==PXIeRolling125 ||
             n==PXIeRolling200 || n==PXIeRolling400 || n==PXIeRolling500 || n==PXIeRolling667 ||
             n==PXIeRolling556 || n==PXIeRolling625 ||
             n==PXIeRolling250 || n==PXIeRolling278 || n==PXIeRolling526 || n==PXIeRolling588 ||
-            n==PXIeRolling263 || n==PXIeRolling270 ||
+            n==PXIeRolling263 || n==PXIeRolling270 || n==PXIeRolling370 ||
             n==PXIeRollingPair250 || n==PXIeRollingPair278 || n==PXIeRollingPair263 || n==PXIeRollingPair270 ||
             n==PXIeRollingPair4 || n==PXIeRollingPair20 || n==PXIeRollingPair80 || n==PXIeRollingPair200 ||
             (n>=PXIeRingFour && n<=PXIeRingTwelve) ||

@@ -527,6 +527,7 @@ import SwiftUI
         let devices=rows([2,3,4]).map { device in
             var row=device
             row.supportsSingleLive=true
+            row.supportsRollingD27=true
             return row
         }
         let panel=await console(devices)
@@ -538,6 +539,17 @@ import SwiftUI
         maxRate(.mb125)
         panel.toggle(c)
         maxRate(.mb278)
+        for pin in [a,b] {
+            for input in [0,1] {
+                panel.edit {plan in
+                    for i in plan.members.indices {plan.members[i].liveInput=plan.members[i].id==pin ? input:nil}
+                }
+                maxRate(.mb370)
+                precondition(abs(RollingRate.mb370.samplesPerSecond*6-RollingRate.mb556.bytesPerSecond)<0.001)
+            }
+        }
+        panel.edit {plan in for i in plan.members.indices {plan.members[i].liveInput=nil} }
+        maxRate(.mb278)
         panel.edit {$0.timing = .sharedStart;$0.source=b}
         maxRate(.mb278,on:b)
         panel.edit {$0.timing = .independent}
@@ -547,7 +559,7 @@ import SwiftUI
         maxRate(.singleD9)
         panel.change(a,rate:.singleD9)
         panel.toggle(b)
-        maxRate(.mb278)
+        maxRate(.mb370)
         precondition(panel.selected.members[0].rate == .singleD12 && panel.selected.members[1].rate == .mb80)
         panel.change(b,rate:.mb20)
         maxRate(.singleD10,on:a)

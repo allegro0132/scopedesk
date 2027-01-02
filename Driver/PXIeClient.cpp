@@ -4344,6 +4344,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
             case 36: return rollingRequest<36>(probe,ivars,port,method,request,out);
             case 19: return rollingRequest<19>(probe,ivars,port,method,request,out);
             case 17: return rollingRequest<17>(probe,ivars,port,method,request,out);
+            case 27: return rollingRequest<27>(probe,ivars,port,method,request,out);
             case 25: return rollingRequest<25>(probe,ivars,port,method,request,out);
             case 20: return rollingRequest<20>(probe,ivars,port,method,request,out);
             case 15: return rollingRequest<15>(probe,ivars,port,method,request,out);

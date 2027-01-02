@@ -65,7 +65,7 @@ def check_handoff(meta, epoch):
             prior["stop"] == raw and prior["ordinal"] == meta["ordinal"] and
             prior["epoch"] == epoch and 1 <= epoch <= 65535, "unverified rolling handoff")
     method, frames = prior["method"], prior["frames"]
-    require((0x3ee00 <= method <= 0x3ee0f or 0x3ee20 <= method <= 0x3ee27)
+    require((0x3ee00 <= method <= 0x3ee10 or 0x3ee20 <= method <= 0x3ee27)
             and 1 <= frames <= 0x3fffff00, "invalid rolling selector or frame count")
     block = 491520 if method < 0x3ee04 or 0x3ee20 <= method < 0x3ee23 else 7864320
     lap, index = divmod(frames - 1, ring // block + 3)

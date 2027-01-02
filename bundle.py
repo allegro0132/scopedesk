@@ -17,7 +17,7 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
 FLEET = os.getenv('TOPAZ_FLEET') == '1'
 # Both halves must advertise the single-input converter protocol.
-FLEET_BUILDS = {'APPL': '467', 'DEXT': '466'}
+FLEET_BUILDS = {'APPL': '468', 'DEXT': '468'}
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')
@@ -94,6 +94,8 @@ def refresh_desk(app):
         stock = info.get("CFBundleVersion")
         if probe_build == FLEET_BUILDS["DEXT"] and stock in {str(n) for n in range(int(probe_build), int(FLEET_BUILDS["APPL"]))}:
             info["CFBundleVersion"] = FLEET_BUILDS["APPL"]
+        elif probe_build == "466" and stock in {"466", "467"}:
+            info["CFBundleVersion"] = "467"
         elif probe_build == "458" and stock in {str(n) for n in range(458, 466)}:
             info["CFBundleVersion"] = "465"
         elif probe_build == "454" and stock in {str(n) for n in range(454, 458)}:

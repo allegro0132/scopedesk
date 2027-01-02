@@ -916,7 +916,8 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
             guard let round=try nextRound(role,snapshot),
                   let method=paired ? memory.rate.pairSelector:memory.selector else {throw RollingMemory.invalid}
             let card=try role.target(snapshot,cold:false)
-            guard memory.sampledInput==nil || (!paired && card.probe["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol))
+            guard memory.rate != .mb370 || card.probe["RateD27"]==1,
+                  memory.sampledInput==nil || (!paired && card.probe["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol))
             else {throw RollingMemory.invalid}
             let previous=UInt64(card.probe["RollingStop"] ?? 0)
             let id=Self.id(card)

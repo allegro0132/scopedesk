@@ -207,6 +207,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var canChooseHardwareBand=false
     var supportsOneRecord=false
     var supportsSingleLive=false
+    var supportsRollingD27=false
     var supportsQuadReference=false
     var supportsQuadComparator=false
     var supportsLiveBus=false
@@ -231,7 +232,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
             }
             return manualRound.map {$0==1 || spec.segments==2} ?? false
         }
-        return liveAvailable && member.rate.firstVersion<=version && member.rate.selector(for:member.liveInput) != nil &&
+        return liveAvailable && (member.rate != .mb370 || supportsRollingD27) && member.rate.firstVersion<=version && member.rate.selector(for:member.liveInput) != nil &&
             (member.liveInput==nil || supportsSingleLive)
     }
     func blocked(_ message: String, reset: Bool = false) -> Self {

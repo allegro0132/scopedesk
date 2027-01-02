@@ -5,7 +5,7 @@ import Darwin
 /// DMA window, credit, address, or arbitrary integer decimation.
 enum RollingRate: Int, CaseIterable, Codable, Sendable {
     case mb4=4, mb20=20, mb80=80, mb125=125, mb200=200, mb250=250, mb263=263, mb270=270,
-         mb278=278, mb400=400,
+         mb278=278, mb370=370, mb400=400,
          mb500=500, mb526=526, mb556=556, mb588=588, mb625=625, mb667=667
     // Raw values are the stable rate keys (10,000 / D), not mono payload sizes.
     case singleD12=833, singleD10=1000, singleD9=1111, singleD8=1250
@@ -20,6 +20,7 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
         case .mb263: return UInt32(PXIeRolling263)
         case .mb270: return UInt32(PXIeRolling270)
         case .mb278: return UInt32(PXIeRolling278)
+        case .mb370: return UInt32(PXIeRolling370)
         case .mb400: return UInt32(PXIeRolling400)
         case .mb526: return UInt32(PXIeRolling526)
         case .mb588: return UInt32(PXIeRolling588)
@@ -62,11 +63,11 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
         }
     }
     static let pairVersion=Int(PXIeRollingPairAPI)-0x51600000+5
-    static func choices(paired:Bool,version:Int?,single:Bool=false)->[Self] {
+    static func choices(paired:Bool,version:Int?,single:Bool=false,d27:Bool=false)->[Self] {
         let limit=version ?? TomicFrontPreset.current
         // The 625 MB/s bench selector reached the board backlog stop
         // on both ports. Keep it available for diagnostics and replay.
-        return allCases.filter {$0 != .singleD8 && (!$0.singleOnly || single) && $0.firstVersion<=limit && (!paired || $0.pairSelector != nil)}
+        return allCases.filter {($0 != .mb370 || d27) && $0 != .singleD8 && (!$0.singleOnly || single) && $0.firstVersion<=limit && (!paired || $0.pairSelector != nil)}
     }
     var divisor:Int {Int(PXIeRollingDivisor(selector))}
     var period:Double {Double(divisor*4)/5}
@@ -74,7 +75,7 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
     var samplesPerSecond:Double {2.5e9/Double(divisor)}
     var firstVersion:Int {
         switch self {
-        case .singleD12,.singleD10,.singleD9,.singleD8: return 309
+        case .mb370,.singleD12,.singleD10,.singleD9,.singleD8: return 309
         case .mb263,.mb270: return Int(PXIeIntermediateRollingAPI)-0x51600000+5
         case .mb250,.mb278,.mb526,.mb588: return Int(PXIeExtendedRollingAPI)-0x51600000+5
         case .mb556,.mb625: return Int(PXIeFineRollingAPI)-0x51600000+5

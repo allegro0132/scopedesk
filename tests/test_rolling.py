@@ -13,7 +13,7 @@ def example(rate=4, frame=1, *, round_no=1, previous=0):
     start, count = geometry(rate, frame)
     retained = min(count, 1 << 24)
     us = int(count * PERIOD[rate] / 8000) + 1234
-    version = 303 if rate in (263, 270) else 300 if rate in (250, 278, 526, 588) else 296 if rate in (556, 625) else 293
+    version = 309 if rate == 370 else 303 if rate in (263, 270) else 300 if rate in (250, 278, 526, 588) else 296 if rate in (556, 625) else 293
     return dict(card="A", registryID="0xfeed", version=version, round=round_no, rate=rate,
                 capacityBytes=1 << 24, retainedBytes=retained, acquiredBytes=count,
                 firstGroup=(count-retained)//8, droppedFromHistory=count-retained,
@@ -65,7 +65,7 @@ class RollingAudit(unittest.TestCase):
                 with self.subTest(rate=rate, ch=ch):
                     r = single_example(rate, div, ch, 4)
                     result = receipt(r)
-                    self.assertEqual(result["Method"], (0x3ee40+i if i<16 else 0x3ee80+i-16)+0x20*ch)
+                    self.assertEqual(result["Method"], (0x3ee40+i if i<17 else 0x3ee80+i-17)+0x20*ch)
                     self.assertEqual(result["Ratio"], 0x1000000 | 2*div)
                     report = throughput([r])
                     self.assertEqual(report["sampledInput"], ch)
@@ -147,7 +147,7 @@ class RollingAudit(unittest.TestCase):
         for rate, divider, method in ((667, 15, 0x3ee07), (556, 18, 0x3ee08), (625, 16, 0x3ee09),
                                       (250, 40, 0x3ee0a), (278, 36, 0x3ee0b),
                                       (526, 19, 0x3ee0c), (588, 17, 0x3ee0d),
-                                      (263, 38, 0x3ee0e), (270, 37, 0x3ee0f)):
+                                      (263, 38, 0x3ee0e), (270, 37, 0x3ee0f), (370, 27, 0x3ee10)):
             sample = example(rate)
             self.assertEqual(sample["sampleIntervalNS"], divider*2/5)
             for version in range(293, 310):

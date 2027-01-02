@@ -531,7 +531,8 @@ final class DeskFleetConsole: ObservableObject {
         let devices=targets.compactMap {m in rows.first {$0.id==m.id}}
         guard devices.count==targets.count else {return []}
         let single=targets.allSatisfy {$0.liveInput != nil} && devices.allSatisfy(\.supportsSingleLive)
-        let rates=RollingRate.choices(paired:plan.source != nil,version:devices.map(\.version).min(),single:single)
+        let rates=RollingRate.choices(paired:plan.source != nil,version:devices.map(\.version).min(),single:single,
+                                      d27:devices.allSatisfy(\.supportsRollingD27))
         var free=availablePayload(plan)
         if let id,plan.source==nil {
             for peer in live where peer.id != id {free-=peer.bytesPerSecond}
@@ -547,7 +548,8 @@ final class DeskFleetConsole: ObservableObject {
         guard demand>free+0.001 else {return}
         let devices=rows.filter {row in plan.members.contains {$0.id==row.id}}
         let rates=RollingRate.choices(paired:plan.source != nil,version:devices.map(\.version).min(),
-                                      single:plan.members.contains {$0.liveInput != nil})
+                                      single:plan.members.contains {$0.liveInput != nil},
+                                      d27:devices.allSatisfy(\.supportsRollingD27))
         for cap in rates.reversed() {
             let total=plan.members.reduce(0.0) {sum,m in
                 sum+min(m.bytesPerSecond,cap.samplesPerSecond*(m.liveInput==nil ? 4:2))

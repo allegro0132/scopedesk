@@ -237,6 +237,7 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIeOneChannelProtocol", attachment.entry ? PXIeLiveOneProtocol : 0) ||
             !put(props, "PXIeOneStepProtocol", attachment.entry ? PXIeOneStepProtocol : 0) ||
             !put(props, "PXIeQuadReferenceProtocol", attachment.entry ? PXIeQuadReferenceProtocol : 0) ||
+            !put(props, "PXIeRateD27", attachment.entry ? 1 : 0) ||
             !put(props, "PXIeSingleLiveProtocol", attachment.entry ? PXIeSingleLiveProtocol : 0) ||
             !put(props, "PXIeOneRecordProtocol", attachment.entry ? PXIeOneRecordProtocol : 0) ||
             !put(props, "PXIeIdleTemperatureProtocol", attachment.entry ? 1 : 0) ||

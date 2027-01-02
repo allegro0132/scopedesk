@@ -45,7 +45,8 @@ extension Chassis {
                             routeCapacity:p["FleetProtocol"]==1 ? p["FleetSlots"] ?? 0:0,
                             liveAvailable:check==nil && notice==nil,outputNotice:notice,adcCheckNotice:check,
                             liveRefIncident:LiveRefIncident(p),
-                            supportsSingleLive:p["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol))
+                            supportsSingleLive:p["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol),
+                            supportsRollingD27:p["RateD27"]==1)
             }
             do {_=try fleetEndpoint(id)}
             catch {return row(.unavailable,card.diagnostic ?? error.scopeDescription)}

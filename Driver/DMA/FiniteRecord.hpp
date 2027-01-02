@@ -298,7 +298,7 @@ struct Capture {
     // They share the large-window budget with D20. No legacy period
     // can silently request a different decimation factor.
     static constexpr bool fractional=turns && periodNS==0 &&
-        ((rollingDivider>=16 && rollingDivider<=19) || (rollingDivider>=36 && rollingDivider<=38) ||
+        (rollingDivider==27 || (rollingDivider>=16 && rollingDivider<=19) || (rollingDivider>=36 && rollingDivider<=38) ||
          (rollingDivider>=8 && rollingDivider<=10) || rollingDivider==12);
     static_assert(fractional || (!rollingDivider && periodNS));
     static constexpr bool largeTurns=turns && (fractional || periodNS==32 || periodNS==24 || periodNS==20 || periodNS==16 || periodNS==12);

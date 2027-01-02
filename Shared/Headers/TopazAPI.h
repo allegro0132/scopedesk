@@ -462,12 +462,12 @@ enum {
     PXIeRolling200, PXIeRolling400, PXIeRolling500, PXIeRolling667,
     PXIeRolling556, PXIeRolling625,
     PXIeRolling250, PXIeRolling278, PXIeRolling526, PXIeRolling588,
-    PXIeRolling263, PXIeRolling270,
+    PXIeRolling263, PXIeRolling270, PXIeRolling370,
     // Fixed backplane pulse with strictly serialized DMA. A client
     // cannot select the source, the bus line or an arbitrary rate.
     PXIeRollingPair4=0x3ee20, PXIeRollingPair20, PXIeRollingPair80, PXIeRollingPair200,
     PXIeRollingPair250, PXIeRollingPair278, PXIeRollingPair263, PXIeRollingPair270,
-    // Independent, one physical input. The original 16 logical rates
+    // Independent, one physical input. The 17 dual-capable rates
     // plus four faster single-input settings. No dual equivalents.
     PXIeRollingCH0=0x3ee40, PXIeRollingCH1=0x3ee60, PXIeSingleLiveProtocol=3,
     PXIeRollingCH0D12=0x3ee80, PXIeRollingCH0D10, PXIeRollingCH0D8, PXIeRollingCH0D9,

@@ -76,7 +76,7 @@ Files ending in `.pxpassive` are synthetic pulse tests. The workbench labels the
 ### Single-input software Live
 
 1. Stop Live and select **Independent**. Choose **… → Live input** for the module, then choose **CH 0**, **CH 1** or **CH 0 + CH 1**. You can also change each card in **Devices → Software trigger**.
-2. The rate menu above the waveform changes all active inputs. When every active module uses one input, it offers approximately 208.33, 250 and 277.78 MS/s in addition to the standard rates. In a mixed group, use **Devices** to set the faster rate on a single-input card. All cards share the chassis link.
+2. The rate menu above the waveform changes all active inputs. When every active module uses one input, it offers approximately 208.33, 250 and 277.78 MS/s in addition to the standard rates. In a mixed group, use **Devices** to set the faster rate on a single-input card. All cards share the chassis link. With the v468 driver and no competing group, two independent cards can reach 92.593 MS/s per input with three active inputs and 69.444 MS/s with four. Hiding a trace leaves that input active.
 3. Restart Live. The trace keeps its connector number. Stop and drag the selection in **History range** to review samples. At the same rate and RAM capacity, one input doubles the review time. At 20 MS/s, 32 MiB holds about 839 ms for one input or 419 ms per input for two. Recording is optional.
 
 Selecting an interleaved hardware input also sets the Live input on compatible independent modules. Changing only the Live input leaves hardware trigger settings intact. Choose both inputs on all modules before switching to a shared start.

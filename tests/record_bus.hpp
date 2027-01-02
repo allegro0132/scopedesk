@@ -156,7 +156,7 @@ struct RecordBus: LinkBus {
             if (crossMode) assert(referenceDivider>1);
             else assert(ringMode && ((rollingInput && (fractionalDivider==8 || fractionalDivider==9 || streamPeriodNS==8 || fractionalDivider==12)) ||
                     fractionalDivider==16 || fractionalDivider==17 ||
-                    fractionalDivider==18 || fractionalDivider==19 || fractionalDivider==36 ||
+                    fractionalDivider==18 || fractionalDivider==19 || fractionalDivider==27 || fractionalDivider==36 ||
                     fractionalDivider==37 || fractionalDivider==38 || streamPeriodNS==12 || streamPeriodNS==16 || streamPeriodNS==20 || streamPeriodNS==24 ||
                 streamPeriodNS==32 || streamPeriodNS==40 || streamPeriodNS==64 || streamPeriodNS==80 || streamPeriodNS==100 || streamPeriodNS==400 || streamPeriodNS==2000 || streamPeriodNS==4000 || streamPeriodNS==10000));
             assert(clockWrites<2 && v==(clockWrites ? 0x6801e848u:0xe801e848u));

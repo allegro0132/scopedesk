@@ -19,8 +19,8 @@ enum class LiveFault { none, transient, delayed, stuck, repeated, lateFour, stal
 static void geometry() {
     // Independent group counter. The modulo addresses are derived only
     // after expanding the complete logical path, across many 32-bit wraps.
-    for (unsigned m=PXIeRolling4;m<=PXIeRolling270;++m) {
-        const unsigned expected[]={2500,500,125,80,50,25,20,15,18,16,40,36,19,17,38,37};
+    for (unsigned m=PXIeRolling4;m<=PXIeRolling370;++m) {
+        const unsigned expected[]={2500,500,125,80,50,25,20,15,18,16,40,36,19,17,38,37,27};
         assert(PXIeRollingDivisor(m)==expected[m-PXIeRolling4]);
         const uint64_t stride=1ull<<28;
         const unsigned block=m>=PXIeRolling200 ? 7680*1024:480*1024;
@@ -52,7 +52,7 @@ static void geometry() {
     assert(!PXIeRollingAt(PXIeRingEight667,0,&p) && !PXIeRollingAt(PXIeRolling4,UINT32_MAX,&p));
     assert(!PXIeRollingAt(PXIeRolling200,PXIeRollingMaxFrames,&p));
     assert(!PXIeRollingAt((1ull<<32)|PXIeRolling4,0,&p));
-    for (unsigned bad:{PXIeRolling270+1u,PXIeRollingPair270+1u,0x3ee1fu})
+    for (unsigned bad:{PXIeRolling370+1u,PXIeRollingPair270+1u,0x3ee1fu})
         assert(!PXIeRollingDivisor(bad) && !PXIeRollingPaired(bad) && !PXIeRollingAt(bad,0,&p));
     assert(!PXIeRollingRequest(0) && !PXIeRollingRequest(65536));
 }
@@ -555,6 +555,7 @@ int main(int argc,char **argv) {
         exportTransport<40>(argv[2],250,PXIeRolling250);
         exportTransport<38>(argv[2],263,PXIeRolling263);
         exportTransport<37>(argv[2],270,PXIeRolling270);
+        exportTransport<27>(argv[2],370,PXIeRolling370);
         exportTransport<36>(argv[2],278,PXIeRolling278);
         exportTransport<19>(argv[2],526,PXIeRolling526);
         exportTransport<17>(argv[2],588,PXIeRolling588);
@@ -616,14 +617,15 @@ int main(int argc,char **argv) {
     trial<36>(PXIeRolling278,book,6);
     trial<19>(PXIeRolling526,book,6);
     trial<17>(PXIeRolling588,book,6);
+    trial<27>(PXIeRolling370,book,6);
     trial<25>(PXIeRolling400,book,6);
     trial<20>(PXIeRolling500,book,6);
     trial<18>(PXIeRolling556,book,6);
     trial<16>(PXIeRolling625,book,6);
     trial<15>(PXIeRolling667,book,6);
     assert(!PXIeRollingSingleMethod(PXIeRollingPair4,0) && !PXIeRollingSingleMethod(PXIeRolling4,2));
-    assert(!PXIeRollingDivisor(PXIeRollingCH0-1) && !PXIeRollingDivisor(PXIeRollingCH0+16) &&
-           !PXIeRollingDivisor(PXIeRollingCH1+16) && !PXIeRollingDivisor((1ull<<32)|PXIeRollingCH0));
+    assert(!PXIeRollingDivisor(PXIeRollingCH0-1) && !PXIeRollingDivisor(PXIeRollingCH0+17) &&
+           !PXIeRollingDivisor(PXIeRollingCH1+17) && !PXIeRollingDivisor((1ull<<32)|PXIeRollingCH0));
     assert(!PXIeRollingDivisor(PXIeRollingCH0D9+1) && !PXIeRollingDivisor(PXIeRollingCH1D12-1) &&
            !PXIeRollingDivisor(PXIeRollingCH1D9+1) && !PXIeRollingDivisor((1ull<<32)|PXIeRollingCH0D12));
     for (auto input:{0u,1u}) {
@@ -641,6 +643,7 @@ int main(int argc,char **argv) {
         trial<38>(single(PXIeRolling263),book,6);
         trial<37>(single(PXIeRolling270),book,6);
         trial<36>(single(PXIeRolling278),book,6);
+        trial<27>(single(PXIeRolling370),book,6);
         trial<25>(single(PXIeRolling400),book,6);
         trial<20>(single(PXIeRolling500),book,6);
         trial<19>(single(PXIeRolling526),book,6);
@@ -658,7 +661,7 @@ int main(int argc,char **argv) {
         trial<9>(single(PXIeRollingCH0D9),stalled,6,LiveFault::noAck);
     }
     trial<125>(PXIeRolling80,book,3);
-    puts("Independent Live: 2 inputs x 20 logical rates, cold/dual handoff, lap and clock faults passed");
+    puts("Independent Live: 2 inputs x 21 logical rates, cold/dual handoff, lap and clock faults passed");
     for (auto f:{LiveFault::stall,LiveFault::falseAck,LiveFault::drop,LiveFault::shortRead,LiveFault::seam,LiveFault::behind,
                 LiveFault::control,LiveFault::stale,LiveFault::retained,LiveFault::staleHigh,LiveFault::clock,LiveFault::wrongWidth,
                 LiveFault::late,LiveFault::noAck}) {
@@ -672,5 +675,5 @@ int main(int argc,char **argv) {
         auto fastestNew=book;
         trial<17>(PXIeRolling588,fastestNew,n-2,fault);
     }
-    puts("rolling schedule, 16 rates, complete turns, receipts, rearm, host loss, stale cursors and DMA failures passed");
+    puts("rolling schedule, 17 rates, complete turns, receipts, rearm, host loss, stale cursors and DMA failures passed");
 }

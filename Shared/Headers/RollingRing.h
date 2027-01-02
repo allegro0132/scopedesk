@@ -89,15 +89,15 @@ static inline int PXIeRollingPaired(uint64_t method) {
 static inline uint32_t PXIeRollingInput(uint64_t method) {
     if (method-PXIeRollingCH0D12<=PXIeRollingCH0D9-PXIeRollingCH0D12) return 1;
     if (method-PXIeRollingCH1D12<=PXIeRollingCH1D9-PXIeRollingCH1D12) return 2;
-    if (method-PXIeRollingCH0<=PXIeRolling270-PXIeRolling4) return 1;
-    if (method-PXIeRollingCH1<=PXIeRolling270-PXIeRolling4) return 2;
+    if (method-PXIeRollingCH0<=PXIeRolling370-PXIeRolling4) return 1;
+    if (method-PXIeRollingCH1<=PXIeRolling370-PXIeRolling4) return 2;
     return 0;
 }
 static inline uint32_t PXIeRollingSingleMethod(uint64_t base,uint32_t input) {
     if (input>1) return 0;
     if (base-PXIeRollingCH0D12<=PXIeRollingCH0D9-PXIeRollingCH0D12)
         return (input ? PXIeRollingCH1D12:PXIeRollingCH0D12)+(uint32_t)(base-PXIeRollingCH0D12);
-    if (base<PXIeRolling4 || base>PXIeRolling270) return 0;
+    if (base<PXIeRolling4 || base>PXIeRolling370) return 0;
     return (input ? PXIeRollingCH1:PXIeRollingCH0)+(uint32_t)(base-PXIeRolling4);
 }
 static inline uint64_t PXIeRollingBase(uint64_t method) {
@@ -121,6 +121,7 @@ static inline uint32_t PXIeRollingDivisor(uint64_t method) {
     case PXIeRollingPair263: case PXIeRolling263: return 38;
     case PXIeRollingPair270: case PXIeRolling270: return 37;
     case PXIeRollingPair278: case PXIeRolling278: return 36;
+    case PXIeRolling370: return 27;
     case PXIeRolling400: return 25;
     case PXIeRolling500: return 20;
     case PXIeRolling667: return 15;
