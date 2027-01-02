@@ -324,6 +324,7 @@ struct MultiBus {
         if (a==0x201a0) x=shownState;
         if (a==0x2109c || a==0x210a0 || a==0x210a4 || a==0x210a8) x=reg(a);
         if (a==0x201f8) x=state==idle || state==complete || state==waiting ? 0xc03:0x803;
+        if (a==0x201f8) x&=~(inputLoad ? inputLoad^wrongLoad:0);
         if (a==0x201f8 && active(statusBit)) x|=0x100;
         if (a==0x20a58) x=internal && reg(a)==0x18000 ? 3u:reg(0x20b1c)==0x6000f && selected ? (digital && role!=2 ? 3u:reg(0x20e00)==PXIeClockControl ? 0x3c076u:0x46u):
             warm || selected ? 0x3c076u:2u;
@@ -504,6 +505,7 @@ struct MultiBus {
         reg(a)=v;
     }
     // ---- front end -----------------------------------------------------
+    unsigned inputLoad=0,wrongLoad=0;
     uint32_t upper=0,lower=0,offsets[2]{0x8000,0x8000},latchWord=0,source=0x80,levels[2]{};
     unsigned commands=0;
     std::vector<uint32_t> sourceLog;
@@ -512,6 +514,10 @@ struct MultiBus {
         assert(cmd==2 && !engine[1].running && !engine[2].running && (state==idle || (bad==noStop && v==0x02021710)));
         ++commands;
         if (v==0x065a1701 && (lower>>16)<0x1a) offsets[(lower>>16)&1]=lower&65535;
+        if ((v&~0x40000u)==0x0f422410) {
+            const unsigned bit=1u<<((v>>18)&1);
+            inputLoad=lower&(1u<<24) ? inputLoad&~bit:inputLoad|bit;
+        }
         if (v==0x025e0701) latchWord=lower;
         if (v==0x02520701) {source=lower;sourceLog.push_back(lower);}
         if (v==0x06561701) levels[(lower>>16)&1]=lower&65535;

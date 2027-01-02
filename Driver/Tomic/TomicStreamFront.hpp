@@ -126,6 +126,13 @@ template<class PCI,class Timer> struct Front {
         phase=1;
         return true;
     }
+    // Explicit independent Live only. Preserve the centered DC preset.
+    bool terminateLive(const calibration::Result *table,unsigned mask) {
+        if (!table || !ready() || key()!=PXIeRollingFront || !mask || mask>3 ||
+            gate.tag || paired || probeRequested || !profile.heldPosition(*table,(mask<<26)|profile.key())) return false;
+        tag=mask<<10;
+        return profile.loadMask==mask && !profile.acMask;
+    }
     bool resolve(const calibration::Result *table,const analog::Sweep *prior,uint64_t requestedTag=0,uint64_t marker=0) {
         if (phase || !table || !prior || !prior->ok() || !table->ok() ||
             !profile.resolveSweep(*table,prior->profile.key()) || !profile.sameInputs(prior->profile) ||

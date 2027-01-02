@@ -189,6 +189,26 @@ static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan 
     return 1;
 }
 
+// A record-only envelope preserves the rate/position word and the low
+// sixteen route bits. Decode from a closed list, never OR a mask into IO.
+static inline uint32_t pxieRecordLoadRoute(uint32_t io,uint32_t mask) {
+    if (!mask || mask>3) return UINT32_MAX;
+    if (!io) return 0x50460000u|mask;
+    const uint32_t tag=io>>16;
+    const unsigned kind=tag==0x5160 ? 1:tag==0xd005 ? 2:tag==0x53ac ? 3:tag==0x53ca ? 4:0;
+    return kind ? 0x50500000u+(kind<<18)+(mask<<16)+(io&65535u):UINT32_MAX;
+}
+static inline uint32_t pxieRecordLoadDecode(uint32_t wire,uint32_t *io) {
+    if (!io) return 0;
+    *io=wire;
+    if ((wire&~3u)==0x50460000u && (wire&3u)) {*io=0;return wire&3u;}
+    const unsigned kind=((wire>>16)-0x5050u)>>2,mask=(wire>>16)&3u;
+    if (!mask || kind<1 || kind>4) return 0;
+    const uint32_t tag=kind==1 ? 0x5160u:kind==2 ? 0xd005u:kind==3 ? 0x53acu:0x53cau;
+    *io=(tag<<16)|(wire&65535u);
+    return mask;
+}
+
 // Calibrate the comparator against this module. Slot 2 never becomes a
 // sampled vector. PFI inputs have no analog level, including PFI 0 via the TDC.
 static inline int pxieLiveIOPlan(const uint8_t *data, size_t length, uint32_t code,
@@ -222,7 +242,7 @@ static inline int pxieLiveIOPlan(const uint8_t *data, size_t length, uint32_t co
     }
     if (!io.digital) {
         const uint32_t mhz=pxieLiveIOBand(code);
-        const PXIeTomicInput c={1000000,0,(io.bnc || mhz==300) ? 0u:mhz,io.bnc ? 10000u:1000u,0.0};
+        const PXIeTomicInput c={(!io.bnc && ((key>>26)&(1u<<s.input))) ? 50u:1000000u,0,(io.bnc || mhz==300) ? 0u:mhz,io.bnc ? 10000u:1000u,0.0};
         PXIeTomicFilterPlan f;
         if (!pxieTomicTriggerFilter(data,length,c,io.bnc ? 2u:s.input,s.rising,io.filter,
                   io.levelUV/1e6,io.widthUV/1e6,&f) || f.mux!=io.mux ||

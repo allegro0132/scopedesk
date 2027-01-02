@@ -332,7 +332,7 @@ final class DeskFleetConsole: ObservableObject {
                 $0.id==id && $0.liveRefAvailable && $0.supportsLiveBus && $0.state == .ready &&
                 $0.referenceLocked && $0.front==plan.source.io.frontPreset &&
                 (pxieExtendedTriggerDivider(UInt32(clamping:plan.source.io.divider))==0 || $0.extendedTriggerRates) &&
-                (!plan.source.grouped || ($0.recordGroups && $0.recordMemory == .mib2048 &&
+                (!plan.source.grouped || (($0.recordGroups || ($0.supportsRecordLoad && (plan.source.loadMask != 0 || plan.listener.loadMask != 0))) && $0.recordMemory == .mib2048 &&
                     ($0.passiveRate || plan.source.io.divider==1) && $0.accepts(position:plan.source.position,deep:true))) &&
                 $0.adcCheckNotice==nil && $0.outputNotice==nil
             }}
@@ -353,7 +353,7 @@ final class DeskFleetConsole: ObservableObject {
             operations[member]=label ?? (bus==nil ? L("Live hardware trigger"):L("Shared analog trigger"))
         }
         lastIdle.removeAll {members.contains($0.id)}
-        _=await scanTask?.result
+        _=await scanState.task?.result
     }
     func endReference(_ id:FleetBinding,stop:StreamStop) async {
         guard referenceStops[id]===stop else {return}
@@ -370,8 +370,13 @@ final class DeskFleetConsole: ObservableObject {
     private var lastIdle=[FleetDevice]()
     // A passive poll must still exclude competing reads and be joined
     // before acquisition. Only an explicit inventory check blocks editing.
-    private var scanTask:Task<[FleetDevice],Error>?
-    var scanning:Bool {scanTask != nil}
+    // Silent polls must not invalidate the waveform or the trigger toolbar.
+    final class ScanState:ObservableObject {
+        @Published fileprivate var task:Task<[FleetDevice],Error>?
+        var active:Bool {task != nil}
+    }
+    let scanState=ScanState()
+    var scanning:Bool {scanState.active}
     @Published private(set) var showingScan=false
     private let prepare:@Sendable (FleetPlan) throws -> any FleetPreview
     init(inventory:(@Sendable (Set<FleetBinding>) throws -> [FleetDevice])?=nil,
@@ -395,10 +400,10 @@ final class DeskFleetConsole: ObservableObject {
         let previous=force ? []:lastIdle
         do {
             let task=Task.detached(priority:.utility) {try scan(occupied,previous)}
-            scanTask=task
+            scanState.task=task
             if force {showingScan=true}
             defer {
-                scanTask=nil
+                scanState.task=nil
                 if force {showingScan=false}
             }
             let devices=try await task.value
@@ -569,6 +574,7 @@ final class DeskFleetConsole: ObservableObject {
             let members=Set(draft.members.map(\.id))
             for old in groups[i].members where !members.contains(old.id) && rows.contains(where:{$0.id==old.id}) {
                 detachedStreams[id,default:[:]][old.id]=old
+                detachedStreams[id]?[old.id]?.loadMask=nil
             }
         }
         for member in draft.members {detachedStreams[id]?[member.id]=nil}
@@ -698,6 +704,9 @@ final class DeskFleetConsole: ObservableObject {
     func reason(_ plan:FleetPlan) -> String? {
         if inUse(plan.id) {return nil}
         if plan.members.isEmpty {return L("Select one or more modules.")}
+        if plan.members.contains(where:{$0.loadMask != nil && squareModules.contains($0.id)}) {
+            return L("Turn off PFI 1 before selecting 50 Ω.")
+        }
         do {try plan.validate()} catch {return error.scopeDescription}
         let load=usage(replacing:plan.id)
         if plan.timing == .sharedStart,load.trigger != nil {
@@ -775,7 +784,7 @@ final class DeskFleetConsole: ObservableObject {
               action == .reset ? row.canReset : row.state == .cold else {return}
         request+=1
         let setup=initializationPreset(id)
-        let check=scanTask
+        let check=scanState.task
         let generation=FleetNative.coordinator.generation
         lastIdle.removeAll {$0.id==id}
         operations[id]=action == .reset ? L("Resetting…"):L("Initializing…")
@@ -874,7 +883,14 @@ final class DeskFleetConsole: ObservableObject {
     }
     var frozen:Freeze? {
         let plan=selected
-        guard !inUse(plan.id),let page=stoppedPages[plan.id],page.plan==plan else {return nil}
+        guard !inUse(plan.id),let page=stoppedPages[plan.id] else {return nil}
+        // A termination change affects the next run, not the retained samples.
+        if page.plan != plan {
+            var next=plan
+            guard next.members.count==page.plan.members.count else {return nil}
+            for i in next.members.indices {next.members[i].loadMask=page.plan.members[i].loadMask}
+            guard next==page.plan else {return nil}
+        }
         return page
     }
 
@@ -967,7 +983,7 @@ final class DeskFleetConsole: ObservableObject {
         request+=1
         let selectedIDs=Set(plan.members.map(\.id))
         lastIdle.removeAll {selectedIDs.contains($0.id)}
-        Task { [prepare,check=scanTask] in
+        Task { [prepare,check=scanState.task] in
             defer {
                 outputs?.finishRollingTransfer(pins,commit:false)
                 starting[plan.id]=nil

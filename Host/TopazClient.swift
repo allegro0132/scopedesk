@@ -832,19 +832,20 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
 
     /// Use one client per binding. A legacy operation must observe the whole
     /// original pair. A fleet operation pins its participating slots only.
-    func rollingScale(_ card:Endpoint,binding:UInt64) throws -> StreamPreviewScale {
+    func rollingScale(_ card:Endpoint,binding:UInt64,load:Int=0) throws -> StreamPreviewScale {
         let invalid=StreamFrontPlan.invalid
         guard card.port==port,card.serviceID==binding,binding>0,
+              let position=TomicPosition(0,0,loadMask:load),load==0 || card.probe["LiveLoadProtocol"]==1,
               try Chassis.driverBinding(card.registryID)==binding else {throw invalid}
         let id=Self.id(card)
         if !SD200Target.passiveReady(card.probe) {
             let plan=try captureFront(card,binding:binding)
-            guard let scale=StreamPreviewScale(plan,.zero,card:name,registryID:id,binding:binding)
+            guard let scale=StreamPreviewScale(plan,position,card:name,registryID:id,binding:binding)
                 else {throw invalid}
             return scale
         }
         let (table,trim)=try passiveCalibration(card,binding:binding)
-        guard let scale=StreamPreviewScale(passive:table,trim:trim,binding:binding,row:card.probe),
+        guard let scale=StreamPreviewScale(passive:table,trim:trim,binding:binding,row:card.probe,position:position),
               try Chassis.driverBinding(card.registryID)==binding else {throw invalid}
         return scale
     }
@@ -919,12 +920,15 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
             guard memory.rate != .mb370 || card.probe["RateD27"]==1,
                   memory.sampledInput==nil || (!paired && card.probe["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol))
             else {throw RollingMemory.invalid}
+            let load=preset.frontKey>>26
+            guard (0...3).contains(load),load==0 || (scoped && !paired && card.probe["LiveLoadProtocol"]==1)
+                else {throw RollingMemory.invalid}
             let previous=UInt64(card.probe["RollingStop"] ?? 0)
             let id=Self.id(card)
             guard !memory.stopRequested,stop?.requested != true,Self.api>=PXIeRollingAPI,
                   (1...65535).contains(round),round==(card.probe["RollingRound"] ?? 0)+1,
                   (round==1)==(previous==0),card.serviceID==preset.binding,
-                  id==preset.registryID,name==preset.card,preset.frontKey==PXIeRollingFront,
+                  id==preset.registryID,name==preset.card,preset.frontKey==(PXIeRollingFront|(load<<26)),
                   preset.scales.count==2,preset.scales.map(\.input)==[0,1],
                   try unchanged() else {throw StreamFrontPlan.invalid}
             let expected=preset
@@ -937,14 +941,15 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
             connections.append(conn)
             try role.checkPages(conn,card)
             readers.append(try RollingReader(conn,id:card.registryID,card:name,round:round,
-                                             previous:previous,centers:offsets,memory:memory))
+                                             previous:previous,centers:offsets,memory:memory,load:load))
             methods.append(method)
             offsetsByCard.append(centers)
             let ticket:UInt64
             if scoped && paired && card.probe["FleetProtocol"]==1 {
                 ticket=PXIeFleetRollingRequest(UInt32(round),UInt32(role.port),UInt32(roles[0].port),UInt32(roles.count))
             } else {
-                ticket=paired ? PXIeRollingPairRequest(UInt32(round)):PXIeRollingRequest(UInt32(round))
+                let base=paired ? PXIeRollingPairRequest(UInt32(round)):PXIeRollingRequest(UInt32(round))
+                ticket=load==0 ? base:base|(UInt64(0x5040+load)<<16)
             }
             guard ticket != 0 else {throw RollingMemory.invalid}
             calls.append {
@@ -976,7 +981,7 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
                   row.filter({!$0.key.hasPrefix("Rolling")})==card.probe.filter({
                       !$0.key.hasPrefix("Rolling") && !$0.key.hasPrefix("Input")
                   }),
-                  row["RollingFrames"]==receipt.frames,row["RollingPrevious"]==Int(receipt.previousStop),
+                  row["RollingFront"]==plans[i].frontKey,row["RollingFrames"]==receipt.frames,row["RollingPrevious"]==Int(receipt.previousStop),
                   row["RollingRound"]==receipt.round,row["RollingOffset0"]==centers[0],row["RollingOffset1"]==centers[1],
                   row["RollingHighWater"]==receipt.peakOutstanding,row["RollingMethod"]==Int(methods[i]),
                   row["RollingRaw"]==Int(receipt.finalCursor),row["RollingStop"]==Int(receipt.stopCursor),
@@ -3880,7 +3885,7 @@ extension TopazClient {
         guard (0..<Int(UInt32.max)-1).contains(ordinal),
               ordinal==0 ? prior==0:(p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 && p["LiveRefRetained"]==0 &&
                 p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
-        if !passive && settings.io.oneChannel==nil {
+        if !passive && settings.io.oneChannel==nil && !(p["RoutedLoadProtocol"]==1 && (settings.loadMask != 0 || settings.io.bus != nil)) {
             // The normal MR selector is passive-only. No connection has
             // been opened yet. liveRefSession rechecks the prepared front.
             guard first,base == .init(),group==nil,!quadReference,
@@ -3929,7 +3934,7 @@ extension TopazClient {
                 {h,c in try g.poll(settings,h,c)}
             },call:{
                 try self.call(conn,card,Int(PXIeMultiRecord),count:Int(PXIeRecordRingWords),sequence:decoder.ticket,
-                              route:settings.route,recordPoints:settings.paged ? settings.points:nil,quadReference:quadReference)
+                              route:settings.recordRoute,recordPoints:settings.paged ? settings.points:nil,quadReference:quadReference)
             },receive:receive)
         } catch let unarmed as OneChannel.Unarmed {
             let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe

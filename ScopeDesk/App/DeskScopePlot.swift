@@ -10,6 +10,7 @@ extension ScopeInput {
         return Color(hue:hue,saturation:0.55,brightness:1)
     }
     var short:String {card.label+"·CH"+String(channel)}
+    func impedance(mask:Int)->String {mask & (1<<channel) == 0 ? "1 MΩ":"50 Ω"}
 }
 
 /// A focus change never transfers a hardware lease. The analysis model
@@ -309,10 +310,8 @@ extension ScopeSampler {
             for channel in trace.inputs {
                 let key=ScopeInput(card:trace.card,channel:channel)
                 guard let line=lines[key],!line.bands.isEmpty else {return nil}
-                // The exact native measurement path is bounded to 256 Ki
-                // samples. A busy writer can make a shorter read transiently
-                // unavailable; do not flash dashes on that frame.
-                if (2...Self.metricLimit).contains(count),stats[key]==nil {return nil}
+                // Never publish a partially measured shared Live frame.
+                if count>=2,stats[key]==nil {return nil}
             }
         }
         try Task.checkCancellation()
@@ -481,7 +480,6 @@ struct DeskScopeCapture {}
 struct DeskPhysicalChannels:View {
     let group:ScopePresentation
     @ObservedObject var desk:DeskModel
-    @State private var adjusting:ScopeInput?
     private var link:ScopeLiveLink {group.link}
     private var layout:ScopeLayout {link.layout}
     private var members:[ScopeInput] {group.inputs}
@@ -496,7 +494,9 @@ struct DeskPhysicalChannels:View {
             link.select(key,desk)
         }
         Button(L("Show all channels")) {link.scope.layout.hidden.subtract(members)}
-        Button(L("Channel settings")) {adjusting=key}
+        Picker(L("Vertical gain"),selection:Binding(get:{link.layout.gain[key] ?? 1},set:{link.scope.layout.gain[key]=$0})) {
+            ForEach([0.25,0.5,1,2,4,8,16,32],id:\.self) {n in Text(verbatim:String(format:"%g×",n)).tag(n)}
+        }.pickerStyle(.menu)
         Button(L("Reset vertical scale")) {
             link.scope.channelStyles[key]=nil
             link.scope.layout.gain[key]=nil;link.scope.layout[offset:key,solo:link.soloTrack(desk)]=nil
@@ -504,6 +504,15 @@ struct DeskPhysicalChannels:View {
             else if group.peers.common != nil {desk.resetVertical(key.short)}
         }
     }
+    private func impedance(_ key:ScopeInput)->String {
+        if !link.rolling,let rx=link.scope.receivers[key.card],rx.replayingRecords,
+           let frame=rx.presentation?.source.frame,frame.settings.id==key.card {
+            return key.impedance(mask:frame.settings.loadMask)
+        }
+        let displayed=link.rolling ? (link.console.frozen?.plan ?? link.plan):link.plan
+        return key.impedance(mask:displayed.members.first(where:{$0.id==key.card})?.loadMask ?? 0)
+    }
+
     private func channel(_ key:ScopeInput,compact:Bool=false)->some View {
         let on=link.shown.contains(key),selected=link.input==key
         return HStack(spacing:compact ? 2:4) {
@@ -516,48 +525,19 @@ struct DeskPhysicalChannels:View {
                 .accessibilityAddTraits(selected ? .isSelected:[])
                 .accessibilityIdentifier("scope.input.\(key.card.port).\(key.channel)")
                 .help(L("Analyze {0}",key.name))
-            if !compact {Button {probe(key)} label:{
-                Text(verbatim:layout.probe10.contains(key) ? "10×":"1×").font(mono(10,.semibold)).frame(width:22,height:25)
+            Button {probe(key)} label:{
+                Text(verbatim:layout.probe10.contains(key) ? "10×":"1×").font(mono(compact ? 9:10,.semibold)).frame(width:compact ? 18:22,height:25)
             }.help(L("Display only. Trigger levels refer to the BNC input."))
                 .accessibilityIdentifier("scope.probe.\(key.card.port).\(key.channel)")
-            }
-            Button {adjusting=key} label:{
-                if compact,layout.probe10.contains(key) {Text(verbatim:"10×").font(mono(9,.bold))}
-                else {Image(systemName:"chevron.down").font(.system(size:8,weight:.bold)).frame(width:10,height:24)}
-            }
-                .accessibilityLabel(key.name+" · "+L("Channel settings"))
+            Text(verbatim:impedance(key)).font(mono(compact ? 9:10,.medium))
+                .frame(width:compact ? 26:29).lineLimit(1)
+                .accessibilityIdentifier("scope.impedance.\(key.card.port).\(key.channel)")
+                .help(L("Input impedance")+" · "+L("Applied during capture. Inputs return to 1 MΩ after stopping."))
         }.buttonStyle(.plain)
             .foregroundStyle(selected ? DeskColor.background:key.color).opacity(on ? 1:0.5)
             .padding(.horizontal,compact ? 3:6).frame(height:26)
             .background(key.color.opacity(selected ? 1:0.08),in:RoundedRectangle(cornerRadius:5))
             .contextMenu {commands(key)}
-    }
-    private func settings(_ key:ScopeInput)->some View {
-        VStack(alignment:.leading,spacing:10) {
-            HStack {
-                Text(verbatim:key.name).font(mono(13,.bold)).foregroundStyle(key.color)
-                Spacer()
-                if let line=group.peers.lines[key] {Text(compact(1e9/line.clock.stepNS,"S/s"))}
-            }
-            Picker(L("Vertical gain"),selection:Binding(get:{link.layout.gain[key] ?? 1},set:{link.scope.layout.gain[key]=$0})) {
-                ForEach([0.25,0.5,1,2,4,8,16,32],id:\.self) {n in Text(verbatim:String(format:"%g×",n)).tag(n)}
-            }
-            HStack {
-                Text(L("Position"))
-                Slider(value:Binding(get:{link.layout[offset:key,solo:link.soloTrack(desk)] ?? 0},
-                    set:{link.scope.layout[offset:key,solo:link.soloTrack(desk)]=$0}),in:-0.48...0.48)
-            }
-            Picker(L("Probe"),selection:Binding(get:{link.layout.probe10.contains(key)},set:{
-                if $0 != link.layout.probe10.contains(key) {probe(key)}
-            })) {
-                Text(verbatim:"1×").tag(false)
-                Text(verbatim:"10×").tag(true)
-            }.pickerStyle(.segmented)
-            Text(L("Display only. Trigger levels refer to the BNC input."))
-                .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
-            Divider()
-            commands(key)
-        }.frame(width:238).padding(14)
     }
     private func inputs(_ compact:Bool)->some View {
         HStack(spacing:compact ? 4:6) {
@@ -576,13 +556,12 @@ struct DeskPhysicalChannels:View {
                 inputs(true)
             } choices:{allChoices}
         }.frame(maxWidth:.infinity,alignment:.leading).frame(height:28)
-            .popover(item:$adjusting) {key in settings(key)}
     }
     @ViewBuilder private var allChoices:some View {
             Button(L("Show all channels")) {link.scope.layout.hidden.subtract(members)}
             Divider()
             ForEach(members) {key in
-                Menu(key.name) {
+                Menu(key.name+" · "+impedance(key)) {
                     Button(L("Analyze {0}",key.name)) {link.select(key,desk)}
                     Toggle(L("Visible"),isOn:Binding(get:{link.shown.contains(key)},set:{
                         if $0 != link.shown.contains(key) {link.toggle(key,desk)}

@@ -70,7 +70,7 @@ final class RollingReader: @unchecked Sendable {
     private let card:String
     private let memory:RollingMemory
     private let rate:RollingRate
-    private let round:Int,previous:UInt64,centers:UInt32
+    private let round:Int,previous:UInt64,centers:UInt32,load:Int
     private let returned=DispatchSemaphore(value:0)
     private var used=false,failure:Error?
     private var ack=0,index=0,maximumMasterUS=0,high=0
@@ -82,7 +82,8 @@ final class RollingReader: @unchecked Sendable {
     private var backlog:RollingBacklog?
     private var writer:RollingHistoryWriter?
 
-    init(_ conn:io_connect_t,id:UInt64,card:String,round:Int,previous:UInt64,centers:UInt32,memory:RollingMemory) throws {
+    init(_ conn:io_connect_t,id:UInt64,card:String,round:Int,previous:UInt64,centers:UInt32,memory:RollingMemory,load:Int=0) throws {
+        self.load=load
         let rate=memory.rate
         let a=try RingMapping(conn,payload:true,large:rate.large,eight:rate.large)
         let b=try RingMapping(conn,payload:false)
@@ -97,6 +98,7 @@ final class RollingReader: @unchecked Sendable {
     #if PXIE_TEST_ROLLING
     init(test h:UnsafePointer<PXIeRingHeader>,control:UnsafeMutablePointer<PXIeRingControl>,memory:RollingMemory,
          centers:UInt32,card:String="A",id:UInt64=0xcafe,round:Int=1,previous:UInt64=0) {
+        load=0
         dataPage=nil;controlPage=nil;header=h;self.control=control
         self.id=id;self.card=card;rate=memory.rate;self.memory=memory
         self.round=round;self.previous=previous;self.centers=centers
@@ -109,7 +111,7 @@ final class RollingReader: @unchecked Sendable {
         guard PXIeRollingAt(rate.selector,ordinal,&path) != 0,
               let p=PXIeRollingRead(header,control,selector,id,ordinal),
               let info=PXIeRollingClock(header)?.pointee,
-              info.round==round,info.previous==previous,info.centers==centers,info.method==selector else {throw RollingMemory.invalid}
+              info.front==UInt32(PXIeRollingFront|(load<<26)),info.round==round,info.previous==previous,info.centers==centers,info.method==selector else {throw RollingMemory.invalid}
         let meta=UnsafeRawPointer(p).assumingMemoryBound(to:UInt64.self)
         let v=UnsafeBufferPointer(start:meta,count:PXIeRingWords)
         let receipt=Int(v[6]&0xffffffff)
@@ -117,7 +119,7 @@ final class RollingReader: @unchecked Sendable {
               v[1]>=last,v[1]<=v[2],v[2]<=v[4],v[4]<v[5],v[5]-last<UInt64(PXIeRollingWindowUS(selector)),
               v[3]>oldCursor,PXIeRollingWithin(&path,v[3]) != 0,
               index==0 || PXIeRollingWithin(&oldPath,v[3]) != 0,
-              v[6]>>32==0xc03,receipt>=ack,receipt<=index,index-receipt<PXIeBulkSlots,
+              v[6]>>32==UInt64(0xc03 ^ load),receipt>=ack,receipt<=index,index-receipt<PXIeBulkSlots,
               !paired || receipt==index,
               v[7]==path.start,path.width==rate.block+PXIeStreamOverlap
         else {throw RollingMemory.invalid}

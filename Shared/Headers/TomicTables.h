@@ -198,13 +198,13 @@ static inline int pxieTomicOneCalibrated(const uint8_t *data, size_t length, uin
 // The voltage keys use logical channel 1. The converter trims above really
 // do use mode 10. See tools/trace_quad_reference.py for both resolutions.
 // NI populates it on two-input boards but documents no 5160 limits for it.
-static inline int pxieTomicOneScale(const uint8_t *data, size_t length, uint32_t input,
-                                    uint32_t filterMHz, uint32_t rangeMV, uint32_t dac,
+static inline int pxieTomicOneScaleForLoad(const uint8_t *data, size_t length, uint32_t input,
+                                    uint32_t filterMHz, uint32_t rangeMV, uint32_t dac, uint32_t ohms,
                                     double *range, double *zero) {
     PXIeTomicKeys k;
     if (!data || length != 0x7000 || !range || !zero || dac > 65535 ||
         !pxieTomicOneCalibrated(data,length,input ? 10u : 8u) ||
-        pxieTomicKeys(input,1000000,0,filterMHz,rangeMV,0,&k) != PXIeTomicOK) return 0;
+        pxieTomicKeys(input,ohms,0,filterMHz,rangeMV,0,&k) != PXIeTomicOK) return 0;
     const uint32_t back = 4*4*3*11;
     const double slope = pxieTomicF32(data,k.slope);
     const double span = pxieTomicF32(data,k.range-back), same = pxieTomicF32(data,k.range);
@@ -221,6 +221,10 @@ static inline int pxieTomicOneScale(const uint8_t *data, size_t length, uint32_t
     *range = span;
     *zero = centre;
     return 1;
+}
+static inline int pxieTomicOneScale(const uint8_t *data,size_t length,uint32_t input,
+                                    uint32_t filterMHz,uint32_t rangeMV,uint32_t dac,double *range,double *zero) {
+    return pxieTomicOneScaleForLoad(data,length,input,filterMHz,rangeMV,dac,1000000,range,zero);
 }
 
 // Automatic compensation, no override or special route. The normal

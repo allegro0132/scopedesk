@@ -247,7 +247,7 @@ static inline const uint8_t *PXIeRollingRead(const PXIeRingHeader *h,const PXIeR
         h->limit!=PXIeRollingMaxFrames) return NULL;
     const PXIeRollingInfo *v=PXIeRollingClock(h);
     if (!v || v->registry!=registry || v->api!=h->api || v->method!=method ||
-        v->front!=PXIeRollingFront || v->ratio!=PXIeRollingRatio(method) || v->steps!=15 ||
+        (v->front&~(h->duo ? 0u:0xc000000u))!=PXIeRollingFront || v->ratio!=PXIeRollingRatio(method) || v->steps!=15 ||
         !PXIeRollingRequest(v->round) || (v->round==1)!=(v->previous==0) ||
         (v->previous&63u)) return NULL;
     return (const uint8_t*)h+PXIeRingPage+(index%PXIeBulkSlots)*bytes;

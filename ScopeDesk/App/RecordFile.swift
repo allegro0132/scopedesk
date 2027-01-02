@@ -34,6 +34,7 @@ enum RecordFile {
         let divider:Int
         let bandMHz:UInt32?
         let sampledInput:Int?
+        let loadMask:Int?
         let correction:LiveRefCorrection?
 
         init(_ s:LiveRefSettings)throws {
@@ -43,6 +44,7 @@ enum RecordFile {
             source=s.io.source.rawValue;reject=s.io.reject.rawValue;bus=s.io.bus?.rawValue
             divider=s.io.divider;bandMHz=s.io.bandMHz;correction=s.correction
             sampledInput=s.io.oneChannel?.input
+            loadMask=s.loadMask==0 ? nil:s.loadMask
         }
         func settings(grouped:Bool=false)throws->LiveRefSettings {
             guard LiveRefSettings.recordSizes.contains(points),(0...1000).contains(position),
@@ -52,6 +54,7 @@ enum RecordFile {
             var s=LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
                                   correction:correction,hysteresis:width,dual:dual,holdoff:wait)
             s.position=position
+            s.loadMask=loadMask ?? 0
             s.compactGroup=grouped && !s.paged
             if let bus {
                 guard grouped,let role=LiveRefIO.Bus(rawValue:bus) else {throw invalid}
@@ -207,7 +210,7 @@ enum RecordFile {
         guard s.io.bus == .source,let listener,let rx=listener.frames.first?.settings,
               listener.frames.count==source.frames.count else {throw invalid}
         s.io.bus=nil
-        let plan=try LiveBusPlan(s,listener:rx.id)
+        let plan=try LiveBusPlan(s,listener:rx.id,listenerLoad:rx.loadMask)
         guard plan.source==source.frames.first?.settings,plan.listener==rx else {throw invalid}
         var cursor=RecordGroupCursor()
         for (a,b) in zip(source.frames,listener.frames) {

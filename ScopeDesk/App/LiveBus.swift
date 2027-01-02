@@ -45,7 +45,7 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
             guard let length=p["MultiRecordGroupPoints"],let points=UInt32(exactly:length),
                   PXIeRecordRingPaged(points) != 0 ? tiles==4:points==tiles*4096,!parsed.test,
                   let div=p["MultiRecordGroupDivider"],let d=UInt32(exactly:div),pxieTriggerDivider(d) != 0,
-                  pxieLiveIOBand(io)==20 else {return nil}
+                  (pxieLiveIOBand(io)==20 || p["RoutedLoadProtocol"]==1) else {return nil}
             self.points=length;divider=div
             recordsPerArm=Int(PXIeRecordGroupCount(points,parsed.count==2 ? 1:0))
             probeLoopback=side==2 && p["MultiRecordGroupProbe"]==1
@@ -88,8 +88,8 @@ struct LiveBusPlan:Sendable,Equatable {
         (source.points==16384 || source.points==65536)
     }
 
-    init(_ setup:LiveRefSettings,listener id:FleetBinding)throws {
-        try self.init(setup,listener:id,pilot:false)
+    init(_ setup:LiveRefSettings,listener id:FleetBinding,listenerLoad:Int=0)throws {
+        try self.init(setup,listener:id,pilot:false,listenerLoad:listenerLoad)
     }
     static func clockPilot(_ tx:FleetBinding,listener rx:FleetBinding)throws->Self {
         let setup=LiveRefSettings(id:tx,input:0,rising:true,steps:60,points:65536,hold:true,batch:true,quarter:2)
@@ -100,7 +100,7 @@ struct LiveBusPlan:Sendable,Equatable {
             batch:true,quarter:2,io:LiveRefIO(bandMHz:band))
         return try Self(setup,listener:rx,pilot:false,step:true)
     }
-    private init(_ setup:LiveRefSettings,listener id:FleetBinding,pilot:Bool,step:Bool=false)throws {
+    private init(_ setup:LiveRefSettings,listener id:FleetBinding,pilot:Bool,step:Bool=false,listenerLoad:Int=0)throws {
         let a=setup.id
         guard a.valid,id.valid,a.switchID==id.switchID,a.controller==id.controller,
               a.port != id.port,a.registryID != id.registryID,a.serviceID != id.serviceID,a.bdf != id.bdf,
@@ -114,7 +114,9 @@ struct LiveBusPlan:Sendable,Equatable {
         var listen=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:setup.points,
             hold:true,batch:true,quarter:setup.quarter,permille:setup.permille,dual:setup.dual,holdoff:setup.holdoff,
             io:LiveRefIO(bus:.listener,bandMHz:setup.io.bandMHz,divider:setup.io.divider))
+        listen.loadMask=listenerLoad
         listen.compactGroup=setup.compactGroup
+        guard (lead.loadMask==0 && listenerLoad==0) || (lead.grouped && listen.grouped) else {throw LiveRefFrame.invalid}
         guard lead.choice != nil,listen.choice != nil else {throw LiveRefFrame.invalid}
         source=lead;listener=listen
     }

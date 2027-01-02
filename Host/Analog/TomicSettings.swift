@@ -416,12 +416,12 @@ struct TomicProfile {
     var testPresetField:Int { qualifiedPreset?.field ?? (version>=100 ? 1000:0) }
     /// Factory row for all four cores on this input. The DAC is the one
     /// the two-input plan has already selected and the driver has written.
-    func oneChannelScale(input i:Int,offsetDAC:Int)->(mvPerCode:Double,zeroMV:Double)? {
+    func oneChannelScale(input i:Int,offsetDAC:Int,loaded:Bool=false)->(mvPerCode:Double,zeroMV:Double)? {
         guard i==0 || i==1,let dac=UInt32(exactly:offsetDAC) else {return nil}
         var span=0.0,zero=0.0
         let valid=data.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) in
-            pxieTomicOneScale(bytes.bindMemory(to:UInt8.self).baseAddress,bytes.count,UInt32(i),
-                UInt32(filter(i)),UInt32(range(i)),dac,&span,&zero)
+            pxieTomicOneScaleForLoad(bytes.bindMemory(to:UInt8.self).baseAddress,bytes.count,UInt32(i),
+                UInt32(filter(i)),UInt32(range(i)),dac,loaded ? 50:1000000,&span,&zero)
         }
         guard valid==1,span.isNormal,span>0,zero.isFinite else {return nil}
         return (1000*span/1024,1000*zero)

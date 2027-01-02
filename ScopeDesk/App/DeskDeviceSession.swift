@@ -352,10 +352,15 @@ struct DeskDevices {
     // They never enter a saved front-end preset, a driver call or a file.
     var probeRatings=[String:String]()
     var observation = DeskObservation(.idle) {
-        didSet {if oldValue.binding != observation.binding {probeRatings.removeAll()}}
+        didSet {if oldValue.binding != observation.binding {probeRatings.removeAll();auxiliary=nil}}
     }
     var automatic = true
-    var displaying = false
+    var displaying = false {didSet {if !displaying {auxiliary=nil}}}
+    fileprivate var auxiliary:DeskSMBSelection?
+    var selectedJack:DeskSMBSelection? {
+        guard let auxiliary,auxiliary.index==selected,auxiliary.current(in:self) else {return nil}
+        return auxiliary
+    }
     var bufferMode = false
     var scanning = false
     var rechecking = false
@@ -1115,6 +1120,20 @@ extension DeskModel {
         focusDevice(i,input:input)
     }
 
+    /// Connector inspection leaves the last analog input and trigger draft intact.
+    @discardableResult
+    func inspectJack(_ selection:DeskSMBSelection)->Bool {
+        guard !locked,!waitingForDevice,!devices.scanning,!devices.rechecking,
+              selection.current(in:devices) else {return false}
+        if devices.selectedJack?.jack==selection.jack && devices.selected==selection.index {return true}
+        let i=selection.index
+        devices.selected=i
+        devices.trigger=false
+        devices.input=devices.viewedInputs[i] ?? 0
+        devices.auxiliary=selection
+        return true
+    }
+
     /// Remember the inspected channel independently on each digitizer.
     /// The slot indices refer to this binding only. A connector preview must
     /// not replace the last analog input with the TRIG row's placeholder 0.
@@ -1144,6 +1163,7 @@ extension DeskModel {
         guard input >= 0, input < max(1, item.channels ?? 0),
               !trigger || item.channels == 2 else { return }
         if !trigger, item.channels == 2 || item.channels == 4 { devices.viewedInputs[index] = input }
+        devices.auxiliary=nil
         devices.selected = index
         devices.input = input
         devices.trigger = trigger

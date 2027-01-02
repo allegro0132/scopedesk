@@ -46,7 +46,10 @@ extension Chassis {
                             liveAvailable:check==nil && notice==nil,outputNotice:notice,adcCheckNotice:check,
                             liveRefIncident:LiveRefIncident(p),
                             supportsSingleLive:p["SingleLiveProtocol"]==Int(PXIeSingleLiveProtocol),
-                            supportsRollingD27:p["RateD27"]==1)
+                            supportsRollingD27:p["RateD27"]==1,supportsLiveLoad:p["LiveLoadProtocol"]==1,
+                            supportsRecordLoad:p["RoutedLoadProtocol"]==1 && p["LiveLoadProtocol"]==1 &&
+                                p["MultiRecordProtocol"]==Int(PXIeRecordRingProtocol) &&
+                                p["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol) && RecordRing.Memory(p) == .mib2048)
             }
             do {_=try fleetEndpoint(id)}
             catch {return row(.unavailable,card.diagnostic ?? error.scopeDescription)}
@@ -154,7 +157,7 @@ extension Chassis {
                 result.supportsQuadComparator=result.supportsOneChannel && preset.field==PXIeRollingFront &&
                     p["OneStepProtocol"]==Int(PXIeOneStepProtocol)
                 result.supportsQuadReference=result.supportsOneRecord && p["QuadReferenceProtocol"]==Int(PXIeQuadReferenceProtocol)
-                if result.supportsOneRecord {result.recordMemory = .mib2048}
+                if result.supportsOneRecord || result.supportsRecordLoad {result.recordMemory = .mib2048}
                 result.liveAvailable=live && result.livePhaseStep==0
                 result.manualRound=local
                 result.edgeAvailable=edge
@@ -652,7 +655,7 @@ final class FleetRun: @unchecked Sendable {
         let roles=ids.enumerated().map {i,id in TopazClient(module:id,listener:shared && i>0)}
         do {
             let scales=try roles.enumerated().map {i,role in
-                try role.rollingScale(role.target(snapshot,cold:false),binding:ids[i].serviceID)
+                try role.rollingScale(role.target(snapshot,cold:false),binding:ids[i].serviceID,load:plan.members.first(where:{$0.id==ids[i]})?.loadMask ?? 0)
             }
             let reports=try TopazClient.rolling(snapshot,roles:roles,plans:scales,memories:rings,
                                                durationUS:durationUS,stop:stop,lease:lease)

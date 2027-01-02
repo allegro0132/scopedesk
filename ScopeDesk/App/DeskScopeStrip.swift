@@ -170,9 +170,15 @@ struct DeskScopeStrip:View {
     @ViewBuilder private var focus:some View {
         if let chosen=scope.focus(plan),plan.members.count>1 {
             HStack(spacing:5) {
-                Text(mode == .independent ? L("Adjust"):L("Source module"))
-                    .font(.caption).foregroundStyle(DeskColor.muted)
-                Picker(mode == .independent ? L("Adjust"):L("Source module"),selection:Binding(get:{chosen},set:{
+                let title=mode == .independent ? L("Adjust"):L("Source module")
+                // Reserve the wider localized title so the segmented control stays put.
+                ZStack(alignment:.leading) {
+                    Text(L("Adjust")).hidden()
+                    Text(L("Source module")).hidden()
+                    Text(title)
+                }
+                .font(.caption).foregroundStyle(DeskColor.muted).fixedSize()
+                Picker(title,selection:Binding(get:{chosen},set:{
                     if rolling,console.running[plan.id] != nil {
                         let port=$0
                         let inputs=scope.activeInputs(plan,rolling:true).filter {$0.card==port}

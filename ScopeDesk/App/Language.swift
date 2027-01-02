@@ -100,8 +100,6 @@ struct LanguageMenu: View {
     var body: some View {
         Menu {
             LanguagePicker(language: language).pickerStyle(.inline)
-            Divider()
-            WaveformUnitPicker()
         } label: {
             Image(systemName: "globe").font(.system(size: 15))
                 .frame(width: 22, height: 27)

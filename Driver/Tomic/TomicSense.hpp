@@ -17,10 +17,12 @@ struct Report {
     PXIeSenseChoice choice{};
     uint32_t appliedKey=0,appliedDAC[2]{};
     uint32_t comparatorKey=0,comparatorLow=0,comparatorHigh=0;
-    bool configure(const calibration::Result *cal,const Sweep *sweep,uint64_t key,bool receive=false,bool automatic=false) {
+    bool configure(const calibration::Result *cal,const Sweep *sweep,uint64_t key,bool receive=false,bool automatic=false,unsigned liveLoad=0,bool record=false) {
         if (!cal || !cal->ok()) return false;
+        if (liveLoad && (liveLoad>3 || key>>16 || (!record && (!automatic || edge.io.code)))) return false;
         if (automatic ? (!receive || sweep || (key&0xfff0000u)) : (!sweep || !sweep->ok())) return false;
-        const auto preset=automatic ? uint32_t(PXIeRollingFront):sweep->profile.key();
+        key|=uint64_t(liveLoad)<<26;
+        const auto preset=automatic ? (record ? pxieLiveIOPreset(edge.io.code):uint32_t(PXIeRollingFront)):sweep->profile.key();
         PXIeTomicPreset cfg{};
         PXIeTomicPosition pos{};
         PXIeTomicPlan plan{};
@@ -45,7 +47,7 @@ struct Report {
         edge.rising=choice.rising;
         if (edge.io.code) {
             auto &io=edge.io;
-            if (!receive || edge.profile.key()!=pxieLiveIOPreset(io.code) || edge.profile.loadMask || edge.profile.acMask ||
+            if (!receive || edge.profile.key()!=pxieLiveIOPreset(io.code) || edge.profile.loadMask!=liveLoad || edge.profile.acMask ||
                 !pxieLiveIOPlan(cal->image,sizeof cal->image,io.code,edge.selection,&io.plan)) return false;
             comparatorLow=plan.lowDAC=io.plan.low;
             comparatorHigh=plan.highDAC=io.plan.high;

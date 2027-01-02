@@ -175,7 +175,7 @@ enum RecordGroupRun {
         let a=plan.source
         guard (1...4).contains(groups),let b=plan.bus?.listener,a.id.port==2,b.id.port==3,
               a.input==0,a.io.source == .local,a.io.reject == .off,a.steps==60,
-              a.hysteresis == .automatic,a.io.bandwidth==20,a.correction==nil,
+              a.hysteresis == .automatic,a.io.bandwidth==20,a.correction==nil,plan.members.allSatisfy({$0.loadMask==0}),
               groups==1 || a.points<=1<<27,
               a.armRecords==1 || a.leadTicks+a.trailTicks<100_000_000 else {throw RecordRing.invalid}
         let records=groups*plan.segments
@@ -187,7 +187,7 @@ enum RecordGroupRun {
     }
 
     static func run(_ plan:RecordGroupPlan,stop:StreamStop,generation:UUID,
-                    loopbackGroups:Int=0,progress:(@Sendable (FleetBinding,RecordRing.Progress?) -> Void)?=nil,
+                    loopbackGroups:Int=0,reservation:LiveBusReservation?=nil,progress:(@Sendable (FleetBinding,RecordRing.Progress?) -> Void)?=nil,
                     receive:(RecordGroupUpdate)throws->Bool)throws {
         try SD200Plan.checkedHost()
         let fixture=loopbackGroups != 0
@@ -198,15 +198,21 @@ enum RecordGroupRun {
                                   inventory:Chassis.scan().fleetDevices(),generation:generation)
         var failures=[FleetBinding:String]()
         defer {owner.finish(lease,failures:failures)}
-        let lock=try FleetReservation(plan.devices,shared:plan.bus != nil)
-        defer {withExtendedLifetime(lock) {}}
+        let lock:FleetReservation?
+        if let reservation {
+            guard plan.bus != nil,!fixture else {throw SD200Plan.changed}
+            try reservation.require(plan.devices)
+            lock=nil
+        } else {lock=try FleetReservation(plan.devices,shared:plan.bus != nil)}
+        defer {withExtendedLifetime((lock,reservation)) {}}
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
                                                           reason:"ScopeDesk hardware trigger group")
         defer {ProcessInfo.processInfo.endActivity(activity)}
         let inventory=try Chassis.scan()
         for s in plan.members {
             let p=try inventory.fleetEndpoint(s.id).probe
-            guard s.matchesFront(p),p["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol),
+            guard (p["LivePhaseActive"]==1)==(reservation != nil),
+                  s.matchesFront(p),p["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol),
                   p["MultiRecordDepthProtocol"]==Int(PXIeRecordRingDepthProtocol),
                   RecordRing.Memory(p) == .mib2048 else {throw SD200Plan.changed}
         }

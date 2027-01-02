@@ -358,6 +358,92 @@ import SwiftUI
     }
 
     static func run()async throws {
+        precondition(!["LiveLoadProtocol":1].hasLiveActivity("LiveLoadProtocol"))
+        precondition(["LiveLoadProtocol":2].hasLiveActivity("LiveLoadProtocol"))
+        var loaded=rows([2])[0]
+        loaded.supportsLiveLoad=true
+        let loads=await console([loaded]),loadGroup=DeskScopeGroup()
+        for mask in [1,2,3,0] {
+            loads.edit {$0.members[0].loadMask=mask==0 ? nil:mask}
+            loadGroup.reconcile(loads)
+            let s=loadGroup.receivers[loaded.id]!.settings
+            precondition(s.loadMask==mask && s.choice != nil)
+            let inputs=ScopeInput.list([loaded.id])
+            precondition(inputs.map {$0.impedance(mask:mask)} ==
+                [mask & 1 == 0 ? "1 MΩ":"50 Ω",mask & 2 == 0 ? "1 MΩ":"50 Ω"])
+            let key=s.choice!.key
+            precondition(key>>26==mask)
+            if mask != 0 {
+                precondition(UInt32(truncatingIfNeeded:s.recordRoute!)==UInt32(0x50460000+mask))
+                precondition((try? s.request(1))==nil)
+            }
+            let saved=try RecordFile.Setup(s).settings()
+            precondition(saved.loadMask==mask)
+        }
+        loads.edit {$0.members[0].loadMask=1}
+        loadGroup.reconcile(loads)
+        let loadedRX=loadGroup.receivers[loaded.id]!
+        precondition(loadGroup.reason(loads)==nil)
+        loadedRX.io.bandMHz=175
+        precondition(loadGroup.reason(loads)==L("For 50 Ω on {0}, set bandwidth to 20 MHz.",loaded.id.label))
+        loadedRX.io.bandMHz=nil
+        loadedRX.io.source = .trig
+        precondition(loadGroup.reason(loads)==L("For 50 Ω on {0}, trigger on CH0 or CH1.",loaded.id.label))
+        loadedRX.io.source = .local
+        precondition(loadGroup.reason(loads)==nil)
+        var pairRows=rows([2,3])
+        for i in pairRows.indices {
+            pairRows[i].supportsLiveLoad=true
+            pairRows[i].supportsRecordLoad=true
+        }
+        let coupled=await console(pairRows),routed=DeskScopeGroup()
+        routed.reconcile(coupled)
+        if coupled.selected.members.count==1 {routed.toggle(pairRows[1].id,console:coupled)}
+        coupled.edit {plan in
+            for i in plan.members.indices {plan.members[i].loadMask=i+1}
+        }
+        routed.reconcile(coupled)
+        routed.choose(.shared,console:coupled)
+        let sourceRX=routed.selected(coupled.selected)!
+        let linkedLoad=sourceRX.busPlan!
+        precondition(linkedLoad.source.grouped && linkedLoad.listener.grouped && linkedLoad.source.loadMask != linkedLoad.listener.loadMask)
+        precondition(routed.reason(coupled)==nil && sourceRX.phaseRecordSupported)
+        var highZLead=linkedLoad.source
+        highZLead.io.bus=nil
+        highZLead.io.bandMHz=300
+        highZLead.loadMask=0
+        let listenerOnly=try LiveBusPlan(highZLead,listener:linkedLoad.listener.id,listenerLoad:2)
+        precondition(listenerOnly.listener.io.bandwidth==300 && listenerOnly.listener.loadMask==2 &&
+                     listenerOnly.source.loadMask==0 && listenerOnly.source.grouped)
+        for band:UInt32? in [nil,175,300] {
+            for mask in 1...3 {
+                for channel in 0...1 {
+                    var request=loadedRX.settings
+                    request.io.bandMHz=band
+                    request.loadMask=mask
+                    request.io.oneChannel=OneChannel(channel)
+                    precondition(RecordRing.supports(request))
+                    var decoded:UInt32=0
+                    precondition(pxieRecordLoadDecode(UInt32(truncatingIfNeeded:request.recordRoute!),&decoded)==mask && decoded==request.io.key)
+                    request.io.oneChannel=nil
+                    request.io.source = .trig
+                    precondition(RecordRing.supports(request))
+                    request.io.clockOut=true
+                    precondition(request.choice==nil)
+                }
+            }
+        }
+        let loadedInputs=ScopeInput.list([loaded.id])
+        loads.edit {$0.members[0].loadMask=3}
+        loadGroup.reconcile(loads)
+        loadGroup.requestLive(loads)
+        loadGroup.restoreHighImpedance(loadedInputs[0],console:loads)
+        precondition(loads.selected.members[0].loadMask==3)
+        loadGroup.cancelLive()
+        loadGroup.restoreHighImpedance(loadedInputs[0],console:loads)
+        precondition(loads.selected.members[0].loadMask==2 && loadGroup.receivers[loaded.id]?.liveLoad==2)
+        loadGroup.restoreHighImpedance(loadedInputs[1],console:loads)
+        precondition(loads.selected.members[0].loadMask==nil && loadGroup.receivers[loaded.id]?.liveLoad==0)
         try await quadReceiver()
         let list=rows([9,2,12,7]),a=list[0].id,b=list[1].id,c=list[2].id,d=list[3].id
         let solo=await console([list[0]]),scope=DeskScopeGroup()
@@ -510,6 +596,7 @@ import SwiftUI
         try await sharedLivePages()
         try await sharedLiveGates()
         try await sharedLiveLevels()
+        try await largeLiveGates()
         try await rollingBands(a)
         try await singleStreams(a)
         cursorBoundaries(a)
@@ -1011,6 +1098,11 @@ import SwiftUI
         precondition(panel.selected.members.map { $0.id }==[a])
         try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
         precondition(panel.squareModules==[b] && panel.reserved.contains(b) && panel.frozen?.clips[a] != nil)
+        let retained=panel.frozen!.id
+        panel.edit {$0.members[0].loadMask=1}
+        precondition(panel.frozen?.id==retained && panel.frozen?.plan.members[0].loadMask==nil)
+        scope.restoreHighImpedance(ScopeInput(card:a,channel:0),console:panel)
+        precondition(panel.frozen?.id==retained && panel.selected.members[0].loadMask==nil)
         scope.toggle(b,console:panel,rolling:true)
         scope.toggle(a,console:panel,rolling:true)
         precondition(capture.current==b && capture.frozenClip==nil && route(panel.selected,b,true) == .direct)
@@ -1663,6 +1755,40 @@ import SwiftUI
         print("Shared Live: three modules, D36, interior zoom, cursor gate and exact native extrema passed")
     }
 
+    private static func largeLiveGates()async throws {
+        let members=rows([2,3]).map {FleetPlan.Member(id:$0.id,rate:.mb80,windowMiB:16)}
+        let n=1<<21,sampler=ScopeSampler()
+        var traces=[ScopeTrace]()
+        for (card,member) in members.enumerated() {
+            let ring=try RollingMemory(rate:.mb80,capacityMiB:16)
+            var data=Data(count:4*n)
+            data.withUnsafeMutableBytes {raw in
+                let x=raw.bindMemory(to:Int16.self)
+                for i in 0..<n {
+                    x[2*i]=Int16(card+1)<<6
+                    x[2*i+1] = -x[2*i]
+                }
+                x[2*(n-3)]=127<<6
+            }
+            try ring.append(data,tail:Data(),at:0,frames:1,highWater:1,us:1) {true}
+            traces.append(.stream(member,ring,ring.progress))
+        }
+        for (card,trace) in traces.enumerated() {
+            let scene=ScopeScene(traces:[trace],timing:"peer")
+            for count in [524288,1048576,n-1,n] {
+                let gate=ScopeSpan(lower:trace.clock.time(n-count),upper:trace.clock.time(n))
+                let stats=try await sampler.metrics(scene,gate:gate)
+                let a=stats[ScopeInput(card:trace.card,channel:0)]!
+                let b=stats[ScopeInput(card:trace.card,channel:1)]!
+                let v=Double(card+1)
+                precondition(a.count==count && a.maximum==127 && a.minimum==v)
+                precondition(abs(a.mean-(v+(127-v)/Double(count)))<1e-9)
+                precondition(b.count==count && b.mean == -v && b.rms==v)
+            }
+        }
+        print("Live P2/P3: both focus directions, 524288 and 1048576 native points, odd tail and deep extrema passed")
+    }
+
     private static func rollingBands(_ id:FleetBinding)async throws {
         let member=FleetPlan.Member(id:id,rate:.mb80,windowMiB:2)
         let memory=try RollingMemory(rate:member.rate,capacityMiB:member.windowMiB)
@@ -2069,6 +2195,9 @@ import SwiftUI
             $0.sink {_ in _=changes.next()}
         }
         defer {tokens.forEach {$0.cancel()}}
+        let scanChanges=Counter()
+        let scanToken=console.scanState.objectWillChange.sink {_ in _=scanChanges.next()}
+        defer {scanToken.cancel()}
         let poll=Task {await group.discover(console,desk:desk)}
         try await FleetDesktopTests.awaitState {reads.value==2}
         precondition(console.scanning && !console.showingScan && target.enabled(console))
@@ -2077,6 +2206,7 @@ import SwiftUI
         gate.signal()
         let completed=await poll.value
         precondition(completed && !console.scanning && changes.value==0 && group.analysisInput(console.selected)==input)
+        precondition(scanChanges.value==2 && !console.scanState.active)
 
         let second=Task {await group.discover(console,desk:desk)}
         try await FleetDesktopTests.awaitState {reads.value==3}
@@ -2453,6 +2583,7 @@ import SwiftUI
         try await FleetDesktopTests.awaitState {modelAtPlot(host)?.livePort==ports[0] && (modelAtPlot(host)?.serial ?? 0)>1}
         try await Task.sleep(nanoseconds:180_000_000)
         let runningPlot=modelAtPlot(host)!
+        precondition(!runningPlot.keepsRecentFrames && runningPlot.history.isEmpty)
         precondition(runningPlot.analysisSamples==requested)
         runningPlot.trigger.holdoff=15000
         runningPlot.armed=true
@@ -2466,8 +2597,17 @@ import SwiftUI
         try await FleetDesktopTests.awaitState {modelAtPlot(host)?.frame.metadata.details["physicalPort"]==String(ports[0])}
         precondition(counter.value==2 && panel.unsaved==0 && panel.records.isEmpty && !capture.running)
         precondition(last.values==capture.frozenClip?.frame.values && panel.frozen?.clips.count==ports.count)
+        let frozenMeters=DeskStreamReading.frozen(panel.frozen!.live)
+        precondition(frozenMeters.map(\.id)==panel.selected.ordered.map(\.id))
+        for meter in frozenMeters {
+            let track=panel.frozen!.live.tracks.first {$0.id==meter.id}!
+            let final=track.recording.memory.progress
+            precondition(meter.finished && meter.progress.retained==final.retained && meter.seconds>0 &&
+                         meter.progress.throughput==final.throughput && meter.progress.throughput>0)
+        }
         try await Task.sleep(nanoseconds:240_000_000)
         guard let stopped=modelAtPlot(host) else {fatalError("Missing frozen plot")}
+        precondition(stopped.history.isEmpty && stopped.serial>1)
         precondition(stopped.armed && stopped.trigger.holdoff==15000 && stopped.frame.values==last.values)
         precondition((stopped.historyTrace?.span ?? stopped.frame.count)==requested)
         print("Live STOP and restart preserved",requested,"samples on",ports)
@@ -2584,6 +2724,53 @@ import SwiftUI
     }
 
     static func render(_ folder:URL)async throws {
+        let chassis=Chassis([DeskBusFixture.bridge(),FleetDesktopTests.device(2),FleetDesktopTests.device(3)])
+        let inventory=await console(chassis.fleetDevices())
+        let inspector=DeskModel(discovery:.live,fleet:inventory)
+        let status=try DeskDiscovery.decode(chassis)
+        let binding=DeskBinding(status,host:[1])
+        inspector.devices.displaying=true
+        inspector.devices.observation = .init(.ready,status,binding)
+        let cards=inspector.devices.list
+        let p2=cards.firstIndex {$0.port==2 && $0.channels==2}!
+        let p3=cards.firstIndex {$0.port==3 && $0.channels==2}!
+        precondition(inspector.showModule(p2,binding:binding,endpoint:cards[p2]))
+        precondition(inspector.selectJack(p2,input:1,trigger:false,expected:binding))
+        precondition(inspector.showModule(p3,binding:binding,endpoint:cards[p3]))
+        precondition(inspector.selectJack(p3,input:0,trigger:true,expected:binding))
+        precondition(inspector.showModule(p2,binding:binding,endpoint:cards[p2]))
+        precondition(inspector.devices.input==1 && !inspector.devices.trigger)
+        let summary=NSHostingView(rootView:HStack(spacing:0) {
+            DeskDeviceWorkspace(desk:inspector)
+            DeskDivider(vertical:true)
+            DeskHardwareInfo(desk:inspector).frame(width:322).background(DeskColor.panel)
+        }.frame(width:1440,height:900).background(DeskColor.panel).foregroundStyle(DeskColor.ink)
+            .environment(\.colorScheme,.dark).tint(DeskColor.accent))
+        let hardwareWindow=NSWindow(contentRect:NSRect(origin:.zero,size:summary.fittingSize),
+                                    styleMask:[.borderless],backing:.buffered,defer:false)
+        hardwareWindow.isReleasedWhenClosed=false
+        hardwareWindow.contentView=summary
+        try await Task.sleep(nanoseconds:200_000_000)
+        summary.layoutSubtreeIfNeeded()
+        try FleetDesktopTests.save(summary,"hardware-chassis",folder)
+        for jack in DeskSMBJack.allCases {
+            let pick=DeskSMBSelection(jack,in:inspector.devices,index:p3)!
+            precondition(inspector.inspectJack(pick) && inspector.devices.selectedJack?.id==pick.id)
+            precondition(inspector.devices.selected==p3 && !inspector.devices.trigger)
+            try await Task.sleep(nanoseconds:150_000_000)
+            summary.layoutSubtreeIfNeeded()
+            precondition(hardwareWindow.sheets.isEmpty)
+            try FleetDesktopTests.save(summary,"hardware-"+jack.rawValue,folder)
+        }
+        precondition(inspector.selectJack(p3,input:0,trigger:false,expected:binding))
+        precondition(inspector.devices.selectedJack==nil)
+        precondition(inspector.showModule(p2,binding:binding,endpoint:cards[p2]) && inspector.devices.input==1)
+        let stale=DeskSMBSelection(.clockIn,in:inspector.devices,index:p2)!
+        precondition(inspector.inspectJack(stale))
+        inspector.devices.observation = .init(.ready,status,DeskBinding(status,host:[2]))
+        precondition(inspector.devices.selectedJack==nil && !inspector.inspectJack(stale))
+        hardwareWindow.close()
+
         let settings=await console(rows([2,3]))
         settings.toggle(settings.rows[1].id)
         let before=settings.selected
@@ -2666,9 +2853,10 @@ import SwiftUI
             let plots=receivers(host)
             guard plots.count==1,let plot=plots.first else {fatalError("Expected one group time axis for \(name)")}
             guard let analysis=plot.desk,plot.history==nil else {fatalError("Separate group chart for \(name)")}
+            precondition(!analysis.keepsRecentFrames && analysis.history.isEmpty)
             if ["scope-pair","scope-solo","scope-independent","scope-recordings","scope-quad"].contains(name) {
                 try await FleetDesktopTests.awaitState {analysis.serial>1 || scope.selected(panel.selected)?.message != nil}
-                precondition(analysis.serial>1 && analysis.livePort==scope.analysisInput(panel.selected)?.card.port,
+                precondition(analysis.history.isEmpty && analysis.serial>1 && analysis.livePort==scope.analysisInput(panel.selected)?.card.port,
                              "The regular analysis workspace did not receive \(name)")
                 if name=="scope-quad" {
                     precondition(analysis.frame.channels==[ScopeFrame.pairNames[1]])

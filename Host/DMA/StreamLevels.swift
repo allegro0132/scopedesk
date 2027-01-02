@@ -181,9 +181,9 @@ struct StreamPreviewScale:Equatable,Sendable {
     }
 
     // Preview only. No measured front-end response is inferred from the trim.
-    init?(passive table:CalibrationReport,trim:TomicTrimReport,binding:UInt64,row:[String:Int]) {
-        guard let profile=Self.passiveProfile(table,trim:trim,binding:binding,row:row) else {return nil}
-        self.init(profile,.zero,key:PXIeRollingFront,binding:binding,version:table.version)
+    init?(passive table:CalibrationReport,trim:TomicTrimReport,binding:UInt64,row:[String:Int],position:TomicPosition = .zero) {
+        guard position.centered,position.acMask==0,let profile=Self.passiveProfile(table,trim:trim,binding:binding,row:row) else {return nil}
+        self.init(profile,position,key:PXIeRollingFront|(position.loadMask<<26),binding:binding,version:table.version)
     }
 
     static func passiveProfile(_ table:CalibrationReport,trim:TomicTrimReport,binding:UInt64,row:[String:Int])->TomicProfile? {

@@ -490,7 +490,7 @@ import SwiftUI
         try await settle("record") {rx.preview?.frame.id==8}
         let size=NSSize(width:1180,height:680)
         let page=DeskRecordHistory(rx:rx,navigation:AnyView(Text("Live")),recordMenu:AnyView(EmptyView()),actions:AnyView(EmptyView()),
-                                   progress:nil,analyze:{})
+                                   progress:nil,onBack:{})
             .frame(width:size.width,height:size.height).background(DeskColor.background)
             .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink).tint(DeskColor.accent)
         let bounds=NSRect(origin:.zero,size:size)

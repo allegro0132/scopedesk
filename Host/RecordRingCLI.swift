@@ -8,6 +8,16 @@ import Foundation
 /// between two consecutive triggers as evidence of the rearm time. With
 /// `fill` the run ends by itself once every requested record has arrived.
 enum RecordRingCLI {
+    // Explicitly opt in on disconnected inputs. Always leave the defaults high-Z.
+    static func loads(_ args:inout [String],pair:Bool=false)throws->(Int,Int) {
+        guard let last=args.last,last.hasPrefix("disconnected-50r:") else {return (0,0)}
+        let bits=last.split(separator:":",omittingEmptySubsequences:false)
+        let options=["none":0,"0":1,"1":2,"01":3]
+        guard bits.count==(pair ? 3:2),let a=options[String(bits[1])],
+              let b=options[pair ? String(bits[2]):"none"],a+b>0 else {throw RecordRing.invalid}
+        args.removeLast()
+        return (a,b)
+    }
     struct Report:Encodable {
         let recordsPerGroup,recordsPerArm,holdoffUS:Int
         let comparatorTicks:UInt64
@@ -55,12 +65,13 @@ enum RecordRingCLI {
             }
             args.removeLast()
         }
+        let (load,_)=try loads(&args)
         guard (9...17).contains(args.count),args[0]=="live-ref-stream",let seconds=Int(args[8]),
               (1...600).contains(seconds) else {throw LiveRefFrame.invalid}
         let extra=Array(args[9...]),placed=extra.first.map {$0.hasPrefix("pre")} ?? false
         let options=["live-ref-fast"]+Array(args[1...7])+["1"]+(placed ? extra:["pre50"]+extra)
         let id=try LiveRefCLI.pin(args)
-        let settings=try LiveRefCLI.recordSettings(options,id:id)
+        let settings=try LiveRefCLI.recordSettings(options,id:id,load:load)
         let sampled=settings.io.oneChannel?.input
         buffer.memory=try RecordRing.Memory(Chassis.scan().fleetEndpoint(id).probe) ?? .mib512
         let plan=settings.grouped ? try RecordGroupPlan(settings,buffer:buffer):nil
@@ -200,15 +211,18 @@ enum RecordGroupCLI {
         let groups:[Group]
     }
     static func parse(_ args:[String],lead:FleetBinding,peer:FleetBinding)throws->(RecordGroupPlan,Int) {
+        var args=args
+        let loads=try RecordRingCLI.loads(&args,pair:true)
+        guard loads==(0,0) || args.first=="live-bus-records" else {throw RecordRing.invalid}
         guard (13...19).contains(args.count),["live-bus","live-bus-records","live-bus-pfi1-10x"].contains(args[0]),
               ["0","1","trig"].contains(args[7]) else {throw RecordRing.invalid}
         var input=["live-ref-fast"]+Array(args[1...3])+Array(args.dropFirst(7))
         if input[7]==String(2*PXIeDeepGroups) {input[7]=String(LiveRefSettings.largestRecord)}
-        let (setup,n)=try LiveRefCLI.settings(input,id:lead,records:true)
+        let (setup,n)=try LiveRefCLI.settings(input,id:lead,records:true,load:loads.0)
         var s=setup
         if !s.paged {s.compactGroup=true}
         guard let p=LiveRefSettings.position(args[12]),p==s.position else {throw RecordRing.invalid}
-        let bus=try LiveBusPlan(s,listener:peer)
+        let bus=try LiveBusPlan(s,listener:peer,listenerLoad:loads.1)
         let wanted=n*s.segments
         let buffer:RecordRing.Buffer=wanted<=RecordGroupPlan.capacity(bus.source) ? .init(policy:.fill,limit:wanted):.circular
         return (try RecordGroupPlan(bus.source,bus:bus,buffer:buffer),n)

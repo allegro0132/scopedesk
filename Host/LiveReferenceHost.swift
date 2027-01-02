@@ -695,7 +695,7 @@ enum LiveRefCLI {
     }
     // The command line, like the scope, always takes actual samples
     // per selected input. Convert to the dual-input DMA length only here.
-    static func recordSettings(_ options:[String],id:FleetBinding)throws->LiveRefSettings {
+    static func recordSettings(_ options:[String],id:FleetBinding,load:Int=0)throws->LiveRefSettings {
         guard options.count>=9,options[0]=="live-ref-fast" else {throw LiveRefFrame.invalid}
         var args=options
         var one:OneChannel?
@@ -707,12 +707,12 @@ enum LiveRefCLI {
             if args.last=="band20" {args.removeLast()}
         }
         if args[7]==String(2*PXIeDeepGroups) {args[7]=String(LiveRefSettings.largestRecord)}
-        var (s,_)=try settings(args,id:id,records:true,sampled:one)
+        var (s,_)=try settings(args,id:id,records:true,sampled:one,load:load)
         if s.dual && !s.paged && one==nil {s.compactGroup=true}
         guard s.choice != nil,s.grouped || RecordRing.supports(s) else {throw LiveRefFrame.invalid}
         return s
     }
-    static func settings(_ args:[String],id:FleetBinding,records:Bool=false,sampled:OneChannel?=nil)throws->(LiveRefSettings,Int) {
+    static func settings(_ args:[String],id:FleetBinding,records:Bool=false,sampled:OneChannel?=nil,load:Int=0)throws->(LiveRefSettings,Int) {
         guard (9...18).contains(args.count) else {throw LiveRefFrame.invalid}
         let diagnostic=args[0].hasSuffix("-disconnected")
         let bench=args[0]=="live-ref-bench-disconnected",fast=args[0]=="live-ref-fast"
@@ -794,7 +794,9 @@ enum LiveRefCLI {
             else {throw LiveRefFrame.invalid}
             s.hysteresis=width
         }
-        if !diagnostic,io.analogCorrection,(-16...16).contains(s.steps) {
+        guard load==0 || records else {throw LiveRefFrame.invalid}
+        s.loadMask=load
+        if load==0,!diagnostic,io.analogCorrection,(-16...16).contains(s.steps) {
             s.correction=LiveRefAlignmentCache.load(id,source:s.source,bandMHz:io.bandMHz,steps:s.steps,quadInput:io.oneChannel?.input)
         }
         guard s.choice != nil else {throw LiveRefFrame.invalid}

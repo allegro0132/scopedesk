@@ -381,6 +381,8 @@ class Session {
         const bool ready=sense::prepare(b,{},out.geometry.spacing,false,2,nullptr,out.geometry.depth,out.reference);
         configured=(r.flags&record::memory)!=0;
         if (!ready) return fail(Fault::front,uint32_t(r.error));
+        if (b.e.profile.loadMask && (!c.get(0x201f8,out.status) ||
+            !record::inputMatches(out.status,b.e.profile.loadMask))) return fail(Fault::status,out.status);
         if (!out.reference && !b.e.active.route && !b.e.fixedSelection()) return fail(Fault::front,uint32_t(record::Error::mode));
         if (out.reference) {
             if (s.sourceBase!=toneSource || !s.selecting || s.uncertain || s.touched!=3 || s.loadMask ||
@@ -463,7 +465,7 @@ class Session {
             c.timer.pause();
         }
         if (!closed && !c.get(0x201f8,out.status)) return fail(Fault::status);
-        if ((out.status&0x100) || (sealed && !record::inputMatches(out.status,0))) return fail(Fault::status,out.status);
+        if ((out.status&0x100) || (sealed && !record::inputMatches(out.status,b.e.profile.loadMask))) return fail(Fault::status,out.status);
         out.totals.triggers=base+done;
         const uint32_t backlog=done-next;
         out.totals.backlog=backlog;
@@ -526,7 +528,7 @@ class Session {
         // Latch *after* STOP. One more record can have closed since the
         // preceding read. Never use an incomplete slot or just a REF.
         if (!latch(&n) || !collect()) return false;
-        if (!record::inputMatches(out.status,0)) return fail(Fault::status,out.status);
+        if (!record::inputMatches(out.status,b.e.profile.loadMask)) return fail(Fault::status,out.status);
         if (!group.stopped(done,c.timer.nowUS())) return fail(Fault::gate);
         sealed=fresh=true;
         out.totals.state=state;
@@ -540,7 +542,7 @@ class Session {
         if (sealed) return stamp.flowing() || fail(Fault::stream);
         if (!c.put(0x20184,0x28) || !c.get(0x201a0,r.state) || !c.put(0x20184,8)) return fail(Fault::state);
         if ((r.state<2 && done!=total) || r.state>16) return fail(Fault::state,r.state);
-        if (!group.observe(c,r.state)) return fail(Fault::gate,r.state);
+        if (!group.observe(c,r.state,b.e.profile.loadMask)) return fail(Fault::gate,r.state);
         if (out.geometry.depth.resident) {
             const auto now=c.timer.nowUS();
             if (lastState!=r.state) {stateSince=now; lastState=r.state;}
@@ -900,7 +902,7 @@ class Session {
         c.timer.delayUS(500);
         if (!c.stopAndCount(state,out.status,raw,n,true) || n || raw%8 || (raw && raw<64) ||
             raw>=uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride ||
-            !record::inputMatches(out.status,0)) return false;
+            !record::inputMatches(out.status,b.e.profile.loadMask)) return false;
         out.stoppedCount={raw,0,false,true,false};
         return true;
     }
@@ -948,7 +950,9 @@ class Session {
         const bool narrow=off && wave.release();
         prove(off && stamp.release() && narrow && ioSafe,Report::routes,Fault::release);
         renew();
-        const bool restored=!entered || (off && b.restore(false));
+        uint32_t released=0;
+        const bool restored=!entered || (off && b.restore(false) && (!b.e.profile.loadMask ||
+            (c.get(0x201f8,released) && record::inputMatches(released,0))));
         out.referenceReleased=out.reference && restored && s.returned && !s.uncertain && !s.touched;
         prove(restored && (!out.referenceSelected || out.referenceReleased),Report::frontend,Fault::restore);
         prove(s.set(0),Report::decodeOff,Fault::command);
@@ -990,7 +994,7 @@ public:
             (reference && !referenceAllowed(choice,policy,limit)) ||
             dma::converterMode(c.timer,0)!=expectedMode ||
             (choice.oneRecord && (!pxieTomicOneCalibrated(cal->image,sizeof cal->image,expectedMode) ||
-                (!sweep && choice.presetKey()!=PXIeRollingFront))) ||
+                (!sweep && !choice.multiRecord && !choice.liveLoad && choice.presetKey()!=PXIeRollingFront))) ||
             !RecordGroup::accepts(choice,control,host,records,allowProbe) ||
             !out.geometry.make(choice,out.filling || run==maxRun ? records:run) ||
             !r.begin() || PXIeRecordRingConsumed(host)) {
@@ -1006,7 +1010,7 @@ public:
         }
         e.io.code=choice.frontCode();
         e.io.baseClock=choice.baseClock();
-        if (!out.front.configure(cal,sweep,choice.key,true,!sweep) ||
+        if (!out.front.configure(cal,sweep,choice.key,true,!sweep,choice.liveLoad,true) ||
             !pxieTomicTDC(cal->image,sizeof cal->image,&e.bounds) || e.bounds.minCode<60 || e.bounds.maxCode>200) {
             fail(Fault::context);
             return;
@@ -1020,7 +1024,7 @@ public:
         const auto &p=e.profile;
         h.registry=registry;
         h.converterKey=choice.oneRecord ? choice.io:0;
-        h.referenceTag=reference ? uint32_t(PXIeQuadReferenceTag):0;
+        h.referenceTag=reference ? uint32_t(PXIeQuadReferenceTag):choice.liveLoad;
         h.ticket=choice.token();
         h.points=g.points;
         h.capacity=g.capacity;

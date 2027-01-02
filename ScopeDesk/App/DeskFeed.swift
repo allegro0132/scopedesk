@@ -469,12 +469,12 @@ enum DeskFeed: Sendable {
     /// Exact sample coordinates, including a view starting partway through
     /// a packed 64-bit group. Only the bytes covering this viewport are read.
     static func envelope(_ memory:RollingMemory,first:UInt64,count:Int,
-                         width:Int)->([PXIeRollingTile],RollingMemory.Preview?)? {
+                         width:Int,waitForWriter:Bool=false)->([PXIeRollingTile],RollingMemory.Preview?)? {
         let stride=UInt64(memory.samplesPerGroup)
         guard count>0,count<=Waveform.maxSamples+2,(1...1024).contains(width),
               first<=UInt64.max-UInt64(count)-stride else {return nil}
         let end=first+UInt64(count)
-        guard let (data,preview)=copy(memory,(first/stride)..<((end+stride-1)/stride)) else {return nil}
+        guard let (data,preview)=copy(memory,(first/stride)..<((end+stride-1)/stride),waitForWriter:waitForWriter) else {return nil}
         let full=count/width,tail=count%width
         var bins=[PXIeRollingTile](repeating:.init(),count:full+(tail==0 ? 0:1))
         data.withUnsafeBytes {raw in
@@ -493,14 +493,14 @@ enum DeskFeed: Sendable {
 
     // Keep every lock acquisition at the existing 16K-group limit. Old
     // absolute indices are rejected if the producer laps us between chunks.
-    static func copy(_ memory: RollingMemory, _ range: Range<UInt64>) -> (Data, RollingMemory.Preview?)? {
-        if range.count <= 16384 { return memory.analysisCopy(range) }
+    static func copy(_ memory: RollingMemory, _ range: Range<UInt64>,waitForWriter:Bool=false) -> (Data, RollingMemory.Preview?)? {
+        if range.count <= 16384 { return memory.analysisCopy(range,waitForWriter:waitForWriter) }
         var result = Data(capacity: range.count * 8)
         var preview: RollingMemory.Preview?
         var first = range.lowerBound
         while first < range.upperBound {
             let next = min(first + 16384, range.upperBound)
-            guard let (bytes, scale) = memory.analysisCopy(first..<next) else { return nil }
+            guard let (bytes, scale) = memory.analysisCopy(first..<next,waitForWriter:waitForWriter) else { return nil }
             result.append(bytes)
             preview = scale
             first = next

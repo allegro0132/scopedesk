@@ -87,13 +87,13 @@ struct RecordGroup {
         return true;
     }
     // No listener-ready grant while the pretrigger memory is filling.
-    template<class C> bool observe(C &c,uint32_t state) {
+    template<class C> bool observe(C &c,uint32_t state,unsigned load) {
         if (!rx() || stamp->ready || state==3) return true;
         uint32_t line=dma::missing,status=0;
         uint64_t bytes=0,n=0;
         if (state!=5 || !c.counts(bytes,n) || n || bytes<64 || bytes%8 || bytes>=uint64_t(1)<<56 ||
             !c.get(trigger::tx,line) || line || !c.get(0x201f8,status) ||
-            !record::inputMatches(status,0)) return false;
+            !record::inputMatches(status,load)) return false;
         stamp->readyUS=c.timer.nowUS();
         stamp->readyBytes=bytes;
         if (stamp->readyUS<stamp->armedUS) return false;

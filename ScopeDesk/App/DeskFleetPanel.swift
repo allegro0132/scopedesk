@@ -400,7 +400,7 @@ struct DeskFleetPanel:View {
                             set:{console.chooseHardwareBand(id,$0)})) {
                             ForEach(TomicFrontPreset.bands,id:\.self) {v in Text(verbatim:"\(v) MHz").tag(v)}
                         }.fixedSize().accessibilityIdentifier("fleet.hardwareBand.\(id.port)")
-                        Text(verbatim:"CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ").foregroundStyle(DeskColor.muted)
+                        Text(verbatim:"CH 0 + CH 1 · 1 Vpp · DC · "+(member?.impedanceLabel ?? "1 MΩ")).foregroundStyle(DeskColor.muted)
                         if console.initializationPreset(id).bandMHz != 20 {
                             Text(L("Manual initialization only. RAM streaming needs 20 MHz."))
                                 .font(.caption).foregroundStyle(DeskColor.amber)
@@ -457,7 +457,7 @@ struct DeskFleetPanel:View {
             }
             #endif
             if !row.detail.isEmpty {
-                Text(row.detail).font(.caption).foregroundStyle(DeskColor.muted)
+                Text(member.map {row.detail.replacingOccurrences(of:"1 MΩ",with:$0.impedanceLabel)} ?? row.detail).font(.caption).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
             }
             if let issue=row.liveRefIncident {

@@ -155,7 +155,7 @@ extension DeskScopeGroup {
         let requested=console.liveWindows[plan.id]
         run.focusTask=Task { [weak self,weak run,weak console] in
             guard let self,let run,let console else {return}
-            let model=DeskModel(liveSamples:requested ?? 65536)
+            let model=DeskModel(liveSamples:requested ?? 65536,keepsRecentFrames:false)
             model.livePort=input.card.port
             let feed=DeskFeed.rolling(memory,shared && input.card != plan.source ? "B":"A")
             model.prepareHistory(feed)
@@ -264,7 +264,7 @@ extension DeskScopeGroup {
             run.opening=nil
             return opening.model
         }
-        return DeskModel(liveSamples:console.liveWindows[plan.id] ?? 65536)
+        return DeskModel(liveSamples:console.liveWindows[plan.id] ?? 65536,keepsRecentFrames:false)
     }
     func selectWindow(_ n:Int,memory:RollingMemory,analysis:DeskModel) {
         guard active===memory else {return}
@@ -473,6 +473,17 @@ struct DeskStreamReading:Identifiable {
         }
     }
 
+    static func frozen(_ live:FleetRecording)->[Self] {
+        // The sealed counters keep the final measured rate, independent of wall time since STOP.
+        let memories=Dictionary(uniqueKeysWithValues:live.tracks.map {($0.id,$0.recording.memory)})
+        return live.plan.ordered.compactMap {member in
+            guard let memory=memories[member.id] else {return nil}
+            let progress=memory.progress
+            return Self(id:member.id,progress:progress,seconds:Double(progress.retained)/memory.nominalBytesPerSecond,
+                        finished:true,failure:nil)
+        }
+    }
+
     var warning:String? {
         if let failure {return failure}
         guard let lag=progress.backlog else {return nil}
@@ -486,12 +497,10 @@ struct DeskStreamReading:Identifiable {
 }
 
 private struct DeskStreamMeters:View {
-    let run:any FleetPreview
-    let order:[FleetBinding]
-    let shared:Bool
+    let readings:[DeskStreamReading]
+    let stop:((FleetBinding)->Void)?
     var body:some View {
-        TimelineView(.periodic(from:.now,by:0.5)) {_ in
-            let readings=DeskStreamReading.snapshot(run,order:order)
+        VStack(alignment:.leading,spacing:12) {
             ForEach(readings) {row in
                 let progress=row.progress,id=row.id
                 HStack(spacing:5) {
@@ -504,18 +513,19 @@ private struct DeskStreamMeters:View {
                     Text(verbatim:String(format:"%.1f MB/s",progress.throughput)).font(mono(11))
                         .frame(width:70,alignment:.trailing)
                         .accessibilityIdentifier("scope.stream.throughput.\(id.port)")
-                    if !shared {
-                        ZStack {
-                            if row.finished {
-                                Text(L("Stopped")).font(.caption).foregroundStyle(DeskColor.muted)
-                                    .accessibilityIdentifier("scope.stream.stopped.\(id.port)")
-                            } else {
-                                Button(L("Stop module")) {run.stop(id)}
-                                    .accessibilityIdentifier("scope.stream.stopModule.\(id.port)")
-                            }
-                        }.frame(width:78)
-                    }
-                }.lineLimit(1).minimumScaleFactor(0.85)
+                    ZStack {
+                        if row.finished {
+                            Text(stop == nil ? L("Frozen"):L("Stopped")).font(.caption)
+                                .foregroundStyle(DeskColor.muted)
+                                .accessibilityIdentifier("scope.stream.stopped.\(id.port)")
+                        } else if let stop {
+                            Button(L("Stop module")) {stop(id)}
+                                .accessibilityIdentifier("scope.stream.stopModule.\(id.port)")
+                        } else {
+                            Text(L("Running")).font(.caption).foregroundStyle(DeskColor.muted)
+                        }
+                    }.frame(width:78)
+                }.frame(height:24).lineLimit(1).minimumScaleFactor(0.85)
                 if let message=row.warning {
                     Text(verbatim:message).font(.callout).foregroundStyle(DeskColor.amber)
                         .accessibilityIdentifier("scope.stream.warning.\(id.port)")
@@ -539,9 +549,6 @@ struct DeskScopeAcquisition:View {
     private var capture:DeskFleetConsole.Item? {captureState.capture}
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
-            if captureState.frozenClip != nil {
-                Label(L("Frozen"),systemImage:"pause.circle").foregroundStyle(DeskColor.muted)
-            }
             if !running,let last=console.records.last {
                 recordings(last)
                 Divider()
@@ -554,7 +561,12 @@ struct DeskScopeAcquisition:View {
             else if plan.buffer != nil {
                 Button(L("Use rolling memory")) {console.edit {$0.buffer=nil}}.disabled(running)
             } else if let run=console.running[plan.id] {
-                DeskStreamMeters(run:run,order:plan.ordered.map(\.id),shared:shared)
+                TimelineView(.periodic(from:.now,by:0.5)) {_ in
+                    DeskStreamMeters(readings:DeskStreamReading.snapshot(run,order:plan.ordered.map(\.id)),
+                                     stop:shared ? nil:{run.stop($0)})
+                }
+            } else if let frozen=captureState.frozen {
+                DeskStreamMeters(readings:DeskStreamReading.frozen(frozen.live),stop:nil)
             }
             ForEach(console.plans.filter {$0.id != plan.id}) {other in
                 Button(L("Stop {0}",other.name)) {console.stop(other.id)}

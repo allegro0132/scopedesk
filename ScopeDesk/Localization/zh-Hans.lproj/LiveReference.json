@@ -76,7 +76,6 @@
   "Save this record as CSV…": "将此记录存为 CSV…",
   "Save all {0} records…": "保存全部 {0} 条记录…",
   "Choose a folder for these records.": "选择保存这些记录的文件夹。",
-  "Select {0} samples or fewer for a clip.": "片段最多 {0} 个采样点，请缩小范围。",
   "Choose a folder for the full two-channel record.": "选择保存双通道完整记录的文件夹。",
   "Save full record…": "保存完整记录…",
   "Only the latest complete record stays in memory. Longer records refresh more slowly.": "内存仅保留最新完整记录。点数越多，刷新越慢。",

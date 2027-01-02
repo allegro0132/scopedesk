@@ -51,6 +51,35 @@ extension EnvironmentValues {
     }
 }
 
+struct WaveformUnitMenu: View {
+    @AppStorage(TriggerScale.Unit.key) private var unit = TriggerScale.Unit.millivolts
+    var scale:TriggerScale? = nil
+
+    var body:some View {
+        Menu {
+            Text(L("Waveform units"))
+            WaveformUnitPicker().labelsHidden().pickerStyle(.inline)
+            if let scale,!scale.units.contains(unit) {
+                Divider()
+                Text(L("Displayed on this input: {0}",scale.resolved(unit).rawValue))
+            }
+        } label: {
+            HStack(spacing:5) {
+                Text(verbatim:unit.rawValue).font(mono(12,.semibold)).frame(width:28)
+                Image(systemName:"chevron.down").font(.system(size:9,weight:.semibold))
+            }
+            .foregroundStyle(DeskColor.accent)
+            .frame(width:60,height:29)
+            .background(DeskColor.background,in:RoundedRectangle(cornerRadius:8))
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityIdentifier("desk.waveformUnit")
+        .accessibilityLabel(L("Waveform units"))
+        .accessibilityValue(Text(verbatim:unit.rawValue))
+        .help(L("Waveform units")+" · "+unit.rawValue)
+    }
+}
+
 /// Leaves the room to the plot tabs and the trigger switch.
 struct ToolbarLabelStyle:LabelStyle {
     @Environment(\.toolbarWidth) private var width
@@ -221,6 +250,7 @@ struct DeskWorkspace: View {
                     #else
                     Text("ScopeDesk").font(.system(size:19,weight:.semibold))
                     #endif
+                    WaveformUnitMenu()
                     Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(DeskColor.muted)
                     Text(desk.sdOpening != nil || desk.sdStartReport?.fromFile==true
                          ? L("Recording replay"):L("Acquisition result")).font(.system(size:15,weight:.medium))
@@ -257,7 +287,12 @@ struct DeskWorkspace: View {
                     } else {
                         signalWorkspace()
                     }
-                    if !desk.devices.displaying || !desk.devices.list.isEmpty {
+                    if desk.devices.displaying {
+                        if !desk.devices.list.isEmpty {
+                            DeskDivider(vertical:true)
+                            DeskHardwareInfo(desk:desk).frame(width:322).background(DeskColor.panel)
+                        }
+                    } else {
                         DeskDivider(vertical: true)
                         DeskInspector(desk: desk, language: language).frame(width: 322).background(DeskColor.panel)
                     }
@@ -304,6 +339,7 @@ struct DeskWorkspace: View {
                 if desk.liveRecording != nil {DeskLiveButton(desk:desk,compact:true)}
                 #endif
             }
+            WaveformUnitMenu(scale:desk.adcScale(desk.primary))
             Spacer()
             DeskPlotTabs(desk:desk)
             Spacer()
@@ -805,7 +841,7 @@ struct DeskWorkspace: View {
                 if desk.hasDDC { inputMenu }
                 if let sampleRateMenu {sampleRateMenu}
                 else if analysisMenu != nil && !waiting {sampleRateInfo.lineLimit(1)}
-                if !waiting {historyMenu(hold:hold)}
+                if !waiting && desk.keepsRecentFrames {historyMenu(hold:hold)}
             }.frame(height: 25)
             if desk.plot == .time, let selected=desk.corrected {
                 DeskCorrectedBar(desk:desk,selection:selected)

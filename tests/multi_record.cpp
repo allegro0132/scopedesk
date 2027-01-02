@@ -21,6 +21,7 @@ struct Setup {
         lr::Choice c{ordinal,pxieInputSetpoint(1000,int(level),input,rising,PXIeStampAPI),tiles,false,true,true,false,quarter};
         c.io=io;
         c.oneRecord=c.oneInput()!=0;
+        c.multiRecord=true;
         c.divider=divider;
         c.permille=permille;
         c.dual=dual;
@@ -253,7 +254,7 @@ struct Run {
         if (header()->signature!=PXIeRecordRingSignature) explain();
         assert(header()->signature==PXIeRecordRingSignature);
         assert(header()->converterKey==(choice.oneRecord ? choice.io:0));
-        assert(header()->referenceTag==(reference ? uint32_t(PXIeQuadReferenceTag):0));
+        assert(header()->referenceTag==(reference ? uint32_t(PXIeQuadReferenceTag):choice.liveLoad));
         if (!reference) assert(std::none_of(bus.sourceLog.begin(),bus.sourceLog.end(),[](auto v){return v>=0xe0;}));
         if (bus.live && !bus.gone) while (packets!=PXIeRecordRingProduced(header())) take(packets++);
         assert(out->finished);
@@ -1095,6 +1096,38 @@ int main(int argc,char **argv) {
         fixture(cal,argv[2],true);
         return 0;
     }
+    const bool loads=argc==2 && !std::strcmp(argv[1],"--loads");
+    if (argc==1 || loads) for (unsigned mask:{1u,2u,3u}) {
+        for (unsigned band:{20u,175u,300u}) {
+            for (auto io:{pxieLiveIOWithBand(0,band),pxieLiveIOWithBand(pxieLiveIOKey(1,0,0,0,0),band),
+                         pxieLiveIOWithBand(pxieLiveIOKey(2,0,0,0,0),band),pxieLiveIOWithBand(pxieLiveIOKey(3,0,0,0,0),band),
+                         pxieLiveOneKey(0,band),pxieLiveOneKey(1,band),pxieLiveBusKey(1,0,0,band),pxieLiveBusKey(2,0,0,band)}) {
+                uint32_t decoded=0;
+                assert(pxieRecordLoadDecode(pxieRecordLoadRoute(io,mask),&decoded)==mask && decoded==io);
+                Setup route{};
+                route.io=io;
+                Run capture(route);
+                capture.choice.liveLoad=mask;
+                auto table=terminatedBands(withBands(cal));
+                oneChannelRows(table);
+                capture.run(table);
+                if (!capture.out->ok()) std::fprintf(stderr,"load %u io %x fault %u\n",mask,io,unsigned(capture.out->fault));
+                capture.finished(capture.bus.role ? End::full:End::cancelled);
+                assert(!capture.bus.inputLoad && capture.out->front.edge.profile.loadMask==mask);
+            }
+        }
+        Run r(Setup{});
+        r.choice.liveLoad=mask;
+        r.run(terminatedBands(cal));
+        r.finished();
+        assert(!r.bus.inputLoad && r.out->front.edge.profile.loadMask==mask);
+        Run mismatch(Setup{});
+        mismatch.choice.liveLoad=mask;
+        mismatch.bus.wrongLoad=1;
+        mismatch.run(terminatedBands(cal));
+        assert(mismatch.out->fault==Reason::status && !mismatch.bus.arm && !mismatch.bus.inputLoad);
+    }
+    if (loads) return 0;
     const bool quadFull=argc==2 && !std::strcmp(argv[1],"--quad-full");
     oneRecords(cal,quadFull);
     if (quadFull || (argc==2 && !std::strcmp(argv[1],"--one"))) return 0;

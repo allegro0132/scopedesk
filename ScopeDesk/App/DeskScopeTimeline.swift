@@ -229,7 +229,7 @@ struct ScopeScene:Sendable {
 /// The renderer requests bounded extrema at overview scale and individual
 /// samples on zoom. The main actor never iterates over a resident DMA slot.
 actor ScopeSampler {
-    static let metricLimit=262144
+    static let recordMetricLimit=262144
     private var readers=[FleetBinding:HistorySampler]()
     private var cache=[FleetBinding:(ScopeTrace.Stamp,Range<Int>,[ScopeLine])]()
     func read(_ scene:ScopeScene,window:ScopeSpan,exact:Bool=false)async throws->[ScopeInput:ScopeLine] {
@@ -407,7 +407,7 @@ extension DeskScopeGroup {
             var primary:LiveRefDisplay?,peer:LiveRefDisplay?
             if let pair=presented ? tx.presentation?.group:tx.matchedGroup,pair.source.settings.id==bus.source.id,pair.listener.settings.id==bus.listener.id {
                 a=pair.source;b=pair.listener
-                timing=LiveBusTiming(pair.source,pair.listener,baseline:tx.groupOrigin,calibration:nil,clock:nil)
+                timing=LiveBusTiming(pair.source,pair.listener,baseline:tx.groupOrigin,calibration:nil,clock:tx.groupClock)
             } else if let view=tx.presentation,let second=view.listener,view.source.frame.settings.id==bus.source.id,
                       second.frame.settings.id==bus.listener.id,tx.busHistory?.plan.devices==bus.devices {
                 primary=view.source;peer=second;a=primary?.frame;b=peer?.frame
@@ -470,26 +470,72 @@ extension ScopeClock {
 }
 
 extension ScopeSampler {
-    /// Measurements use native consecutive samples and never rendered
-    /// extrema. Very large gates can be analyzed by selecting the member,
-    /// which uses the original streamed moment reductions.
+    // Match the focused Live window: keep timing on a bounded sample grid,
+    // and include every ADC sample in the voltage statistics, even a short
+    // last bin. Read absolute indices so a wrap cannot splice two windows.
+    private func largeLiveMetrics(_ trace:ScopeTrace,_ memory:RollingMemory,_ p:RollingMemory.Progress,
+                                  _ range:Range<Int>)throws->[ScopeInput:TraceMetrics] {
+        let first=p.firstSample+UInt64(range.lowerBound)
+        var width=p.samplesPerGroup
+        while range.count>524288*width {width*=2}
+        let tile=UInt64(p.tileSamples)
+        var bins=[PXIeRollingTile]()
+        var preview:RollingMemory.Preview?
+        if width==p.tileSamples,first%tile==0,range.count%width==0 {
+            let group=first/UInt64(p.samplesPerGroup)
+            guard let (_,scale)=memory.analysisCopy(group..<(group+1),waitForWriter:true),
+                  let index=memory.historyTiles(first/tile..<(first/tile+UInt64(range.count/width))) else {return [:]}
+            preview=scale
+            bins=index
+        } else {
+            bins.reserveCapacity((range.count+width-1)/width)
+            for offset in stride(from:0,to:range.count,by:1<<20) {
+                try Task.checkCancellation()
+                let count=min(1<<20,range.count-offset)
+                guard let (part,scale)=DeskFeed.envelope(memory,first:first+UInt64(offset),count:count,
+                                                         width:width,waitForWriter:true) else {return [:]}
+                bins.append(contentsOf:part)
+                preview=scale
+            }
+        }
+        let key="0x"+String(trace.card.registryID,radix:16)
+        let scales=preview?.registryID==key ? preview?.scales:nil
+        let dt=trace.clock.stepNS*1e-9*Double(width)
+        var result=[ScopeInput:TraceMetrics]()
+        for i in trace.inputs {
+            try Task.checkCancellation()
+            let gain=scales?[i].mvPerCode ?? 1,zero=scales?[i].zeroMV ?? 0
+            let moments=DeskPage.Moments(tiles:bins,stride:width,second:i==1,gain:gain,zero:zero)
+            let x=bins.map {Double(i==0 ? $0.first0:$0.first1)*gain+zero}
+            let timing=try ScopeDSP.measure(x[...],intervalS:dt)
+            result[ScopeInput(card:trace.card,channel:i)]=moments.measure(bins.indices,timing:timing,dt:dt,sampleCount:range.count)
+        }
+        return result
+    }
+
     func metrics(_ scene:ScopeScene,gate:ScopeSpan)throws->[ScopeInput:TraceMetrics] {
         var values=[ScopeInput:TraceMetrics]()
         for trace in scene.traces {
             try Task.checkCancellation()
-            guard let range=trace.clock.samples(in:gate),range.count<=Self.metricLimit else {continue}
+            guard let range=trace.clock.samples(in:gate),range.count>=2 else {continue}
+            if trace.streaming==nil && trace.frozen==nil && range.count>Self.recordMetricLimit {continue}
             let samples:[[Double]]
             if let (memory,p)=trace.streaming {
                 guard !memory.previewBacklogged else {continue}
+                if range.count>Waveform.maxSamples {
+                    values.merge(try largeLiveMetrics(trace,memory,p,range)) {_,new in new}
+                    continue
+                }
                 let first=p.firstSample+UInt64(range.lowerBound),density=UInt64(p.samplesPerGroup)
                 let last=first+UInt64(range.count)
                 var cursor=first/density
                 let limit=(last+density-1)/density
                 var rows=[[Double](),[Double]()]
+                for i in trace.inputs {rows[i].reserveCapacity(range.count)}
                 while cursor<limit {
                     try Task.checkCancellation()
                     let end=min(cursor+16384,limit)
-                    guard let (raw,preview)=memory.analysisCopy(cursor..<end) else {break}
+                    guard let (raw,preview)=memory.analysisCopy(cursor..<end,waitForWriter:true) else {break}
                     let key="0x"+String(trace.card.registryID,radix:16)
                     let scales=preview?.registryID==key ? preview?.scales:nil
                     raw.withUnsafeBytes {buf in

@@ -26,6 +26,16 @@ struct DeskDeviceButton: View {
     }
 }
 
+private extension DeskDevices {
+    var hardwareOverview:Bool {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        return !bufferMode && list.contains {$0.probe["FleetProtocol"]==1}
+        #else
+        return false
+        #endif
+    }
+}
+
 struct DeskDeviceToolbar: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
@@ -38,6 +48,7 @@ struct DeskDeviceToolbar: View {
             #else
             DeskDeviceButton(desk:desk)
             #endif
+            WaveformUnitMenu()
             if !desk.devices.list.isEmpty {
                 ViewThatFits(in:.horizontal) {
                     shortcuts(showTitles:true)
@@ -66,7 +77,7 @@ struct DeskDeviceToolbar: View {
             Button {
                 desk.returnFromDevices()
             } label: {
-                Label(desk.serial == 1 && desk.devices.back?.request.source != .file ? "Debug" : L("Back to trace"),
+                Label(L("Back to trace"),
                       systemImage: "waveform")
                     .padding(.horizontal, 11).frame(height: 29)
                     .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
@@ -84,7 +95,7 @@ struct DeskDeviceToolbar: View {
             }
             if !desk.devices.trigger && desk.duoMatch != nil {
                 jump(.recordings,L("Playback"),"play.rectangle",showTitles)
-            } else if !desk.devices.trigger && desk.devices.selectedCard != nil && desk.hardware != nil {
+            } else if !desk.devices.hardwareOverview && !desk.devices.trigger && desk.devices.selectedCard != nil && desk.hardware != nil {
                 jump(.controls,desk.devices.bufferMode ? L("Advanced options"):L("Acquisition options"),"waveform",showTitles)
             }
         }.fixedSize()
@@ -104,9 +115,111 @@ struct DeskDeviceToolbar: View {
     }
 }
 
+#if PXIE_NATIVE_DESK && os(macOS)
+private struct DeskInputImpedance:View {
+    @ObservedObject var scan:DeskFleetConsole.ScanState
+    @ObservedObject var desk:DeskModel
+    @ObservedObject var console:DeskFleetConsole
+    @ObservedObject var scope:DeskScopeGroup
+    private var plan:FleetPlan {console.selected}
+    private var mode:DeskScopeGroup.Mode {scope.mode(plan)}
+    private var locked:Bool {
+        desk.locked || desk.devicesSleeping || desk.replacingDriver || scope.locked(console)
+    }
+    @State private var pendingLoad:ScopeInput?
+    let endpoint:InstrumentStatus.Card
+    private var member:FleetPlan.Member? {
+        plan.members.first {
+            $0.id.port==endpoint.port && $0.id.registryID==endpoint.registryID &&
+            $0.id.serviceID==endpoint.serviceID && $0.id.bdf==endpoint.bdf
+        }
+    }
+    private var linkedLoad:Bool {
+        plan.members.count==2 && plan.members.allSatisfy { member in
+            console.rows.contains {$0.id==member.id && $0.supportsRecordLoad}
+        }
+    }
+    private func canTerminate(_ key:ScopeInput)->Bool {
+        !locked && !desk.readingTables && !scan.active && (mode == .independent || linkedLoad) && plan.buffer==nil &&
+            !scope.layout.probe10.contains(key) && !console.reserved.contains(key.card) &&
+            !console.squareModules.contains(key.card) &&
+            console.rows.contains {$0.id==key.card && $0.state == .ready && $0.supportsLiveLoad && ($0.recordRing || ($0.supportsRecordLoad && $0.liveRefAvailable))}
+    }
+    private func setLoad(_ key:ScopeInput,low:Bool) {
+        guard member?.id==key.card,desk.devices.current==endpoint,desk.devices.input==key.channel,
+              desk.devices.selectedJack==nil,!desk.devices.trigger,!low || canTerminate(key) else {return}
+        guard !locked else {return}
+        if !low {scope.restoreHighImpedance(key,console:console);return}
+        console.edit {draft in
+            guard let i=draft.members.firstIndex(where:{$0.id==key.card}) else {return}
+            let bit=1<<key.channel,old=draft.members[i].loadMask ?? 0
+            draft.members[i].loadMask=old|bit
+        }
+        scope.issue=nil
+        scope.reconcile(console)
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack(spacing:12) {
+                let ch=desk.devices.input
+                Text(verbatim:"P\(endpoint.port ?? 0) · CH\(ch)").font(mono(14,.bold))
+                    .foregroundStyle(member.map {ScopeInput(card:$0.id,channel:ch).color} ?? DeskColor.accent)
+                Label(L("Input impedance"),systemImage:"waveform.path").font(.headline)
+                if let member,(0...1).contains(ch) {
+                    loadControls(ScopeInput(card:member.id,channel:ch),low:((member.loadMask ?? 0) & (1<<ch)) != 0)
+                }
+                Text(verbatim:plan.name).foregroundStyle(DeskColor.muted).lineLimit(1)
+                Spacer(minLength:0)
+            }
+            if let member {
+                let key=ScopeInput(card:member.id,channel:desk.devices.input)
+                Text(L("Applied during capture. Inputs return to 1 MΩ after stopping."))
+                    .foregroundStyle(DeskColor.muted)
+                if scope.locked(console) {
+                    Text(L("Stop the group before changing its setup."))
+                } else if (mode != .independent && !linkedLoad) || plan.buffer != nil {
+                    Text(L("Select independent acquisition to enable 50 Ω."))
+                } else if scope.layout.probe10.contains(key) {
+                    Text(L("50 Ω is unavailable with a 10× passive probe."))
+                } else if console.squareModules.contains(key.card) {
+                    Text(L("Turn off PFI 1 before selecting 50 Ω."))
+                }
+            } else {
+                Text(L("Select this module in the acquisition group to configure its inputs."))
+            }
+        }.font(.system(size:12)).padding(15)
+        .background(DeskColor.panel,in:RoundedRectangle(cornerRadius:14))
+        .accessibilityIdentifier("desk.hardware.impedance")
+            .alert(item:$pendingLoad) {key in
+                Alert(title:Text(verbatim:key.card.label+" CH \(key.channel) · 50 Ω"),
+                      message:Text(L("Disconnect passive probes. Verify the source supports 50 Ω and peaks never exceed ±5 V. Applies to software and hardware capture until changed. Stop restores high impedance.")),
+                      primaryButton:.destructive(Text(L("Use 50 Ω"))) {setLoad(key,low:true)},
+                      secondaryButton:.cancel())
+            }
+        .task {
+            if console.rows.isEmpty { _=await scope.discover(console,desk:desk,force:true) }
+        }
+    }
+
+    private func loadControls(_ key:ScopeInput,low:Bool)->some View {
+        HStack(spacing:4) {
+            Button("1 MΩ") {setLoad(key,low:false)}
+                .buttonStyle(Chip(color:DeskColor.accent,active:!low)).disabled(locked)
+                .accessibilityAddTraits(low ? []:.isSelected)
+                .accessibilityIdentifier("desk.load.\(key.card.port).\(key.channel).high")
+            Button("50 Ω") {pendingLoad=key}
+                .buttonStyle(Chip(color:DeskColor.amber,active:low)).disabled(low || !canTerminate(key))
+                .accessibilityAddTraits(low ? .isSelected:[])
+                .accessibilityIdentifier("desk.load.\(key.card.port).\(key.channel).low")
+        }.fixedSize()
+        .accessibilityElement(children:.contain)
+        .accessibilityLabel(Text(verbatim:key.card.label+" CH\(key.channel)"))
+    }
+}
+#endif
+
 struct DeskDeviceWorkspace: View {
     @ObservedObject var desk: DeskModel
-    @State private var auxiliary:DeskSMBSelection?
     @State private var signalMap:DeskSignalMap?
     private var devices: DeskDevices { desk.devices }
     private var state: DeskDeviceState { devices.state }
@@ -140,43 +253,12 @@ struct DeskDeviceWorkspace: View {
                         empty
                     } else {
                         chassis
-                        if let stopped {DeskJointStopPanel(stop:stopped)}
-                        if let target=completedLaunch,let receipt=desk.sdStartCheck,
-                           let trace=DeskStartTrace(receipt,target:target) {
-                            DeskLaunchResult(trace:trace)
-                        }
-                        if !devices.bufferMode,!devices.trigger,devices.selectedCard != nil,
-                           let target=desk.hardware.flatMap({try? SD200Target($0)}) {
-                            DeskDeviceMethods(desk:desk,target:target)
-                        }
-                        let match=devices.trigger && stopped==nil ? nil:desk.jointMatch
-                        let resume=devices.selectedCard != nil && match?.latest.first.map({$0.number<JointSeriesPass.limit})==true && devices.state == .ready
-                        // Route-specific controls belong next to the connector.
-                        // Keep stopped analog records prominent on CH0/CH1.
-                        let settingsFirst = resume || devices.trigger || devices.current?.channels != 2
-                        let duo=devices.trigger ? nil:desk.duoMatch
-                        if let duo,!settingsFirst {
-                            DeskDuoShelf(desk:desk,match:duo).id(DeskDeviceJump.Place.recordings)
-                        }
-                        if let match,!settingsFirst {
-                            DeskJointShelf(desk:desk,match:match).id(DeskDeviceJump.Place.recordings)
-                        }
-                        if let offer=desk.planOffer {
-                            DeskHeldPlanView(desk:desk,offer:offer).id(DeskDeviceJump.Place.held)
-                        }
-                        if let endpoint = devices.current {
-                            VStack(alignment:.leading,spacing:18) { details(endpoint) }
+                        if let selection=devices.selectedJack {
+                            DeskJackPanel(desk:desk,selection:selection)
+                                .id(selection.id)
                                 .id(DeskDeviceJump.Place.module)
-                        }
-                        if let duo,settingsFirst {
-                            DeskDuoShelf(desk:desk,match:duo).id(DeskDeviceJump.Place.recordings)
-                        }
-                        if let match,settingsFirst {
-                            DeskJointShelf(desk:desk,match:match).id(DeskDeviceJump.Place.recordings)
-                        }
-                        if desk.bufferTimeout == nil, !devices.trigger, let target = desk.hardware.flatMap({ try? SD200Target($0) }) {
-                            let paths=desk.analogPaths(target)
-                            if !paths.isEmpty {DeskAnalogPanel(desk:desk,target:target,paths:paths)}
+                        } else {
+                            moduleContent
                         }
                     }
                 }
@@ -189,17 +271,63 @@ struct DeskDeviceWorkspace: View {
                 if devices.jump?.place == .module {reader.scrollTo(DeskDeviceJump.Place.module,anchor:.top)}
             }
             .onChange(of:devices.jump) { target in
-                guard let point=target?.place,point == .overview || point == .module || point == .held || point == .recordings else {return}
+                guard let point=target?.place,point == .overview || point == .module || point == .held || point == .recordings || point == .controls || point == .threshold || point == .safety else {return}
                 reader.scrollTo(point,anchor:.top)
             }
         }
         .background(DeskColor.background)
-        .sheet(item:$auxiliary) { selection in
-            DeskJackPanel(desk:desk,selection:selection)
-        }
         .sheet(item:$signalMap) { map in
             DeskSignalPanel(desk:desk,map:map)
         }
+    }
+
+    @ViewBuilder private var moduleContent:some View {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if devices.hardwareOverview,let endpoint=devices.current,endpoint.channels==2,!devices.trigger {
+            DeskInputImpedance(scan:desk.fleet.scanState,desk:desk,console:desk.fleet,scope:desk.scopeGroup,endpoint:endpoint)
+                .id(endpoint.attachment.registryID)
+        }
+        #endif
+        if let stopped {DeskJointStopPanel(stop:stopped)}
+        if let target=completedLaunch,let receipt=desk.sdStartCheck,
+           let trace=DeskStartTrace(receipt,target:target) {
+            DeskLaunchResult(trace:trace)
+        }
+        if !devices.hardwareOverview,!devices.bufferMode,!devices.trigger,devices.selectedCard != nil,
+           let target=desk.hardware.flatMap({try? SD200Target($0)}) {
+            DeskDeviceMethods(desk:desk,target:target)
+        }
+        let match=devices.trigger && stopped==nil ? nil:desk.jointMatch
+        let resume=devices.selectedCard != nil && match?.latest.first.map({$0.number<JointSeriesPass.limit})==true && devices.state == .ready
+        // Route-specific controls belong next to the connector.
+        // Keep stopped analog records prominent on CH0/CH1.
+        let settingsFirst = resume || devices.trigger || devices.current?.channels != 2
+        let duo=devices.trigger ? nil:desk.duoMatch
+        if let duo,!settingsFirst {
+            DeskDuoShelf(desk:desk,match:duo).id(DeskDeviceJump.Place.recordings)
+        }
+        if let match,!settingsFirst {
+            DeskJointShelf(desk:desk,match:match).id(DeskDeviceJump.Place.recordings)
+        }
+        if let offer=desk.planOffer {
+            DeskHeldPlanView(desk:desk,offer:offer).id(DeskDeviceJump.Place.held)
+        }
+        if let endpoint = devices.current,
+           !devices.hardwareOverview || devices.state != .ready || endpoint.channels != 2 || devices.trigger {
+            details(endpoint)
+        }
+        if let duo,settingsFirst {
+            DeskDuoShelf(desk:desk,match:duo).id(DeskDeviceJump.Place.recordings)
+        }
+        if let match,settingsFirst {
+            DeskJointShelf(desk:desk,match:match).id(DeskDeviceJump.Place.recordings)
+        }
+        if !devices.hardwareOverview,desk.bufferTimeout == nil, !devices.trigger, let target = desk.hardware.flatMap({ try? SD200Target($0) }) {
+            let paths=desk.analogPaths(target)
+            if !paths.isEmpty {DeskAnalogPanel(desk:desk,target:target,paths:paths)}
+        }
+        DeskConnectionControls(desk:desk).id(DeskDeviceJump.Place.module)
+            .font(.system(size:12.5)).controlSize(.small).disabled(desk.locked)
     }
 
     #if PXIE_NATIVE_DESK
@@ -248,12 +376,6 @@ struct DeskDeviceWorkspace: View {
                         .help(L("Last change or manual scan"))
                 }
             }
-            #if PXIE_NATIVE_DESK && os(macOS)
-            if desk.fleetPreferred {
-                Button {desk.enterHardwareCanvas()} label:{Label(L("Hardware trigger"),systemImage:"waveform.path.ecg")}
-                    .disabled(desk.locked)
-            }
-            #endif
             if let extra=devices.observation.status?.otherTunnelFunctions,extra>0 {
                 Label(L("The 8379 inventory includes {0} additional PCI functions. Pair setup and dual-card capture are unavailable.",extra),
                       systemImage:"exclamationmark.triangle")
@@ -275,7 +397,8 @@ struct DeskDeviceWorkspace: View {
             } else if devices.trigger,state == .ready,DeskTriggerJack(devices) != nil {
                 Text(L("Preview TRIG thresholds or select CH0 or CH1 for capture settings."))
                     .font(.system(size:13)).foregroundStyle(DeskColor.muted)
-            } else if state != .cold || (devices.observation.status?.otherTunnelFunctions ?? 0)==0 {
+            } else if (!devices.hardwareOverview || state != .ready) &&
+                        (state != .cold || (devices.observation.status?.otherTunnelFunctions ?? 0)==0) {
                 Text(devices.bufferMode && state == .ready ?
                      L("Check the trigger input, edge and segment count before starting capture."):state.explanation)
                     .font(.system(size: 13)).foregroundStyle(DeskColor.muted)
@@ -339,9 +462,7 @@ struct DeskDeviceWorkspace: View {
             let columns = min(3, max(1, devices.list.count))
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                 ForEach(devices.list.indices, id: \.self) { i in
-                    DeskModule(desk: desk, endpoint: devices.list[i], index: i, marker:marker) { selection in
-                        if selection.current(in:desk.devices),!desk.locked {auxiliary=selection}
-                    }
+                    DeskModule(desk: desk, endpoint: devices.list[i], index: i, marker:marker)
                 }
             }
         }
@@ -470,7 +591,6 @@ private struct DeskModule: View {
     let endpoint: InstrumentStatus.Card
     let index: Int
     let marker:DeskTriggerMarker?
-    let showJack:(DeskSMBSelection)->Void
     private var bridge: Bool { endpoint.channels == 0 }
     private var chosen: Bool { desk.devices.selected == index }
     private var name: String {
@@ -527,17 +647,20 @@ private struct DeskModule: View {
                 HStack(spacing:3) {
                     ForEach(DeskSMBJack.allCases) { jack in
                         if let selection=DeskSMBSelection(jack,in:desk.devices,index:index) {
-                            Button {showJack(selection)} label:{
+                            let active=chosen && desk.devices.selectedJack?.jack==jack
+                            let tint=active ? DeskColor.accent:DeskColor.muted
+                            Button {desk.inspectJack(selection)} label:{
                                 VStack(spacing:4) {
                                     Circle().fill(DeskColor.background)
                                         .frame(width:9,height:9)
-                                        .overlay(Circle().stroke(DeskColor.muted,lineWidth:1.5))
-                                        .overlay(Circle().fill(DeskColor.muted).frame(width:3,height:3))
+                                        .overlay(Circle().stroke(tint,lineWidth:1.5))
+                                        .overlay(Circle().fill(tint).frame(width:3,height:3))
                                         .accessibilityHidden(true)
                                     Text(verbatim:jack.rawValue).font(mono(10,.medium))
-                                        .foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.85)
-                                }.frame(maxWidth:.infinity,minHeight:29).contentShape(Rectangle())
+                                        .foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.85)
+                                }.frame(maxWidth:.infinity,minHeight:29).background(active ? DeskColor.accent.opacity(0.12):.clear,in:RoundedRectangle(cornerRadius:5)).contentShape(Rectangle())
                             }
+                            .accessibilityAddTraits(active ? .isSelected:[])
                             .accessibilityLabel([role,jack.rawValue,jack.purpose].joined(separator:" "))
                             .help(jack.rawValue+" · SMB · "+jack.purpose)
                         }
@@ -562,7 +685,7 @@ private struct DeskModule: View {
     }
 
     private func connector(_ n: Int, _ trigger: Bool) -> some View {
-        let active = chosen && desk.devices.trigger == trigger && (trigger || desk.devices.input == n)
+        let active = chosen && desk.devices.selectedJack==nil && desk.devices.trigger == trigger && (trigger || desk.devices.input == n)
         let color = trigger ? (active ? DeskColor.holdMean:DeskColor.muted) : (role.isEmpty ? DeskColor.blue : DeskColor.trace(role+String(n)))
         let label = trigger ? "TRIG" : "CH" + String(n)
         let source = !trigger && marker?.source==role+String(n)
@@ -858,36 +981,6 @@ private struct DeskDeviceMethods: View {
     }
 }
 
-struct DeskConnectionSummary: View {
-    @ObservedObject var desk: DeskModel
-    private var devices: DeskDevices { desk.devices }
-
-    var body: some View {
-        VStack(alignment:.leading,spacing:11) {
-            HStack(spacing:8) {
-                Image(systemName:"slider.horizontal.3").foregroundStyle(DeskColor.accent)
-                Text(L("Device settings")).font(.system(size:15,weight:.semibold))
-                Spacer()
-                if devices.scanning { ProgressView().controlSize(.small) }
-            }
-            if let endpoint = devices.current {
-                HStack {
-                    Text(endpoint.channels == 0 ? "PXIe-8379" : "PXIe-5160")
-                        .font(mono(12,.semibold))
-                    Spacer()
-                    if let name = devices.selectedCard {
-                        Text(name + (devices.trigger ? " · TRIG" : String(devices.input)))
-                            .font(mono(12,.medium)).foregroundStyle(DeskColor.accent)
-                    } else if endpoint.channels==4,(0..<4).contains(devices.input) {
-                        Text(verbatim:"CH"+String(devices.input)).font(mono(12,.medium)).foregroundStyle(DeskColor.accent)
-                    }
-                    Text(endpoint.port.map { L("Port {0}", $0) } ?? "—").foregroundStyle(DeskColor.muted)
-                }
-            }
-        }.padding(16)
-    }
-}
-
 private struct DeskRegisteredDrivers:View {
     let check:DeskDriverCheck
     private func label(_ state:DeskDriverEntry.State) -> String {
@@ -946,7 +1039,7 @@ struct DeskConnectionControls: View {
 
     var body: some View {
         VStack(alignment:.leading, spacing:13) {
-            if !devices.bufferMode || !devices.state.linked || devices.current?.channels != 2 {
+            if (!devices.hardwareOverview || devices.state != .ready || !devices.automatic) && (!devices.bufferMode || !devices.state.linked || devices.current?.channels != 2) {
             DeskSection(L("Connection"), "cable.connector") {
                 Text(devices.state == .fault && DeskJointHalt(devices.observation) != nil
                      ? L("Cards found · capture stopped"):devices.stateTitle).foregroundStyle(devices.state.tint)
@@ -1009,107 +1102,122 @@ struct DeskConnectionControls: View {
                 }
             }
             }
-            if devices.current?.channels == 0 {
-                DeskDivider()
-                DeskSection(L("Backplane"), "point.3.connected.trianglepath.dotted") {
-                    DeskHint(L("Select a module to edit its input settings. Both cards must pass verification before setup."))
-                    ForEach(devices.list.indices,id:\.self) { i in
-                        let item = devices.list[i]
-                        if let port = item.port, item.channels != 0 {
-                            let binding = devices.observation.binding
-                            Button("PXIe-5160  ·  " + L("Port {0}",port)) {
-                                if desk.showModule(i,binding:binding,endpoint:item) {
-                                    desk.devices.jump=DeskDeviceJump(place:.module)
+            if !devices.hardwareOverview || devices.state != .ready {
+                if devices.current?.channels == 0 {
+                    DeskDivider()
+                    DeskSection(L("Backplane"), "point.3.connected.trianglepath.dotted") {
+                        DeskHint(L("Select a module to edit its input settings. Both cards must pass verification before setup."))
+                        ForEach(devices.list.indices,id:\.self) { i in
+                            let item = devices.list[i]
+                            if let port = item.port, item.channels != 0 {
+                                let binding = devices.observation.binding
+                                Button("PXIe-5160  ·  " + L("Port {0}",port)) {
+                                    if desk.showModule(i,binding:binding,endpoint:item) {
+                                        desk.devices.jump=DeskDeviceJump(place:.module)
+                                    }
                                 }
                             }
                         }
                     }
+                } else if devices.trigger {
+                    DeskDivider()
+                    DeskSection(L("TRIG connector · preview"),"bolt.horizontal.circle") {
+                        DeskHint(L("Choose CH0 or CH1 to return to input settings. This preview cannot arm a trigger or switch termination."))
+                        if let jack=DeskTriggerJack(devices) {
+                            HStack {
+                                ForEach(0...1,id:\.self) { input in
+                                    Button {
+                                        desk.showSampleInput(input,from:jack)
+                                    } label:{
+                                        Text(verbatim:jack.card+String(input)+"  ·  CH"+String(input))
+                                            .font(mono(11,.medium)).foregroundStyle(DeskColor.trace(jack.card+String(input)))
+                                    }
+                                }
+                            }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
+                        }
+                    }
+                } else if let timeout=desk.bufferTimeout {
+                    DeskSection(L("Trigger timeout"),"clock") {
+                        DeskHint(timeout.detail)
+                        DeskHint(timeout.retry ? L("Retry with the same trigger settings.") :
+                            L("Use Live to record by sample count without an edge."))
+                    }.id(DeskDeviceJump.Place.controls)
+                } else if !devices.list.isEmpty || desk.sdRecording != nil {
+                    if devices.bufferMode || desk.replayedSD200 != nil {DeskDivider()}
+                    SD200Controls(desk:desk).disabled(desk.verifyAfterWake).id(DeskDeviceJump.Place.controls)
+                } else {
+                    DeskHint(L("Automatic discovery checks the local PCI bus. It never loads firmware or changes input termination."))
                 }
-            } else if devices.trigger {
-                DeskDivider()
-                DeskSection(L("TRIG connector · preview"),"bolt.horizontal.circle") {
-                    DeskHint(L("Choose CH0 or CH1 to return to input settings. This preview cannot arm a trigger or switch termination."))
-                    if let jack=DeskTriggerJack(devices) {
-                        HStack {
-                            ForEach(0...1,id:\.self) { input in
-                                Button {
-                                    desk.showSampleInput(input,from:jack)
-                                } label:{
-                                    Text(verbatim:jack.card+String(input)+"  ·  CH"+String(input))
-                                        .font(mono(11,.medium)).foregroundStyle(DeskColor.trace(jack.card+String(input)))
+                if let name = devices.selectedCard, !devices.trigger, let card = desk.hardware?.card(name),
+                   !card.reportedCaches.isEmpty {
+                    DisclosureGroup(L("Read saved data · {0}",name)) {
+                        VStack(alignment:.leading,spacing:9) {
+                            ForEach(ScopeCacheKind.allCases, id:\.self) { kind in
+                                if card.reportedCaches.contains(kind.rawValue) {
+                                    Button(cacheTitle(kind)) {
+                                        desk.request.card = name
+                                        desk.request.cache = kind
+                                        desk.request.raw = false
+                                        desk.request.splitLanes = false
+                                        desk.acquire()
+                                    }
                                 }
                             }
-                        }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
+                            DeskHint(L("Reads an existing driver buffer without arming a trigger."))
+                        }.padding(.top,7)
                     }
                 }
-            } else if let timeout=desk.bufferTimeout {
-                DeskSection(L("Trigger timeout"),"clock") {
-                    DeskHint(timeout.detail)
-                    DeskHint(timeout.retry ? L("Retry with the same trigger settings.") :
-                        L("Use Live to record by sample count without an edge."))
-                }.id(DeskDeviceJump.Place.controls)
-            } else if !devices.list.isEmpty || desk.sdRecording != nil {
-                if devices.bufferMode || desk.replayedSD200 != nil {DeskDivider()}
-                SD200Controls(desk:desk).disabled(desk.verifyAfterWake).id(DeskDeviceJump.Place.controls)
-            } else {
-                DeskHint(L("Automatic discovery checks the local PCI bus. It never loads firmware or changes input termination."))
             }
-            if let name = devices.selectedCard, !devices.trigger, let card = desk.hardware?.card(name),
-               !card.reportedCaches.isEmpty {
-                DisclosureGroup(L("Read saved data · {0}",name)) {
-                    VStack(alignment:.leading,spacing:9) {
-                        ForEach(ScopeCacheKind.allCases, id:\.self) { kind in
-                            if card.reportedCaches.contains(kind.rawValue) {
-                                Button(cacheTitle(kind)) {
-                                    desk.request.card = name
-                                    desk.request.cache = kind
-                                    desk.request.raw = false
-                                    desk.request.splitLanes = false
-                                    desk.acquire()
-                                }
-                            }
+        }
+    }
+}
+
+struct DeskHardwareInfo:View {
+    @ObservedObject var desk:DeskModel
+    private var devices:DeskDevices {desk.devices}
+
+    var body:some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:18) {
+                if let item=devices.current {
+                    if let n = item.channels, n == 2 || n == 4 {
+                        DeskSection(L("PXIe-5160 specifications"),"memorychip") {
+                            VStack(alignment:.leading,spacing:6) {
+                                Text(n == 2 ? L("Two inputs · up to 2.5 GS/s per input") : L("Four inputs · up to 1.25 GS/s per input"))
+                                Text(n == 2 ? L("Analog trigger · CH0, CH1, TRIG") : L("Analog trigger · CH0 to CH3"))
+                                Text(L("PFI 1 · 1 kHz probe compensation"))
+                                DeskHint(L("PFI outputs are off by default. Select PFI 1 for the timed loopback."))
+                            }.font(.caption).padding(.top,7)
                         }
-                        DeskHint(L("Reads an existing driver buffer without arming a trigger."))
-                    }.padding(.top,7)
-                }
-            }
-            if let item = devices.current {
-                if let n = item.channels, n == 2 || n == 4 {
-                    DisclosureGroup(L("PXIe-5160 specifications")) {
+                    }
+                    DeskSection(L("Connection details"),"cable.connector") {
                         VStack(alignment:.leading,spacing:6) {
-                            Text(n == 2 ? L("Two inputs · up to 2.5 GS/s per input") : L("Four inputs · up to 1.25 GS/s per input"))
-                            Text(n == 2 ? L("Analog trigger · CH0, CH1, TRIG") : L("Analog trigger · CH0 to CH3"))
-                            Text(L("PFI 1 · 1 kHz probe compensation"))
-                            DeskHint(L("PFI outputs are off by default. Select PFI 1 for the timed loopback."))
-                        }.font(.caption).padding(.top,7)
+                            LabeledContent("PCI", value:item.bdf)
+                            LabeledContent(L("Registry ID"),value:item.identity)
+                            if let service = item.serviceID {
+                                LabeledContent(L("Driver instance"),value:"0x"+String(service,radix:16))
+                            }
+                            if item.probe["ProbeVersion"] != nil {
+                                DeskDriverLabel(card:item).frame(maxWidth:.infinity, alignment:.leading)
+                            }
+                            if let size = item.barBytes, size>0 {
+                                LabeledContent("BAR0",value:"\(size/1024) KiB")
+                            }
+                            if let name = devices.selectedCard, let status = desk.hardware, status.card(name) == item {
+                                if let map = status.transportByCard?[name] {
+                                    LabeledContent(L("DMA engines"), value:String(map.dmaChannels))
+                                    LabeledContent(L("DMA address width"), value:"\(map.addressBits) bit")
+                                }
+                                if let memory = status.inventoryByCard?[name], let capacity = memory.capacityMiB {
+                                    LabeledContent(L("Onboard memory"),value:"\(capacity) MiB")
+                                    LabeledContent(L("Hardware revision"),value:String(memory.hardwareVersion))
+                                }
+                            }
+                        }.font(mono(11)).padding(.top,6).textSelection(.enabled)
                     }
                 }
-                DisclosureGroup(L("Connection details")) {
-                    VStack(spacing:6) {
-                        LabeledContent("PCI", value:item.bdf)
-                        LabeledContent(L("Registry ID"),value:item.identity)
-                        if let service = item.serviceID {
-                            LabeledContent(L("Driver instance"),value:"0x"+String(service,radix:16))
-                        }
-                        if item.probe["ProbeVersion"] != nil {
-                            DeskDriverLabel(card:item).frame(maxWidth:.infinity, alignment:.leading)
-                        }
-                        if let size = item.barBytes, size>0 {
-                            LabeledContent("BAR0",value:"\(size/1024) KiB")
-                        }
-                        if let name = devices.selectedCard, let status = desk.hardware, status.card(name) == item {
-                            if let map = status.transportByCard?[name] {
-                                LabeledContent(L("DMA engines"), value:String(map.dmaChannels))
-                                LabeledContent(L("DMA address width"), value:"\(map.addressBits) bit")
-                            }
-                            if let memory = status.inventoryByCard?[name], let capacity = memory.capacityMiB {
-                                LabeledContent(L("Onboard memory"),value:"\(capacity) MiB")
-                                LabeledContent(L("Hardware revision"),value:String(memory.hardwareVersion))
-                            }
-                        }
-                    }.font(mono(11)).padding(.top,6).textSelection(.enabled)
-                }
-            }
+            }.padding(17).frame(maxWidth:.infinity,alignment:.leading)
+
         }
     }
 }

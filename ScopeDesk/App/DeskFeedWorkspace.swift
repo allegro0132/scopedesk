@@ -22,7 +22,6 @@ struct DeskFeedWorkspace:View {
     @State private var setupTask: Task<Void,Never>?
     @State private var samples=8192
     @State private var failure:String?
-    @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
 
     private var query:DeskFeedReader.Query? {reader?.query}
     private var reader:DeskFeedReader? {
@@ -60,11 +59,6 @@ struct DeskFeedWorkspace:View {
                 Picker(L("Samples per input"),selection:$samples) {
                     ForEach(DeskFeed.pageSizes,id:\.self) {Text(String($0)).tag($0)}
                 }.disabled(held)
-            }
-            WaveformUnitPicker()
-            if let scale=analysis.adcScale(analysis.primary), !scale.units.contains(preference) {
-                Text(L("Displayed on this input: {0}",scale.resolved(preference).rawValue))
-                    .font(.caption).foregroundStyle(DeskColor.muted)
             }
         }
     }
@@ -200,7 +194,7 @@ struct DeskStreamWorkspace:View {
     var body:some View {
         VStack(spacing:0) {
             if overview {
-                HStack {DeskNavigation(desk:desk);Text(run.label);Spacer();actions}.padding(16)
+                HStack {DeskNavigation(desk:desk);WaveformUnitMenu();Text(run.label);Spacer();actions}.padding(16)
                 DeskTransferWorkspace(run:run,stream:monitor,full:nil,stopping:desk.sdStopping)
             } else {
                 DeskFeedWorkspace(analysis:analysis,language:language,
@@ -253,7 +247,7 @@ struct DeskClipWorkspace:View {
     }
     private var controls:some View {
         VStack(alignment:.leading,spacing:10) {
-            Text(L("History clip")).font(.headline)
+            Text(L("Sample count recording")).font(.headline)
             Text(sampleCountText(clip.frame.count))
             if let dt=clip.frame.intervalS {Text(compact(Double(clip.frame.count)*dt,"s"))}
             Text(desk.liveActive != nil || stop != nil ? L("Live continues in the background."):L("Live stopped · history held in RAM"))
@@ -262,7 +256,7 @@ struct DeskClipWorkspace:View {
         }
     }
     var body:some View {
-        DeskFeedWorkspace(analysis:analysis,language:language,source:.clip(clip),name:L("History clip"),hardwareButton:navigation,
+        DeskFeedWorkspace(analysis:analysis,language:language,source:.clip(clip),name:L("Sample count recording"),hardwareButton:navigation,
             actions:AnyView(actions),controls:AnyView(controls),held:.constant(false),estimate:.constant(false))
             .onAppear {analysis.plot=plot}
     }

@@ -208,6 +208,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsOneRecord=false
     var supportsSingleLive=false
     var supportsRollingD27=false
+    var supportsLiveLoad=false
+    var supportsRecordLoad=false
     var supportsQuadReference=false
     var supportsQuadComparator=false
     var supportsLiveBus=false
@@ -232,7 +234,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
             }
             return manualRound.map {$0==1 || spec.segments==2} ?? false
         }
-        return liveAvailable && (member.rate != .mb370 || supportsRollingD27) && member.rate.firstVersion<=version && member.rate.selector(for:member.liveInput) != nil &&
+        return liveAvailable && (member.loadMask==nil || supportsLiveLoad) && (member.rate != .mb370 || supportsRollingD27) && member.rate.firstVersion<=version && member.rate.selector(for:member.liveInput) != nil &&
             (member.liveInput==nil || supportsSingleLive)
     }
     func blocked(_ message: String, reset: Bool = false) -> Self {
@@ -308,6 +310,15 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
         // nil keeps the original CH 0 + CH 1 payload. One input stays
         // physically identified throughout Live, including a rate change.
         var liveInput:Int?
+        var loadMask:Int?
+        var impedanceLabel:String {
+            switch loadMask {
+            case 1:return "CH0 50 Ω · CH1 1 MΩ"
+            case 2:return "CH0 1 MΩ · CH1 50 Ω"
+            case 3:return "50 Ω"
+            default:return "1 MΩ"
+            }
+        }
         var bytesPerSecond:Double {rate.bytesPerSecond/(liveInput==nil ? 1:2)}
         var historySeconds:Double {Double(windowMiB<<20)/bytesPerSecond}
         // CH 0, CH 1 and a dual stream can have the same rate key and
@@ -354,6 +365,8 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
         guard !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, name.utf8.count <= 128,
               let first = members.first, members.count <= 255,
               members.allSatisfy({$0.rate.selector(for:$0.liveInput) != nil}),
+              members.allSatisfy({$0.loadMask==nil || (buffer==nil && timing == .independent &&
+                  (1...3).contains($0.loadMask ?? 0))}),
               members.allSatisfy({$0.liveInput==nil || (buffer==nil && timing == .independent && (0...1).contains($0.liveInput ?? -1))}),
               members.allSatisfy({ $0.id.valid && $0.id.switchID == first.id.switchID &&
                   $0.id.controller == first.id.controller && $0.rate.windowSizes.contains($0.windowMiB) }),

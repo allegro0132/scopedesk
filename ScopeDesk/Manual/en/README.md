@@ -24,7 +24,7 @@ Choose **Analysis window** above the plot to analyze the latest samples per inpu
 
 ### Record in Live
 
-Use **Acquire** to resize the selected module’s RAM window in independent mode, or every module together in shared-start mode. The minimum per card is 1 MiB at 4, 20, 80 or 125 MB/s and 16 MiB at 200 MB/s or higher. Growing preserves existing data. Shrinking asks for confirmation and keeps the newest data. Finish any clip copy or recording before resizing.
+Use **Acquire** to resize the selected module’s RAM window in independent mode, or every module together in shared-start mode. The minimum per card is 1 MiB at 4, 20, 80 or 125 MB/s and 16 MiB at 200 MB/s or higher. Growing preserves existing data. Shrinking asks for confirmation and keeps the newest data. Finish recording before resizing.
 
 **Find triggers** searches raw samples within the analysis window. Spectrum uses that window by default. Above 1,048,576 samples, the spectrum may use regularly spaced samples and show aliasing. Press ⌘0 to see the entire analysis window. Changing this window leaves recording and memory capacity unchanged.
 
@@ -38,12 +38,11 @@ Open **Record Live** to choose a recording type. **Stop recording** closes the r
 
 | Choice | What ScopeDesk keeps |
 | --- | --- |
-| Capture history | The measurement range, including the visible window or cursor interval if selected. In **Acquire**, choose a point count and position for raw ADC codes. Save the clip as a `.scope` file before taking another. |
 | Timed recording | New samples from the next acknowledged block for the chosen duration. The final block is trimmed to the nearest two-sample group. |
 | Record by sample count | Records new data to a `.scope` file until each input reaches the chosen count. Live continues running. |
 | Continuous recording | New samples until you stop recording. The file can span many turns of the rolling window. |
 
-Choose a new `.scope` filename. For a shared start with exactly P2 and P3, the file contains all four inputs. For independent sampling or any other group, it contains both inputs on the analysis module selected when recording started. Stopping Live freezes the last frame. Open **History** to review all samples still in RAM for this group. Drag the window, choose a sample count per input and click **Analyze**. Starting the group again or quitting releases this temporary history. To keep a separate group recording, choose **Record Live → Keep group recording on stop** during the run. Then stop Live and save the group as a `.pxgroup` package in **Record Live → View recordings**. ScopeDesk publishes the file when recording stops. Double-click it in Finder, choose **Open**, or select **Open last recording**. Use the slider to seek or **Play** to advance through analysis pages. Playback checks each block as it is read. It does not load the entire recording into memory.
+Choose a new `.scope` filename. For a shared start with exactly P2 and P3, the file contains all four inputs. For independent sampling or any other group, it contains both inputs on the analysis module selected when recording started. Stopping Live freezes the last frame. Open **History** to review all samples still in RAM for this group. Drag the window, choose a sample count per input and click **Back** at the top left. Starting the group again or quitting releases this temporary history. To keep a separate group recording, choose **Record Live → Keep group recording on stop** during the run. Then stop Live and save the group as a `.pxgroup` package in **Import → View recordings**. ScopeDesk publishes the file when recording stops. Double-click it in Finder, choose **Open**, or select **Open last recording**. Use the slider to seek or **Play** to advance through analysis pages. Playback checks each block as it is read. It does not load the entire recording into memory.
 
 **Export recording** writes the full recording as NPY or CSV. The NPY array has one row per sample time, with two signed 16-bit ADC codes per card, A before B. CSV includes a nominal time column. **Export** in the analysis toolbar saves just the selected range. Selection NPY uses double precision to preserve scaled values. Older single-frame `.scope` snapshots remain readable.
 
@@ -67,11 +66,11 @@ Buffer copies the Live connection settings per channel. Adjust them if needed an
 
 ScopeDesk starts in Live by default. With driver v305, switching to hardware-triggered single-card Buffer stops Live and keeps its history in RAM. Finish the Buffer transfer or wait for the trigger timeout, then choose **Live** and **Restart Live**. Both paths reuse the same verified driver connection with the Live front-end preset. Save any history you need before replacing it. Choose **Hardware** to inspect the controller, ports and input settings.
 
-Change the memory window from the acquisition panel during Live. Recording and clip copying temporarily lock the size. To change the card or rate, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Hardware** to inspect the devices.
+Change the memory window from the acquisition panel during Live. Recording temporarily locks the size. To change the card or rate, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Hardware** to inspect the devices.
 
 ## Start with the device view
 
-Choose [Open acquisition recording…](Docs/Acquisition.md#acquisition-recording-playback-and-input-drafts) in **File** or **Record Live** (⇧⌘O) to review single-card and multi-card recordings and their input settings.
+Choose [Open acquisition recording…](Docs/Acquisition.md#acquisition-recording-playback-and-input-drafts) in **File** or **Import** (⇧⌘O) to review single-card and multi-card recordings and their input settings.
 
 Open [Devices](Docs/Acquisition.md#automatic-discovery-and-device-settings) to inspect the PXIe-8379 or select a connector on a PXIe-5160. See [Four shared internal steps](Docs/Acquisition.md#four-shared-internal-steps) for thresholds, group recording and playback after a stop.
 
@@ -134,7 +133,7 @@ The app uses a local ad hoc signature and includes `Contents/MacOS/scopedesk-mcp
 
    Select a channel by its label or click its stacked trace. Drag a label or trace vertically to reorder stacked lanes or shift the selected overlay trace. Setup and AutoScale preserve the layout. Open Trigger and drag ↕ on the right to change the level or ↔T at the top to change the trigger position. Each input keeps its settings. One source aligns all traces at a time. Pinch to zoom the time axis. Live retains zoom and pan across frames. Press ⌘0 to restore the full page.
 
-   Choose mV, V, %FS or FS in **Settings → Waveform units** or the globe menu. The saved preference applies to waveforms, cursors, triggers and measurements. Uncalibrated signed 10-bit inputs default to %FS. Changing units preserves recorded samples.
+   Choose mV, V, %FS or FS using the unit button at the top left or **Settings → Waveform units**. The saved preference applies to waveforms, cursors, triggers and measurements. Uncalibrated signed 10-bit inputs default to %FS. Changing units preserves recorded samples.
 
    The Live overview spans all retained data, limited to common history for two cards. Pinch to zoom, drag the selection to inspect any interval, or press ⌘0 to see everything. Choose Follow latest samples to return to the end. The maximum duration is memory per card divided by its data rate.
 

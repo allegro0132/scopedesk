@@ -181,13 +181,16 @@ struct Choice {
     bool compactGroup=false;
     // Only the Multi-Record selector may hold this converter mode open.
     bool oneRecord=false;
+    unsigned liveLoad=0;
+    // Only the Multi-Record selector can dynamically select a passive band.
+    bool multiRecord=false;
     bool recordInput() const {return oneRecord ? oneInput() && valid():passiveInput();}
     bool freePosition() const {return quarter==PXIeFreePosition;}
     uint64_t route() const {return uint64_t(PXIeLiveRefRate(divider,quarter,permille))<<32|io;}
     // A local or multi-record arm may only listen. The two-ended
     // backplane handshake has its own admission check below.
     bool passiveInput() const {
-        return presetKey()==PXIeRollingFront && inputOnly();
+        return (presetKey()==PXIeRollingFront || ((multiRecord || liveLoad) && presetKey())) && inputOnly();
     }
     bool inputOnly() const {
         if (!hold || !batch || test || traverse || incomplete || clockSource() || oneInput() ||
@@ -200,7 +203,7 @@ struct Choice {
     // high-Z front. No pilot, calibration, DC, clock or event output.
     bool groupInput() const {
         if ((!resident && !compactGroup) || (!dual && !pxieLiveBusRole(io)) || !valid() ||
-            (!oneRecord && presetKey()!=PXIeRollingFront) || !hold || !batch || test || traverse || incomplete || !quarter) return false;
+            (!oneRecord && !multiRecord && !liveLoad && presetKey()!=PXIeRollingFront) || !hold || !batch || test || traverse || incomplete || !quarter) return false;
         if (!pxieLiveBusRole(io)) return recordInput();
         PXIeLiveIOPlan route{};
         return PXIeSharedClock && ((io>>16)==0x53ac || (io>>16)==0x53ca) &&
@@ -250,10 +253,17 @@ struct Choice {
     bool valid() const {
         PXIeSenseChoice p{};
         PXIeTomicPosition pos{};
+        if (liveLoad) {
+            PXIeLiveIOPlan route{};
+            if (liveLoad>3 || !hold || !batch || test || incomplete || traverse || !quarter ||
+                !presetKey() || clockSource() || (oneInput() && !oneRecord) ||
+                (frontCode() && (!pxieLiveIOSetting(frontCode(),key,&route) ||
+                 route.event || route.clockOut || route.dcSlot || route.pin))) return false;
+        }
         if (oneRecord && (!oneInput() || !batch)) return false;
         if (resident && (!quarter || !depth().valid() || !hold || !batch || test ||
             traverse || incomplete || clockSource() || (pxieLiveBusRole(io) && ((io>>16)!=0x53ac && (io>>16)!=0x53ca)) ||
-            io==PXIeLivePilotRoute || pxieLiveStepPilot(io) || (!oneRecord && presetKey()!=PXIeRollingFront))) return false;
+            io==PXIeLivePilotRoute || pxieLiveStepPilot(io) || (!oneRecord && !multiRecord && !liveLoad && presetKey()!=PXIeRollingFront))) return false;
         if (divider!=1 && (!quarter || !depth().valid() || !hold || !batch || test ||
             traverse || incomplete || clockSource() || oneInput() || (!resident && !compactGroup && pxieLiveBusRole(io)) || io==PXIeLivePilotRoute ||
             pxieLiveStepPilot(io) || !presetKey())) return false;
@@ -307,15 +317,16 @@ struct Choice {
     // Do not let an alternative reset threshold change the active DAC.
     // Both plans are local calculations against the attached card's table.
     bool plan(const uint8_t *data,unsigned bytes,PXIeTomicPlan &selected) const {
-        if (!valid() || !pxieInputPlanForPreset(data,bytes,key,presetKey(),&selected)) return false;
+        const uint32_t loaded=key|(liveLoad<<26);
+        if (!valid() || !pxieInputPlanForPreset(data,bytes,loaded,presetKey(),&selected)) return false;
         PXIeLiveIOPlan extra{};
-        if (frontCode() && !pxieLiveIOPlan(data,bytes,frontCode(),key,&extra)) return false;
+        if (frontCode() && !pxieLiveIOPlan(data,bytes,frontCode(),loaded,&extra)) return false;
         const auto width=pxieInputHysteresisPercent(key);
         if (!width) return true;
         PXIeSenseChoice p{};
         PXIeTomicPlan automatic{};
         if (!pxieInputLevel(key,1000,&p) ||
-            !pxieInputPlanForPreset(data,bytes,key&~0xc00u,presetKey(),&automatic) ||
+            !pxieInputPlanForPreset(data,bytes,loaded&~0xc00u,presetKey(),&automatic) ||
             automatic.offsetDAC!=selected.offsetDAC ||
             (p.rising ? automatic.highDAC!=selected.highDAC:automatic.lowDAC!=selected.lowDAC)) return false;
         const double delta=(selected.highV-selected.lowV)-(automatic.highV-automatic.lowV);
@@ -361,6 +372,7 @@ struct Journal {
         Choice c{uint32_t(value>>16),uint32_t(value&65535u),uint32_t((value>>48)&31u),test,
                  tag==0x54 || tag==0x59 || tag==0x5a, tag==0x59 || tag==0x58 || dual,
                  tag==0x56,position-3,dual,tag==0x5c,holdoff,uint32_t(io)};
+        c.multiRecord=multi;
         c.oneRecord=multi && c.oneInput();
         c.compactGroup=multi && !points && (dual || pxieLiveBusRole(c.io));
         if (points) {

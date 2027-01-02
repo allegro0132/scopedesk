@@ -251,9 +251,6 @@ struct SD200Controls: View {
                         if !desk.devices.bufferMode && (desk.clockTarget != nil || desk.hasClock) {
                             DeskClockButton(desk:desk)
                         }
-                        if !desk.devices.bufferMode && (desk.liveTarget != nil || desk.liveRecording != nil) {
-                            DeskLiveButton(desk:desk)
-                        }
                         #endif
                         if target.cards.contains(where:{$0.probe["OscStep"] != nil}) {
                             DeskHint(L("Use Clock sync to continue this reference session or capture the two test points."))
@@ -267,7 +264,7 @@ struct SD200Controls: View {
                             actions(target)
                             #endif
                         }
-                        else {DeskHint(L("Use Record in Live for history clips, timed or continuous recording."))}
+                        else {DeskHint(L("Use Record in Live for sample count, timed or continuous recording."))}
                     }
                 } else {
                     forFailure(status)

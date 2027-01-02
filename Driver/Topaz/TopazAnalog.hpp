@@ -306,7 +306,7 @@ template<class Control,bool steps=false,unsigned records=4> struct Serial {
         return 0x1000u|latchLog;
     }
     bool routeInput(unsigned i,const Profile &profile,uint32_t route) {
-        if (i>=2 || (route!=1 && route!=2) || profile.key()!=activePreset ||
+        if (i>=2 || (route!=1 && route!=2 && !(loadMask && route==3)) || profile.key()!=activePreset ||
             profile.loadMask!=loadMask || applied!=loadMask || touched!=3u) return c.r.fail(Error::context);
         if (!loadMask) return condition(i,profile.word(i),route);
         // The reference selection writes the conditioner again. Keep

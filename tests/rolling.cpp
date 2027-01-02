@@ -210,7 +210,7 @@ using ObjectPool=WindowObjects<MapBackend>;
 
 
 template<unsigned divider>
-static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false,unsigned follower=1,uint64_t localID=0xcafe,bool passive=false) {
+static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false,unsigned follower=1,uint64_t localID=0xcafe,bool passive=false,unsigned load=0) {
     const uint64_t rid=tag==PXIeLaunchListener ? 0xcafe + follower:localID;
     using Pair=RollingPair<divider>;
     using Wave=typename Pair::Wave;
@@ -235,6 +235,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     if (fault==LiveFault::stall) c.failure=1;
     if (fault==LiveFault::clock) c.issue=10;
     auto cal=withBands(tableFixture());
+    if (load) cal=terminatedBands(cal);
     auto mem=std::make_unique<uint64_t[]>(size/8+1);
     mem[size/8]=UINT64_MAX;
     auto h=reinterpret_cast<PXIeRingHeader*>(mem.get());
@@ -261,6 +262,10 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
         assert(front.resolve(&cal,&sweep,0));
     }
     RollingState s(out,rid,method,book,tag);
+    if (load) {
+        assert(front.terminateLive(&cal,load));
+        s.loadMask=c.serial.loadMask=load;
+    }
     s.result.handoff=handoff;
     assert(book.canMap() && s.previous==book.rollingStop && !s.begin(book,0));
     out.largeMapping=large ? 0:2;
@@ -479,6 +484,8 @@ int main(int argc,char **argv) {
     geometry();
     if (argc==1) {
         Journal switching;
+        for (unsigned load:{1u,2u,3u})
+            trial<80>(PXIeRolling125,switching,2,LiveFault::none,nullptr,false,0,{},false,1,0xcafe,true,load);
         trial<40>(PXIeRolling250,switching,2);
         trial<36>(PXIeRolling278,switching,2);
         trial<80>(PXIeRolling125,switching,2,LiveFault::transient);

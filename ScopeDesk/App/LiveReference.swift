@@ -105,10 +105,16 @@ struct LiveRefSettings: Equatable, Sendable {
     // Check the same input path before arming and after the final DMA receipt.
     func matchesFront(_ row:[String:Int])->Bool {
         guard let preset=io.frontPreset else {return false}
+        let passive=SD200Target.passiveReady(row)
+        let routed=row["RoutedLoadProtocol"]==1
+        if loadMask != 0 {
+            guard row["LiveLoadProtocol"]==1,choice != nil,
+                  routed || (passive && io.key==0) else {return false}
+        }
         let single=io.oneChannel != nil && batch
         if single && (!OneChannel.supportsRing(row) || !RecordRing.passive(self) || choice==nil) {return false}
         guard !grouped || (row["MultiRecordGroupProtocol"]==Int(PXIeRecordGroupProtocol) &&
-            (single || (row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row)))) else {return false}
+            (single || (row["PassiveTriggerProtocol"]==1 && (passive || (routed && (loadMask != 0 || io.bus != nil)))))) else {return false}
         if row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row) {
             return preset.field==PXIeRollingFront && !diagnostic && hold && batch &&
                 !io.drives && io.dcSlot==nil && io.clockInput==nil && !io.clockPilot && !io.stepPilot &&
@@ -199,6 +205,14 @@ struct LiveRefSettings: Equatable, Sendable {
     var incompleteTest=false
     var holdoff:InputHoldoff = .off
     var io=LiveRefIO()
+    var loadMask=0
+    var recordRoute:UInt64? {
+        guard loadMask != 0 else {return route}
+        guard let mask=UInt32(exactly:loadMask) else {return nil}
+        let wire=pxieRecordLoadRoute(io.key,mask)
+        guard wire != .max else {return nil}
+        return UInt64(routeTag)<<32 | UInt64(wire)
+    }
     var segments:Int {dual ? 2:1}
     var headerWords:Int {dual && !grouped ? PXIeLiveRefPairWords:PXIeLiveRefWords}
     var diagnosticSteps:Int {diagnostic ? (incompleteTest ? 1:segments):0}
@@ -298,11 +312,16 @@ struct LiveRefSettings: Equatable, Sendable {
             guard correction.covers(steps),source==correction.source,correction.bandMHz==io.bandMHz,
                   correction.quadInput==io.oneChannel?.input,!diagnostic else {return nil}
         }
+        guard let position=TomicPosition(0,0,loadMask:loadMask),
+              loadMask==0 || (hold && batch && !diagnostic && !traverse && !incompleteTest &&
+                quarter>0 && correction==nil && !io.drives && io.clockInput==nil && io.dcSlot==nil &&
+                !io.clockPilot && !io.stepPilot && recordRoute != nil) else {return nil}
         return SenseChoice.request(rangeMV:1000,input:input,rising:rising,
-                                   steps:steps+(correction?.shift(steps) ?? 0),hysteresis:hysteresis,preset:preset)
+                                   steps:steps+(correction?.shift(steps) ?? 0),settings:position,hysteresis:hysteresis,preset:preset)
     }
     func request(_ ordinal:Int,multiRecord:Bool=false) throws -> UInt64 {
-        guard (!paged && !grouped && (!batch || io.oneChannel==nil)) || multiRecord,let number=UInt32(exactly:ordinal),let key=choice?.key else {throw LiveRefFrame.invalid}
+        guard loadMask==0 || multiRecord,(!paged && !grouped && (!batch || io.oneChannel==nil)) || multiRecord,let number=UInt32(exactly:ordinal),let full=choice?.key else {throw LiveRefFrame.invalid}
+        let key=full & 0xffff
         let token=batch ? PXIeLiveRefBatch(number,UInt32(key),paged ? 4:UInt32(points/4096),diagnostic ? 1:0) :
             traverse ? PXIeLiveRefSpan(number,UInt32(key),UInt32(points/4096)) :
             hold ? PXIeLiveRefHold(number,UInt32(key),UInt32(points/4096)) :
@@ -478,12 +497,13 @@ struct LiveRefDecoder {
             else {throw LiveRefFrame.invalid}
         }
         tableSHA256=p.sha256
-        let budget=try SenseReport.budget(p)
+        guard let position=TomicPosition(0,0,loadMask:settings.loadMask) else {throw LiveRefFrame.invalid}
+        let budget=try SenseReport.budget(p,position:position)
         let centers=UInt64(budget.centers[0])|(UInt64(budget.centers[1])<<16)
-        var scales=try CenteredLevels.conversion(p,.zero,centers)
+        var scales=try CenteredLevels.conversion(p,position,centers)
         if let one=settings.io.oneChannel {
             guard scales.count==2,
-                  let scale=p.oneChannelScale(input:one.input,offsetDAC:scales[one.input].offsetDAC)
+                  let scale=p.oneChannelScale(input:one.input,offsetDAC:scales[one.input].offsetDAC,loaded:position.loadMask & (1<<one.input) != 0)
             else {throw LiveRefFrame.invalid}
             let dac=scales[one.input].offsetDAC
             scales[one.input] = .init(input:one.input,columns:OneChannel.order,offsetDAC:dac,
@@ -498,7 +518,7 @@ struct LiveRefDecoder {
         entryCommands=13+(budget.commands-21)/2+(io.source == .trig ? 4:io.digital ? -6:0)
         var entry=21500+(io.source == .trig ? 40650:io.digital ? -1000:0)
         for input in 0...1 {
-            guard let cap=TomicPosition.zero.compensation(p,input:input) else {throw LiveRefFrame.invalid}
+            guard let cap=position.compensation(p,input:input) else {throw LiveRefFrame.invalid}
             let change=(budget.centers[input]==32768 ? 0:30000)+(cap.code==0 ? 0:10000)
             entry+=Int(pxieTomicHeldWait(1000,0,0,UInt32(input),UInt32(change),0))
         }

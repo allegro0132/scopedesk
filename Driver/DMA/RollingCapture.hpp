@@ -23,6 +23,7 @@ struct RollingState {
     Producer &q;
     const uint64_t registry, previous;
     const uint32_t method, round, role;
+    unsigned loadMask=0;
     launch::Receipt launch{};
     bool paired() const {return role!=0;}
     bool source() const {return role==PXIeLaunchSource;}
@@ -156,7 +157,7 @@ struct RollingState {
         }
         if (!q.next) {
             auto v=reinterpret_cast<PXIeRollingInfo*>(page+PXIeRollingInfoOffset);
-            *v={PXIeStampAPI,registry,previous,method,round,PXIeRollingFront,centers,result.ratio,result.clockSteps};
+            *v={PXIeStampAPI,registry,previous,method,round,uint32_t(PXIeRollingFront)|(loadMask<<26),centers,result.ratio,result.clockSteps};
         }
         auto v=reinterpret_cast<uint64_t*>(page+PXIeRingPage+
             (q.next%PXIeBulkSlots)*PXIeRollingSlotSize(method));
@@ -397,7 +398,7 @@ struct RollingRun {
                 if (records || cursor<=s.raw || (cursor&63u) || cursor<post ||
                     before<s.latest || latched<before || !timely()) return r.fail(Error::count);
                 s.raw=cursor;
-                if (!capture.get(0x201f8,r.status) || !record::inputMatches(r.status,0))
+                if (!capture.get(0x201f8,r.status) || !record::inputMatches(r.status,s.loadMask))
                     return r.fail(Error::status);
                 return true;
             }
@@ -528,7 +529,7 @@ struct RollingRun {
                 (r.initialRecords || (r.initialRaw && r.initialRaw!=s.previous))) ||
             r.before!=1 || r.state!=5 || r.finalState!=1 || (r.seen!=32 && r.seen!=40) ||
             r.clockSteps!=31 || r.ratio!=PXIeRollingRatio(s.method) ||
-            !record::inputMatches(r.status,0) || r.emitted || r.sources!=4 ||
+            !record::inputMatches(r.status,s.loadMask) || r.emitted || r.sources!=4 ||
             r.routeTrace!=15 || r.biasTrace!=PXIeStreamBiasProof || !front.ok() ||
             r.readyPolls<4+PXIeStreamBiasMinReads || r.event!=16 ||
             r.finalControl!=r.oldControl || r.finalEvent!=r.oldEvent ||
@@ -557,8 +558,10 @@ struct RollingRun {
         capture.clockPair=true;
         capture.rollingInput=PXIeRollingInput(s.method);
         if (!target || (s.paired() && !canPair) || PXIeRollingDivisor(s.method)!=divisor || !capture.available() || !command(0) ||
-            q.next || q.stopping || !s.observe() || !front.ready() || front.key()!=PXIeRollingFront ||
-            front.probeRequested || front.paired || front.gate.tag || front.profile.loadMask ||
+            q.next || q.stopping || !s.observe() || !front.ready() || s.loadMask>3 ||
+            (s.loadMask && (s.paired() || __atomic_load_n(&q.control->calibrationRequest,__ATOMIC_ACQUIRE))) ||
+            front.key()!=(uint32_t(PXIeRollingFront)|(s.loadMask<<26)) ||
+            front.probeRequested || front.paired || front.gate.tag || front.profile.loadMask!=s.loadMask ||
             front.profile.acMask) r.fail(Error::context);
         else {
             bool decoded=set(2);

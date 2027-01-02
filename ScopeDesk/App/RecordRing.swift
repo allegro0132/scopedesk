@@ -15,7 +15,7 @@ enum RecordRing {
             (s.grouped || (!s.dual && s.holdoff == .off && s.io.bus==nil)) &&
             s.quarter>0 && s.io.clockInput==nil &&
             s.io.dcSlot==nil && !s.io.drives && !s.io.clockPilot && !s.io.stepPilot &&
-            (s.io.oneChannel != nil ? s.io.divider==1 && s.io.key != .max:s.io.bandwidth==20)
+            (s.io.oneChannel != nil ? s.io.divider==1 && s.io.key != .max:(s.io.bandwidth==20 || s.loadMask != 0 || s.io.bus != nil || s.compactGroup))
     }
     static func supports(_ s:LiveRefSettings)->Bool {
         !s.grouped && passive(s) && PXIeRecordRingCapacity(UInt32(clamping:s.points)) != 0 && s.choice != nil
@@ -236,7 +236,7 @@ enum RecordRing {
             else {throw RecordRing.invalid}
             live=decoder
             self.reference=reference
-            quad=reference ? nil:QuadCalibrationCache.shared.snapshot(decoder,ordinal:ordinal)
+            quad=reference || decoder.settings.loadMask != 0 ? nil:QuadCalibrationCache.shared.snapshot(decoder,ordinal:ordinal)
             self.ordinal=ordinal
             self.prior=prior
             self.base=base
@@ -256,7 +256,7 @@ enum RecordRing {
                   !s.grouped || (h.group.version==PXIeRecordGroupProtocol && Int(h.group.ordinal)==ordinal &&
                     h.group.role==(io.bus?.rawValue ?? 0) && h.group.io==io.key && UInt64(h.group.holdoffTicks)==s.comparatorTicks),
                   h.converterKey==(io.oneChannel==nil ? 0:io.key),
-                  h.referenceTag==(reference ? UInt32(PXIeQuadReferenceTag):0),
+                  h.referenceTag==(reference ? UInt32(PXIeQuadReferenceTag):UInt32(s.loadMask)),
                   h.boardSlots==slots,h.boardSpan==span,h.divider==io.divider,
                   h.depthProtocol==(s.paged ? UInt32(PXIeRecordRingDepthProtocol):0),
                   UInt64(h.leadHigh)<<32 | UInt64(h.leadTicks)==UInt64(s.leadTicks),

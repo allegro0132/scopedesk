@@ -122,23 +122,23 @@ struct FrontIO {
     // sample inputs must already have their independent fixed DC latch.
     template<class S> bool trig(S &s,bool on) {
         if (!plan.bnc || !checked || on==touched || s.touched!=3 || s.activePreset!=pxieLiveIOPreset(code) ||
-            s.loadMask || s.dcLatch!=latch || s.uncertain) return false;
+            s.applied!=s.loadMask || s.loadAC || s.dcLatch!=latch || s.uncertain) return false;
         if (on) touched=true;
         if (!s.send(0x065a1701,0x1a0000u|(on ? plan.bias:mid)) ||
             !s.send(0x060e1701,0x1a0000u|(on ? plan.cap:0u)) ||
             !(on ? s.send(0x0f4a2410,0x031f56de,4):s.condition(2,cold,0)) ||
-            !s.send(0x025e0701,latch|(on ? 0x20u:0u)) || !s.delay(40650)) return false;
+            !s.send(0x025e0701,(s.loadMask ? s.loadLatch:latch)|(on ? 0x20u:0u)) || !s.delay(40650)) return false;
         if (!on) touched=false;
         return true;
     }
     template<class S,class P> bool route(S &s,const P &p,unsigned channel) const {
         if (!checked || plan.digital || channel>1 || s.touched!=3 || s.activePreset!=pxieLiveIOPreset(code) ||
-            s.loadMask || p.key()!=s.activePreset || p.acMask || p.loadMask ||
+            s.loadMask!=p.loadMask || p.key()!=s.activePreset || p.acMask ||
             !plan.mux || plan.mux>3 || touched!=bool(plan.bnc)) return false;
         if (!s.send(selectCommand,s.sourceBase+(plan.bnc?4u:1u+channel))) return false;
         for (unsigned i=0;i<2;++i) {
             const auto setting=(!plan.bnc && i==channel) ? plan.mux:1u;
-            if (setting!=3) {
+            if (setting!=3 || p.loadMask) {
                 if (!s.routeInput(i,p,setting)) return false;
             } else {
                 const auto word=p.word(i);

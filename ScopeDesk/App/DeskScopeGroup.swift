@@ -388,6 +388,19 @@ final class DeskScopeGroup: ObservableObject {
             }
         }
     }
+    // Returning to high impedance only clears a draft bit. No front-end I/O
+    // or fresh capability reading is needed, even during inventory refresh.
+    func restoreHighImpedance(_ key:ScopeInput,console:DeskFleetConsole) {
+        guard !locked(console),(0...1).contains(key.channel),
+              let i=console.selected.members.firstIndex(where:{$0.id==key.card}),
+              let old=console.selected.members[i].loadMask else {return}
+        let mask=old & ~(1<<key.channel)
+        guard mask != old else {return}
+        console.edit {$0.members[i].loadMask=mask==0 ? nil:mask}
+        issue=nil
+        reconcile(console)
+    }
+
     func locked(_ console:DeskFleetConsole)->Bool {
         let plan=console.selected
         return softwareEntry != nil || console.inUse(plan.id) || cards(plan).contains {$0.running || $0.openingRecords} ||
@@ -441,7 +454,11 @@ final class DeskScopeGroup: ObservableObject {
         let pair=plan.ordered.map(\.id)
         if phasePair[plan.id] != pair || plan.timing != .sharedStart {phasePair[plan.id]=nil}
         for rx in cards(plan) where !rx.running && console.operations[rx.id]==nil {
+            let load=plan.members.first(where:{$0.id==rx.id})?.loadMask ?? 0
+            if rx.liveLoad != load {rx.liveLoad=load}
             let next=pair.count==2 && plan.source==rx.id ? pair.last:nil
+            let peerLoad=plan.members.first(where:{$0.id==next})?.loadMask ?? 0
+            if rx.listenerLoad != peerLoad {rx.listenerLoad=peerLoad}
             if rx.listenerID != next {rx.listenerID=next}
         }
     }
@@ -474,6 +491,10 @@ final class DeskScopeGroup: ObservableObject {
         let plan=console.selected
         guard !locked(console),next != mode(plan),plan.members.count>=2,
               next != .phase || plan.members.count==2 else {return}
+        if next != .independent,plan.members.contains(where:{$0.loadMask != nil}),rolling || plan.members.count != 2 {
+            issue=L("Switch all inputs to 1 MΩ before linking modules.")
+            return
+        }
         if rolling,next != .independent,plan.members.contains(where:{$0.liveInput != nil}) {
             issue=L("Choose dual input on each module before linking Live streams.")
             return
@@ -578,6 +599,28 @@ final class DeskScopeGroup: ObservableObject {
         let plan=console.selected
         guard !plan.members.isEmpty else {return L("Select one or more modules.")}
         guard !locked(console) else {return L("Stop the group before changing its setup.")}
+        for m in plan.members where m.loadMask != nil {
+            guard let row=console.rows.first(where:{$0.id==m.id}) else {return L("Driver service disconnected.")}
+            if row.state == .fault || row.state == .unavailable {return row.detail}
+            if let check=row.adcCheckNotice {return check.text}
+            guard row.state == .ready,let rx=receivers[m.id],rx.liveLoad==m.loadMask else {
+                return L("Prepare {0} for 50 Ω in Devices.",m.id.label)
+            }
+            if row.supportsRecordLoad && row.supportsLiveLoad {
+                guard !rx.io.drives else {return L("Turn off panel outputs on {0} before a group run.",m.id.label)}
+                continue
+            }
+            guard row.supportsLiveLoad && row.recordRing else {
+                return L("{0} cannot use 50 Ω for this hardware trigger. Select 1 MΩ.",m.id.label)
+            }
+            guard mode(plan) == .independent,rx.listenerID==nil else {
+                return L("Select independent acquisition to enable 50 Ω.")
+            }
+            if rx.io.oneChannel != nil {return L("For 50 Ω on {0}, choose dual input.",m.id.label)}
+            if rx.io.bandwidth != 20 {return L("For 50 Ω on {0}, set bandwidth to 20 MHz.",m.id.label)}
+            if rx.io.source != .local {return L("For 50 Ω on {0}, trigger on CH0 or CH1.",m.id.label)}
+            guard rx.io.key==0 else {return L("For 50 Ω on {0}, restore the default trigger routing.",m.id.label)}
+        }
         if let member=plan.members.first(where:{console.squareModules.contains($0.id)}) {
             return L("Turn off PFI 1 on {0} before hardware triggering.",member.id.label)
         }

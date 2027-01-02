@@ -100,7 +100,7 @@ struct SD200WindowSnapshot:View {
                         .font(mono(expanded ? 12:11))
                 }
                 layout {
-                    switches(available:available,scaled:scaled)
+                    switches(available:available)
                 }
                 .padding(.vertical,expanded ? 6:0)
                 if expanded {
@@ -139,16 +139,13 @@ struct SD200WindowSnapshot:View {
         }
     }
 
-    @ViewBuilder private func switches(available:Bool,scaled:Bool) -> some View {
+    @ViewBuilder private func switches(available:Bool) -> some View {
         if available {
             Toggle(L("Show two inputs per card"),isOn:$showInputs)
                 .help(L("02 includes L0 and L2. 13 includes L1 and L3. Each range preserves both extremes."))
         }
         Toggle(L("Fit each preview trace"),isOn:$fit)
             .help(L("Each column is centered and scaled separately. The numbers still use the full data."))
-        if scaled {
-            WaveformUnitPicker()
-        }
     }
 
     private func label(_ index:Int,_ paired:Bool)->String {

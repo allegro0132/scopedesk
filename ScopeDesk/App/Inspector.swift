@@ -15,9 +15,7 @@ struct DeskInspector: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if desk.devices.displaying {
-                DeskConnectionSummary(desk:desk)
-            } else if desk.plot == .logic && previewSummary==nil {
+            if desk.plot == .logic && previewSummary==nil {
                 HStack(spacing:4) {
                     Button(L("Bus")) {desk.busAcquisition=false}
                         .buttonStyle(Chip(color:DeskColor.accent,active:!desk.busAcquisition))
@@ -40,9 +38,7 @@ struct DeskInspector: View {
             ScrollViewReader { reader in
               ScrollView {
                 VStack(alignment: .leading, spacing: 17) {
-                    if desk.devices.displaying {
-                        DeskConnectionControls(desk:desk).disabled(desk.locked)
-                    } else if desk.plot == .logic && !desk.busAcquisition && previewSummary==nil {
+                    if desk.plot == .logic && !desk.busAcquisition && previewSummary==nil {
                         DeskLogicControls(desk:desk,allowExamples:feedControls==nil)
                     } else {
                     switch desk.plot == .logic && previewSummary==nil ? 0:desk.inspector {
@@ -68,13 +64,11 @@ struct DeskInspector: View {
                     .id(DeskDeviceJump.Place.overview)
               }
               .onChange(of:desk.devices.jump) { target in
-                  if (desk.devices.displaying && target?.place == .module) || (feedControls != nil && target?.place == .overview) {
+                  if feedControls != nil && target?.place == .overview {
                       reader.scrollTo(DeskDeviceJump.Place.overview,anchor:.top)
                       return
                   }
-                  guard desk.devices.displaying,let point=target?.place,
-                        point == .controls || point == .overview || point == .threshold || point == .safety else {return}
-                  reader.scrollTo(point,anchor:.top)
+
               }
             }
         }
@@ -404,7 +398,24 @@ struct DeskInspector: View {
                     Text(L("Shift"))
                     Slider(value: style.shift, in: -1...1)
                 }
-                Button(L("Reset")) { desk.resetVertical(name) }
+                #if PXIE_NATIVE_DESK && os(macOS)
+                if desk.stacked,let link=live?.link,let key=link.input {
+                    let solo=link.soloTrack(desk)
+                    Text(L("Position"))
+                    Slider(value:Binding(get:{link.layout[offset:key,solo:solo] ?? 0},
+                                         set:{link.scope.layout[offset:key,solo:solo]=$0}),in:-0.48...0.48)
+                }
+                #endif
+                Button(L("Reset")) {
+                    #if PXIE_NATIVE_DESK && os(macOS)
+                    if let link=live?.link,let key=link.input {
+                        link.scope.layout[offset:key,solo:link.soloTrack(desk)]=nil
+                        link.scope.layout.gain[key]=nil
+                        link.scope.channelStyles[key]=nil
+                    }
+                    #endif
+                    desk.resetVertical(name)
+                }
             }
             DeskHint(L("Scroll vertically with two fingers on the waveform to zoom the selected channel. The input range and samples stay unchanged."))
         }

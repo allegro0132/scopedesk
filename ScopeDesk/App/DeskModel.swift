@@ -195,6 +195,9 @@ final class DeskModel: ObservableObject {
         sdStartReport=nil
         if !devices.displaying {showDevices()}
     }
+    // Live owns a rolling buffer or hardware records. Never pin analysis pages
+    // in a second recent-frame list, even during DDC or a display hold.
+    let keepsRecentFrames:Bool
     @Published private(set) var history: [Saved] = []
     @Published private(set) var serial = 1
     @Published private(set) var running = false {
@@ -1048,18 +1051,19 @@ final class DeskModel: ObservableObject {
         if let failed=deepFailure,failed.origin==origin,failed.view==view,failed.page==page.id {return false}
 
         let prior=page.id,shownPlot=plot,settings=corrected,reusable=deepDetail
-        // Remember every record by the samples around its trigger, as the
-        // menu of recent frames cannot hold the whole of it.
-        typealias Fresh=(overview:DeskFeed.History,saved:ScopeFrame,detail:DeepBufferView.Detail?)
+        let savePreview=keepsRecentFrames && previous?.identity != origin.identity
+        typealias Fresh=(overview:DeskFeed.History,saved:ScopeFrame?,detail:DeepBufferView.Detail?)
         let result:(DeepBufferView,DeskPage,Fresh?)
         do {
             result=try await Task.detached(priority:.userInitiated) {
                 let shown=try DeepBufferView(record,window:window,view:view,corrected:settings,reusing:reusable)
                 let next=try DeskPage(shown.window.frame,math:math,bins:shown.window.bins,scales:record.arm.scales)
                 guard fresh else {return (shown,next,nil)}
+                let overview=try DeepBufferView.overview(record,window)
+                guard savePreview else {return (shown,next,(overview,nil,nil))}
                 let close=try DeepBufferView(record,window:window,view:origin.detail(ScopeViewport(0..<origin.points)),
                                              corrected:settings,reusing:shown.detail)
-                return (shown,next,(try DeepBufferView.overview(record,window),close.window.frame,close.detail))
+                return (shown,next,(overview,close.window.frame,close.detail))
             }.value
         } catch {
             if !(error is CancellationError) {deepFailure=(origin,view,prior)}
@@ -1115,7 +1119,7 @@ final class DeskModel: ObservableObject {
         deepFailure=nil
         loadedWindow=view
         historyTrace=part.window
-        if let detail=part.detail ?? first?.detail {deepDetail=detail}
+        if fresh || part.detail != nil {deepDetail=part.detail ?? first?.detail}
         deepPage=DeepPage(id:next.id,math:math,corrected:corrected,first:base,width:step)
         referenceOverlay=(next.id,part.guide)
         install(next,remember:false,preserve:!initial,resetRadio:initial,scales:record.arm.scales,deep:true)
@@ -1129,7 +1133,10 @@ final class DeskModel: ObservableObject {
         deepCursors=anchors.map {($0.a,$0.b,(nextA,nextB))}
         lastRequest=self.request
         // Moving the window does not make another record.
-        if let first,previous?.identity != origin.identity {rememberInput(first.saved)}
+        if first != nil,previous?.identity != origin.identity {
+            if let saved=first?.saved {rememberInput(saved)}
+            else {serial+=1}
+        }
         if pending==key {publishAnalysis(prepared,pending)}
         else {
             liveQuery=key
@@ -1304,7 +1311,8 @@ final class DeskModel: ObservableObject {
     private let processor = DispatchQueue(label: "ScopeDesk.analysis", qos: .userInitiated)
 
     init(sharedURL: URL = ScopeSnapshot.sharedURL, discovery: DeskDiscovery = .live,
-         streamLibrary:URL?=DeskStreamSession.library,liveSamples:Int=65536) {
+         streamLibrary:URL?=DeskStreamSession.library,liveSamples:Int=65536,keepsRecentFrames:Bool=true) {
+        self.keepsRecentFrames=keepsRecentFrames
         requestedLiveSamples=liveSamples
         self.discovery = discovery
         self.streamLibrary = streamLibrary
@@ -1316,7 +1324,7 @@ final class DeskModel: ObservableObject {
         viewport = ScopeViewport(0..<frame.count)
         a = frame.count / 3
         b = 2 * frame.count / 3
-        history = [Saved(frame: frame, serial: serial)]
+        if keepsRecentFrames {history = [Saved(frame: frame, serial: serial)]}
         lastRequest = request
     }
 
@@ -1758,6 +1766,7 @@ final class DeskModel: ObservableObject {
 
     private func rememberInput(_ source: ScopeFrame) {
         serial += 1
+        guard keepsRecentFrames else {return}
         history.insert(Saved(frame: source, serial: serial), at: 0)
         while history.count > 1 && (history.count > 20 ||
             history.reduce(0, { $0 + $1.frame.count * $1.frame.channels.count }) > 8_000_000) {
@@ -2716,6 +2725,7 @@ final class DeskModel: ObservableObject {
         if hasModuleOutputs {
             guard !locked,!devicesSleeping,!replacingDriver,!waitingForDevice,!verifyAfterWake,!readingTables,deviceRead==nil,
                   !sdStopping,!devices.rechecking,let row=outputRow(name),
+                  !fleet.groups.contains(where:{$0.members.contains(where:{$0.id==row.id && $0.loadMask != nil})}),
                   !scopeGroup.receivers.values.contains(where:{$0.id==row.id && ($0.running || $0.outputUncertain)}) else {return false}
             if let ring=fleet.rollingOutput(row.id) {return !ring.stopRequested}
             return !fleet.reserved.contains(row.id)
@@ -3278,7 +3288,6 @@ final class DeskModel: ObservableObject {
     }
 
     @Published var streamClip:DeskFeed.Clip?
-    @Published var clipSamples=0
     private enum LiveDestination {case hardware,buffer
         #if PXIE_NATIVE_DESK && os(macOS)
         case triggerLive

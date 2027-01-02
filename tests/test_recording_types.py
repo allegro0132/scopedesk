@@ -62,10 +62,15 @@ class RecordingTypes(unittest.TestCase):
         self.assertIn('Button(L("Open acquisition recording…"))', commands)
         self.assertRegex(commands, r'DeskOpenAcquisitionButton\(desk:desk\)\s*\.keyboardShortcut\("o",modifiers:\[\.command,\.shift\]\)')
         self.assertNotRegex(commands, r'keyboardShortcut\("o",\s*modifiers:\s*\[\.command,\s*\.option\]')
+        imports = commands.split("struct DeskImportMenu:", 1)[1].split("struct DeskCommands:", 1)[0]
+        self.assertIn('Label(L("Import")', imports)
+        self.assertIn("DeskOpenAcquisitionButton(", imports)
+        self.assertIn('L("View recordings…")', imports)
         for name in ("DeskLivePanel", "DeskLiveReference"):
             menu = (app / f"{name}.swift").read_text().split("private var recordMenu:", 1)[1].split("\n    }", 1)[0]
-            self.assertEqual(menu.count("DeskOpenAcquisitionButton("), 1, name)
-            self.assertIn('L("View recordings…")', menu)
+            self.assertIn("DeskImportMenu(", (app / f"{name}.swift").read_text())
+            for moved in ("DeskOpenAcquisitionButton(", "DeskImportMenu(", 'L("View recordings…")'):
+                self.assertNotIn(moved, menu, name)
         devices = (app / "DeskDevicesView.swift").read_text()
         self.assertIn("desk.choose()", devices)
         self.assertNotIn("DeskOpenAcquisitionButton", devices)
@@ -152,15 +157,30 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "470")
-                self.assertEqual(driver["CFBundleVersion"], override or "468")
+                self.assertEqual(desk["CFBundleVersion"], override or "489")
+                self.assertEqual(driver["CFBundleVersion"], override or "489")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
 
                 # A host-only refresh must not imply converter support
                 # on a legacy driver or clobber a local build.
-                pairs = [(driver["CFBundleVersion"], desk["CFBundleVersion"], override or "470")]
+                pairs = [(driver["CFBundleVersion"], desk["CFBundleVersion"], override or "489")]
                 if not override:
+                    pairs.append(("471", "472", "487"))
+                    pairs.append(("471", "473", "487"))
+                    pairs.append(("471", "474", "487"))
+                    pairs.append(("471", "475", "487"))
+                    pairs.append(("471", "476", "487"))
+                    pairs.append(("471", "477", "487"))
+                    pairs.append(("471", "478", "487"))
+                    pairs.append(("471", "479", "487"))
+                    pairs.append(("471", "480", "487"))
+                    pairs.append(("471", "481", "487"))
+                    pairs.append(("471", "482", "487"))
+                    pairs.append(("471", "483", "487"))
+                    pairs.append(("471", "484", "487"))
+                    pairs.append(("471", "485", "487"))
+                    pairs.append(("471", "486", "487"))
                     pairs.extend(("468", str(n), "470") for n in (468,469))
                     pairs.extend(("420", str(n), "434") for n in range(420, 435))
                     pairs.extend(("436", str(n), "448") for n in range(436, 449))

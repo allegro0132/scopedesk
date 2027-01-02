@@ -238,7 +238,7 @@ struct DeskPage {
         let second:Bool
         let gain,zero:Double
 
-        func measure(_ range:Range<Int>,timing:TraceMetrics,dt:Double) -> TraceMetrics {
+        func measure(_ range:Range<Int>,timing:TraceMetrics,dt:Double,sampleCount:Int?=nil) -> TraceMetrics {
             var sum:Int64=0,squares:Int64=0
             var lo:Int16=511,hi:Int16 = -512
             for t in tiles[range] {
@@ -247,7 +247,7 @@ struct DeskPage {
                 lo=min(lo,second ? t.lo1:t.lo0)
                 hi=max(hi,second ? t.hi1:t.hi0)
             }
-            let count=range.count*stride,n=Double(count),average=Double(sum)/n
+            let count=sampleCount ?? range.count*stride,n=Double(count),average=Double(sum)/n
             let low=Double(lo)*gain+zero,high=Double(hi)*gain+zero
             let mean=average*gain+zero
             let ac=sqrt(max(0,Double(squares)/n-average*average))*gain
@@ -258,7 +258,7 @@ struct DeskPage {
                 positiveWidthS:timing.positiveWidthS,negativeWidthS:timing.negativeWidthS,
                 dutyCycle:timing.dutyCycle,riseTimeS:timing.riseTimeS,fallTimeS:timing.fallTimeS,
                 jitterRmsS:timing.jitterRmsS,crestFactor:rms>0 ? max(abs(low),abs(high))/rms:nil,
-                area:mean*Double(range.count)*dt)
+                area:mean*Double(count)*(dt/Double(stride)))
         }
     }
     let moments:[String:Moments]

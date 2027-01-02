@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shared by File and both Record menus. Only File owns the shortcut.
+/// Shared by File and Import. Only File owns the shortcut.
 struct DeskOpenAcquisitionButton: View {
     @ObservedObject var desk:DeskModel
     @ObservedObject private var fleet:DeskFleetConsole
@@ -23,6 +23,24 @@ struct DeskOpenAcquisitionButton: View {
         }
         .disabled(!desk.canOpenAcquisitionRecording)
         .accessibilityIdentifier("desk.openAcquisitionRecording")
+    }
+}
+
+struct DeskImportMenu:View {
+    @ObservedObject var desk:DeskModel
+
+    var body:some View {
+        Menu {
+            DeskOpenAcquisitionButton(desk:desk)
+            #if PXIE_NATIVE_DESK && os(macOS)
+            Button(L("View recordings…")) {desk.scopeGroup.showRecordings(desk.fleet)}
+                .disabled(desk.scopeGroup.anyRunning || desk.continuous != nil)
+                .accessibilityIdentifier("desk.import.recordings")
+            #endif
+        } label:{
+            Label(L("Import"),systemImage:"square.and.arrow.down").labelStyle(ToolbarLabelStyle())
+        }
+        .help(L("Import")).fixedSize().accessibilityIdentifier("desk.import")
     }
 }
 

@@ -85,8 +85,7 @@ struct DeskClockPreview:View {
 struct DeskJackPanel:View {
     @ObservedObject var desk:DeskModel
     let selection:DeskSMBSelection
-    @Environment(\.dismiss) private var dismiss
-    @State private var choice:DeskSMBJack
+    private var choice:DeskSMBJack {selection.jack}
     @State private var clocks=DeskClockLayout()
     @State private var loopbackChecked=false
     @State private var outputFactor=1
@@ -97,7 +96,6 @@ struct DeskJackPanel:View {
     init(desk:DeskModel,selection:DeskSMBSelection,measured:DeskProbeResult?=nil,initialFactor:Int=1) {
         self.desk=desk
         self.selection=selection
-        _choice=State(initialValue:selection.jack)
         _outputFactor=State(initialValue:initialFactor)
         _result=State(initialValue:measured)
     }
@@ -105,34 +103,16 @@ struct DeskJackPanel:View {
     var body:some View {
         VStack(alignment:.leading,spacing:15) {
             HStack(spacing:10) {
-                Text(verbatim:"PXIe-5160").font(mono(18,.bold))
-                if let slot=selection.slot {Text(verbatim:slot).font(mono(15,.bold)).foregroundStyle(DeskColor.accent)}
-                if let port=selection.endpoint.port {Text(L("Port {0}",port)).foregroundStyle(DeskColor.muted)}
+                Image(systemName:choice.clock ? "clock":"bolt.horizontal.circle")
+                    .foregroundStyle(DeskColor.accent)
+                if let port=selection.endpoint.port {Text(verbatim:"P\(port) · "+choice.rawValue).font(mono(15,.bold))}
+                else {Text(verbatim:choice.rawValue).font(mono(15,.bold))}
+                Text(choice.purpose).font(.headline)
                 Spacer()
                 if choice != .pfi1 || selection.slot==nil {
                     Text(L("SMB · view only")).font(.caption.bold()).foregroundStyle(DeskColor.muted)
                 }
-                Button(L("Done")) {end()}.keyboardShortcut(.cancelAction)
             }
-            HStack(spacing:7) {
-                ForEach(DeskSMBJack.allCases) { pin in
-                    let chosen=choice==pin
-                    Button {
-                        if !chosen {job?.stop();job=nil;choice=pin}
-                    } label:{
-                        HStack(spacing:8) {
-                            Image(systemName:pin.clock ? "clock":"bolt.horizontal.circle")
-                            Text(verbatim:pin.rawValue).font(mono(13,.semibold))
-                        }
-                        .foregroundStyle(chosen ? DeskColor.background:DeskColor.muted)
-                        .frame(maxWidth:.infinity,minHeight:35)
-                        .background(chosen ? DeskColor.accent:DeskColor.well,in:RoundedRectangle(cornerRadius:7))
-                    }
-                    .buttonStyle(.plain).help(pin.purpose)
-                    .accessibilityAddTraits(chosen ? .isSelected:[])
-                }
-            }
-            Text(choice.purpose).font(.system(size:17,weight:.semibold))
             if choice == .pfi1,let result,let trace=result.trace {
                 DeskProbePlot(trace:trace).id(result.probe.retainedSHA256)
             } else {details}
@@ -147,15 +127,13 @@ struct DeskJackPanel:View {
             }
         }
         .foregroundStyle(DeskColor.ink)
-        .padding(22).frame(width:730)
-        .background(DeskColor.panel)
+        .padding(17).frame(maxWidth:.infinity,alignment:.leading)
+        .background(DeskColor.panel,in:RoundedRectangle(cornerRadius:14))
         .tint(DeskColor.accent)
         .task(id:job?.id) {await run()}
-        .onChange(of:choice) {_ in loopbackChecked=false}
         .onChange(of:outputFactor) {_ in loopbackChecked=false}
         .onChange(of:desk.hardware?.cards) {_ in loopbackChecked=false}
         .onDisappear {job?.stop()}
-        .onChange(of:selection.current(in:desk.devices)) { valid in if !valid {end()} }
     }
 
     @ViewBuilder private var details:some View {
@@ -198,7 +176,6 @@ struct DeskJackPanel:View {
         }
     }
 
-    private func end() {job?.stop();job=nil;dismiss()}
 
     @ViewBuilder private func output(_ slot:String)->some View {
         #if PXIE_NATIVE_DESK
@@ -225,7 +202,6 @@ struct DeskJackPanel:View {
                         guard loopbackChecked,choice == .pfi1,desk.probePlan(selection,factor:outputFactor) != nil else {return}
                         loopbackChecked=false
                         desk.captureProbe(selection,factor:outputFactor)
-                        end()
                     }.buttonStyle(.borderedProminent).disabled(!loopbackChecked)
                 }
                 Text(L("One second in RAM. The driver releases PFI 1 before DMA resumes."))

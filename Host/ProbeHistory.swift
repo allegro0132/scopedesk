@@ -38,6 +38,7 @@ extension Dictionary where Key == String, Value == Int {
             }
         }
         switch key {
+        case "LiveLoadProtocol": return self[key] != 1
         case "LiveRefProtocol": return self[key] != Int(PXIeLiveRefVersion)
         case "LiveRefInFlight": return self[key] != 0
         default:

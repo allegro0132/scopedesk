@@ -249,7 +249,7 @@ struct DeskRecordHistory:View {
     let recordMenu:AnyView
     let actions:AnyView
     let progress:AnyView?
-    let analyze:()->Void
+    let onBack:()->Void
     @State private var wave:Wave?
     @State private var failure:String?
     @State private var automatic=true
@@ -326,17 +326,9 @@ struct DeskRecordHistory:View {
         let end=Double(selection.upperBound-shown.lowerBound)/Double(shown.count)
         let request=Request(key:key,range:viewport.range)
         VStack(spacing:0) {
-            HStack(spacing:12) {
-                Image(systemName:"waveform.path").font(.title2).foregroundStyle(DeskColor.accent)
-                navigation
-                Spacer()
-                Circle().fill(rx.running && !rx.held ? DeskColor.accent:DeskColor.amber).frame(width:7,height:7)
-                Text(verbatim:state).font(.system(size:12,weight:.medium)).lineLimit(1)
-                Button(action:analyze) {Label(L("Analyze"),systemImage:"chart.xyaxis.line")}
-                    .buttonStyle(.borderedProminent).tint(DeskColor.accent).accessibilityIdentifier("desk.record.analyze")
-                recordMenu
-                actions
-            }.padding(.horizontal,18).frame(height:60)
+            DeskHistoryToolbar(navigation:navigation,status:state,
+                indicator:rx.running && !rx.held ? DeskColor.accent:DeskColor.amber,
+                actions:AnyView(HStack(spacing:10){recordMenu;actions}),onBack:onBack)
             DeskDivider()
             HStack(spacing:0) {
                 VStack(alignment:.leading,spacing:12) {
@@ -348,7 +340,6 @@ struct DeskRecordHistory:View {
                         if rx.displayHistory.frames.count>1 {DeskRecordSelector(rx:rx)}
                         Spacer()
                         progress
-                        WaveformUnitPicker().labelsHidden().frame(width:95)
                         Toggle(L("Auto scale"),isOn:$automatic)
                             .onChange(of:automatic) {_ in motion.vertical.removeAll()}
                     }.controlSize(.small).frame(height:25)
@@ -456,7 +447,8 @@ struct DeskStoppedHistory:View {
     let history:LiveHistoryRange
     let initial:Range<Int>
     let navigation:AnyView
-    let analyze:(Range<Int>)->Void
+    let actions:AnyView
+    let onBack:(Range<Int>)->Void
     @State private var chosen:Range<Int>?
     @State private var motion=HistoryMotion()
     @State private var automatic=true
@@ -509,14 +501,8 @@ struct DeskStoppedHistory:View {
         let start=Double(selection.lowerBound-shown.lowerBound)/Double(shown.count)
         let end=Double(selection.upperBound-shown.lowerBound)/Double(shown.count)
         VStack(spacing:0) {
-            HStack(spacing:12) {
-                Image(systemName:"waveform.path").font(.title2).foregroundStyle(DeskColor.accent)
-                navigation
-                Spacer()
-                Text(verbatim:history.card.label+" · "+L("Stopped · in RAM"))
-                Button {analyze(range)} label:{Label(L("Analyze"),systemImage:"chart.xyaxis.line")}
-                    .buttonStyle(.borderedProminent).tint(DeskColor.accent).accessibilityIdentifier("desk.live.analyze")
-            }.padding(.horizontal,18).frame(height:60)
+            DeskHistoryToolbar(navigation:navigation,status:history.card.label+" · "+L("Stopped · in RAM"),
+                indicator:DeskColor.amber,actions:actions,onBack:{onBack(range)})
             DeskDivider()
             HStack(spacing:0) {
                 VStack(alignment:.leading,spacing:12) {
@@ -525,7 +511,6 @@ struct DeskStoppedHistory:View {
                             .buttonStyle(.plain).keyboardShortcut("0",modifiers:.command)
                         if viewport.travel>0 {Text(verbatim:compact(viewport.zoom)+"×").font(mono(11))}
                         Spacer()
-                        WaveformUnitPicker().labelsHidden().frame(width:95)
                         Toggle(L("Auto scale"),isOn:$automatic).onChange(of:automatic) {_ in motion.vertical.removeAll()}
                     }.controlSize(.small).frame(height:25)
                     DeskLivePlot(view:wave,automatic:automatic,card:history.card.label,scales:history.recording.scale?.scales,

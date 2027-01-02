@@ -541,6 +541,15 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
         !(state->analog ? front.resolve(state->calibration,state->analog) :
                           front.resolvePassive(state->calibration)) || front.key()!=PXIeRollingFront ||
         method<PXIeRolling4 || PXIeRollingDivisor(method)!=divider) return kIOReturnNotReady;
+    unsigned load=0;
+#ifdef PXIE_FLEET
+    if (!PXIeRollingPaired(method) && (request&0xffff0000u)) {
+        load=(request>>16)&3u;
+        if (!load || request!=(PXIeRollingRequest(uint16_t(request))|((0x5040ull+load)<<16)) ||
+            !front.terminateLive(state->calibration,load)) return kIOReturnBadArgument;
+        request=PXIeRollingRequest(uint16_t(request));
+    }
+#endif
     uint32_t role=0;
     if (PXIeRollingPaired(method)) {
         bool first=state->attachment.isA();
@@ -568,6 +577,7 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
     auto pair=new Pair{};
     if (!pair) return kIOReturnNoMemory;
     stream::RollingState session(client->ring,state->attachment.entry,method,book,role);
+    session.loadMask=load;
     if (!session.begin(book,request)) {delete pair;return kIOReturnNotReady;}
     auto &r=session.result;
     if (inputHandoff(state)) r.handoff=state->sealedInput;
@@ -1776,13 +1786,18 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     ref::Choice choice{};
     multi::Geometry geometry{};
     const bool reference=args->scalarInputCount==5 && args->scalarInput[4]==PXIeQuadReferenceTag;
-    const uint64_t route=args->scalarInputCount>=4 ? args->scalarInput[3]:0;
+    uint64_t route=args->scalarInputCount>=4 ? args->scalarInput[3]:0;
+    uint32_t decodedIO=0;
+    const unsigned load=pxieRecordLoadDecode(uint32_t(route),&decodedIO);
+    if (load) route=(route&~uint64_t(UINT32_MAX))|decodedIO;
     if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=PXIeRecordRingWords ||
-        (args->scalarInputCount==4 && !route) || (args->scalarInputCount==5 && !args->scalarInput[4]) ||
+        (args->scalarInputCount==4 && !route && !load) || (args->scalarInputCount==5 && !args->scalarInput[4]) ||
         !s->liveRef.select(args->scalarInput[2],false,choice,route,args->scalarInputCount==5 && !reference ? args->scalarInput[4]:0,true) ||
         !geometry.make(choice) || !client->refStop || !client->recordRing || !client->recordMemory ||
         PXIeRecordRingConsumed(PXIeRecordRingControlAt(client->refStop)))
         return kIOReturnBadArgument;
+    choice.liveLoad=load;
+    if (load && (reference || (!choice.recordInput() && !choice.groupInput()))) return kIOReturnBadArgument;
     // The session reads both words again and checks them itself.
     const auto *wish=PXIeRecordRingControlAt(client->refStop);
     const uint32_t policy=__atomic_load_n(&wish->policy,__ATOMIC_ACQUIRE);
@@ -1792,15 +1807,20 @@ static kern_return_t receiveRecords(PXIeClient_IVars *client,PXIeProbe *probe,ui
     // The loopback is a single diagnostic restricted to the P3 receiver.
     // The shared trigger itself works on arbitrary eligible module pairs.
     const bool probeOutput=s->attachment.port==3 && PXIeRecordGroupLoad(&wish->fixture)==PXIeRecordGroupProbe;
-    if (!count || !multi::RecordGroup::accepts(choice,client->refStop,wish,count,probeOutput) ||
+    if ((probeOutput && load) || !count || !multi::RecordGroup::accepts(choice,client->refStop,wish,count,probeOutput) ||
         (geometry.grouped && count!=geometry.board.total)) return kIOReturnBadArgument;
-    if (s->livePhase.active()) return kIOReturnBusy;
+    // An already verified clock pair may receive only its matching bus
+    // role, at full rate, without converter changes or diagnostic outputs.
+    if (s->livePhase.active() && (s->livePhase.step!=4 || s->livePhase.pending ||
+        !s->livePhase.current || !s->analog || !geometry.grouped || !geometry.role ||
+        geometry.role!=s->livePhase.role || choice.resident || choice.divider!=1 ||
+        choice.oneRecord || reference || probeOutput)) return kIOReturnBusy;
     // A prepared front is eligible only for the same four-core, high-Z
     // preset selected by the request. The ordinary ring remains passive.
     const bool passive=!s->analog;
     if (choice.oneRecord && (!s->calibration || !pxieTomicOneCalibrated(s->calibration->image,
         sizeof s->calibration->image,pxieLiveOneMode(choice.io)))) return kIOReturnBadArgument;
-    if ((passive ? choice.presetKey()!=PXIeRollingFront : (!choice.oneRecord ||
+    if ((passive ? choice.presetKey()!=PXIeRollingFront : ((!choice.oneRecord && !load && !geometry.role) ||
             s->analog->profile.key()!=choice.presetKey() || s->analog->profile.acMask || s->analog->profile.loadMask)) ||
         !s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,passive) ||
         s->fullPhase!=fast::Phase::fresh || s->comparator || s->jointGate || s->tick || s->launch || s->sense ||

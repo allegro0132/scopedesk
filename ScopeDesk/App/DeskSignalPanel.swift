@@ -29,7 +29,6 @@ struct DeskSignalPanel:View {
     @ObservedObject var desk:DeskModel
     let map:DeskSignalMap
     @State private var pick:DeskSignalChoice
-    @State private var auxiliary:DeskSMBSelection?
     @Environment(\.dismiss) private var dismiss
 
     init(desk:DeskModel,map:DeskSignalMap,preview:DeskSignalChoice?=nil) {
@@ -81,8 +80,7 @@ struct DeskSignalPanel:View {
         .foregroundStyle(DeskColor.ink)
         .padding(22).frame(width:840)
         .background(DeskColor.panel).tint(DeskColor.accent)
-        .sheet(item:$auxiliary) { item in DeskJackPanel(desk:desk,selection:item) }
-        .onChange(of:current) { valid in if !valid {auxiliary=nil;dismiss()} }
+        .onChange(of:current) { valid in if !valid {dismiss()} }
     }
 
     private var options:some View {
@@ -272,7 +270,9 @@ struct DeskSignalPanel:View {
             if let jack=pick.jack {
                 Button(L("Inspect {0}",jack.rawValue)) {
                     guard let i=desk.signalIndex(map,choice:pick) else {return}
-                    auxiliary=DeskSMBSelection(jack,in:desk.devices,index:i)
+                    if let selection=DeskSMBSelection(jack,in:desk.devices,index:i),desk.inspectJack(selection) {
+                        dismiss()
+                    }
                 }
             } else if let menu {
                 Button(changingSource ? L("Use {0} as trigger source",channel):menu.label) {

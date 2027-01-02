@@ -2779,7 +2779,8 @@ extension SD200Target {
               p["RollingReady"]==1,p["RollingRestored"]==1,p["RollingReturned"]==1,
               p["RollingFailure"]==0,p["RollingRetained"]==0,p["RollingIssue"]==0,
               p["RollingClock"]==31,p["RollingRatio"]==Int(PXIeRollingRatio(UInt64(selector))),
-              p["RollingFront"]==PXIeRollingFront,
+              let key=p["RollingFront"],key==PXIeRollingFront ||
+                  (p["LiveLoadProtocol"]==1 && PXIeRollingPaired(UInt64(selector))==0 && key & ~0xc000000 == PXIeRollingFront),
               (1...PXIeBulkSlots).contains(p["RollingHighWater"] ?? 0),
               PXIeRollingBoundary(rate.selector,UInt32(frames))==1 else {return nil}
         var last=PXIeRollingPath()
