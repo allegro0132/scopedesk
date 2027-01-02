@@ -107,6 +107,19 @@ struct DeskStreamRate:View {
 }
 
 extension DeskScopeGroup {
+    // Use the requested window, not a decimated or asynchronously published
+    // analysis page. Independent readers share the newest sample as time zero.
+    static func liveViewport(_ source:ScopeViewport,from:RollingRate,to:RollingRate,
+                             capacity:Int)->ScopeViewport {
+        var result=ScopeViewport(0..<capacity)
+        let ratio=to.samplesPerSecond/from.samplesPerSecond
+        let behind=source.bounds.upperBound-source.range.upperBound
+        let tail=Int((Double(behind)*ratio).rounded())
+        let count=max(2,Int((Double(source.range.count)*ratio).rounded()))
+        result.set(first:capacity-tail-count,count:count)
+        return result
+    }
+
     // Keep the old panel live until the new pin owns a decoded first page.
     // Never retag the old model: equal clocks can have identical channel names.
     func selectLive(_ input:ScopeInput,console:DeskFleetConsole,view:ScopeTransfer?=nil) {
@@ -123,6 +136,18 @@ extension DeskScopeGroup {
         let rings=run.memories
         guard let memory=rings[input.card],memory.activeInputs.contains(input.channel),
               console.changingRate[plan.id]==nil else {return}
+        var handoff=view
+        var navigation:ScopeViewport?
+        if let prior,displayedCard==prior.card,displayedRolling,let desk=displayedDesk,
+           let source=rings[prior.card],desk.livePort==prior.card.port {
+            rememberVertical(desk)
+            let capacity=desk.liveWindowSamples(capacityBytes:memory.capacity,bytesPerSample:memory.bytesPerSample)
+            navigation=Self.liveViewport(desk.horizontalView,from:source.rate,to:memory.rate,capacity:capacity)
+            if handoff==nil,let grid=desk.liveGrid?.axis {
+                handoff=ScopeTransfer(from:desk,grid:grid,plan:plan,to:input,rolling:true)
+            }
+            handoff?.transferredLiveWindow=true
+        }
         let ordered=plan.ordered
         let shared=plan.timing == .sharedStart
         let group=shared ? DeskFeed.Group(memories:ordered.compactMap {rings[$0.id]},members:ordered,focus:input.card):nil
@@ -141,7 +166,8 @@ extension DeskScopeGroup {
                 if n>0,!memory.previewBacklogged,
                    (try? await model.updateFeed(feed,samples:n,estimate:true,after:nil,group:group)) != nil {
                     model.setAnalysisWindow(count,memory:memory,remember:false)
-                    if count>n && memory.progress.samples>=count {
+                    if let navigation {model.historyView=navigation}
+                    if (count>n && memory.progress.samples>=count) || (navigation?.travel ?? 0)>0 {
                         await model.refreshHistory(memory,group:group)
                     }
                     if !shared {
@@ -175,7 +201,7 @@ extension DeskScopeGroup {
             guard rings.allSatisfy({current[$0.key]===$0.value}) else {return}
             guard model.serial>1 else {issue=L("Waiting for samples…");return}
             run.opening=(memory,model)
-            transfer=view
+            transfer=handoff
             issue=nil
             inspect(input,console:console)
         }

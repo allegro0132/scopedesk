@@ -827,7 +827,7 @@ import SwiftUI
             (panel.running[gid]?.memories[a]?.progress.retained ?? 0)>0
         }
         // DeskLivePanel is recreated on every change of analysis card.
-        // Keep only the preferred point count across those identities.
+        // Carry the time window and physical channel styles across reader identities.
         let live=DeskScopeCapture(desk:owner,console:panel,scope:group,hardware:false,switchTrigger:{})
         group.inspect(ScopeInput(card:a,channel:0),console:panel)
         let original=live.identity,firstMemory=live.active!
@@ -835,7 +835,18 @@ import SwiftUI
         precondition(panel.changingRate[gid]==nil && !firstMemory.stopRequested)
         let screenA=live.makeAnalysis()
         screenA.prepareHistory(.rolling(firstMemory,"A"))
+        screenA.livePort=a.port
+        _=try await screenA.updateFeed(.rolling(firstMemory,"A"),samples:8192,estimate:true,after:nil)
         live.selectWindow(524288,memory:firstMemory,analysis:screenA)
+        group.present(screenA,card:a,rolling:true)
+        var zoomed=ScopeViewport(0..<524288)
+        zoomed.set(first:393216,count:32768)
+        screenA.historyView=zoomed
+        let yA=DeskModel.Vertical(gain:2,shift:0.3,baseDivision:12,center:5)
+        screenA.vertical[screenA.frame.channels[0]]=yA
+        let slow=DeskScopeGroup.liveViewport(zoomed,from:.mb80,to:.mb20,capacity:524288)
+        precondition(slow.range==491520..<499712)
+        precondition(DeskScopeGroup.liveViewport(slow,from:.mb20,to:.mb80,capacity:524288)==zoomed)
         let pickA=ScopeInput(card:a,channel:0),pickB=ScopeInput(card:b,channel:0)
         group.selectLive(pickB,console:panel)
         let cancelled=(panel.running[gid] as? DeskRateRun)?.focusTask
@@ -848,7 +859,19 @@ import SwiftUI
         let screenB=live.makeAnalysis(),secondMemory=live.active!
         precondition(screenB.serial>1 && screenB.livePort==b.port && screenB.analysisSamples==524288)
         precondition(screenB.openingPeers?.lines[pickA] != nil && !firstMemory.stopRequested)
-        print("Live focus: cancelled stale switch, decoded target and peer lines ready before handoff")
+        precondition(screenB.horizontalView.range.count==zoomed.range.count)
+        precondition(abs(screenB.horizontalView.position-zoomed.position)<0.001)
+        group.present(screenB,card:b,rolling:true)
+        precondition(screenB.vertical[screenB.frame.channels[0]]==nil)
+        let yB=DeskModel.Vertical(gain:0.5,shift:-0.1,baseDivision:7,center:-2)
+        screenB.vertical[screenB.frame.channels[0]]=yB
+        group.rememberVertical(screenB)
+        precondition(group.channelStyles[pickA]?.style==yA && group.channelStyles[pickB]?.style==yB)
+        screenA.vertical=[:]
+        group.present(screenA,card:a,rolling:true)
+        precondition(screenA.vertical[screenA.frame.channels[0]]==yA)
+        group.present(screenB,card:b,rolling:true)
+        print("Live focus: cancelled stale switch, physical time window and independent input styles passed")
         precondition(live.identity != original && secondMemory !== firstMemory)
         screenB.prepareHistory(.rolling(secondMemory,"B"))
         precondition(screenB.liveWindowSamples(capacityBytes:1<<20)==262144)

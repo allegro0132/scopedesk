@@ -413,6 +413,7 @@ struct DeskLiveStage:View {
         .onChange(of:analysis.liveProbeFactors.isEmpty) {empty in
             if empty && ready {link?.applySelection(analysis)}
         }
+        .onChange(of:analysis.vertical) {_ in link?.scope.rememberVertical(analysis)}
         .onChange(of:analysis.trigger) {_ in link?.rememberSoftware(analysis)}
         .onChange(of:analysis.armed) {_ in link?.rememberSoftware(analysis)}
         .onChange(of:link?.layout.probe10) {_ in link?.applySelection(analysis)}
@@ -432,6 +433,7 @@ struct DeskLiveStage:View {
     #if PXIE_NATIVE_DESK && os(macOS)
     private func updateInput() {
         link?.applySelection(analysis,force:true)
+        if let link,let card=link.focus {link.scope.present(analysis,card:card,rolling:link.rolling)}
         link?.restoreSoftware(analysis)
     }
     private struct Work:Equatable {

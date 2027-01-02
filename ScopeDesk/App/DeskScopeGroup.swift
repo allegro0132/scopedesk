@@ -102,9 +102,18 @@ final class DeskScopeGroup: ObservableObject {
     }
     func selectFocus(_ id:FleetBinding,console:DeskFleetConsole) {
         let plan=console.selected
+        let channel=analysisInput(plan,rolling:displayedRolling)?.channel ?? 0
+        let available=activeInputs(plan,rolling:displayedRolling).filter {$0.card==id}
+        let target=available.first(where:{$0.channel==channel}) ?? available.first
+        if let target,let desk=displayedDesk,displayedCard==focus(plan),id != displayedCard {
+            rememberVertical(desk)
+            if let grid=desk.liveGrid?.axis {
+                transfer=ScopeTransfer(from:desk,grid:grid,plan:plan,to:target,rolling:displayedRolling)
+            }
+        }
         select(id,console:console)
-        if focus(console.selected)==id {
-            inspect(.init(card:id,channel:analysisInput(plan)?.channel ?? 0),console:console)
+        if focus(console.selected)==id,let target {
+            inspect(target,console:console)
         }
     }
     // Only an explicit transition to software Live issues this request.
@@ -160,6 +169,42 @@ final class DeskScopeGroup: ObservableObject {
     }
     @Published var layout=ScopeLayout()
     var transfer:ScopeTransfer?
+    // The strip lives outside DeskLiveStage. Never retain a reader or its ring.
+    weak var displayedDesk:DeskModel?
+    var displayedCard:FleetBinding?
+    var displayedRolling=false
+    struct ChannelStyle {
+        let style:DeskModel.Vertical
+        let divisions:Int
+        let unit:String
+    }
+    var channelStyles=[ScopeInput:ChannelStyle]()
+
+    func rememberVertical(_ desk:DeskModel) {
+        guard displayedDesk===desk,let card=displayedCard,desk.serial>1,
+              !desk.hasDDC,desk.pcmBus==nil else {return}
+        let single=desk.frame.metadata.details["sampledInput"].flatMap(Int.init)
+        let divisions=desk.stacked && desk.visible.count>1 ? (desk.visible.count==2 ? 4:2):8
+        for (i,name) in desk.frame.channels.prefix(2).enumerated() {
+            let key=ScopeInput(card:card,channel:single ?? i)
+            channelStyles[key]=desk.vertical[name].map {ChannelStyle(style:$0,divisions:divisions,unit:desk.frame.unit)}
+        }
+    }
+
+    func present(_ desk:DeskModel,card:FleetBinding,rolling:Bool) {
+        guard desk.serial>1,!desk.hasDDC,desk.pcmBus==nil else {return}
+        guard displayedDesk !== desk || displayedCard != card || displayedRolling != rolling else {return}
+        displayedDesk=desk
+        displayedCard=card
+        displayedRolling=rolling
+        let single=desk.frame.metadata.details["sampledInput"].flatMap(Int.init)
+        var styles=desk.vertical
+        for (i,name) in desk.frame.channels.prefix(2).enumerated() {
+            let key=ScopeInput(card:card,channel:single ?? i)
+            if let saved=channelStyles[key],saved.unit==desk.frame.unit {styles[name]=saved.style}
+        }
+        if desk.vertical != styles {desk.vertical=styles}
+    }
     // A draft belongs to a physical input on the current driver binding.
     // It carries no sample buffers and cannot arm a hardware source.
     struct SoftwareSetup:Equatable {

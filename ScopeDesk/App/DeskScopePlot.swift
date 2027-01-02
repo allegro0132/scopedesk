@@ -48,8 +48,13 @@ extension ScopeInput {
             desk.selectInput(desk.frame.channels[key.channel])
         }
         var view:ScopeTransfer?
-        if key.card != focus,desk.serial>1,let saved=desk.liveGrid,saved.page==desk.page.id {
-            view=ScopeTransfer(from:desk,grid:saved.axis,plan:plan,to:key,rolling:rolling)
+        if key.card != focus,desk.serial>1 {
+            scope.rememberVertical(desk)
+            let grid=desk.liveGrid.flatMap {$0.page==desk.page.id ? $0.axis:nil} ??
+                scene()?.traces.first(where:{$0.card==focus}).flatMap {
+                    ScopeGrid(desk,trace:$0,shared:plan.timing == .sharedStart)
+                }
+            if let grid {view=ScopeTransfer(from:desk,grid:grid,plan:plan,to:key,rolling:rolling)}
         }
         if rolling,running {
             scope.selectLive(key,console:console,view:view)
@@ -193,6 +198,7 @@ struct ScopeTransfer {
     let window:ScopeSpan
     let cursors:(Double,Double)?
     let gate:DeskGate
+    var transferredLiveWindow=false
 
     @MainActor init(from desk:DeskModel,grid:ScopeGrid,plan:FleetPlan,to target:ScopeInput,rolling:Bool) {
         self.plan=plan;self.target=target;self.rolling=rolling
@@ -205,7 +211,7 @@ struct ScopeTransfer {
         let width=Double(desk.historyTrace?.span ?? desk.frame.count)/Double(max(1,desk.frame.count))
         func index(_ ns:Double)->Double {(ns-grid.firstNS)/grid.stepNS}
         let lower=index(window.lower),upper=index(window.upper)
-        if lower.isFinite,upper.isFinite,lower<Double(desk.frame.count),upper>=0 {
+        if !transferredLiveWindow,lower.isFinite,upper.isFinite,lower<Double(desk.frame.count),upper>=0 {
             let origin=desk.historyTrace==nil ? 0:view.range.lowerBound
             let first=Double(origin)+lower*width
             let count=max(2,(upper-lower+1)*width)
@@ -368,14 +374,20 @@ extension ScopeSampler {
                 let count=native.first?.divisions ?? divisions
                 division=Lane.automaticDivision(span:span,divisions:count)*Double(count)/Double(divisions)
             } else {center=0;division=1000/Double(divisions)}
+            let saved=link.scope.channelStyles[key]
+            let remote=local==nil && saved?.unit==desk.frame.unit ? saved:nil
+            let style=remote?.style
+            let base=style?.baseDivision.map {$0*Double(remote?.divisions ?? divisions)/Double(divisions)}
             let gain=link.layout.gain[key] ?? 1
             let offset=link.layout.offset[key] ?? 0
             // index is dereferenced only for local lanes, never for peers.
             let channel=local.flatMap {desk.page.index($0)}
             guard let index=own?.index ?? (local==nil ? native.first?.index:channel) else {continue}
-            var lane=Lane(name:name,index:index,color:key.color,center:center,division:division/gain,
+            var lane=Lane(name:name,index:index,color:key.color,
+                center:desk.stacked ? style?.center ?? center:center,
+                division:(base ?? division)/gain/(style?.gain ?? 1),
                 position:(Double(desk.stacked ? i:0)+0.5)/Double(rows),height:1/Double(rows),divisions:divisions,
-                shift:(own?.shift ?? 0)+2*offset)
+                shift:(own?.shift ?? (desk.stacked ? 0:style?.shift ?? 0))+2*offset)
             lane.physical=key
             if local==nil {lane.remote=true}
             result.append(lane)
@@ -383,13 +395,18 @@ extension ScopeSampler {
         if !desk.stacked {
             // Overlay equal input units on the same vertical scale unless
             // explicitly adjusted. Probe factors are a readout convention.
+            func adjustment(_ lane:Lane)->DeskModel.Vertical? {
+                guard lane.remote,let key=lane.physical else {return desk.vertical[lane.name]}
+                guard let saved=link.scope.channelStyles[key],saved.unit==desk.frame.unit else {return nil}
+                return saved.style
+            }
             let peak=result.compactMap {lane -> Double? in
                 guard let key=lane.physical else {return nil}
-                return lane.division*(link.layout.gain[key] ?? 1)*(desk.vertical[lane.name]?.gain ?? 1)
+                return lane.division*(link.layout.gain[key] ?? 1)*(adjustment(lane)?.gain ?? 1)
             }.max() ?? 1
             for i in result.indices {
-                if let key=result[i].physical,desk.vertical[result[i].name]?.baseDivision==nil {
-                    result[i].division=peak/(link.layout.gain[key] ?? 1)/(desk.vertical[result[i].name]?.gain ?? 1)
+                if let key=result[i].physical,adjustment(result[i])?.baseDivision==nil {
+                    result[i].division=peak/(link.layout.gain[key] ?? 1)/(adjustment(result[i])?.gain ?? 1)
                 }
             }
         }
@@ -469,6 +486,7 @@ struct DeskPhysicalChannels:View {
         Button(L("Show all channels")) {link.scope.layout.hidden.subtract(members)}
         Button(L("Channel settings")) {adjusting=key}
         Button(L("Reset vertical scale")) {
+            link.scope.channelStyles[key]=nil
             link.scope.layout.gain[key]=nil;link.scope.layout.offset[key]=nil
             if let local=group.localName(key,desk) {desk.resetVertical(local)}
             else if group.peers.common != nil {desk.resetVertical(key.short)}
