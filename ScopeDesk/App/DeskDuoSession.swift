@@ -141,7 +141,6 @@ struct DeskDuoSession:Equatable,Sendable {
         return SHA256.hash(data:data).map{String(format:"%02x",$0)}.joined()
     }
     var shortName:String {String(url.deletingLastPathComponent().lastPathComponent.prefix(8))}
-    var modified:Date {Date(timeIntervalSince1970:Double(files[DuoRecording.filename]?.seconds ?? 0))}
 
     /// Coarse positions in the logical sample sequence, not transfer
     /// ordinals. Circular recordings can need two transfers for a window.
@@ -162,15 +161,30 @@ struct DeskDuoSession:Equatable,Sendable {
     /// both streams are private. Sidecars can be readable but never writable
     /// by another user. Only the stream headers are read during discovery.
     static func find(_ folder:URL,in root:URL,for match:DeskDuoMatch) -> Self? {
-        read(folder,in:root,for:match,portableRound:nil)
+        read(folder,in:root,for:.session(match))
     }
 
-    fileprivate static func read(_ folder:URL,in root:URL,for requested:DeskDuoMatch?,portableRound:Int?) -> Self? {
-        let portable=portableRound != nil
+    fileprivate enum Source {
+        case session(DeskDuoMatch)
+        case archive(round:Int)
+    }
+
+    fileprivate static func read(_ folder:URL,in root:URL,for source:Source) -> Self? {
         let token=folder.lastPathComponent
+        let portable:Bool
+        let accepts:(DeskDuoMatch)->Bool
+        switch source {
+        case .session(let expected):
+            guard UUID(uuidString:token)?.uuidString==token else {return nil}
+            portable=false
+            accepts={ $0==expected }
+        case .archive(let round):
+            guard token=="Run-"+String(round) else {return nil}
+            portable=true
+            accepts={ $0.round==round }
+        }
         let child=root.appendingPathComponent(token,isDirectory:true)
         guard root.isFileURL,folder.isFileURL,
-              portable ? token=="Run-"+String(portableRound ?? 0):UUID(uuidString:token)?.uuidString==token,
               !folder.pathComponents.contains(".."),folder.standardizedFileURL.path==child.standardizedFileURL.path,
               root.resolvingSymlinksInPath().path==root.path else {return nil}
         let parent=open(root.path,O_RDONLY|O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW)
@@ -207,7 +221,7 @@ struct DeskDuoSession:Equatable,Sendable {
         }
         guard !absent(DuoRecording.filename),
               let closed:InstrumentStatus=small("closed.json",max:524288),let match=DeskDuoMatch(closed),
-              portable ? match.round==portableRound:(requested==nil || requested==match),
+              accepts(match),
               let index:DuoRecording.Index=member(DuoRecording.filename,max:4096,confined:true,{f,size in
                   guard let raw=try f.read(upToCount:size+1),raw.count==size else {return nil}
                   let value=try JSONDecoder().decode(DuoRecording.Index.self,from:raw)
@@ -355,38 +369,6 @@ struct DeskDuoHistory:Equatable,Sendable {
         return recent(current,in:root)
     }
 
-    /// Index the user's private folders once. An offline suggestion has
-    /// no hardware authority. Duplicated rounds require an explicit file.
-    static func local(in root:URL,folders:[URL])->[Self] {
-        var sessions=[[UInt64]:[DeskDuoSession]]()
-        for folder in folders {
-            if Task.isCancelled {return []}
-            if let item=autoreleasepool(invoking:{
-                DeskDuoSession.read(folder,in:root,for:nil,portableRound:nil)
-            }) {
-                sessions[item.match.services,default:[]].append(item)
-            }
-        }
-        var results=[Self]()
-        for rows in sessions.values {
-            guard Set(rows.map(\.match.round)).count==rows.count else {continue}
-            let ordered=rows.sorted{$0.match.round<$1.match.round}
-            var chain=[DeskDuoSession]()
-            func finish() {
-                guard let last=chain.last else {return}
-                for i in chain.indices.dropLast() {chain[i].live=last.match}
-                results.append(Self(entries:chain,root:root,portable:nil))
-                chain=[]
-            }
-            for row in ordered {
-                if let previous=chain.last,!adjacent(previous,row) {finish()}
-                chain.append(row)
-            }
-            finish()
-        }
-        return results
-    }
-
     /// An explicit offline export uses fixed child names. Never interpret
     /// paths from JSON or pass an imported identity to the live controller.
     static func archive(_ url:URL) throws ->Self {
@@ -410,7 +392,7 @@ struct DeskDuoHistory:Equatable,Sendable {
         for (i,hash) in digests.enumerated() {
             try Task.checkCancellation()
             let dir=root.appendingPathComponent("Run-"+String(i+1),isDirectory:true)
-            guard let item=DeskDuoSession.read(dir,in:root,for:nil,portableRound:i+1),
+            guard let item=DeskDuoSession.read(dir,in:root,for:.archive(round:i+1)),
                   item.manifestSHA256==hash,result.last.map({adjacent($0,item)}) ?? true
             else {throw mismatch}
             result.append(item)

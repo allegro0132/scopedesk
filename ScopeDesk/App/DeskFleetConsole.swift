@@ -985,7 +985,7 @@ final class DeskFleetConsole: ObservableObject {
             } catch {message=error.scopeDescription}
         }
     }
-    func open(_ url:URL) {
+    func open(_ url:URL,completion:((String?)->Void)?=nil) {
         guard !opening else {return}
         opening=true
         Task {
@@ -995,7 +995,11 @@ final class DeskFleetConsole: ObservableObject {
                     try FleetArchive.open(url)
                 }.value
                 shown=retain(value,saved:url).id
-            } catch {message=error.scopeDescription}
+                completion?(nil)
+            } catch {
+                if let completion {completion(error.scopeDescription)}
+                else {message=error.scopeDescription}
+            }
         }
     }
     func release(_ item:Item) {

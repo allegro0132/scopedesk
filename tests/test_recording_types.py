@@ -39,19 +39,40 @@ class RecordingTypes(unittest.TestCase):
         self.assertIn("liveFolder(url)", method("func open(_ url: URL)"))
         self.assertEqual(types("func groupFolder("), {"pxgroup"})
         self.assertEqual(types("func liveFolder("), {"pxlive"})
-        self.assertEqual(types("func chooseLive()"), {"pxlive"})
         phase = (DESK / "App/DeskPhaseArchive.swift").read_text()
         self.assertIn('root.pathExtension.lowercased()=="pxphase"', phase)
-        for marker in ("func open(_ url: URL)", "func chooseSD200()"):
+        for marker in ("func open(_ url: URL)", "func openAcquisitionRecordings("):
             self.assertIn("DeskPhaseArchive.folder(for:url)", method(marker))
             self.assertIn("openPhase(folder)", method(marker))
             self.assertIn("groupFolder(url)", method(marker))
             self.assertIn("openGroup(folder)", method(marker))
-        for marker in ("func choose()", "func chooseSD200()"):
-            self.assertEqual(types(marker), formats | PACKAGES)
+            self.assertIn("liveFolder(url)", method(marker))
+        extensions = model.split("static let recordingExtensions=", 1)[1].splitlines()[0]
+        self.assertEqual(set(re.findall(r'"(px\w+)"', extensions)), formats | PACKAGES)
+        for marker in ("func choose()", "func chooseAcquisitionRecording()"):
+            self.assertIn("Self.recordingExtensions", method(marker))
+        self.assertIn("openAcquisitionRecordings(panel.urls)", method("func chooseAcquisitionRecording()"))
         ui = (DESK / "App/Workspace.swift").read_text()
         self.assertIn("if url.isFileURL { desk.open(url) }", ui)
         self.assertIn(".dropDestination(for:URL.self)", ui)
+
+    def test_acquisition_menu(self):
+        app = DESK / "App"
+        commands = (app / "GuideView.swift").read_text()
+        self.assertIn('Button(L("Open acquisition recording…"))', commands)
+        self.assertRegex(commands, r'DeskOpenAcquisitionButton\(desk:desk\)\s*\.keyboardShortcut\("o",modifiers:\[\.command,\.shift\]\)')
+        self.assertNotRegex(commands, r'keyboardShortcut\("o",\s*modifiers:\s*\[\.command,\s*\.option\]')
+        for name in ("DeskLivePanel", "DeskLiveReference"):
+            menu = (app / f"{name}.swift").read_text().split("private var recordMenu:", 1)[1].split("\n    }", 1)[0]
+            self.assertEqual(menu.count("DeskOpenAcquisitionButton("), 1, name)
+            self.assertIn('L("View recordings…")', menu)
+        devices = (app / "DeskDevicesView.swift").read_text()
+        self.assertIn("desk.choose()", devices)
+        self.assertNotIn("DeskOpenAcquisitionButton", devices)
+        text = "\n".join(path.read_text() for path in app.glob("*.swift"))
+        for old in ("DeskLocalPair", "DeskRecordLibrary", "showingPairLibrary",
+                    "Dual-card recordings", "SD200 · native DMA", "Open SD200…"):
+            self.assertNotIn(old, text, old)
 
     def test_record_types(self):
         info = self.plist()
@@ -131,20 +152,20 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "458")
+                self.assertEqual(desk["CFBundleVersion"], override or "459")
                 self.assertEqual(driver["CFBundleVersion"], override or "458")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
 
                 # A host-only refresh must not imply converter support
                 # on a legacy driver or clobber a local build.
-                pairs = [(driver["CFBundleVersion"], desk["CFBundleVersion"], override or "458")]
+                pairs = [(driver["CFBundleVersion"], desk["CFBundleVersion"], override or "459")]
                 if not override:
                     pairs.extend(("420", str(n), "434") for n in range(420, 435))
                     pairs.extend(("436", str(n), "448") for n in range(436, 449))
                     pairs.extend(("454", str(stock), "457") for stock in range(454, 458))
                     pairs.append(("454", "501", "501"))
-                    pairs.append(("458", "501", "501"))
+                    pairs.extend([("458", "458", "459"), ("458", "501", "501")])
                     pairs.extend([("420", "435", "435"), ("435", "501", "501"), ("449", "449", "449"), ("450", "501", "501")])
                 for probe_version, old, expected in pairs:
                     driver["CFBundleVersion"] = probe_version

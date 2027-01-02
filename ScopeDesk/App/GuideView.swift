@@ -1,5 +1,31 @@
 import SwiftUI
 
+/// Shared by File and both Record menus. Only File owns the shortcut.
+struct DeskOpenAcquisitionButton: View {
+    @ObservedObject var desk:DeskModel
+    @ObservedObject private var fleet:DeskFleetConsole
+    #if PXIE_NATIVE_DESK
+    @ObservedObject private var scope:DeskScopeGroup
+    #endif
+    @Environment(\.openWindow) private var openWindow
+
+    init(desk:DeskModel) {
+        self.desk=desk
+        fleet=desk.fleet
+        #if PXIE_NATIVE_DESK
+        scope=desk.scopeGroup
+        #endif
+    }
+
+    var body:some View {
+        Button(L("Open acquisition recording…")) {
+            if desk.chooseAcquisitionRecording() {openWindow(id:"scope")}
+        }
+        .disabled(!desk.canOpenAcquisitionRecording)
+        .accessibilityIdentifier("desk.openAcquisitionRecording")
+    }
+}
+
 struct DeskCommands: Commands {
     @ObservedObject var desk: DeskModel
     @ObservedObject var guide: GuideLibrary
@@ -14,13 +40,9 @@ struct DeskCommands: Commands {
             #endif
             Button(L("In-memory recordings")) {desk.showingStreamMemory=true}
                 .keyboardShortcut("m",modifiers:[.command,.shift])
-                .disabled(desk.showingPairLibrary || desk.showingStreamMemory)
-            Button(L("Dual-card recordings")) {desk.showingPairLibrary=true}
-                .keyboardShortcut("o",modifiers:[.command,.option])
-                .disabled(desk.locked || desk.streamLibrary==nil || desk.showingPairLibrary)
-            Button(L("Open Live recording…")) {desk.chooseLive()}.disabled(desk.locked || desk.readingTables)
-            Button(L("Open SD200…")) { desk.chooseSD200() }
-                .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(desk.locked)
+                .disabled(desk.showingStreamMemory)
+            DeskOpenAcquisitionButton(desk:desk)
+                .keyboardShortcut("o",modifiers:[.command,.shift])
         }
         CommandMenu("Debug") {
             Button(L("Four-Channel Simulator")) { load { desk.showAnalogDemo() } }.disabled(desk.locked)

@@ -183,12 +183,6 @@ struct DeskWorkspace: View {
         .sheet(isPresented:$desk.showingClock) {DeskClockPanel(desk:desk)}
         #endif
         .sheet(isPresented:$desk.showingStreamMemory) {DeskRAMLibrary(desk:desk)}
-        .sheet(isPresented:$desk.showingPairLibrary,onDismiss:{
-            if desk.chooseAfterLibrary {
-                desk.chooseAfterLibrary=false
-                desk.chooseSD200()
-            }
-        }) {DeskRecordLibrary(desk:desk)}
         .onOpenURL { url in if url.isFileURL { desk.open(url) } }
         .dropDestination(for:URL.self) { urls,_ in
             guard !desk.locked,!desk.readingTables,urls.count==1,let url=urls.first,url.isFileURL else {return false}

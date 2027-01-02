@@ -205,11 +205,8 @@ struct SD200Controls: View {
         if let item = desk.replayedSD200 {
             DeskSection(item.file.isFileURL ? L("SD200 · file playback"):L("SD200 · memory playback"),
                         item.file.isFileURL ? "doc.waveform":"memorychip") {
-                HStack {
-                    Button { desk.showDevices() } label: {
-                        Label(L("Device settings"),systemImage:"slider.horizontal.3")
-                    }
-                    Button(L("Open SD200…")) { desk.chooseSD200() }
+                Button { desk.showDevices() } label: {
+                    Label(L("Device settings"),systemImage:"slider.horizontal.3")
                 }
                 playback(item)
                 if item.file.isFileURL {
@@ -221,11 +218,15 @@ struct SD200Controls: View {
                     Button(L("In-memory recordings")) {desk.showingStreamMemory=true}
                 }
             }
-        } else { hardwareControls }
+        } else if desk.devices.bufferMode {
+            DeskSection(L("Acquisition options"),"memorychip") { hardwareControls }
+        } else {
+            hardwareControls
+        }
     }
 
     private var hardwareControls: some View {
-        DeskSection(desk.devices.bufferMode ? L("Acquisition options"):L("SD200 · native DMA"), "memorychip") {
+        Group {
             #if PXIE_NATIVE_DESK
             if !desk.devices.displaying {
                 Label(L("Direct DriverKit connection · PXIeHost"),systemImage:"cable.connector")
@@ -236,15 +237,7 @@ struct SD200Controls: View {
                 Button { desk.showDevices() } label: {
                     Label(L("Device settings"),systemImage:"slider.horizontal.3")
                 }
-            }
-            HStack {
-                if !desk.devices.displaying {
-                    Button(L("Check both cards")) { desk.scan() }.disabled(desk.devices.scanning)
-                }
-                if !desk.devices.displaying || desk.hardware == nil {
-                    Button(L("Open SD200…")) { desk.chooseSD200() }
-                        .help(L("Open a recording or select A and B full-rate files for independent playback."))
-                }
+                Button(L("Check both cards")) { desk.scan() }.disabled(desk.devices.scanning)
             }
             if let status = desk.hardware {
                 if let target = try? SD200Target(status) {
@@ -285,7 +278,7 @@ struct SD200Controls: View {
                 if let raw = desk.devices.observation.status { forFailure(raw) }
                 if !desk.devices.displaying { DeskHint(desk.devices.state.explanation) }
                 if desk.devices.state == .incompatible {
-                    DeskHint(L("Required driver · v{0}", SD200Target.versionNumber))
+                    DeskHint(L("Required interface · {0}", deskContract(SD200Target.versionNumber)))
                 }
             }
             if let folder = desk.sdFolder {
@@ -434,7 +427,7 @@ struct SD200Controls: View {
         let needFolder = continuing && desk.streamDestination(target)==nil
         let availableDurations=RingReport.duoDurations(version:target.version)
         let pairedDuration=desk.devices.pair.selected(target)
-        Text(L("A + B · extension v{0}", target.version)).font(mono(11)).foregroundStyle(DeskColor.accent)
+        Text(L("A + B · Interface {0}", deskContract(target.version))).font(mono(11)).foregroundStyle(DeskColor.accent)
         if desk.devices.bufferMode,let current=menu.selected {
             if let hint=current.hint {DeskHint(hint)}
         } else if menu.selected != nil {

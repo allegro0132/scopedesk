@@ -90,3 +90,28 @@ extension DeskDeviceState {
         }
     }
 }
+
+struct DeskDriverLabel: View {
+    let card: InstrumentStatus.Card
+    var missing: String = L("No service")
+    @State private var resolved: (service: UInt64, build: String)?
+
+    var body: some View {
+        if let api = card.probe["ProbeVersion"] {
+            #if os(macOS)
+            let build = resolved?.service == card.serviceID ? resolved?.build : nil
+            Text(L("Driver build {0} · Interface {1}", build ?? L("Unknown"), deskContract(api)))
+                .task(id: card.serviceID) {
+                    resolved = nil
+                    guard let id = card.serviceID, let value = await DeskDriverBuild.shared.lookup(id),
+                          !Task.isCancelled else { return }
+                    resolved = (id, value)
+                }
+            #else
+            Text(L("Interface {0}", deskContract(api)))
+            #endif
+        } else {
+            Text(missing)
+        }
+    }
+}

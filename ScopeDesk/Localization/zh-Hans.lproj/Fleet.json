@@ -4,7 +4,7 @@
   "Another process is using this chassis, slot or trigger line.": "另一进程正在使用此机箱、插卡或触发线。",
   "Cannot reserve the selected device. Check the group lock directory.": "无法锁定所选设备，请检查采集组锁文件目录。",
   "The event counters disagree across the group.": "组内各卡的触发事件计数不一致。",
-  "Driver build {0} · API v{1} · {2} modules": "驱动构建 {0} · 接口 v{1} · {2} 张卡",
+  "Target build {0} · Interface {1} · {2} modules": "目标构建 {0} · 接口 {1} · {2} 张卡",
   "Reactivate the bundled driver and approve the macOS prompt. ScopeDesk will check each module.": "重新启用内置驱动并按 macOS 提示确认，ScopeDesk 将逐卡检查。",
   "The driver is enabled. If a module does not attach, verify that its switch port and PCI address are in this chassis build.": "驱动已启用。若有模块未绑定，请核对当前驱动是否包含该模块的交换端口和 PCI 地址。",
   "Checking the driver on each module…": "正在逐卡检查驱动…",

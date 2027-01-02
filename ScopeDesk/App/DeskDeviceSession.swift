@@ -817,7 +817,7 @@ extension DeskModel {
         guard !hardwareCanvas,!showingFleet else {return false}
         #endif
         return devices.displaying && !devices.bufferMode && devices.automatic && request.source == .device && serial == 1 &&
-        playback==nil && !showingLive && liveRecording == nil && !showingPairLibrary && !showingStreamMemory && !showingClock
+        playback==nil && !showingLive && liveRecording == nil && !showingStreamMemory && !showingClock
     }
 
     // Start on a real device source, even while the first inventory is pending.

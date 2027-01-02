@@ -663,6 +663,8 @@ enum FleetDesktopTests {
         let descriptor:[String:Any]=["CFBundleIdentifier":DeskHostIdentity.identifier,
             "CFBundleExecutable":"PXIeHost","CFBundleVersion":"310","SD200NativeDesk":true,
             "SD200DeskLinkVersion":309,"PXIeFleetProtocol":1]
+        precondition(deskContract(309) == "v1")
+        precondition(deskContract(308) == "ABI 308" && deskContract(310) == "ABI 310")
         let package=DeskHostBuild(descriptor)!
         precondition(package.fleetDriver && package.linkVersion==309 && package.number==310)
         let detached=try DeskDiscovery.decode(Chassis([F.bridge(),F.card(9,bus:30,active:false)]))

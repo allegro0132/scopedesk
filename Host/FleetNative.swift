@@ -156,6 +156,10 @@ extension Chassis {
                 result.liveRefPending=refPending
                 result.liveRefAvailable=refFront && p["LiveRefProtocol"]==PXIeLiveRefVersion && p["FleetProtocol"]==1 &&
                     (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
+                // A self-tested front can drive the same rolling counter. Only
+                // passive initialization permits an idle lease with REF pending.
+                result.passiveSquare=result.liveAvailable && result.liveRefAvailable &&
+                    preset.field==PXIeRollingFront && !refPending && SD200Target.passivePFI(p)
                 if live || result.liveRefAvailable || (result.routeCapacity>0 && (local != nil || edge)) {return result}
             }
             return row(.partial,"Check the current acquisition or reset this module")

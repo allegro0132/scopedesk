@@ -44,12 +44,12 @@ case "${1:-panels}" in
         "$product/check" "$product" docs/v277-start-pair.json
         echo "$product"
         ;;
-    library)
+    drafts)
         [[ $# == 2 ]] || exit 2
-        product=$(mktemp -d "$out/library.XXXXXX")
+        product=$(mktemp -d "$out/drafts.XXXXXX")
         echo "$product"
         "${compiler[@]}" -Onone -whole-module-optimization "${appSources[@]}" \
-            ScopeDesk/Tests/{DeskDeviceTests,DeskLibraryChecks}.swift -o "$product/check"
+            ScopeDesk/Tests/{DeskDeviceTests,DeskDraftReplayChecks}.swift -o "$product/check"
         "$product/check" "$product" "$2"
         ;;
     duo-session)
@@ -162,7 +162,7 @@ case "${1:-panels}" in
         echo "$product/$1.png"
         ;;
     *)
-        echo "Usage: bash ScopeDesk/Tests/devices.sh [panels [A.json B.json]|native-panels [A.json B.json]|lifecycle setup-directory|launch|library SD200-folder|duo-session recording-directory... [--render]|clock-history GROUP1...GROUP7|joint-session setup-directory AB.pxjoint... [--stopped] [--model]|jumps A.json B.json|jacks AB.pxduo B.pxstream|calibration-map A.json B.json|playback file...|signals|clicks|topology|inventory|linked|idle-link|paths A.json B.json|tables A.json B.json]" >&2
+        echo "Usage: bash ScopeDesk/Tests/devices.sh [panels [A.json B.json]|native-panels [A.json B.json]|lifecycle setup-directory|launch|drafts AB.pxjoint|duo-session recording-directory... [--render]|clock-history GROUP1...GROUP7|joint-session setup-directory AB.pxjoint... [--stopped] [--model]|jumps A.json B.json|jacks AB.pxduo B.pxstream|calibration-map A.json B.json|playback file...|signals|clicks|topology|inventory|linked|idle-link|paths A.json B.json|tables A.json B.json]" >&2
         exit 2
         ;;
 esac

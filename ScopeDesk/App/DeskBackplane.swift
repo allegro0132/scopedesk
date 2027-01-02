@@ -109,7 +109,7 @@ struct DeskBackplane:View {
                             Text(L("{0} inputs",n)).foregroundStyle(DeskColor.muted)
                         }
                     }.font(mono(13,.semibold))
-                    Text(status(slot)).font(.system(size:12))
+                    status(slot).font(.system(size:12))
                         .foregroundStyle(slot.bound ? DeskColor.accent:DeskColor.amber)
                         .lineLimit(2)
                 } else {
@@ -135,17 +135,18 @@ struct DeskBackplane:View {
         .background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
     }
 
-    private func status(_ slot:DeskBusMap.Slot)->String {
+    @ViewBuilder private func status(_ slot:DeskBusMap.Slot)->some View {
         switch slot.stage {
-        case .missing:return L("No digitizer detected")
-        case .ambiguous:return L("Conflicting addresses or ports")
-        case .unrouted:return L("Switch not confirmed")
-        case .unsupported:return L("Inventory only")
-        case .resources:return L("Check link and BAR size")
-        case .noService:return L("No service")
-        case .version(let version):return L("Driver v{0} · requires v{1}",version,SD200Target.versionNumber)
-        case .unbound:return L("Check driver binding")
-        case .connected,.bound:return L("Driver v{0}",SD200Target.versionNumber)
+        case .missing:Text(L("No digitizer detected"))
+        case .ambiguous:Text(L("Conflicting addresses or ports"))
+        case .unrouted:Text(L("Switch not confirmed"))
+        case .unsupported:Text(L("Inventory only"))
+        case .resources:Text(L("Check link and BAR size"))
+        case .noService:Text(L("No service"))
+        case .version(let version):Text(L("Interface {0} · requires {1}",deskContract(version),deskContract(SD200Target.versionNumber)))
+        case .unbound:Text(L("Check driver binding"))
+        case .connected,.bound:
+            if let card = slot.endpoint { DeskDriverLabel(card:card) }
         }
     }
 

@@ -184,11 +184,11 @@ struct DeskQuadDetails:View {
     }
 }
 
-@MainActor private func chooseLiveFolder(_ message:String,creating:Bool)->URL? {
+@MainActor private func chooseLiveFolder(_ message:String)->URL? {
     let panel=NSOpenPanel()
     panel.canChooseDirectories=true
     panel.canChooseFiles=false
-    panel.canCreateDirectories=creating
+    panel.canCreateDirectories=true
     panel.allowsMultipleSelection=false
     panel.message=message
     return panel.runModal() == .OK ? panel.url:nil
@@ -334,7 +334,7 @@ struct DeskQuadPicker:View {
                     if !rx.checkingQuad,let check=rx.quadMeasurement,check.count>0 {
                         HStack {
                             Button(L("Export reference…")) {
-                                if let root=chooseLiveFolder(L("Choose a folder for these records."),creating:true) {
+                                if let root=chooseLiveFolder(L("Choose a folder for these records.")) {
                                     rx.saveQuad(in:root)
                                 }
                             }.accessibilityIdentifier("desk.liveRef.quadExport.\(rx.id.port)")
@@ -559,7 +559,7 @@ struct DeskLiveReferenceButton:View {
     }
     var rateHz:Double {1e9/settings.io.sampleNS}
     var recordSeconds:Double {Double(settings.samples)/rateHz}
-    private func openArchive(_ directory:URL) {
+    private func openArchive(_ directory:URL,completion:((String?)->Void)?) {
         let port=id.port
         openingRecords=true
         checkingArchive=0
@@ -584,7 +584,8 @@ struct DeskLiveReferenceButton:View {
                 savedRecords=directory
                 replayingRecords=true
                 archive=record
-            } catch {message=error.scopeDescription}
+                completion?(nil)
+            } catch {message=error.scopeDescription;completion?(error.scopeDescription)}
         }
     }
     @Published var dual=false
@@ -1507,10 +1508,10 @@ struct DeskLiveReferenceButton:View {
         }
     }
     /// A complete run or a legacy single-record archive.
-    func openRecords(_ folder:URL) {
+    func openRecords(_ folder:URL,completion:((String?)->Void)?=nil) {
         guard !running,!openingRecords else {return}
         if FileManager.default.fileExists(atPath:folder.appendingPathComponent("capture.json").path) {
-            openArchive(folder)
+            openArchive(folder,completion:completion)
             return
         }
         openingRecords=true
@@ -1528,7 +1529,8 @@ struct DeskLiveReferenceButton:View {
                 replayingRecords=true
                 groupListener=list.listener;showListener=false
                 history=list.source
-            } catch {message=error.scopeDescription}
+                completion?(nil)
+            } catch {message=error.scopeDescription;completion?(error.scopeDescription)}
         }
     }
 }
@@ -2157,11 +2159,13 @@ struct DeskLiveRefDetails:View {
                 Button(L("Save this record as CSV…")) {rx.save()}.disabled(!rx.canExport)
             }
             Button(L("Save all {0} records…",rx.history.frames.count)) {
-                if let folder=chooseLiveFolder(L("Choose a folder for these records."),creating:true) {rx.saveRecords(in:folder)}
+                if let folder=chooseLiveFolder(L("Choose a folder for these records.")) {rx.saveRecords(in:folder)}
             }.disabled(!rx.canSaveRecords)
-            Button(L("Open saved records…")) {
-                if let folder=chooseLiveFolder(L("Choose a folder that contains records.json or capture.json."),creating:false) {rx.openRecords(folder)}
-            }.disabled(rx.running || rx.openingRecords)
+            Divider()
+            if let owner {
+                DeskOpenAcquisitionButton(desk:owner)
+                    .disabled(rx.running || copying || rx.openingRecords)
+            }
             if let scope {
                 Button(L("View recordings…")) {scope.showRecordings(console)}
                     .disabled(scope.anyRunning || copying || rx.openingRecords)

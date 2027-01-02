@@ -96,7 +96,7 @@ struct DeskJointStopPanel:View {
                         .fixedSize(horizontal:false,vertical:true)
                 }.textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding(.top,5)
             } label:{
-                Text(L("Driver details · v{0}",stop.version))
+                Text(L("Driver details · Interface {0}",deskContract(stop.version)))
             }
             .font(.caption).foregroundStyle(DeskColor.muted)
         }
@@ -158,7 +158,6 @@ struct DeskJointShelf:View {
                         Spacer()
                         Button {reload += 1} label:{Image(systemName:"arrow.clockwise")}
                             .help(L("Search this session again"))
-                        Button(L("Open SD200…")) {desk.chooseSD200()}
                     } else {
                         ProgressView().controlSize(.small)
                         Text(L("Looking for this pair’s recording…"))
@@ -214,7 +213,6 @@ struct DeskJointTile:View {
                         .help(L("Search this session again"))
                         .accessibilityLabel(L("Search this session again"))
                 }
-                Button(L("Open SD200…")) {desk.chooseSD200()}.controlSize(.small)
             }
             HStack(spacing:8) {
                 Text(record.internalSteps ? L("Internal step") : L("Fixed input bias"))

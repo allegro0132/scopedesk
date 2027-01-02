@@ -200,7 +200,6 @@ struct DeskDuoShelf:View {
                     .controlSize(.small).disabled(results==nil)
                     .help(L("Search this session again"))
                     .accessibilityLabel(L("Search this session again"))
-                Button(L("Open SD200…")) {desk.chooseSD200()}.controlSize(.small)
             }
             if let results {
                 if results.count==1,let record=selected,record.liveMatch==match {

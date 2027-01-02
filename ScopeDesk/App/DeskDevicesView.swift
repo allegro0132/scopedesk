@@ -61,15 +61,6 @@ struct DeskDeviceToolbar: View {
             .keyboardShortcut("r", modifiers: .command)
             DeskDivider(vertical: true).frame(height: 20)
             LanguageMenu(language: language)
-            Button {desk.showingPairLibrary=true} label:{
-                ViewThatFits(in:.horizontal) {
-                    Label(L("Dual-card recordings"),systemImage:"tray.full").fixedSize()
-                    Image(systemName:"tray.full").accessibilityLabel(L("Dual-card recordings"))
-                }
-            }
-            .buttonStyle(.borderless)
-            .disabled(desk.locked || desk.streamLibrary==nil)
-            .help(L("Dual-card recordings")).accessibilityIdentifier("desk.openLocalPairs")
             Button { desk.choose() } label: { Label(L("Open"), systemImage: "folder") }
                 .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
             Button {
@@ -616,7 +607,7 @@ private struct DeskModuleDetails: View {
                 Text(endpoint.channels == 0 ? "PXIe-8379" : "PXIe-5160").font(.headline)
                 if let count = endpoint.channels, count > 0 { Text(L("{0} inputs", count)).foregroundStyle(DeskColor.muted) }
                 Spacer()
-                Text(endpoint.probe["ProbeVersion"].map { L("Driver v{0}", $0) } ?? L("Inventory only"))
+                DeskDriverLabel(card:endpoint, missing:L("Inventory only"))
                     .foregroundStyle(DeskColor.muted)
             }
             HStack {
@@ -966,7 +957,7 @@ struct DeskConnectionControls: View {
                         Text(L("Build {0}",String(host.number))).font(mono(11))
                     }
                     if let api = host.linkVersion {
-                        Text(L("Host interface · v{0}",api)).foregroundStyle(DeskColor.muted)
+                        Text(L("Host interface · {0}",deskContract(api))).foregroundStyle(DeskColor.muted)
                         #if !PXIE_NATIVE_DESK
                         if api == SD200Target.versionNumber,
                            devices.state == .noService || devices.state == .incompatible,
@@ -990,7 +981,7 @@ struct DeskConnectionControls: View {
                             HStack {
                                 Text(item.port.map { L("Port {0}", $0) } ?? "—")
                                 Spacer()
-                                Text(item.probe["ProbeVersion"].map { L("Driver v{0}", $0) } ?? L("No service"))
+                                DeskDriverLabel(card:item)
                                     .font(mono(11)).foregroundStyle(DeskColor.muted)
                             }
                         }
@@ -1058,11 +1049,10 @@ struct DeskConnectionControls: View {
                         L("Use Live to record by sample count without an edge."))
                 }.id(DeskDeviceJump.Place.controls)
             } else if !devices.list.isEmpty || desk.sdRecording != nil {
-                DeskDivider()
+                if devices.bufferMode || desk.replayedSD200 != nil {DeskDivider()}
                 SD200Controls(desk:desk).disabled(desk.verifyAfterWake).id(DeskDeviceJump.Place.controls)
             } else {
                 DeskHint(L("Automatic discovery checks the local PCI bus. It never loads firmware or changes input termination."))
-                Button(L("Open SD200…")) { desk.chooseSD200() }
             }
             if let name = devices.selectedCard, !devices.trigger, let card = desk.hardware?.card(name),
                !card.reportedCaches.isEmpty {
@@ -1101,8 +1091,8 @@ struct DeskConnectionControls: View {
                         if let service = item.serviceID {
                             LabeledContent(L("Driver instance"),value:"0x"+String(service,radix:16))
                         }
-                        if let version = item.probe["ProbeVersion"] {
-                            LabeledContent(L("Driver version"),value:"v"+String(version))
+                        if item.probe["ProbeVersion"] != nil {
+                            DeskDriverLabel(card:item).frame(maxWidth:.infinity, alignment:.leading)
                         }
                         if let size = item.barBytes, size>0 {
                             LabeledContent("BAR0",value:"\(size/1024) KiB")
@@ -1134,7 +1124,7 @@ struct DeskDriverGuide: View {
     private func version(_ port: Int) -> String {
         guard let card = desk.devices.list.first(where: { $0.port == port }),
               let version = card.probe["ProbeVersion"] else { return "—" }
-        return "v" + String(version)
+        return deskContract(version)
     }
 
     private func instruction(_ step: DeskDriverStep) -> String {
@@ -1150,7 +1140,7 @@ struct DeskDriverGuide: View {
         #endif
         switch step {
         case .previousUpdate(let old, let active):
-            return L("v{0} is still exiting while v{1} is enabled. Remove ScopeDesk (PXIeProbe) in Driver Extensions, then return to reactivate.",old,active)
+            return L("Build {0} is still exiting while build {1} is enabled. Remove ScopeDesk (PXIeProbe) in Driver Extensions, then return to reactivate.",old,active)
         case .waitingForRemoval: return L("macOS is still removing the driver. Check again when it disappears from Driver Extensions.")
         case .removingDriver: return L("Waiting for macOS to remove the ScopeDesk driver…")
         case .confirmRemoval: return L("Approve removal of ScopeDesk (PXIeProbe) in macOS, then return here.")
@@ -1180,15 +1170,15 @@ struct DeskDriverGuide: View {
                         Text(L("Driver setup")).font(.headline)
                         #if os(macOS)
                         if desk.devices.observation.installed?.fleetDriver==true {
-                            Text(L("Driver build {0} · API v{1} · {2} modules",desk.driverTargetBuild,SD200Target.versionNumber,
+                            Text(L("Target build {0} · Interface {1} · {2} modules",desk.driverTargetBuild,deskContract(SD200Target.versionNumber),
                                    desk.devices.observation.status?.cards.count ?? 0))
                                 .font(mono(12)).foregroundStyle(DeskColor.amber)
                         } else {
-                            Text(L("Required v{0}   ·   A {1}   ·   B {2}", SD200Target.versionNumber, version(2), version(3)))
+                            Text(L("Required interface {0}   ·   A {1}   ·   B {2}", deskContract(SD200Target.versionNumber), version(2), version(3)))
                                 .font(mono(12)).foregroundStyle(DeskColor.amber)
                         }
                         #else
-                        Text(L("Required v{0}   ·   A {1}   ·   B {2}", SD200Target.versionNumber, version(2), version(3)))
+                        Text(L("Required interface {0}   ·   A {1}   ·   B {2}", deskContract(SD200Target.versionNumber), version(2), version(3)))
                             .font(mono(12)).foregroundStyle(DeskColor.amber)
                         #endif
                     }

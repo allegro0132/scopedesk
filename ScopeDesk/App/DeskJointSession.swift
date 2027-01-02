@@ -290,7 +290,7 @@ struct DeskJointSession:Equatable,Sendable {
         return Self(header,file:file,url:url,match:match)
     }
 
-    static func readHeader(_ folder:URL,in root:URL) -> (PairedAnalogFile.Header,FullRecordInput.Identity,URL)? {
+    private static func readHeader(_ folder:URL,in root:URL) -> (PairedAnalogFile.Header,FullRecordInput.Identity,URL)? {
         let token=folder.lastPathComponent
         let child=root.appendingPathComponent(token,isDirectory:true)
         guard folder.isFileURL,root.isFileURL,UUID(uuidString:token)?.uuidString==token,
@@ -451,15 +451,6 @@ struct DeskJointHistory {
         for entry in entries {
             guard (try? FullRecordInput(entry.url).identity)==entry.identity else {throw Self.changed}
         }
-    }
-
-    /// Keep the selected group on screen. Siblings are decoded on demand.
-    mutating func localSelection(_ url:URL,slot:Int) throws ->SD200Recording {
-        guard (0..<4).contains(slot),let i=entries.firstIndex(where:{$0.url==url}) else {throw Self.mismatch}
-        try checkIdentities()
-        let file=try entries[i].read()
-        try checkIdentities()
-        return .joint(file,slot)
     }
 
     /// Manual selections are explicit. Never infer additional files from

@@ -94,8 +94,15 @@ final class DeskModel: ObservableObject {
         return url.lastPathComponent=="index.json" && folder.pathExtension.lowercased()=="pxgroup" ? folder:nil
     }
     func openGroup(_ folder:URL) {
-        presentFleet(.recordings)
-        if showingFleet && fleetPage == .recordings {fleet.open(folder)}
+        guard canOpenAcquisitionRecording else {return}
+        #if PXIE_NATIVE_DESK
+        guard squareSource==nil,squareLease==nil else {error=L("Stop the square wave before opening a group recording.");return}
+        #endif
+        fleet.open(folder) { [weak self] failure in
+            guard let self else {return}
+            if let failure {self.error=failure;return}
+            self.presentFleet(.recordings)
+        }
     }
     func inspectGroup(_ recording:FleetRecording,member:FleetBinding,start:Int,estimate:Bool) {
         inspectModule(recording.plan,member:member) {
@@ -137,10 +144,8 @@ final class DeskModel: ObservableObject {
     #endif
     let discovery: DeskDiscovery
     let streamLibrary:URL?
-    @Published var showingPairLibrary=false
     @Published var showingStreamMemory=false
     @Published private(set) var memoryRecords=[DeskRAMRecord]()
-    var chooseAfterLibrary=false
     @Published var driverCheck=DeskDriverCheck.idle
     var driverLookup:Task<Void,Never>?
     var driverLookupToken:UUID?
@@ -1980,6 +1985,7 @@ final class DeskModel: ObservableObject {
                         parents[k].replaceInput(parent, request: k == 0 ? input : nil)
                     }
                     let keepGate = sameInputs && reuseDDC && plot == .rf && radio.holdID != nil
+                    if input.source == .file && !loop {revealRecording()}
                     install(result, hits: update.hits, applied: applied, remember: !converted,
                             preserve: keepGate || loop && pages > 0,
                             resetRadio: (!sameInputs || !reuseDDC) && pages == 0)
@@ -2074,22 +2080,74 @@ final class DeskModel: ObservableObject {
         }
     }
 
-    func chooseSD200() {
-        guard !locked else { return }
-        let dialog = NSOpenPanel()
-        dialog.allowedContentTypes = ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn", "pxlive", "pxgroup", "pxphase", "json"].compactMap { UTType(filenameExtension: $0) }
-        if let folder = sdFolder { dialog.directoryURL = folder }
-        else { dialog.directoryURL = try? SD200Plan.root() }
-        dialog.allowsMultipleSelection=true
-        dialog.message=L("Open a recording, AB-series.json, consecutive .pxjoint groups or matching .pxfast pairs.")
-        if dialog.runModal() == .OK, let url=dialog.urls.first {
-            if dialog.urls.count==1,let folder=DeskPhaseArchive.folder(for:url) {openPhase(folder)}
-            else if dialog.urls.count==1,let folder=groupFolder(url) {openGroup(folder)}
-            else if dialog.urls.count==1,let folder=liveFolder(url) {openLive(folder)}
-            else if dialog.urls.count==1 { openSD200(url) }
-            else { openSD200(series:dialog.urls) }
-        }
+    var canOpenAcquisitionRecording:Bool {
+        guard !locked,!readingTables,!liveSaving,!sdStopping,liveActive==nil,bufferCapture==nil,
+              continuous==nil,!fleet.busy,!showingStreamMemory,!showingClock else {return false}
+        #if PXIE_NATIVE_DESK
+        guard !scopeGroup.configuring,scopeGroup.softwareEntry==nil,!scopeGroup.anyRunning,!changingDriver,
+              !scopeGroup.receivers.values.contains(where:{$0.openingRecords}) else {return false}
+        #endif
+        return true
     }
+
+    func chooseAcquisitionRecording() -> Bool {
+        guard canOpenAcquisitionRecording else {return false}
+        let panel=NSOpenPanel()
+        panel.title=L("Open acquisition recording")
+        panel.allowedContentTypes=(Self.recordingExtensions+["scope","pxcap","json"]).compactMap {UTType(filenameExtension:$0)}
+        panel.canChooseDirectories=true
+        panel.canChooseFiles=true
+        panel.treatsFilePackagesAsDirectories=false
+        panel.resolvesAliases=false
+        panel.allowsMultipleSelection=true
+        panel.message=L("Select a recording or a folder of saved records. For a series, select consecutive .pxjoint groups or matching .pxfast pairs.")
+        if let folder=sdFolder {panel.directoryURL=folder}
+        guard panel.runModal() == .OK,canOpenAcquisitionRecording else {return false}
+        openAcquisitionRecordings(panel.urls)
+        return true
+    }
+
+    /// The two Record menus and File use identical selection and replay rules.
+    func openAcquisitionRecordings(_ urls:[URL]) {
+        guard canOpenAcquisitionRecording,let url=urls.first,urls.allSatisfy(\.isFileURL) else {return}
+        if urls.count>1 {
+            let types=Set(urls.map {$0.pathExtension.lowercased()})
+            guard types==["pxjoint"] || types==["pxfast"] else {
+                error=L("Select one recording, consecutive .pxjoint groups or matching .pxfast pairs.")
+                return
+            }
+            openSD200(series:urls)
+            return
+        }
+        if let folder=groupFolder(url) {openGroup(folder);return}
+        if let folder=DeskPhaseArchive.folder(for:url) {openPhase(folder);return}
+        if let folder=liveFolder(url) {openLive(folder);return}
+        #if PXIE_NATIVE_DESK
+        if url.hasDirectoryPath || [RecordFile.manifest,"capture.json"].contains(url.lastPathComponent) {
+            let folder=url.hasDirectoryPath ? url:url.deletingLastPathComponent()
+            guard [RecordFile.manifest,"capture.json"].contains(where:{
+                FileManager.default.fileExists(atPath:folder.appendingPathComponent($0).path)
+            }) else {error=SD200Recording.invalid.scopeDescription;return}
+            scopeGroup.reconcile(fleet)
+            guard let rx=scopeGroup.selected(fleet.selected) else {
+                error=L("Select a module to replay a hardware trigger folder.")
+                return
+            }
+            rx.openRecords(folder) { [weak self] failure in
+                guard let self else {return}
+                if let failure {self.error=failure;return}
+                self.revealRecording()
+                self.hardwareCanvas=true
+            }
+            return
+        }
+        #endif
+        let ext=url.pathExtension.lowercased()
+        if ["scope","pxcap"].contains(ext) {open(url)}
+        else if ext=="json" || Self.recordingExtensions.contains(ext) {openSD200(url)}
+        else {error=SD200Recording.invalid.scopeDescription}
+    }
+    private static let recordingExtensions=["pxlive", "pxgroup", "pxphase", "pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"]
     #endif
 
     @Published var showingClock=false
@@ -3002,31 +3060,30 @@ final class DeskModel: ObservableObject {
               ["A","B"].contains(where:{(t.liveRound(card:$0) ?? Int.max)<=65535}) else {return nil}
         return t
     }
-    #if os(macOS)
-    func chooseLive() {
-        guard !locked else {return}
-        let panel=NSOpenPanel()
-        panel.canChooseDirectories=true
-        panel.canChooseFiles=true
-        panel.treatsFilePackagesAsDirectories=false
-        panel.allowedContentTypes=["pxlive","json"].compactMap {UTType(filenameExtension:$0)}
-        panel.allowsMultipleSelection=false
-        panel.resolvesAliases=false
-        panel.message=L("Choose a saved .pxlive folder, including its index and NumPy array.")
-        if panel.runModal() == .OK,let url=panel.url {openLive(liveFolder(url) ?? url)}
-    }
-    #endif
-
     private func liveFolder(_ url:URL)->URL? {
         if url.pathExtension.lowercased()=="pxlive" {return url}
         let parent=url.deletingLastPathComponent()
         return parent.pathExtension.lowercased()=="pxlive" && ["index.json","A.npy","B.npy"].contains(url.lastPathComponent) ? parent:nil
     }
+    /// Commit the workspace switch only after the selected file has decoded.
+    private func revealRecording(live:Bool=false) {
+        devices.followStartup=false
+        playback=nil
+        showingLive=live
+        hardwareCanvas=false
+        #if os(macOS)
+        showingFleet=false
+        #if PXIE_NATIVE_DESK
+        scopeGroup.cancelLive()
+        scopeGroup.panel=nil
+        #endif
+        #endif
+    }
+
     func openLive(_ url:URL) {
         guard !locked,!readingTables else {return}
         if liveUnsaved {
-            showingLive=true
-            liveError=L("Save or release the current Live window before opening another.")
+            error=L("Save or release the current Live window before opening another.")
             return
         }
         busy=true
@@ -3044,11 +3101,11 @@ final class DeskModel: ObservableObject {
                 applyLiveGroup(DeskLiveGroup(command:recording.cards))
                 liveRate=recording.receipt.rate
                 liveCapacity=recording.receipt.capacityBytes>>20
-                showingLive=true
+                revealRecording(live:true)
                 status=L("Live history · saved recording")
             } catch {
                 let message=L("Unable to open this Live folder. Check the index, the array and available memory.")
-                liveError=message
+                self.error=message
                 status=message
             }
         }
@@ -3166,8 +3223,11 @@ final class DeskModel: ObservableObject {
     }
 
     func reviewContinuous(_ url:URL) {
-        do {playback=try DeskContinuousFile(url)}
-        catch {self.error=error.scopeDescription}
+        do {
+            let file=try DeskContinuousFile(url)
+            revealRecording()
+            playback=file
+        } catch {self.error=error.scopeDescription}
     }
 
     @Published var streamClip:DeskFeed.Clip?
@@ -3623,6 +3683,7 @@ final class DeskModel: ObservableObject {
                 }.value
                 guard page.id==current else {return}
                 capture.mode = .sample
+                revealRecording()
                 installPhase(selection,output,switched:false)
             } catch {
                 status=L("Unable to open the corrected waveform.")
@@ -3763,22 +3824,13 @@ final class DeskModel: ObservableObject {
         openSD200(record.url,section:"AB"+String(segment),matched:record)
     }
 
-    func openLocalPair(_ selection:DeskLocalPair.Selection) {
-        guard !locked,streamLibrary != nil else {return}
-        openSD200(selection.url,page:selection.page,localPair:selection)
-    }
-
     func openSD200(_ url: URL? = nil, section: String? = nil, page: Int? = nil,
                    previewPairs: Bool? = nil, nominalClock: Bool? = nil, estimateMV: Bool? = nil,
                    tdcOrigin: Bool? = nil, series: [URL]? = nil, entry: Int? = nil, focusEdge: Bool = false,
                    stepView:Bool=false, streamMean:Int?=nil,streamPairs:Bool?=nil,matched:DeskJointSession?=nil,
                    duo:DeskDuoSession?=nil,jointGroup:Int?=nil,duoRound:Int?=nil,
-                   localPair:DeskLocalPair.Selection?=nil,bufferZoom:FullRateSpan?=nil) {
+                   bufferZoom:FullRateSpan?=nil) {
         guard !locked else { return }
-        if let localPair {
-            guard url==localPair.url,page==localPair.page,section==nil,series==nil,entry==nil,
-                  duo==nil,matched==nil,jointGroup==nil,duoRound==nil,!focusEdge,!stepView else {return}
-        }
         let priorGroups=sdJointHistory,priorRuns=sdDuoHistory
         let runFile=priorRuns?.entries.first(where:{$0.match.round==duoRound})?.url
         if let duoRound {
@@ -3811,6 +3863,7 @@ final class DeskModel: ObservableObject {
                     let report=try await Task.detached(priority:.userInitiated) {
                         try DeskStartReport.read(url)
                     }.value
+                    revealRecording()
                     presentStartReport(report)
                 } catch {
                     self.error=error.scopeDescription
@@ -3876,10 +3929,7 @@ final class DeskModel: ObservableObject {
                         let library=jointFiles ? nil:try series.map(SD200FastHistory.open)
                         var groups=reuse && entry==nil ? priorGroups:nil
                         let selected:SD200Recording
-                        if let localPair {
-                            guard let root else {throw SD200Recording.invalid}
-                            (selected,groups,recordings)=try localPair.open(in:root)
-                        } else if let duoRound {
+                        if let duoRound {
                             guard let recordings,let previous else {throw DeskDuoHistory.mismatch}
                             selected=try recordings.select(duoRound,section:previous.section)
                         } else if let url,exported {
@@ -3926,8 +3976,8 @@ final class DeskModel: ObservableObject {
                             guard let root else {throw SD200Plan.changed}
                             guard try duo.verify(observed,using:feed,in:root)==recordings else {throw DeskDuoHistory.mismatch}
                         }
-                        if exported || duoRound != nil || localPair != nil {try recordings?.checkIdentities()}
-                        if series != nil || jointGroup != nil || matched != nil || localPair != nil {try groups?.checkIdentities()}
+                        if exported || duoRound != nil {try recordings?.checkIdentities()}
+                        if series != nil || jointGroup != nil || matched != nil {try groups?.checkIdentities()}
                         return (selected,n,decodedPage,library,groups,recordings)
                     }
                 }.value
@@ -3964,6 +4014,7 @@ final class DeskModel: ObservableObject {
                     frame.unit == next.frame.unit && frame.intervalS == next.frame.intervalS &&
                     frame.channels.count == next.frame.channels.count && viewport.bounds == 0..<frame.count
                 let view = (viewport, a, b, cursors)
+                if url != nil || series != nil {revealRecording()}
                 showSD200(item, number, next,groups:groups,runs:runs)
                 if preserveView {
                     viewport = view.0
@@ -4725,7 +4776,6 @@ final class DeskModel: ObservableObject {
     func open(_ url: URL) {
         #if os(macOS)
         if let folder=groupFolder(url) {openGroup(folder);return}
-        if !locked {showingFleet=false}
         #endif
         devices.followStartup = false
         if DeskContinuousFile.accepts(url) {
@@ -4733,8 +4783,6 @@ final class DeskModel: ObservableObject {
             return
         }
         guard !locked else {return}
-        playback=nil
-        if url.pathExtension.lowercased()=="scope" {showingLive=false}
         if let folder=DeskPhaseArchive.folder(for:url) {openPhase(folder);return}
         if let folder=liveFolder(url) {openLive(folder);return}
         if url.lastPathComponent==DeskDuoHistory.filename || DeskStartReport.accepts(url.lastPathComponent) ||
@@ -4762,7 +4810,7 @@ final class DeskModel: ObservableObject {
     func choose() {
         guard !locked else { return }
         let dialog = NSOpenPanel()
-        dialog.allowedContentTypes = (ScopeFrame.supported + ["pxlive", "pxgroup", "pxphase", "pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"]).compactMap { UTType(filenameExtension: $0) }
+        dialog.allowedContentTypes = (ScopeFrame.supported + Self.recordingExtensions).compactMap { UTType(filenameExtension: $0) }
         if dialog.runModal() == .OK, let url = dialog.url { open(url) }
     }
     #else

@@ -792,7 +792,16 @@ import SwiftUI
     }
 
     private static func squareOwnership()async throws {
-        let devices=rows([2,3,7]),a=devices[0].id,b=devices[1].id
+        func prepared(_ port:Int,_ overrides:[String:Int]=[:])->Endpoint {
+            let fields=["LiveRefProtocol":Int(PXIeLiveRefVersion),"PassivePFIProtocol":1,"PassivePFIAfterRef":1]
+            return FleetDesktopTests.device(port,fields:fields.merging(overrides) {_,new in new})
+        }
+        let devices=Chassis([FleetDesktopTests.F.bridge(),prepared(2),prepared(3),prepared(7)]).fleetDevices().sorted {$0.id.port<$1.id.port}
+        precondition(devices.count==3 && devices.allSatisfy {$0.passiveSquare && !$0.passiveTrigger})
+        let blocked=Chassis([FleetDesktopTests.F.bridge(),prepared(2,["PassivePFIProtocol":0]),
+            prepared(3,["LiveRefReady":1,"LiveRefEpoch":0]),prepared(7,["AnalogBandwidthMHz":175])]).fleetDevices()
+        precondition(blocked.count==3 && blocked.allSatisfy {!$0.passiveSquare})
+        let a=devices[0].id,b=devices[1].id
         let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in
             let rings=try Dictionary(uniqueKeysWithValues:plan.members.map {
                 ($0.id,try RollingMemory(rate:$0.rate,capacityMiB:$0.windowMiB))
@@ -1240,6 +1249,23 @@ import SwiftUI
             precondition(saved.sampledInput==ch && saved.columns==[label])
             let file=try DeskContinuousFile(url)
             verify(try file.snapshot(offset:7,samples:2002).frame,28,2002)
+            if rate == .mb80 {
+                let viewer=replayDesk(panel)
+                viewer.hardwareCanvas=true
+                viewer.openAcquisitionRecordings([root.appendingPathComponent("bad.pxlive")])
+                try await FleetDesktopTests.awaitState {!viewer.busy}
+                precondition(viewer.error != nil && viewer.hardwareCanvas && !viewer.showingLive)
+                viewer.error=nil
+                viewer.openAcquisitionRecordings([ch==0 ? folder:folder.appendingPathComponent("index.json")])
+                try await FleetDesktopTests.awaitState {!viewer.busy}
+                precondition(viewer.showingLive && !viewer.hardwareCanvas && viewer.liveRecording?.replay==true)
+                precondition(viewer.liveActive==nil && viewer.liveSaved?.path==folder.path)
+                viewer.openAcquisitionRecordings([url])
+                precondition(!viewer.showingLive && viewer.playback?.url==url)
+                viewer.openAcquisitionRecordings([root.appendingPathComponent("missing.pxduo")])
+                try await FleetDesktopTests.awaitState {!viewer.busy}
+                precondition(viewer.error != nil && viewer.playback?.url==url)
+            }
             let array=root.appendingPathComponent("Live\(ch)-\(rate.rawValue).npy")
             try file.export(to:array,numpy:true)
             let expected=try Data(contentsOf:folder.appendingPathComponent(manifest.file))
@@ -1399,6 +1425,12 @@ import SwiftUI
         print("Live STOP: 5 rings replaced, retained history with first/middle/last analysis windows, two explicit recordings unchanged")
     }
 
+    private static func replayDesk(_ panel:DeskFleetConsole) -> DeskModel {
+        let feed=DeskDiscovery(inventory:{fatalError("Unexpected PCI access during replay")},
+                               stamp:{[]},check:{},connect:{fatalError("Unexpected connection")})
+        return DeskModel(discovery:feed,fleet:panel)
+    }
+
     private static func recordingSelection()async throws {
         let panel=try await recordedPanel()
         let a=panel.records[0],b=panel.records[1]
@@ -1409,7 +1441,7 @@ import SwiftUI
         precondition(panel.recordingSummary.contains(String(format:"%.1f MiB",Double(total)/1048576)))
         panel.shown=a.id
         precondition(panel.displayedRecording?.id==a.id)
-        let owner=DeskModel(),scope=owner.scopeGroup
+        let owner=replayDesk(panel),scope=owner.scopeGroup
         scope.reconcile(panel)
         let source=DeskScopeCapture(desk:owner,console:panel,scope:scope,hardware:false,switchTrigger:{})
         source.rememberHistory(0.375)
@@ -1433,8 +1465,20 @@ import SwiftUI
         precondition(panel.unsaved==1 && panel.displayedRecording?.saved==target,panel.notice ?? "Save failed")
         panel.release(a)
         precondition(panel.displayedRecording?.number==2 && panel.totalRecordBytes==b.capture.bytes)
-        panel.open(target)
+        owner.hardwareCanvas=true
+        owner.openAcquisitionRecordings([])
+        precondition(owner.hardwareCanvas && !owner.showingFleet && panel.records.count==1)
+        owner.openAcquisitionRecordings([target,target.appendingPathComponent("other.pxfast")])
+        precondition(owner.error != nil && !panel.opening && owner.hardwareCanvas)
+        owner.error=nil
+        owner.openAcquisitionRecordings([target.appendingPathComponent("missing.pxgroup")])
+        precondition(!owner.canOpenAcquisitionRecording)
         try await FleetDesktopTests.awaitState {!panel.busy}
+        precondition(owner.error != nil && !owner.showingFleet && owner.hardwareCanvas && panel.records.count==1)
+        owner.error=nil
+        owner.openAcquisitionRecordings([target.appendingPathComponent("index.json")])
+        try await FleetDesktopTests.awaitState {!panel.busy}
+        precondition(owner.showingFleet && owner.fleetPage == .recordings && owner.error==nil)
         precondition(panel.displayedRecording?.number==3 && panel.recording?.saved==target,panel.notice ?? "Reopen failed")
         precondition(panel.unsaved==1 && panel.totalRecordBytes==2*b.capture.bytes)
         panel.release(b)
@@ -1731,13 +1775,17 @@ import SwiftUI
                 return h
             }
             let url=try RecordFile.save(retained(update.source),listener:retained(update.listener!),in:root)
-            let panel=await console(bus.devices.map(device)),scope=DeskScopeGroup()
+            let panel=await console(bus.devices.map(device))
+            let desk=replayDesk(panel),scope=desk.scopeGroup
             scope.reconcile(panel)
             try scope.adopt(bus,aligned:false,console:panel)
             let rx=scope.receivers[lead]!
             rx.compensateADC=false
-            rx.openRecords(url)
+            desk.showingLive=true
+            desk.openAcquisitionRecordings([points==65536 ? url.appendingPathComponent(RecordFile.manifest):url])
+            precondition(rx.openingRecords && !desk.canOpenAcquisitionRecording)
             try await FleetDesktopTests.awaitState {!rx.openingRecords}
+            precondition(desk.hardwareCanvas && !desk.showingLive && !panel.usingHardware && desk.canOpenAcquisitionRecording)
             precondition(rx.replayingRecords && rx.canSelectRecord && rx.groupListener?.hits==2)
             precondition(rx.dual && rx.pairHoldoff == .us5000 && rx.busPlan==bus)
             let rate=points==1048576 ? 2500:100

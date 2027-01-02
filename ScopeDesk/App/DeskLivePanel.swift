@@ -446,6 +446,10 @@ struct DeskLivePanel:View {
                     get:{capture.console.keeping.contains(group)},
                     set:{capture.console.keepOnStop($0,group:group)}))
             }
+            #endif
+            Divider()
+            DeskOpenAcquisitionButton(desk:desk).disabled(active || copying)
+            #if PXIE_NATIVE_DESK && os(macOS)
             Button(L("View recordings…")) {desk.scopeGroup.showRecordings(desk.fleet)}
                 .disabled(active || copying || desk.continuous != nil)
             #endif
@@ -1344,8 +1348,6 @@ struct DeskLivePanel:View {
         #if PXIE_NATIVE_DESK && os(macOS)
         DeskLiveReferenceButton(desk:desk)
         #endif
-        Button(L("Open Live recording…")) {desk.chooseLive()}
-            .disabled(desk.locked || desk.readingTables)
         if ready {
             Text(paired ? L("Both cards start on one pulse. Phase and probe delay have not been verified in Live."):
                  L("Only the selected card captures data. Both cards must be prepared."))

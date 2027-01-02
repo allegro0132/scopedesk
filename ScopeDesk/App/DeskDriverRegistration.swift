@@ -1,4 +1,54 @@
 import Foundation
+#if os(macOS)
+import IOKit
+import Security
+
+/// Display only. Registration and host builds can differ from the extension
+/// attached to a port. Match the service's code directory hash instead.
+actor DeskDriverBuild {
+    static let shared = DeskDriverBuild()
+    private var builds = [String:String]()
+
+    func lookup(_ serviceID: UInt64) -> String? {
+        guard serviceID != 0 else { return nil }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(serviceID))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        let identifier = "com.allegro.pxiehost.probe"
+        guard let match = IORegistryEntryCreateCFProperty(service, "IOMatchedPersonality" as CFString,
+                                                          kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String:Any],
+              match["IOUserServerName"] as? String == identifier,
+              let hash = match["IOUserServerCDHash"] as? String else { return nil }
+        let root = URL(fileURLWithPath:"/Library/SystemExtensions", isDirectory:true)
+        if let build = builds[hash] { return build }
+        guard let folders = try? FileManager.default.contentsOfDirectory(at:root, includingPropertiesForKeys:nil)
+        else { return nil }
+        for folder in folders where UUID(uuidString:folder.lastPathComponent) != nil {
+            let url = folder.appendingPathComponent(identifier + ".dext")
+            var code: SecStaticCode?
+            var info: CFDictionary?
+            guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+                  SecCodeCopySigningInformation(code, SecCSFlags(rawValue:kSecCSSigningInformation), &info) == errSecSuccess,
+                  let fields = info as? [String:Any],
+                  let digest = fields[kSecCodeInfoUnique as String] as? Data,
+                  digest.map({String(format:"%02x",$0)}).joined() == hash,
+                  let data = try? Data(contentsOf:url.appendingPathComponent("Contents/Info.plist")),
+                  let plist = try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any],
+                  plist["CFBundleIdentifier"] as? String == identifier,
+                  let build = plist["CFBundleVersion"] as? String else { continue }
+            builds[hash] = build
+            return build
+        }
+        return nil
+    }
+}
+#endif
+
+// Product-facing contract names are independent of the numeric wire ABI.
+// Leave unfamiliar interfaces identifiable during a mixed-version upgrade.
+func deskContract(_ api: Int) -> String {
+    api == 309 ? "v1" : "ABI " + String(api)
+}
 
 /// Only for troubleshooting an unmatched installation. Package build numbers
 /// and macOS registration flags are never proof of a PCI binding or ABI.

@@ -71,7 +71,7 @@ Change the memory window from the acquisition panel during Live. Recording and c
 
 ## Start with the device view
 
-Press ⌥⌘O to browse [local dual-card recordings](Docs/Acquisition.md#local-dual-card-recordings-and-input-drafts) and review front-end settings for streams or segmented captures.
+Choose [Open acquisition recording…](Docs/Acquisition.md#acquisition-recording-playback-and-input-drafts) in **File** or **Record Live** (⇧⌘O) to review single-card and multi-card recordings and their input settings.
 
 Open [Devices](Docs/Acquisition.md#automatic-discovery-and-device-settings) to inspect the PXIe-8379 or select a connector on a PXIe-5160. See [Four shared internal steps](Docs/Acquisition.md#four-shared-internal-steps) for thresholds, group recording and playback after a stop.
 
