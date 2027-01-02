@@ -1110,11 +1110,11 @@ enum FleetDesktopTests {
         precondition(controller.selected.members.count==4)
         controller.toggle(rows[4].id)
         controller.change(rows[1].id,rate:.mb667)
-        precondition(controller.selected.members.map(\.rate)==[.mb80,.mb667,.mb80])
+        precondition(controller.selected.members.map(\.rate)==[.mb80,.mb278,.mb80])
         let dry=try FleetInspection.check(controller.profile(),on:bus)
         precondition(dry.publishedStateEligible && !dry.resourcesReserved && dry.blockedBy==nil)
-        precondition(dry.request.line==nil && dry.request.modules[1].samplesPerSecondPerInput==2.5e9/15)
-        precondition(abs(dry.request.nominalPayloadBytesPerSecond!-(16e7+1e10/15))<0.001)
+        precondition(dry.request.line==nil && dry.request.modules[1].samplesPerSecondPerInput==2.5e9/36)
+        precondition(abs(dry.request.nominalPayloadBytesPerSecond!-(16e7+1e10/36))<0.001)
         controller.edit {$0.timing = .sharedStart;$0.source=first}
         let group=controller.selected
         try group.validate()

@@ -424,9 +424,7 @@ struct DeskFleetPanel:View {
                 } else {
                     if let member {
                         let source=draft.source ?? id
-                        let rows=console.rows.filter {r in draft.source==nil ? r.id==id:draft.members.contains {$0.id==r.id}}
-                        let rates=RollingRate.choices(paired:draft.source != nil,version:rows.map(\.version).min(),
-                                                      single:member.liveInput != nil && row.supportsSingleLive)
+                        let rates=console.streamRates(draft,on:id)
                         let plan=draft
                         let run=console.running[plan.id] as? DeskRateRun
                         let canSwitch=run?.memories[id]?.stopRequested==false &&

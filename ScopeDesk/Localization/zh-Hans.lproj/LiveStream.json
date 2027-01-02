@@ -1,5 +1,6 @@
 {
   "Per-card rates": "分卡设置",
+  "Reduce Live sample rates to fit the shared link.": "共享链路带宽不足，请降低 Live 采样率。",
   "Shared link · {0} MB/s requested": "共享链路 · 当前合计 {0} MB/s",
   "{0} reached the onboard backlog limit. History is available. Lower the sample rate.": "{0} 板载积压已达上限，采集已停止。可回看历史，请降低采样率。",
   "Changing rate…": "切换中…",

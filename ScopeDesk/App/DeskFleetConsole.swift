@@ -418,7 +418,10 @@ final class DeskFleetConsole: ObservableObject {
             }
             let found=devices.filter {$0.state == .ready || $0.state == .cold}
             if !discovered,!found.isEmpty,groups.count==1,groups[0].members.isEmpty {
-                groups[0].members=found.map {FleetPlan.Member(id:$0.id)}
+                var initial=groups[0]
+                initial.members=found.map {FleetPlan.Member(id:$0.id)}
+                fitStream(&initial)
+                groups[0]=initial
                 discovered=true
             }
         } catch {
@@ -481,7 +484,8 @@ final class DeskFleetConsole: ObservableObject {
         }
     }
     func add(_ profile:FleetProfile) throws {
-        let draft=try profile.draft(rows)
+        var draft=try profile.draft(rows)
+        fitStream(&draft)
         groups.append(draft)
         discovered=true
         select(draft.id)
@@ -497,6 +501,62 @@ final class DeskFleetConsole: ObservableObject {
         groups.removeAll {$0.id==id}
         groupIssues[id]=nil
         select(groups[0].id)
+    }
+    // Sustained PXIe-8379 payload measured with two D36 dual-input
+    // streams. Compare exact divisors, not the rounded MB/s selector keys.
+    private static let linkBudget=RollingRate.mb556.bytesPerSecond
+    private var pendingRates=[UUID:FleetPlan]()
+    private func availablePayload(_ plan:FleetPlan)->Double {
+        guard let controller=plan.members.first?.id.controller else {return 0}
+        var free=Self.linkBudget
+        for other in plans where other.id != plan.id && other.buffer==nil {
+            let done=running[other.id]?.finished ?? []
+            for member in other.members where member.id.controller==controller && !done.contains(member.id) {
+                // Reserve an increase immediately. A decrease frees capacity
+                // only after the old reader has actually stopped.
+                let next=pendingRates[other.id]?.members.first {$0.id==member.id}
+                free-=max(member.bytesPerSecond,next?.bytesPerSecond ?? 0)
+            }
+        }
+        return free
+    }
+    func streamRates(_ plan:FleetPlan,on id:FleetBinding?=nil)->[RollingRate] {
+        guard plan.buffer==nil else {return []}
+        let done=running[plan.id]?.finished ?? []
+        let live=plan.members.filter {!done.contains($0.id)}
+        let targets=live.filter {id==nil || plan.source != nil || $0.id==id}
+        guard !targets.isEmpty else {return []}
+        let devices=targets.compactMap {m in rows.first {$0.id==m.id}}
+        guard devices.count==targets.count else {return []}
+        let single=targets.allSatisfy {$0.liveInput != nil} && devices.allSatisfy(\.supportsSingleLive)
+        let rates=RollingRate.choices(paired:plan.source != nil,version:devices.map(\.version).min(),single:single)
+        var free=availablePayload(plan)
+        if let id,plan.source==nil {
+            for peer in live where peer.id != id {free-=peer.bytesPerSecond}
+        }
+        let inputs=targets.reduce(0) {$0+($1.liveInput==nil ? 2:1)}
+        return rates.filter {$0.samplesPerSecond*Double(inputs*2)<=free+0.001}
+    }
+    // A topology change can invalidate previously legal rates. Cap only
+    // the faster members, preserving slower independent settings.
+    private func fitStream(_ plan:inout FleetPlan) {
+        guard let demand=plan.liveBytesPerSecond else {return}
+        let free=availablePayload(plan)
+        guard demand>free+0.001 else {return}
+        let devices=rows.filter {row in plan.members.contains {$0.id==row.id}}
+        let rates=RollingRate.choices(paired:plan.source != nil,version:devices.map(\.version).min(),
+                                      single:plan.members.contains {$0.liveInput != nil})
+        for cap in rates.reversed() {
+            let total=plan.members.reduce(0.0) {sum,m in
+                sum+min(m.bytesPerSecond,cap.samplesPerSecond*(m.liveInput==nil ? 4:2))
+            }
+            guard total<=free+0.001 else {continue}
+            for i in plan.members.indices where plan.members[i].rate.samplesPerSecond>cap.samplesPerSecond {
+                plan.members[i].rate=cap
+                plan.members[i].windowMiB=max(plan.members[i].windowMiB,cap.minimumWindowMiB)
+            }
+            return
+        }
     }
     func edit(_ body:(inout FleetPlan)->Void) {
         let id=selected.id
@@ -552,6 +612,7 @@ final class DeskFleetConsole: ObservableObject {
                 for i in draft.members.indices {draft.members[i].rate=rate;draft.members[i].windowMiB=size}
             }
         }
+        fitStream(&draft)
         groups[i]=draft
         discovered=true
     }
@@ -659,6 +720,9 @@ final class DeskFleetConsole: ObservableObject {
                 if row.routeCapacity==0 {return L("Full-speed groups need the module-group driver.")}
                 return L("Reset and prepare {0} for this trigger and segment count.",m.id.label)
             }
+        }
+        if let demand=plan.liveBytesPerSecond,demand>availablePayload(plan)+0.001 {
+            return L("Reduce Live sample rates to fit the shared link.")
         }
         if !plan.routeAvailable(in:rows) {return L("This trigger route needs the module-group driver.")}
         return nil
@@ -819,7 +883,7 @@ final class DeskFleetConsole: ObservableObject {
     }
     func switchRate(_ rate:RollingRate,on id:FleetBinding?=nil,in plan:FleetPlan,desk:DeskModel) {
         guard selected==plan,plan.buffer==nil,let run=running[plan.id] as? DeskRateRun,
-              run.plan==plan,changingRate[plan.id]==nil,!keeping.contains(plan.id),
+              streamRates(plan,on:id).contains(rate),run.plan==plan,changingRate[plan.id]==nil,!keeping.contains(plan.id),
               desk.continuous==nil,!desk.liveSaving,!desk.sdStopping,
               id==nil || plan.source==nil || id==plan.source else {return}
         let finished=run.finished
@@ -845,9 +909,10 @@ final class DeskFleetConsole: ObservableObject {
         let previous=run.memories
         let peers=previous.filter {!pins.contains($0.key)}.mapValues {$0.progress.bytes}
         do {try run.change(draft,pins:pins)} catch {message=error.scopeDescription;return}
+        pendingRates[plan.id]=draft
         changingRate[plan.id]=pins
         Task {
-            defer {if running[plan.id]===run {changingRate[plan.id]=nil}}
+            defer {if running[plan.id]===run {pendingRates[plan.id]=nil;changingRate[plan.id]=nil}}
             var published=Set<FleetBinding>()
             while running[plan.id]===run {
                 let current=run.plan
@@ -901,6 +966,7 @@ final class DeskFleetConsole: ObservableObject {
             defer {
                 outputs?.finishRollingTransfer(pins,commit:false)
                 starting[plan.id]=nil
+                pendingRates[plan.id]=nil
                 changingRate[plan.id]=nil
                 running[plan.id]=nil
                 lastPages[plan.id]=nil

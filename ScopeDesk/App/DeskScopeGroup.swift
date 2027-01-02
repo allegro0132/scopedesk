@@ -324,7 +324,7 @@ final class DeskScopeGroup: ObservableObject {
         return true
     }
     func setStreamRate(_ rate:RollingRate,on id:FleetBinding?=nil,plan:FleetPlan,console:DeskFleetConsole,desk:DeskModel) {
-        guard plan==console.selected,plan.buffer==nil,!plan.members.isEmpty,
+        guard plan==console.selected,console.streamRates(plan,on:id).contains(rate),
               id==nil || plan.members.contains(where:{$0.id==id && (plan.source==nil || plan.source==id)}) else {return}
         let finished=console.running[plan.id]?.finished ?? []
         guard plan.members.allSatisfy({member in

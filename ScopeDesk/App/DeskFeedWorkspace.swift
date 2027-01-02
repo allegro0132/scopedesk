@@ -121,7 +121,8 @@ struct DeskFeedWorkspace:View {
                 let ids=plan.source==nil ? [id]:plan.members.map(\.id)
                 let versions=link.console.rows.filter {ids.contains($0.id)}.map(\.version)
                 guard versions.count==ids.count else {return}
-                let choices=RollingRate.choices(paired:plan.source != nil,version:versions.min(),single:memory.sampledInput != nil)
+                let choices=link.console.streamRates(plan,on:id)
+                guard !choices.isEmpty else {return}
                 guard let result=await analysis.setupOnce(memory:memory,rates:choices,shared:link.rollingGroup),!Task.isCancelled,
                       let rate=result.nextRate,link.console.running[plan.id]===run,
                       link.plan==plan,link.focus==id else {return}

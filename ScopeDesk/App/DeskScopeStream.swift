@@ -66,10 +66,7 @@ struct DeskStreamRate:View {
             let rate=selected.first ?? member.rate
             let proposed=zip(members,selected).contains {$0.rate != $1}
             let switching=state.console.changingRate[plan.id] != nil
-            let rows=state.console.rows.filter {row in members.contains {$0.id==row.id}}
-            let allSingle = !members.isEmpty && rows.count==members.count &&
-                members.allSatisfy {$0.liveInput != nil} && rows.allSatisfy(\.supportsSingleLive)
-            let rates=RollingRate.choices(paired:state.shared,version:rows.map(\.version).min(),single:allSingle)
+            let rates=state.console.streamRates(plan)
             HStack(spacing:8) {
                 if let held=state.stoppedHistory {
                     // The proposed clock can already differ from the clock
@@ -84,7 +81,7 @@ struct DeskStreamRate:View {
                 }
                 Menu {
                     Text(L("Sample rate"))
-                    if members.count>1,members.contains(where:{$0.liveInput != nil}) {
+                    if members.count>1 {
                         let total=members.reduce(0.0) {$0+$1.bytesPerSecond}
                         Text(L("Shared link · {0} MB/s requested",String(format:"%.1f",total/1e6)))
                     }

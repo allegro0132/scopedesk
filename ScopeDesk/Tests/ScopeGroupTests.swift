@@ -490,6 +490,7 @@ import SwiftUI
         try await replacement(list)
         try await geometry(list)
         await streamSelection(list)
+        await streamBudget()
         try await recordingSelection()
         try await stoppedFrames()
         try await frozenTriggers()
@@ -512,6 +513,46 @@ import SwiftUI
             try await groupReceipts(fixture)
         }
         print("Scope group: single, arbitrary ports, 16 lengths, independent rates, shared source reversal, phase guard, hot replacement, common timeline")
+    }
+
+    private static func streamBudget()async {
+        let devices=rows([2,3,4]).map { device in
+            var row=device
+            row.supportsSingleLive=true
+            return row
+        }
+        let panel=await console(devices)
+        let a=devices[0].id,b=devices[1].id,c=devices[2].id
+        func maxRate(_ expected:RollingRate,on id:FleetBinding?=nil) {
+            let rates=panel.streamRates(panel.selected,on:id)
+            precondition(rates.last==expected,"Expected \(expected), got \(rates)")
+        }
+        maxRate(.mb125)
+        panel.toggle(c)
+        maxRate(.mb278)
+        panel.edit {$0.timing = .sharedStart;$0.source=b}
+        maxRate(.mb278,on:b)
+        panel.edit {$0.timing = .independent}
+        panel.toggle(b)
+        maxRate(.mb556)
+        panel.edit {$0.members[0].liveInput=1}
+        maxRate(.singleD9)
+        panel.change(a,rate:.singleD9)
+        panel.toggle(b)
+        maxRate(.mb278)
+        precondition(panel.selected.members[0].rate == .singleD12 && panel.selected.members[1].rate == .mb80)
+        panel.change(b,rate:.mb20)
+        maxRate(.singleD10,on:a)
+        panel.edit {$0.members[1].liveInput=0}
+        maxRate(.mb556)
+        panel.change(a,rate:.singleD10)
+        maxRate(.mb80,on:b)
+        panel.edit {$0.members[0].liveInput=nil}
+        precondition(panel.selected.liveBytesPerSecond!<=RollingRate.mb556.bytesPerSecond)
+        var stale=panel.selected
+        stale.members[0].rate = .mb667
+        precondition(panel.reason(stale) != nil)
+        print("Live link: 1–3 cards, dual, mono, mixed, shared start, peer load, topology changes and stale plans passed")
     }
 
     private static func streamSelection(_ rows:[FleetDevice])async {
@@ -537,7 +578,7 @@ import SwiftUI
         scope.choose(.shared,console:panel,rolling:true)
         precondition(panel.selected.source==b && panel.selected.members.allSatisfy {$0.rate == .mb80 && $0.windowMiB==64})
         scope.toggle(a,console:panel,rolling:true)
-        precondition(panel.selected.timing == .independent && panel.selected.members.first?.rate == .mb667)
+        precondition(panel.selected.timing == .independent && panel.selected.members.first?.rate == .mb526)
         print("Rolling selection: second source, common window, listener edit refusal, rate fallback and independent restore passed")
     }
 
@@ -775,6 +816,8 @@ import SwiftUI
         let live=DeskScopeCapture(desk:owner,console:panel,scope:group,hardware:false,switchTrigger:{})
         group.inspect(ScopeInput(card:a,channel:0),console:panel)
         let original=live.identity,firstMemory=live.active!
+        panel.switchRate(.mb400,in:panel.selected,desk:owner)
+        precondition(panel.changingRate[gid]==nil && !firstMemory.stopRequested)
         let screenA=live.makeAnalysis()
         screenA.prepareHistory(.rolling(firstMemory,"A"))
         live.selectWindow(524288,memory:firstMemory,analysis:screenA)
@@ -1138,7 +1181,7 @@ import SwiftUI
         panel.toggle(id)
         precondition(scope.setSampling(nil,on:id,console:panel))
         panel.toggle(id)
-        precondition(panel.selected.members[0].liveInput==nil && panel.selected.members[0].rate == .mb667)
+        precondition(panel.selected.members[0].liveInput==nil && panel.selected.members[0].rate == .mb556)
         scope.changeStream(id,console:panel,rate:.mb80,window:32)
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
@@ -1180,7 +1223,7 @@ import SwiftUI
                 precondition(!row.supports(invalid,invalid.members[0]))
             }
             scope.changeStream(id,console:panel,rate:rate)
-            precondition(panel.selected.members.first?.rate==rate)
+            precondition(panel.selected.members.first?.rate==(rate == .singleD8 ? .singleD9:rate))
             let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20)!
             let profile=try FleetProfile(plan) {_ in preset}
             let draft=try profile.draft([row])
@@ -1298,7 +1341,7 @@ import SwiftUI
         }
         precondition(scope.setSampling(nil,on:id,console:panel))
         precondition(panel.selected.members.first?.liveInput==nil)
-        precondition(panel.selected.members.first?.rate == .mb667)
+        precondition(panel.selected.members.first?.rate == .mb556)
         print("Single-input Live: 20, 208.33, 250, 277.78 and 312.5 MS/s, both physical channels, trigger phases 0...3, frozen history, RAM, group and .scope round trips passed")
     }
 
@@ -1558,7 +1601,7 @@ import SwiftUI
         let scope=DeskScopeGroup()
         scope.reconcile(panel)
         let link=ScopeLiveLink(scope:scope,console:panel,rolling:true,running:false,scene:{nil})
-        for rate in [RollingRate.mb588,.mb200] {
+        for rate in [RollingRate.mb556,.mb200] {
             panel.change(card,rate:rate,window:16)
             panel.start()
             try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
@@ -1585,7 +1628,7 @@ import SwiftUI
                 precondition(analysis.page.metrics[name] != nil && panel.records.isEmpty && panel.unsaved==0)
             }
         }
-        print("Frozen software trigger: both inputs at divisors 17 and 50, exact frame and trigger restored")
+        print("Frozen software trigger: both inputs at divisors 18 and 50, exact frame and trigger restored")
     }
 
     private static func stoppedFrames()async throws {
