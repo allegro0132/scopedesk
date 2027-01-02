@@ -500,6 +500,7 @@ import SwiftUI
         try ramAndWriter()
         try await sharedLivePages()
         try await sharedLiveGates()
+        try await sharedLiveLevels()
         try await rollingBands(a)
         try await singleStreams(a)
         cursorBoundaries(a)
@@ -1378,6 +1379,65 @@ import SwiftUI
         precondition(desk.analysisSamples==n && desk.page.sharedPeers?.common?.endSample==UInt64(n*15))
         precondition(desk.page.sharedPeers?.stats[ScopeInput(card:ids[1],channel:1)]?.mean == -115)
         print("Shared Live: 14 coherent P2/P3 pages at 20 MS/s, writer contention, wrap, stale jobs, focus reversal, ring replacement and hold/resume")
+    }
+
+    private static func sharedLiveLevels()async throws {
+        let devices=rows([2,3]),panel=await console(devices),scope=DeskScopeGroup()
+        let a=devices[0].id,b=devices[1].id,n=65536
+        scope.reconcile(panel)
+        scope.changeStream(a,console:panel,rate:.mb80,window:16)
+        scope.choose(.shared,console:panel,rolling:true)
+        let link=ScopeLiveLink(scope:scope,console:panel,rolling:true,running:true,scene:{nil})
+        precondition(link.focus==a && link.inputs.count==4)
+        let desk=DeskModel(),key=ScopeInput(card:b,channel:0)
+        let source=try RollingMemory(rate:.mb80,capacityMiB:16)
+        var listener=try RollingMemory(rate:.mb80,capacityMiB:16)
+        let feed=DeskFeed.rolling(source,"A")
+        desk.prepareHistory(feed)
+        var seq=0
+        func push(_ low:Int16,_ high:Int16)async throws->Lane {
+            // Both cards see the same two rails. The outer extrema move
+            // across a 6/8 units-per-division boundary on successive pages.
+            var data=Data(count:4*n)
+            data.withUnsafeMutableBytes {buf in
+                let words=buf.bindMemory(to:Int16.self)
+                for i in 0..<n {
+                    words[2*i]=(i%2==0 ? low:high)<<6
+                    words[2*i+1]=0
+                }
+            }
+            seq+=1
+            for ring in [source,listener] {
+                try ring.append(data,tail:Data(),at:UInt64(data.count*(seq-1)),frames:seq,highWater:1,us:UInt64(seq)) {true}
+            }
+            let group=DeskFeed.Group(memories:[source,listener],members:panel.selected.ordered,focus:a)
+            let next=try await desk.updateFeed(feed,samples:n,estimate:false,after:nil,group:group)
+            guard let peers=desk.page.sharedPeers,let line=peers.lines[key] else {fatalError("Missing shared levels")}
+            precondition(next?.common?.endSample==UInt64(seq*n))
+            precondition(line.limits==Double(low)...Double(high))
+            precondition(peers.stats[key]?.mean==(Double(low)+Double(high))/2)
+            let view=ScopePresentation(link:link,peers:peers,ready:true)
+            return view.lanes(Lane.make(desk),desk:desk).first {$0.physical==key}!
+        }
+        let first=try await push(-5,5)
+        precondition(first.center==0 && first.division==6)
+        for bounds:(Int16,Int16) in [(-5,6),(-6,5),(-4,5),(-5,6)] {
+            let now=try await push(bounds.0,bounds.1)
+            precondition(now.center==first.center && now.division==first.division)
+        }
+        let jump=try await push(-5,35)
+        precondition(jump.center==15 && jump.division>first.division)
+        desk.resetVertical(key.short)
+        let reset=try await push(-5,5)
+        precondition(reset.center==0 && reset.division==first.division)
+        _=try await push(-5,35)
+        let replacement=try RollingMemory(rate:.mb80,capacityMiB:16)
+        // Replace only the listener, with the same endpoint and progress.
+        try replacement.append(Data(count:4*n*seq),tail:Data(),at:0,frames:seq,highWater:1,us:UInt64(seq)) {true}
+        listener=replacement
+        let fresh=try await push(-5,5)
+        precondition(fresh.center==0 && fresh.division==first.division)
+        print("Shared Live: noise at a division boundary, raw extrema and means, large step, vertical reset and listener replacement passed")
     }
 
     private static func sharedLiveGates()async throws {

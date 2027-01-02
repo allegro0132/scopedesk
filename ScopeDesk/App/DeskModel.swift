@@ -395,15 +395,36 @@ final class DeskModel: ObservableObject {
 
     // A preview may contain only one plateau. Use both rails from common
     // history and ignore small changes in the noise extrema between frames.
+    private func updateLiveLevel(_ name:String,_ levels:ClosedRange<Double>) {
+        if let prior=liveLevels[name] {
+            let margin=(prior.upperBound-prior.lowerBound)*0.15
+            if levels.lowerBound>=prior.lowerBound-margin && levels.upperBound<=prior.upperBound+margin {return}
+            if let style=vertical[name],style.baseDivision != nil || style.gain != 1 {return}
+        }
+        liveLevels[name]=levels
+    }
+
+    #if PXIE_NATIVE_DESK && os(macOS)
+    private func updateSharedLevels(_ next:ScopePeers?,after previous:ScopePeers?) {
+        // Retain only the display scale, never an old envelope or reading.
+        // A hot switch can replace a listener without changing its port.
+        if let previous {
+            let sameRings=previous.stamps.map(\.memory)==next?.stamps.map(\.memory)
+            for (key,line) in previous.lines where !sameRings || next?.lines[key]?.millivolts != line.millivolts {
+                liveLevels[key.short]=nil
+            }
+        }
+        guard let next else {return}
+        for (key,line) in next.lines {
+            if let range=line.limits {updateLiveLevel(key.short,range)}
+        }
+    }
+    #endif
+
     private func updateLiveLevels(_ overview:DeskFeed.History) {
         for name in frame.channels {
             guard let levels=overview.levels(name) else {continue}
-            if let prior=liveLevels[name] {
-                let margin=(prior.upperBound-prior.lowerBound)*0.15
-                if levels.lowerBound>=prior.lowerBound-margin && levels.upperBound<=prior.upperBound+margin {continue}
-                if let style=vertical[name],style.baseDivision != nil || style.gain != 1 {continue}
-            }
-            liveLevels[name]=levels
+            updateLiveLevel(name,levels)
         }
         guard let seed=initialTrigger else {return}
         initialTrigger=nil
@@ -1668,7 +1689,10 @@ final class DeskModel: ObservableObject {
         }
         inputs = []
         feedScales = scales
+        let channelsChanged=previous.frame.channels != next.frame.channels || previous.frame.unit != next.frame.unit
+        if channelsChanged {liveLevels.removeAll()}
         #if PXIE_NATIVE_DESK && os(macOS)
+        updateSharedLevels(next.sharedPeers,after:previous.sharedPeers)
         if let grid=next.sharedPeers?.grid {liveGrid=(next.id,grid)}
         #endif
         page = next
@@ -1704,11 +1728,10 @@ final class DeskModel: ObservableObject {
         if !frame.channels.contains(formula.primary) { formula.primary = frame.channels[0] }
         if !frame.channels.contains(formula.secondary) { formula.secondary = frame.channels.last ?? formula.primary }
         if next.math == nil { exportMath = false }
-        if previous.frame.channels != frame.channels || previous.frame.unit != frame.unit {
+        if channelsChanged {
             lastSetup = nil
             vertical = [:]
             hidden = []
-            liveLevels.removeAll()
             memoryOverview=nil
             initialTrigger=nil
             if hits == nil, let m = page.metrics[triggerChannel] {

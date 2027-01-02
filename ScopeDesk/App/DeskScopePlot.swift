@@ -355,7 +355,7 @@ extension ScopeSampler {
                 center=0;division=span/Double(divisions)
             } else if let own {
                 center=own.center;division=own.division*Double(own.divisions)/Double(divisions)
-            } else if let limits=line?.limits {
+            } else if let line,let limits=(peers.common == nil ? nil:desk.liveLevels[key.short]) ?? line.limits {
                 center=desk.stacked ? (limits.lowerBound+limits.upperBound)*0.5:0
                 let span=desk.stacked ? limits.upperBound-limits.lowerBound:
                     2*max(abs(limits.lowerBound),abs(limits.upperBound))
@@ -465,6 +465,7 @@ struct DeskPhysicalChannels:View {
         Button(L("Reset vertical scale")) {
             link.scope.layout.gain[key]=nil;link.scope.layout.offset[key]=nil
             if let local=group.localName(key,desk) {desk.resetVertical(local)}
+            else if group.peers.common != nil {desk.resetVertical(key.short)}
         }
     }
     private func channel(_ key:ScopeInput,compact:Bool=false)->some View {
