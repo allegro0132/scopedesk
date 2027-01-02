@@ -1247,6 +1247,28 @@ import SwiftUI
         defer {task.cancel()}
         try await FleetDesktopTests.awaitState {frozen.historyTrace?.span==n}
         precondition(frozen.analysisSamples==n && frozen.horizontalView.bounds.count==n)
+        let key=ScopeInput(card:id,channel:0)
+        let link=ScopeLiveLink(scope:scope,console:panel,rolling:true,running:false,scene:{nil})
+        let view=ScopePresentation(link:link,peers:ScopePeers(),ready:true)
+        func lane()->Lane {
+            let lanes=view.lanes(Lane.make(frozen),desk:frozen)
+            precondition(lanes.count==1 && lanes[0].physical==key)
+            return lanes[0]
+        }
+        scope.layout.offset[key] = -0.15
+        scope.layout.gain[key]=0.5
+        frozen.stacked=false
+        precondition(abs(lane().y(0)-0.65)<1e-9)
+        frozen.stacked=true
+        let centered=lane()
+        precondition(centered.y(centered.center)==0.5 && centered.height==1)
+        scope.layout[offset:key,solo:true]=0.1
+        precondition(abs(lane().y(centered.center)-0.4)<1e-9)
+        view.centerSoloTrack(frozen)
+        precondition(lane().y(lane().center)==0.5 && scope.layout.gain[key]==0.5)
+        frozen.stacked=false
+        precondition(abs(lane().y(0)-0.65)<1e-9)
+        print("Solo CH0: overlay offset, stacked center, manual position and recenter passed")
         print("Sealed CH0: 4194304 analysis points preserved across STOP with an 8192-point preview")
     }
     private static func singleStreams(_ id:FleetBinding)async throws {
@@ -1588,6 +1610,16 @@ import SwiftUI
         }
         let jump=try await push(-5,35)
         precondition(jump.center==15 && jump.division>first.division)
+        // Soloing a remote trace must center its two rails without
+        // modifying the previously arranged multi-track layout.
+        scope.layout.offset[key] = -0.15
+        scope.layout.solo(key,among:link.inputs)
+        let solo=try await push(-5,35)
+        precondition(abs((solo.y(-5)+solo.y(35))/2-0.5)<1e-9)
+        scope.layout.hidden.removeAll()
+        let restored=try await push(-5,35)
+        precondition(abs(restored.shift+0.3)<1e-9)
+        scope.layout.offset[key]=nil
         desk.resetVertical(key.short)
         let reset=try await push(-5,5)
         precondition(reset.center==0 && reset.division==first.division)

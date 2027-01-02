@@ -84,6 +84,16 @@ struct ScopeLayout:Equatable,Sendable {
     var gain=[ScopeInput:Double]()
     var probe10=Set<ScopeInput>()
     var offset=[ScopeInput:Double]()
+    // Overlay and multi-track offsets are relative to a different plot.
+    // A single stacked trace starts centered and remembers its own edits.
+    private var soloOffset=[ScopeInput:Double]()
+    subscript(offset key:ScopeInput,solo solo:Bool)->Double? {
+        get {solo ? soloOffset[key]:offset[key]}
+        set {
+            if solo {soloOffset[key]=newValue}
+            else {offset[key]=newValue}
+        }
+    }
     var camera=ScopeCamera()
     func shown(_ all:[ScopeInput])->[ScopeInput] {
         let ordered=order.filter {all.contains($0)}+all.filter {!order.contains($0)}

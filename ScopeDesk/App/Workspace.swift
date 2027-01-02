@@ -654,7 +654,12 @@ struct DeskWorkspace: View {
             #endif
             Spacer(minLength:0)
             if desk.plot == .time {
-                Button {desk.autoScale()} label: {
+                Button {
+                    #if PXIE_NATIVE_DESK && os(macOS)
+                    live?.centerSoloTrack(desk)
+                    #endif
+                    desk.autoScale()
+                } label: {
                     ViewThatFits(in: .horizontal) {
                         Label(L("AutoScale"), systemImage: "scope").fixedSize()
                         Image(systemName: "scope")

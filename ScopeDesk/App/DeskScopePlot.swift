@@ -44,7 +44,7 @@ extension ScopeInput {
     var rollingGroup:[RollingMemory] {sharedReader?.memories ?? []}
     var layout:ScopeLayout {scope.layout}
     var shown:[ScopeInput] {layout.shown(inputs)}
-
+    func soloTrack(_ desk:DeskModel)->Bool {desk.stacked && shown.count==1}
     func select(_ key:ScopeInput,_ desk:DeskModel) {
         if desk.serial>1,key.card==focus,desk.frame.channels.count==1,
            desk.frame.metadata.details["sampledInput"]==String(key.channel) {
@@ -353,6 +353,13 @@ extension ScopeSampler {
     }
     func factor(_ key:ScopeInput)->Double {link.layout.probe10.contains(key) ? 10:1}
 
+    func centerSoloTrack(_ desk:DeskModel) {
+        guard link.soloTrack(desk),let key=link.shown.first else {return}
+        link.scope.layout[offset:key,solo:true]=nil
+        link.scope.channelStyles[key]=nil
+        if let name=localName(key,desk) {desk.resetVertical(name)}
+    }
+
     func lanes(_ native:[Lane],desk:DeskModel)->[Lane] {
         let visible=link.shown
         var extra=native.filter {!desk.frame.channels.contains($0.name)}
@@ -384,7 +391,7 @@ extension ScopeSampler {
             let style=remote?.style
             let base=style?.baseDivision.map {$0*Double(remote?.divisions ?? divisions)/Double(divisions)}
             let gain=link.layout.gain[key] ?? 1
-            let offset=link.layout.offset[key] ?? 0
+            let offset=link.layout[offset:key,solo:desk.stacked && visible.count==1] ?? 0
             // index is dereferenced only for local lanes, never for peers.
             let channel=local.flatMap {desk.page.index($0)}
             guard let index=own?.index ?? (local==nil ? native.first?.index:channel) else {continue}
@@ -492,7 +499,7 @@ struct DeskPhysicalChannels:View {
         Button(L("Channel settings")) {adjusting=key}
         Button(L("Reset vertical scale")) {
             link.scope.channelStyles[key]=nil
-            link.scope.layout.gain[key]=nil;link.scope.layout.offset[key]=nil
+            link.scope.layout.gain[key]=nil;link.scope.layout[offset:key,solo:link.soloTrack(desk)]=nil
             if let local=group.localName(key,desk) {desk.resetVertical(local)}
             else if group.peers.common != nil {desk.resetVertical(key.short)}
         }
@@ -537,7 +544,8 @@ struct DeskPhysicalChannels:View {
             }
             HStack {
                 Text(L("Position"))
-                Slider(value:Binding(get:{link.layout.offset[key] ?? 0},set:{link.scope.layout.offset[key]=$0}),in:-0.48...0.48)
+                Slider(value:Binding(get:{link.layout[offset:key,solo:link.soloTrack(desk)] ?? 0},
+                    set:{link.scope.layout[offset:key,solo:link.soloTrack(desk)]=$0}),in:-0.48...0.48)
             }
             Picker(L("Probe"),selection:Binding(get:{link.layout.probe10.contains(key)},set:{
                 if $0 != link.layout.probe10.contains(key) {probe(key)}
