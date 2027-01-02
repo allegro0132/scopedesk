@@ -836,8 +836,19 @@ import SwiftUI
         let screenA=live.makeAnalysis()
         screenA.prepareHistory(.rolling(firstMemory,"A"))
         live.selectWindow(524288,memory:firstMemory,analysis:screenA)
-        group.inspect(ScopeInput(card:b,channel:0),console:panel)
+        let pickA=ScopeInput(card:a,channel:0),pickB=ScopeInput(card:b,channel:0)
+        group.selectLive(pickB,console:panel)
+        let cancelled=(panel.running[gid] as? DeskRateRun)?.focusTask
+        group.selectLive(pickA,console:panel)
+        await cancelled?.value
+        precondition(live.identity==original)
+        group.selectLive(pickB,console:panel)
+        precondition(live.identity==original)
+        await (panel.running[gid] as? DeskRateRun)?.focusTask?.value
         let screenB=live.makeAnalysis(),secondMemory=live.active!
+        precondition(screenB.serial>1 && screenB.livePort==b.port && screenB.analysisSamples==524288)
+        precondition(screenB.openingPeers?.lines[pickA] != nil && !firstMemory.stopRequested)
+        print("Live focus: cancelled stale switch, decoded target and peer lines ready before handoff")
         precondition(live.identity != original && secondMemory !== firstMemory)
         screenB.prepareHistory(.rolling(secondMemory,"B"))
         precondition(screenB.liveWindowSamples(capacityBytes:1<<20)==262144)

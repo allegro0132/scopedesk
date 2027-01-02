@@ -55,7 +55,13 @@ extension Chassis {
                 if check == .unconfirmed {return row(.fault,FleetNative.failure(p) ?? "ADC restore unconfirmed")}
                 return row(.unavailable,"ADC check in progress")
             }
-            if let fault=FleetNative.failure(p) {return row(.fault,fault)}
+            if let fault=FleetNative.failure(p) {
+                if fault=="RollingFailure = 16",p["RollingStage"]==3,p["RollingErrorAt"]==0x201a0,
+                   p["RollingFrames"]==0,let state=p["RollingErrorValue"] {
+                    return row(.fault,L("Live stopped before the first frame. Acquisition state {0} (RollingFailure 16).",state))
+                }
+                return row(.fault,fault)
+            }
             if p["ConfigStatus"]==1,p["FPGAProbe"]==1,p["FPGASignature"]==0,p["TopazStage"]==nil,
                !["Recheck","StartStage","AlignStage","SurveyFailure","CalReady","AnalogReady","RollingRound"]
                 .contains(where:{p[$0] != nil}) {

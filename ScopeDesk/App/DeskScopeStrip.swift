@@ -173,7 +173,14 @@ struct DeskScopeStrip:View {
                 Text(mode == .independent ? L("Adjust"):L("Source module"))
                     .font(.caption).foregroundStyle(DeskColor.muted)
                 Picker(mode == .independent ? L("Adjust"):L("Source module"),selection:Binding(get:{chosen},set:{
-                    scope.selectFocus($0,console:console)
+                    if rolling,console.running[plan.id] != nil {
+                        let port=$0
+                        let inputs=scope.activeInputs(plan,rolling:true).filter {$0.card==port}
+                        let channel=scope.analysisInput(plan,rolling:true)?.channel
+                        if let input=inputs.first(where:{$0.channel==channel}) ?? inputs.first {
+                            scope.selectLive(input,console:console)
+                        }
+                    } else {scope.selectFocus($0,console:console)}
                 })) {
                     ForEach(plan.members) {member in Text(verbatim:member.id.label).tag(member.id)}
                 }.labelsHidden().frame(width:76)

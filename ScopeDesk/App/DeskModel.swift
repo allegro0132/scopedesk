@@ -2937,6 +2937,7 @@ final class DeskModel: ObservableObject {
     // Labels on the analysis model refer to the selected physical input.
     // The raw archive names remain untouched.
     var liveGrid:(page:UUID,axis:ScopeGrid)?
+    var openingPeers:ScopePeers?
     func liveProbes(_ factors:[Int]) {
         guard factors.count==frame.channels.count,liveProbeFactors != factors,
               factors.count==2 || (factors.count==1 && frame.metadata.details["sampledInput"] != nil) else {return}

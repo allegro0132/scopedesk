@@ -106,6 +106,82 @@ struct DeskStreamRate:View {
     }
 }
 
+extension DeskScopeGroup {
+    // Keep the old panel live until the new pin owns a decoded first page.
+    // Never retag the old model: equal clocks can have identical channel names.
+    func selectLive(_ input:ScopeInput,console:DeskFleetConsole,view:ScopeTransfer?=nil) {
+        let plan=console.selected
+        let prior=analysisInput(plan,rolling:true)
+        guard let run=console.running[plan.id] as? DeskRateRun else {
+            transfer=view
+            inspect(input,console:console)
+            return
+        }
+        run.focusTask?.cancel()
+        run.opening=nil
+        guard prior?.card != input.card else {inspect(input,console:console);return}
+        let rings=run.memories
+        guard let memory=rings[input.card],memory.activeInputs.contains(input.channel),
+              console.changingRate[plan.id]==nil else {return}
+        let ordered=plan.ordered
+        let shared=plan.timing == .sharedStart
+        let group=shared ? DeskFeed.Group(memories:ordered.compactMap {rings[$0.id]},members:ordered,focus:input.card):nil
+        guard group?.matches(memory) != false else {return}
+        let requested=run.requestedSamples
+        run.focusTask=Task { [weak self,weak run,weak console] in
+            guard let self,let run,let console else {return}
+            let model=DeskModel(liveSamples:requested ?? 65536)
+            model.livePort=input.card.port
+            let feed=DeskFeed.rolling(memory,shared && input.card != plan.source ? "B":"A")
+            model.prepareHistory(feed)
+            let count=model.liveWindowSamples(capacityBytes:memory.capacity,bytesPerSample:memory.bytesPerSample)
+            for _ in 0..<12 {
+                guard !Task.isCancelled,console.selected==plan,console.running[plan.id]===run else {return}
+                let n=min(count,262144,memory.progress.samples)
+                if n>0,!memory.previewBacklogged,
+                   (try? await model.updateFeed(feed,samples:n,estimate:true,after:nil,group:group)) != nil {
+                    model.setAnalysisWindow(count,memory:memory,remember:false)
+                    if count>n && memory.progress.samples>=count {
+                        await model.refreshHistory(memory,group:group)
+                    }
+                    if !shared {
+                        let traces=plan.members.compactMap {member -> ScopeTrace? in
+                            guard let ring=rings[member.id] else {return nil}
+                            let p=ring.progress
+                            return p.samples>0 ? .stream(member,ring,p):nil
+                        }
+                        if let trace=traces.first(where:{$0.card==input.card}),
+                           let grid=ScopeGrid(model,trace:trace,shared:false) {
+                            let others=ScopeScene(traces:traces.filter {$0.card != input.card},
+                                timing:L("Independent · newest sample per module"))
+                            let sampler=ScopeSampler()
+                            let gate=model.gateRange
+                            let span=ScopeSpan(lower:grid.time(gate.lowerBound),upper:grid.time(gate.upperBound))
+                            if let lines=try? await sampler.read(others,window:grid.display) {
+                                let stats=(try? await sampler.metrics(others,gate:span)) ?? [:]
+                                model.openingPeers=ScopePeers(grid:grid,lines:lines,timing:others.timing,
+                                    stats:stats,frame:model.page.id,window:grid.display)
+                            }
+                        }
+                    }
+                    break
+                }
+                try? await Task.sleep(nanoseconds:16_000_000)
+            }
+            guard !Task.isCancelled,console.selected==plan,console.running[plan.id]===run,
+                  console.changingRate[plan.id]==nil,run.requestedSamples==requested,
+                  analysisInput(plan,rolling:true)==prior else {return}
+            let current=run.memories
+            guard rings.allSatisfy({current[$0.key]===$0.value}) else {return}
+            guard model.serial>1 else {issue=L("Waiting for samples…");return}
+            run.opening=(memory,model)
+            transfer=view
+            issue=nil
+            inspect(input,console:console)
+        }
+    }
+}
+
 /// Acquisition state for the ordinary Live page. A group changes the set
 /// of RAM readers and the inspector, never the choice of scope workspace.
 @MainActor struct DeskScopeCapture {
@@ -150,7 +226,11 @@ struct DeskStreamRate:View {
     }
     private var rollingRun:DeskRateRun? {hardware ? nil:console.running[plan.id] as? DeskRateRun}
     func makeAnalysis()->DeskModel {
-        DeskModel(liveSamples:rollingRun?.requestedSamples ?? 65536)
+        if let run=rollingRun,let opening=run.opening,active===opening.memory {
+            run.opening=nil
+            return opening.model
+        }
+        return DeskModel(liveSamples:rollingRun?.requestedSamples ?? 65536)
     }
     func selectWindow(_ n:Int,memory:RollingMemory,analysis:DeskModel) {
         guard active===memory else {return}

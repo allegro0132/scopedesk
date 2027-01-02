@@ -378,7 +378,8 @@ struct DeskLiveStage:View {
     private var projection:ScopePresentation? {
         #if PXIE_NATIVE_DESK && os(macOS)
         if let link,!analysis.hasDDC,analysis.pcmBus==nil {
-            let displayed=analysis.page.displayPeers(peers,shared:link.plan.timing == .sharedStart)
+            let first=peers.frame==nil ? analysis.openingPeers:nil
+            let displayed=analysis.page.displayPeers(first ?? peers,shared:link.plan.timing == .sharedStart)
             return ScopePresentation(link:link,peers:displayed,ready:ready)
         }
         #endif
@@ -501,6 +502,7 @@ struct DeskLiveStage:View {
                             analysis.liveGrid=grid.map {(primary,$0)}
                             peers=ScopePeers(grid:grid,lines:samples,timing:scene.timing,warning:scene.warning,
                                 stats:stats,frame:primary,stamps:stamps,window:window)
+                            analysis.openingPeers=nil
                             gate=search
                         }
                     }

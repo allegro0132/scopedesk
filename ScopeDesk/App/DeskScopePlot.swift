@@ -47,10 +47,16 @@ extension ScopeInput {
         } else if desk.serial>1,key.card==focus,desk.frame.channels.count==2,desk.frame.channels.indices.contains(key.channel) {
             desk.selectInput(desk.frame.channels[key.channel])
         }
+        var view:ScopeTransfer?
         if key.card != focus,desk.serial>1,let saved=desk.liveGrid,saved.page==desk.page.id {
-            scope.transfer=ScopeTransfer(from:desk,grid:saved.axis,plan:plan,to:key,rolling:rolling)
+            view=ScopeTransfer(from:desk,grid:saved.axis,plan:plan,to:key,rolling:rolling)
         }
-        scope.inspect(key,console:console)
+        if rolling,running {
+            scope.selectLive(key,console:console,view:view)
+        } else {
+            if let view {scope.transfer=view}
+            scope.inspect(key,console:console)
+        }
     }
     func toggle(_ key:ScopeInput,_ desk:DeskModel) {
         scope.layout.toggle(key,among:inputs)

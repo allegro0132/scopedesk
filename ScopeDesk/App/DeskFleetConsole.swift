@@ -30,6 +30,8 @@ final class DeskRateRun:FleetPreview,@unchecked Sendable {
     // Focus changes rebuild the analysis model. Keep the requested point
     // count with this run, independent of any member's current capacity.
     @MainActor var requestedSamples:Int?
+    @MainActor var focusTask:Task<Void,Never>?
+    @MainActor var opening:(memory:RollingMemory,model:DeskModel)?
 
     typealias Make = @Sendable (FleetPlan)throws->any FleetPreview
     private let make:Make
