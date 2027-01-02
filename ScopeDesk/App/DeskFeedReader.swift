@@ -45,7 +45,14 @@ struct DeskFeedReader {
         let request=query
         if request.held && analysis.serial>1 {return}
         analysis.prepareHistory(source,wiring:wiring)
-        let initialSpan=selectedSamples ?? source.liveInitialSpan ?? request.samples
+        let initialSpan:Int
+        if case .rolling(let memory,_)=source {
+            // A newly focused reader may already have a full ring. Do not
+            // show the capacity-derived default before the selected window.
+            let preferred=min(262144,analysis.liveWindowSamples(capacityBytes:memory.capacity,bytesPerSample:memory.bytesPerSample))
+            let startup=DeskFeed.initialSpan(capacityBytes:memory.capacity)
+            initialSpan=memory.progress.retained >= preferred*memory.bytesPerSample ? preferred : min(startup,preferred)
+        } else {initialSpan=selectedSamples ?? source.liveInitialSpan ?? request.samples}
         var position:UInt64?
         // Resuming the same ring keeps its analysis window. A replacement
         // ring was reset by prepareHistory and must deliver a first page.

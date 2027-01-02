@@ -929,8 +929,13 @@ struct TimePlot: View {
             #if os(iOS)
             ScrollView(.horizontal,showsIndicators:false) {readout(selected,lanes).fixedSize()}
                 .frame(height:34).scrollBounceBehavior(.basedOnSize,axes:.horizontal)
+            #elseif PXIE_NATIVE_DESK && os(macOS)
+            if lanes.contains(where:{$0.physical != nil}) {
+                ScrollView(.horizontal,showsIndicators:false) {readout(selected,lanes).fixedSize()}
+                    .frame(height:34)
+            } else {readout(selected,lanes)}
             #else
-            readout(selected, lanes)
+            readout(selected,lanes)
             #endif
             Overview(desk: desk, lanes: native).frame(height: 38).padding(.horizontal, 15).padding(.bottom, 12)
         }
@@ -1216,13 +1221,21 @@ struct TimePlot: View {
     }
 
     private func readout(_ i: Int?, _ lanes: [Lane]) -> some View {
-        let readings = lanes.count > 4 ? lanes.filter { $0.name == desk.primary || $0.name == desk.secondary } : lanes
+        #if PXIE_NATIVE_DESK && os(macOS)
+        let slots=lanes.contains {$0.physical != nil}
+        #else
+        let slots=false
+        #endif
+        // The grouped strip scrolls as a whole. Keep one slot per physical
+        // input, even when its units, precision or missing-value label change.
+        let readings = !slots && lanes.count > 4 ? lanes.filter { $0.name == desk.primary || $0.name == desk.secondary } : lanes
         return HStack(spacing: 15) {
             if let i {
                 if let lane = lanes.first(where: { $0.name == desk.primary }) {
                     Text(desk.divisionLabel(lane)).foregroundStyle(lane.color)
+                        .frame(width:slots ? 100:nil,alignment:.leading)
                 }
-                Text(desk.xValue(i))
+                Text(desk.xValue(i)).frame(width:slots ? 105:nil,alignment:.leading)
                 if let width = desk.frame.peakWidth, desk.primary != "M", let index = desk.page.index(desk.primary) {
                     let first = i / width * width
                     let pair = index.extrema(first..<min(first + width, index.samples.count))
@@ -1234,6 +1247,7 @@ struct TimePlot: View {
                 } else {
                     ForEach(readings, id: \.name) { lane in
                         Text(title(lane) + " " + reading(lane,i))
+                            .frame(width:slots ? 202:nil,alignment:.leading)
                             .foregroundStyle(lane.color)
                     }
                 }
@@ -1255,6 +1269,7 @@ struct TimePlot: View {
             } else {
                 let steps=Int((Double(desk.viewport.range.count-1)/desk.pendingTimeScale).rounded())
                 Text(steps==0 ? L("Single point") : desk.duration(steps, per: 10) + "/div")
+                    .frame(width:slots ? 110:nil,alignment:.leading)
                 if desk.bufferSpan != nil {
                     ViewThatFits(in:.horizontal) {
                         Text(L("Nominal 400 ps · {0} points",desk.viewport.range.count)).fixedSize()
@@ -1266,6 +1281,7 @@ struct TimePlot: View {
                 }
                 ForEach(readings, id: \.name) { lane in
                     Text(title(lane) + " " + reading(lane,nil))
+                        .frame(width:slots ? 146:nil,alignment:.leading)
                         .foregroundStyle(lane.color)
                 }
             }

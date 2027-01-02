@@ -770,6 +770,27 @@ import SwiftUI
             (panel.running[gid]?.memories[b]?.progress.retained ?? 0)>0 &&
             (panel.running[gid]?.memories[a]?.progress.retained ?? 0)>0
         }
+        // DeskLivePanel is recreated on every change of analysis card.
+        // Keep only the preferred point count across those identities.
+        let live=DeskScopeCapture(desk:owner,console:panel,scope:group,hardware:false,switchTrigger:{})
+        group.inspect(ScopeInput(card:a,channel:0),console:panel)
+        let original=live.identity,firstMemory=live.active!
+        let screenA=live.makeAnalysis()
+        screenA.prepareHistory(.rolling(firstMemory,"A"))
+        live.selectWindow(524288,memory:firstMemory,analysis:screenA)
+        group.inspect(ScopeInput(card:b,channel:0),console:panel)
+        let screenB=live.makeAnalysis(),secondMemory=live.active!
+        precondition(live.identity != original && secondMemory !== firstMemory)
+        screenB.prepareHistory(.rolling(secondMemory,"B"))
+        precondition(screenB.liveWindowSamples(capacityBytes:1<<20)==262144)
+        precondition(screenB.liveWindowSamples(capacityBytes:secondMemory.capacity)==524288)
+        live.selectWindow(8192,memory:firstMemory,analysis:screenA)
+        precondition(live.makeAnalysis().liveWindowSamples(capacityBytes:secondMemory.capacity)==524288)
+        live.selectWindow(8192,memory:secondMemory,analysis:screenB)
+        group.inspect(ScopeInput(card:a,channel:0),console:panel)
+        precondition(live.makeAnalysis().liveWindowSamples(capacityBytes:firstMemory.capacity)==8192)
+        if let focus {group.select(focus,console:panel)}
+        print("Live analysis: P2 → P3 → P2, preferred points, capacity clamp and stale menu passed")
         owner.startSquare("B")
         for id in [a,b] {
             let other=id==a ? b:a

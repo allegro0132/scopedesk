@@ -153,6 +153,15 @@ struct DeskStreamRate:View {
         guard let key=capture?.id ?? frozen?.id,let history=stoppedHistory else {return}
         scope.reviewedWindow=(key,history.secondsBehind(range),range.count)
     }
+    private var rollingRun:DeskRateRun? {hardware ? nil:console.running[plan.id] as? DeskRateRun}
+    func makeAnalysis()->DeskModel {
+        DeskModel(liveSamples:rollingRun?.requestedSamples ?? 65536)
+    }
+    func selectWindow(_ n:Int,memory:RollingMemory,analysis:DeskModel) {
+        guard active===memory else {return}
+        analysis.setAnalysisWindow(n,memory:memory)
+        if analysis.analysisSamples==n {rollingRun?.requestedSamples=n}
+    }
     var active:RollingMemory? {current.flatMap {console.running[plan.id]?.memories[$0]}}
     var recording:SD200LiveRecording? {
         guard let item=capture,case .live(let data)=item.capture else {return nil}

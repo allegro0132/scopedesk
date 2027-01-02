@@ -27,6 +27,10 @@ extension FleetPreview {
 // Never reinterpret a running ring: clock, sample order, calibration and
 // timestamps are immutable for the lifetime of a recording.
 final class DeskRateRun:FleetPreview,@unchecked Sendable {
+    // Focus changes rebuild the analysis model. Keep the requested point
+    // count with this run, independent of any member's current capacity.
+    @MainActor var requestedSamples:Int?
+
     typealias Make = @Sendable (FleetPlan)throws->any FleetPreview
     private let make:Make
     private let lock=NSLock()

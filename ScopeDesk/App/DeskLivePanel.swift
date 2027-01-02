@@ -106,7 +106,7 @@ struct DeskLiveButton:View {
 struct DeskLivePanel:View {
     @ObservedObject var desk:DeskModel
     @ObservedObject var language:DeskLanguage
-    @StateObject private var analysis=DeskModel()
+    @StateObject private var analysis:DeskModel
     let capture:DeskScopeCapture?
     // Capture value snapshots so SwiftUI invalidates the reader even when
     // the owner and its long-lived group session have unchanged identity.
@@ -145,9 +145,11 @@ struct DeskLivePanel:View {
                     capture:DeskScopeCapture?=nil) {
         self.capture=capture
         #if PXIE_NATIVE_DESK && os(macOS)
+        _analysis=StateObject(wrappedValue:capture?.makeAnalysis() ?? DeskModel())
         readerID=capture?.active.map(ObjectIdentifier.init)
         changingRate=capture.map {$0.console.changingRate[$0.plan.id] != nil} ?? false
         #else
+        _analysis=StateObject(wrappedValue:DeskModel())
         readerID=nil
         changingRate=false
         #endif
@@ -1095,6 +1097,9 @@ struct DeskLivePanel:View {
             ForEach(DeskModel.analysisChoices(capacityBytes:capacity,bytesPerSample:memory.bytesPerSample),id:\.self) { n in
                 Button {
                     guard activeMemory===memory else {return}
+                    #if PXIE_NATIVE_DESK && os(macOS)
+                    if let capture {capture.selectWindow(n,memory:memory,analysis:analysis);return}
+                    #endif
                     analysis.setAnalysisWindow(n,memory:memory)
                 } label:{
                     let label=sampleCountText(n)+" · "+duration(UInt64(n*memory.bytesPerSample),memory.rate)

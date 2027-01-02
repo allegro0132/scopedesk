@@ -669,7 +669,7 @@ final class DeskModel: ObservableObject {
     // A rolling rate change replaces the ring, but the user's sample count
     // survives. Keep it separate from the active window until the new frame
     // supplies the correct channel names and sample interval.
-    private var requestedLiveSamples=65536
+    private var requestedLiveSamples:Int
     func liveWindowSamples(capacityBytes:Int,bytesPerSample:Int=4)->Int {
         min(requestedLiveSamples,capacityBytes/bytesPerSample)
     }
@@ -1304,7 +1304,8 @@ final class DeskModel: ObservableObject {
     private let processor = DispatchQueue(label: "ScopeDesk.analysis", qos: .userInitiated)
 
     init(sharedURL: URL = ScopeSnapshot.sharedURL, discovery: DeskDiscovery = .live,
-         streamLibrary:URL?=DeskStreamSession.library) {
+         streamLibrary:URL?=DeskStreamSession.library,liveSamples:Int=65536) {
+        requestedLiveSamples=liveSamples
         self.discovery = discovery
         self.streamLibrary = streamLibrary
         self.sharedURL = sharedURL
