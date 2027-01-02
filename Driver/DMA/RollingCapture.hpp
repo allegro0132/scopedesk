@@ -28,7 +28,7 @@ struct RollingState {
     bool source() const {return role==PXIeLaunchSource;}
     uint64_t raw=0, stop=0, first=0, started=0, latest=0, readCount=0, writeCount=0;
     PXIeRollingPath last{};
-    uint32_t startup=0;
+    uint32_t startup=0, startupRelatch=0;
     uint32_t seekWaits=0, confirmWaits=0, lastConfirmFrame=0;
     // A peak of four says nothing about which slot was outstanding when
     // the next transfer timed out. Snapshot the CPU page on that path only.
@@ -373,6 +373,17 @@ struct RollingRun {
             if (startup) ++s.startup;
             ++r.polls;
             if (!capture.put(0x20184,0x28) || !capture.get(0x201a0,r.state)) return false;
+            // A rate change can expose 4 before the first rolling cursor.
+            // Confirm once, without restarting acquisition. Only the resolved
+            // observation enters history. Charge both physical latches.
+            if (startup && !s.paired() && r.state==4 && !s.startupRelatch &&
+                s.startup<PXIeStreamStartupPolls) {
+                s.startupRelatch=s.startup;
+                if (!capture.put(0x20184,8)) return false;
+                capture.timer.pause();
+                if (!timely() || !capture.put(0x20184,0x28) ||
+                    !capture.get(0x201a0,r.state)) return false;
+            }
             if (r.polls==1) r.first=r.state;
             if (r.state!=5 && (!startup || r.state!=3)) return r.fail(Error::state);
             r.observe();
@@ -391,7 +402,7 @@ struct RollingRun {
                 return true;
             }
             capture.timer.pause();
-        } while (startup && s.startup<PXIeStreamStartupPolls);
+        } while (startup && s.startup+(s.startupRelatch!=0)<PXIeStreamStartupPolls);
         return r.fail(Error::timeout);
     }
     // The finite capture budgets still bound setup, each individual
@@ -523,7 +534,9 @@ struct RollingRun {
             r.finalControl!=r.oldControl || r.finalEvent!=r.oldEvent ||
             r.stoppedMask!=dma::link::all || r.afterMask!=r.stoppedMask ||
             s.stop<s.raw || !PXIeRollingWithin(&s.last,s.stop)) return false;
-        if (!s.startup || s.startup>PXIeStreamStartupPolls || r.polls!=s.startup+n+1 ||
+        const unsigned confirmation=s.startupRelatch!=0;
+        if (!s.startup || s.startupRelatch>s.startup || (confirmation && s.paired()) ||
+            s.startup>PXIeStreamStartupPolls-confirmation || r.polls!=s.startup+n+1 ||
             r.changes!=(s.startup==1 ? 1u:2u) || r.history[0]!=(s.startup==1 ? 0x105u:0x103u) ||
             (s.startup>1 && r.history[1]!=((s.startup<<8)|5))) return false;
         // One post-DMA cursor per window in addition to the usual
@@ -532,8 +545,8 @@ struct RollingRun {
         const auto extraR=s.paired() ? (s.source()?66u:59u)+s.launch.activePolls:0;
         return (!s.paired() || (q.launchClosed && q.highWater==1 && q.granted==n &&
                     q.acknowledged==n && PXIeDuoOffer(q.header)==n+1)) &&
-            s.writeCount+r.writes==50+2*n+1+PXIeStreamBiasWrites+2ull*(r.polls+r.idlePolls)+extraW &&
-            s.readCount+r.reads==92+5*(n+1)+4*n+r.polls+r.idlePolls+r.readyPolls+r.configPolls+extraR;
+            s.writeCount+r.writes==50+2*n+1+PXIeStreamBiasWrites+2ull*(r.polls+r.idlePolls+confirmation)+extraW &&
+            s.readCount+r.reads==92+5*(n+1)+4*n+r.polls+r.idlePolls+r.readyPolls+r.configPolls+confirmation+extraR;
     }
     template<class Fetch>
     void run(bool target,Pair &pair,Fetch fetch) {

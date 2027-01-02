@@ -11,7 +11,7 @@
 #define PXIE_FAKE_DMA_OBJECTS 1
 #include "../Driver/DMA/DriverKitDMA.hpp"
 
-enum class LiveFault { none, stall, falseAck, drop, shortRead, seam, tail, head, behind,
+enum class LiveFault { none, transient, delayed, stuck, repeated, lateFour, stall, falseAck, drop, shortRead, seam, tail, head, behind,
                    control, stale, retained, staleHigh, clock, wrongWidth, late, noAck, badGate, badPin, noPulse, badSelect,
                    stalledPair, earlyStop, forgedGrant, cancelled, rewriteGate, changedTag, noRelease,
                    wrongIdle, busyIdle, changedIdle, wrongWarmSelection };
@@ -119,6 +119,7 @@ struct RollingBus:PresetBus {
         assert(PXIeRollingPermit(h,c,method,registry,q.next));
         assert(!PXIeRollingPermit(h,c,method,registry,q.next));
     }
+    unsigned observationsAfterArm=0;
     LiveFault fault=LiveFault::none;
     void delayUS(unsigned us) {
         if (consume) consume();
@@ -134,6 +135,14 @@ struct RollingBus:PresetBus {
         if (calibration && observations>=2 && a==path::pfi0) {*v=0;return;}
         if (duo && observations>=2 && a==path::pfi0) Controller::MemoryRead32(b,a,v);
         else PresetBus::MemoryRead32(b,a,v);
+        if (!duo && arm && a==0x201a0 && *v!=UINT32_MAX) {
+            const auto k=++observationsAfterArm;
+            if (fault==LiveFault::transient) *v=k==1 ? 4:5;
+            if (fault==LiveFault::delayed) *v=k==1 ? 3:k==2 ? 4:5;
+            if (fault==LiveFault::stuck) *v=4;
+            if (fault==LiveFault::repeated) *v=k==2 ? 3:4;
+            if (fault==LiveFault::lateFour) *v=k==1 ? 5:4;
+        }
         if (!duo || *v==UINT32_MAX) return;
         if (a==path::input) {
             if (!routeWrites) {
@@ -392,7 +401,14 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     if (calibration) assert(!c.squareOn && !c.pinValue && c.pinWrites==(stop>=3 ? 10u:5u) && !PXIeCalibrationActive(&control));
     uint64_t report[16]{};
     s.finish(book,report,!held);
-    const bool pass=fault==LiveFault::none;
+    const bool pass=fault==LiveFault::none || fault==LiveFault::transient || fault==LiveFault::delayed;
+    if (fault==LiveFault::transient || fault==LiveFault::delayed)
+        assert(s.startupRelatch==(fault==LiveFault::transient ? 1u:2u) && s.startup==s.startupRelatch);
+    if (fault==LiveFault::stuck || fault==LiveFault::repeated || fault==LiveFault::lateFour) {
+        assert(!out.next && !c.reads && s.result.error==topaz::record::Error::state);
+        assert(s.startupRelatch==(fault==LiveFault::lateFour ? 0u:1u));
+        assert(c.observationsAfterArm==(fault==LiveFault::repeated ? 3u:2u));
+    }
     if (pass!=s.accepted) {
         fprintf(stderr,"divider %u fault %u step %u issue %u err %u reads %llu writes %llu polls %u stop %llu frames %u status %x raw %llu\n",
                 divider,unsigned(fault),unsigned(s.step),unsigned(s.issue),unsigned(s.result.error),
@@ -462,6 +478,16 @@ static void exportTransport(const char *dir,unsigned rate,unsigned selector,unsi
 int main(int argc,char **argv) {
     geometry();
     if (argc==1) {
+        Journal switching;
+        trial<40>(PXIeRolling250,switching,2);
+        trial<36>(PXIeRolling278,switching,2);
+        trial<80>(PXIeRolling125,switching,2,LiveFault::transient);
+        trial<50>(PXIeRolling200,switching,2,LiveFault::delayed);
+        trial<80>(PXIeRolling125,switching,2);
+        for (auto f:{LiveFault::stuck,LiveFault::repeated,LiveFault::lateFour}) {
+            auto rejected=switching;
+            trial<80>(PXIeRolling125,rejected,2,f);
+        }
         for (unsigned role:{0u,unsigned(PXIeLaunchSource),unsigned(PXIeLaunchListener)}) {
             Journal passive;
             for (int i=0;i<2;++i)

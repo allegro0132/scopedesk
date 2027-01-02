@@ -673,6 +673,7 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
             put(fields,"PXIeRollingSeekFlags",seekFlags) &&
             put(fields,"PXIeRollingSeekPrior",seekPrior) &&
             put(fields,"PXIeRollingSeekError",failedLink.errorAt==0x21030 ? failedLink.errorValue:0) &&
+            put(fields,"PXIeRollingStartupRelatch",session.startupRelatch) &&
             put(fields,"PXIeRollingFailure",uint32_t(r.error)) &&
             put(fields,"PXIeRollingErrorAt",r.errorAt) &&
             put(fields,"PXIeRollingErrorValue",r.errorValue) &&
