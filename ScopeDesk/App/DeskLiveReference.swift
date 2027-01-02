@@ -1658,6 +1658,9 @@ struct DeskLiveReference:View {
     @ObservedObject private var group:DeskScopeGroup
     @State private var exiting=false
     @State private var editingLocked=false
+    // Start and STOP swap a live reader and a sealed recording. Keep the page
+    // outside the reader's identity while rebuilding its analysis model.
+    @State private var liveOverview=false
     @State private var footerNotice:DeskLiveNotice?
     var language:DeskLanguage?
 
@@ -1695,9 +1698,10 @@ struct DeskLiveReference:View {
             if direct {
                 // PFI handoff and direct point captures already own their
                 // transport. Keep the group and lock it to the captured pins.
-                DeskLivePanel(desk:desk,language:language)
+                DeskLivePanel(desk:desk,language:language,groupOverview:$liveOverview)
             } else if !desk.hardwareCanvas || finite || group.selected(console.selected)==nil {
-                DeskLivePanel(desk:desk,language:language,capture:transport)
+                DeskLivePanel(desk:desk,language:language,capture:transport,
+                              groupOverview:desk.hardwareCanvas ? nil:$liveOverview)
                     .id(transport.identity)
             } else if let rx=group.selected(console.selected) {
                 DeskLiveRefDetails(rx:rx,console:console,
@@ -1719,6 +1723,8 @@ struct DeskLiveReference:View {
                     if !desk.hardwareCanvas && next == .phase {transport.switchTrigger()}
                 },editingLocked:direct || editingLocked || desk.continuous != nil,notice:footerNotice)
         }
+        .onChange(of:console.selected.id) { _ in liveOverview=false }
+        .onChange(of:desk.hardwareCanvas) { _ in liveOverview=false }
         .onPreferenceChange(DeskLiveNoticeKey.self) {footerNotice=$0}
         .onPreferenceChange(DeskScopeEditing.self) {editingLocked=$0}
         .foregroundStyle(DeskColor.ink).background(DeskColor.background)

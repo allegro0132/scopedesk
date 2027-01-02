@@ -191,7 +191,7 @@ static inline int pxieTomicOneCalibrated(const uint8_t *data, size_t length, uin
 }
 
 // The one-channel cells sit four paths ahead of the two-input cells of the
-// same input, band and range. Only the high impedance paths are used. The
+// same input, band and range. 50 Ω has two coupling rows of eight ranges, 1 MΩ has eleven. The
 // DAC word stays the one the two-input plan selected. This row says which
 // input voltage it centres, and the span of all four cores together.
 // Logical CH1 + ADC mode 10 resolves to path 5, not path 6 (raw ADC 2).
@@ -205,7 +205,7 @@ static inline int pxieTomicOneScaleForLoad(const uint8_t *data, size_t length, u
     if (!data || length != 0x7000 || !range || !zero || dac > 65535 ||
         !pxieTomicOneCalibrated(data,length,input ? 10u : 8u) ||
         pxieTomicKeys(input,ohms,0,filterMHz,rangeMV,0,&k) != PXIeTomicOK) return 0;
-    const uint32_t back = 4*4*3*11;
+    const uint32_t back = 4*4*3*(ohms==50 ? 2*8 : 11);
     const double slope = pxieTomicF32(data,k.slope);
     const double span = pxieTomicF32(data,k.range-back), same = pxieTomicF32(data,k.range);
     const double origin = pxieTomicF32(data,k.zero-back), other = pxieTomicF32(data,k.zero);

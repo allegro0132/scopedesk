@@ -182,6 +182,23 @@ int main(int argc,char **argv) {
     if (argc==2 && !std::strcmp(argv[1],"--check-rows")) return numeric();
     if (argc!=1 && (argc!=2 || std::strcmp(argv[1],"--one"))) return 2;
     const auto cal=factory();
+    for (unsigned input:{0u,1u}) for (unsigned filter:{20u,175u,0u}) {
+        auto sample=cal;
+        PXIeTomicKeys k{};
+        assert(pxieTomicKeys(input,50,0,filter,1000,0,&k)==PXIeTomicOK);
+        auto put=[&](unsigned at,auto value){std::memcpy(sample.image+at,&value,4);};
+        put(k.slope,20000.f);
+        for (unsigned delta:{0u,768u}) {
+            put(k.mid-delta,32768u);
+            put(k.range-delta,delta ? 1.01f:1.f);
+            put(k.zero-delta,0.f);
+        }
+        double span=0,zero=0;
+        assert(pxieTomicOneScaleForLoad(sample.image,sizeof sample.image,input,filter,1000,32768,50,&span,&zero));
+        assert(span>1.009 && span<1.011 && zero==0);
+        put(k.range-768,0.f);
+        assert(!pxieTomicOneScaleForLoad(sample.image,sizeof sample.image,input,filter,1000,32768,50,&span,&zero));
+    }
     assert(cal.ok());
     auto chip=std::make_unique<Chip>();
     const auto trim=exercise(*chip,cal,true);

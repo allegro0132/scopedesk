@@ -157,15 +157,16 @@ class RecordingTypes(unittest.TestCase):
                                cwd=base, env=env, check=True)
                 desk = plistlib.loads((app / "Info.plist").read_bytes())
                 driver = plistlib.loads(probe.read_bytes())
-                self.assertEqual(desk["CFBundleVersion"], override or "489")
-                self.assertEqual(driver["CFBundleVersion"], override or "489")
+                self.assertEqual(desk["CFBundleVersion"], override or "492")
+                self.assertEqual(driver["CFBundleVersion"], override or "491")
                 self.assertEqual(desk["SD200DeskLinkVersion"], 309)
                 self.assertEqual(desk["CFBundleShortVersionString"], driver["CFBundleShortVersionString"])
 
                 # A host-only refresh must not imply converter support
                 # on a legacy driver or clobber a local build.
-                pairs = [(driver["CFBundleVersion"], desk["CFBundleVersion"], override or "489")]
+                pairs = [(driver["CFBundleVersion"], desk["CFBundleVersion"], override or "492")]
                 if not override:
+                    pairs.append(("491", "491", "492"))
                     pairs.append(("471", "472", "487"))
                     pairs.append(("471", "473", "487"))
                     pairs.append(("471", "474", "487"))

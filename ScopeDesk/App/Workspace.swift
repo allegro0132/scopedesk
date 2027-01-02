@@ -152,12 +152,14 @@ struct DeskWorkspace: View {
     var live:ScopePresentation?=nil
     var waiting=false
 
+    @State private var directOverview=false
+
     private var instrument:some View {
         Group {
             if let file=desk.playback {
                 DeskContinuousWorkspace(desk:desk,language:language,file:file).id(ObjectIdentifier(file))
             } else if desk.showingLive {
-                DeskLivePanel(desk:desk,language:language)
+                DeskLivePanel(desk:desk,language:language,groupOverview:$directOverview)
                     .id((desk.liveActive ?? desk.liveRecording?.memory).map(ObjectIdentifier.init))
             } else if let monitor=desk.sdStreamMonitor,let run=desk.sdTransfer {
                 DeskStreamWorkspace(desk:desk,language:language,monitor:monitor,run:run)
@@ -166,6 +168,7 @@ struct DeskWorkspace: View {
                 standardWorkspace
             }
         }
+        .onChange(of:desk.showingLive) { live in if !live {directOverview=false} }
     }
 
     var body:some View {

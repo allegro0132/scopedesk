@@ -145,7 +145,15 @@ struct DeskLivePanel:View {
     @State private var segment=0
     @State private var page=1
     @State private var segmentClip:DeskFeed.Clip?
-    @State private var overview=false
+    @State private var localOverview=false
+    private let groupOverview:Binding<Bool>?
+    private var overview:Bool {
+        get {groupOverview?.wrappedValue ?? localOverview}
+        nonmutating set {
+            if let groupOverview {groupOverview.wrappedValue=newValue}
+            else {localOverview=newValue}
+        }
+    }
     @State private var held=false
     @State private var fraction=1
     @State private var autoScale=true
@@ -170,7 +178,7 @@ struct DeskLivePanel:View {
     @State private var edge=RollingDetail.Edge.free
     @State private var level=0.0
     @MainActor init(desk:DeskModel,language:DeskLanguage?=nil,samples:Bool=false,alignment:RollingDetail.Edge = .free,
-                    capture:DeskScopeCapture?=nil) {
+                    capture:DeskScopeCapture?=nil,groupOverview:Binding<Bool>?=nil) {
         self.capture=capture
         #if PXIE_NATIVE_DESK && os(macOS)
         _analysis=StateObject(wrappedValue:capture?.makeAnalysis() ?? DeskModel(keepsRecentFrames:false))
@@ -192,7 +200,8 @@ struct DeskLivePanel:View {
         #endif
         self.desk=desk
         self.language=language ?? DeskLanguage()
-        _overview=State(initialValue:samples)
+        self.groupOverview=groupOverview
+        _localOverview=State(initialValue:samples)
         _showPoints=State(initialValue:samples)
         _edge=State(initialValue:alignment)
     }
@@ -827,8 +836,8 @@ struct DeskLivePanel:View {
         VStack(spacing:0) {
             DeskHistoryToolbar(navigation:AnyView(navigation),status:title,
                 indicator:active && !held ? DeskColor.accent:DeskColor.amber,
-                actions:canReview ? AnyView(historyActions):AnyView(EmptyView()),
-                onBack:canReview ? {overview=false}:nil)
+                actions:canReview || groupOverview != nil ? AnyView(historyActions):AnyView(EmptyView()),
+                onBack:canReview || groupOverview != nil ? {overview=false}:nil)
             DeskDivider()
             #if PXIE_NATIVE_DESK
             DeskDriverGuide(desk:desk)
