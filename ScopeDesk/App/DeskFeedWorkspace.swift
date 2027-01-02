@@ -29,7 +29,11 @@ struct DeskFeedWorkspace:View {
         guard let source else {return nil}
         var reader=DeskFeedReader(source:source,samples:samples,estimate:estimate,held:held)
         #if PXIE_NATIVE_DESK && os(macOS)
-        reader.shared=link?.rollingGroup ?? []
+        if case .rolling(let memory,_)=source,let link,link.plan.timing == .sharedStart {
+            // Never let a partially replaced group fall through to a solo read.
+            guard let group=link.sharedReader,group.matches(memory) else {return nil}
+            reader.group=group
+        }
         reader.selectedSamples=selectedSamples
         #endif
         return reader
@@ -373,8 +377,8 @@ struct DeskLiveStage:View {
     private var projection:ScopePresentation? {
         #if PXIE_NATIVE_DESK && os(macOS)
         if let link,!analysis.hasDDC,analysis.pcmBus==nil {
-            let aligned=peers.frame==analysis.page.id || link.plan.timing != .sharedStart
-            return ScopePresentation(link:link,peers:aligned ? peers:ScopePeers(),ready:ready)
+            let displayed=analysis.page.displayPeers(peers,shared:link.plan.timing == .sharedStart)
+            return ScopePresentation(link:link,peers:displayed,ready:ready)
         }
         #endif
         return nil
@@ -444,7 +448,18 @@ struct DeskLiveStage:View {
                 continue
             }
             do {
-                if let scene=heldScene ?? link.scene(),let source=scene.traces.first(where:{$0.card==link.focus}) {
+                let pinned=analysis.page.sharedPeers
+                // A running shared stream has already published this page's
+                // peer data. Only a change of view or gate needs a second read.
+                // Keep its original time origin across a pan or display hold.
+                let scene:ScopeScene?
+                if let common=pinned?.common {
+                    let paired=link.sharedReader?.scene(at:common)
+                    scene=paired?.traces.map(\.stamp)==pinned?.stamps ? paired:nil
+                } else {
+                    scene=heldScene ?? link.scene()
+                }
+                if let scene,let source=scene.traces.first(where:{$0.card==link.focus}) {
                     if link.held {heldScene=scene}
                     let primary=analysis.page.id
                     let grid=ready ? ScopeGrid(analysis,trace:source,shared:link.plan.timing == .sharedStart):nil
@@ -461,7 +476,17 @@ struct DeskLiveStage:View {
                     let range=analysis.gateRange
                     let search=grid.map {ScopeSpan(lower:$0.time(range.lowerBound),upper:$0.time(range.upperBound))}
                     let stamps=scene.traces.map(\.stamp)
-                    if peers.stamps != stamps || peers.grid != grid || peers.timing != scene.timing ||
+                    if let common=pinned?.common,let grid,let focus=link.focus {
+                        let current=analysis.page.displayPeers(peers,shared:true)
+                        let measurement=analysis.plot == .time ? search:nil
+                        if current.grid != grid || current.search != measurement || current.timing != scene.timing,
+                           let update=try await sampler.shared(scene,focus:focus,grid:grid,search:measurement,
+                                                              frame:primary,common:common),
+                           primary==analysis.page.id,!Task.isCancelled {
+                            analysis.liveGrid=(primary,grid)
+                            peers=update
+                        }
+                    } else if peers.stamps != stamps || peers.grid != grid || peers.timing != scene.timing ||
                         peers.frame != primary || gate != search {
                         var others=scene
                         others.traces.removeAll {$0.card==link.focus}
@@ -478,7 +503,7 @@ struct DeskLiveStage:View {
                             gate=search
                         }
                     }
-                } else if peers.frame != nil || analysis.liveGrid != nil {
+                } else if pinned==nil && (peers.frame != nil || analysis.liveGrid != nil) {
                     // The selected member has no current, common record.
                     // Never combine a stale peer with a new local frame.
                     peers=ScopePeers()

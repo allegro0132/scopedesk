@@ -263,6 +263,10 @@ struct DeskPage {
     }
     let moments:[String:Moments]
     let id = UUID()
+    #if PXIE_NATIVE_DESK && os(macOS)
+    // Publish a shared Live window and its matching traces in one page change.
+    var sharedPeers:ScopePeers?
+    #endif
     let input: IndexedFrame
     let math: IndexedFrame?
     let metrics: [String: TraceMetrics]

@@ -6,7 +6,7 @@ struct DeskFeedReader {
     let source:DeskFeed
     let samples:Int
     let estimate,held:Bool
-    var shared:[RollingMemory]=[]
+    var group:DeskFeed.Group?
     var selectedSamples:Int?
 
     struct Query:Equatable {
@@ -15,6 +15,7 @@ struct DeskFeedReader {
         let offset:Int
         let samples:Int
         let estimate,held:Bool
+        var rings=[ObjectIdentifier]()
     }
     var query:Query {
         switch source {
@@ -23,7 +24,8 @@ struct DeskFeedReader {
         case let .clip(clip):
             return Query(identity:ObjectIdentifier(clip),card:"",offset:0,samples:samples,estimate:false,held:false)
         case let .rolling(memory,card):
-            return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:samples,estimate:estimate,held:held)
+            return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:samples,estimate:estimate,held:held,
+                         rings:group?.memories.map(ObjectIdentifier.init) ?? [])
         case let .saved(recording,offset):
             return Query(identity:ObjectIdentifier(recording),card:recording.cards,offset:offset,samples:selectedSamples ?? source.liveInitialSpan ?? samples,estimate:estimate,held:false)
         case let .stream(monitor,card):
@@ -45,7 +47,9 @@ struct DeskFeedReader {
         analysis.prepareHistory(source,wiring:wiring)
         let initialSpan=selectedSamples ?? source.liveInitialSpan ?? request.samples
         var position:UInt64?
-        var liveReady=false
+        // Resuming the same ring keeps its analysis window. A replacement
+        // ring was reset by prepareHistory and must deliver a first page.
+        var liveReady=analysis.serial>1 && analysis.historyView != nil
         var previousTrigger:TriggerSearch?
         var previousChannel:String?
         while !Task.isCancelled {
@@ -62,7 +66,7 @@ struct DeskFeedReader {
                 let changed=trigger != previousTrigger || channel != previousChannel
                 if analysis.historyView != nil || (liveReady && analysis.fullHistoryAnalysis) {position=nil}
                 else if let next=try await analysis.updateFeed(source,samples:selectedSamples ?? analysis.followingSamples(initialSpan),
-                                                         estimate:request.estimate,after:changed ? nil:position,shared:shared) {
+                                                         estimate:request.estimate,after:changed ? nil:position,group:group) {
                     guard !Task.isCancelled else {return}
                     failure(nil)
                     position=next.position
@@ -79,7 +83,7 @@ struct DeskFeedReader {
                         analysis.setAnalysisWindow(analysis.liveWindowSamples(capacityBytes:memory.capacity,bytesPerSample:memory.bytesPerSample),
                                                    memory:memory,remember:false)
                     }
-                    await analysis.refreshHistory(memory,shared:shared)
+                    await analysis.refreshHistory(memory,group:group)
                 }
             } catch {
                 guard !Task.isCancelled else {return}

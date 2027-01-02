@@ -219,23 +219,24 @@ struct ScopeScene:Sendable {
 /// The renderer requests bounded extrema at overview scale and individual
 /// samples on zoom. The main actor never iterates over a resident DMA slot.
 actor ScopeSampler {
+    static let metricLimit=262144
     private var readers=[FleetBinding:HistorySampler]()
-    private var cache=[FleetBinding:(ScopeTrace.Stamp,ScopeSpan,[ScopeLine])]()
-    func read(_ scene:ScopeScene,window:ScopeSpan)async throws->[ScopeInput:ScopeLine] {
+    private var cache=[FleetBinding:(ScopeTrace.Stamp,Range<Int>,[ScopeLine])]()
+    func read(_ scene:ScopeScene,window:ScopeSpan,exact:Bool=false)async throws->[ScopeInput:ScopeLine] {
         let ids=Set(scene.traces.map(\.card))
         readers=readers.filter {ids.contains($0.key)}
         cache=cache.filter {ids.contains($0.key)}
         var result=[ScopeInput:ScopeLine]()
         for trace in scene.traces {
             try Task.checkCancellation()
-            guard let range=trace.clock.visible(window) else {continue}
+            guard let range=exact ? trace.clock.samples(in:window):trace.clock.visible(window) else {continue}
             let lines:[ScopeLine]
-            if let old=cache[trace.card],old.0==trace.stamp,old.1==window {
+            if let old=cache[trace.card],old.0==trace.stamp,old.1==range {
                 lines=old.2
             } else {
                 lines=try await render(trace,range)
                 try Task.checkCancellation()
-                if !lines.isEmpty {cache[trace.card]=(trace.stamp,window,lines)}
+                if !lines.isEmpty {cache[trace.card]=(trace.stamp,range,lines)}
             }
             for line in lines {result[line.input]=line}
         }
@@ -466,7 +467,7 @@ extension ScopeSampler {
         var values=[ScopeInput:TraceMetrics]()
         for trace in scene.traces {
             try Task.checkCancellation()
-            guard let range=trace.clock.samples(in:gate),range.count<=262144 else {continue}
+            guard let range=trace.clock.samples(in:gate),range.count<=Self.metricLimit else {continue}
             let samples:[[Double]]
             if let (memory,p)=trace.streaming {
                 guard !memory.previewBacklogged else {continue}

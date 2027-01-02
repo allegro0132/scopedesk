@@ -498,6 +498,8 @@ import SwiftUI
         try await squareOwnership()
         try await hotRates()
         try ramAndWriter()
+        try await sharedLivePages()
+        try await sharedLiveGates()
         try await rollingBands(a)
         try await singleStreams(a)
         cursorBoundaries(a)
@@ -1276,6 +1278,136 @@ import SwiftUI
         precondition(panel.selected.members.first?.liveInput==nil)
         precondition(panel.selected.members.first?.rate == .mb667)
         print("Single-input Live: 20, 208.33, 250, 277.78 and 312.5 MS/s, both physical channels, trigger phases 0...3, frozen history, RAM, group and .scope round trips passed")
+    }
+
+    /// Reproduce the shared-start display race with two independent RAM
+    /// writers. Observe the actual publication, before any view task can run.
+    private static func sharedLivePages()async throws {
+        let ids=rows([2,3]).map(\.id)
+        let members=ids.map {FleetPlan.Member(id:$0,rate:.mb80,windowMiB:2)}
+        let rings=try members.map {try RollingMemory(rate:$0.rate,capacityMiB:$0.windowMiB)}
+        let n=65536
+        func write(_ card:Int,_ sequence:Int)throws {
+            let k=Int16(sequence+100*card)<<6
+            var raw=Data(count:n*4)
+            raw.withUnsafeMutableBytes {buf in
+                let words=buf.bindMemory(to:Int16.self)
+                for j in 0..<n {words[2*j]=k;words[2*j+1] = -k}
+            }
+            try rings[card].append(raw,tail:Data(),at:UInt64((sequence-1)*raw.count),
+                                   frames:sequence,highWater:1,us:UInt64(sequence)) {true}
+        }
+        let group=DeskFeed.Group(memories:rings,members:members,focus:ids[0])
+        let feed=DeskFeed.rolling(rings[0],"A")
+        let desk=DeskModel()
+        desk.prepareHistory(feed)
+        var previous=ScopePeers(),published=0
+        let watch=desk.$page.dropFirst().sink {page in
+            let shown=page.displayPeers(previous,shared:true)
+            guard let grid=shown.grid,let end=shown.common?.endSample else {fatalError("Solo page in a shared run")}
+            let sequence=Int(end)/n
+            precondition(shown.frame==page.id && shown.lines.count==2 && !shown.timing.isEmpty)
+            precondition(grid.stepNS==50 && grid.display.upper==0 && grid.display.lower == -Double(n-1)*50)
+            precondition(page.frame.first==Int(end)-n && page.frame.values[page.frame.channels[0]]?.last==Double(sequence))
+            for i in 0...1 {
+                let key=ScopeInput(card:ids[1],channel:i)
+                let expected=Double(100+sequence)*(i==0 ? 1:-1)
+                guard let line=shown.lines[key] else {fatalError("Missing P3 input")}
+                precondition(line.read(0)?.high==expected && line.read(grid.firstNS)?.low==expected)
+                precondition(shown.stats[key]?.mean==expected && shown.stats[key]?.count==n)
+            }
+            previous=shown
+            published+=1
+        }
+        try write(0,1)
+        let early=try await desk.updateFeed(feed,samples:n,estimate:false,after:nil,group:group)
+        precondition(early==nil && published==0)
+        try write(1,1)
+        try write(0,2)
+        let first=try await desk.updateFeed(feed,samples:n,estimate:false,after:nil,group:group)
+        precondition(first?.common?.endSample==UInt64(n) && published==1)
+        let initial=desk.page
+        desk.setAnalysisWindow(n,memory:rings[0])
+        for sequence in 2...14 {
+            try write(1,sequence)
+            try write(0,sequence+1)
+            let prior=desk.page.id
+            // DMA has priority. An unavailable listener skips the redraw
+            // without changing either the page or the history counters.
+            rings[1].beginHistoryWrite()
+            rings[1].beginHistoryWrite()
+            await desk.refreshHistory(rings[0],group:group)
+            rings[1].endHistoryWrite()
+            rings[1].endHistoryWrite()
+            precondition(desk.page.id==prior && desk.liveGrid?.page==prior && published==sequence-1)
+            await desk.refreshHistory(rings[0],group:group)
+            precondition(desk.page.id != prior && desk.liveGrid?.page==desk.page.id && published==sequence)
+        }
+        watch.cancel()
+        // The initial page is long gone from both rings. Keep its original
+        // readout, reject a late re-render and never borrow a newer peer.
+        let stale=initial.displayPeers(previous,shared:true)
+        precondition(stale.frame==initial.id && stale.stats[ScopeInput(card:ids[1],channel:0)]?.mean==101)
+        let expired=await group.preview(initial,common:first!.common!,range:0..<n,gate:0..<n)
+        precondition(expired==nil)
+        let other=DeskFeed.Group(memories:rings,members:members,focus:ids[1])
+        let reversed=DeskModel()
+        let otherFeed=DeskFeed.rolling(rings[1],"B")
+        _=try await reversed.updateFeed(otherFeed,samples:n,estimate:false,after:nil,group:other)
+        precondition(reversed.page.sharedPeers?.stats[ScopeInput(card:ids[0],channel:0)]?.mean==14)
+        precondition(reversed.frame.values[reversed.frame.channels[0]]?.first==114)
+        let replacement=try RollingMemory(rate:.mb80,capacityMiB:2)
+        let next=DeskFeed.Group(memories:[rings[0],replacement],members:members,focus:ids[0])
+        let reader=DeskFeedReader(source:feed,samples:n,estimate:false,held:false,group:group)
+        var updated=reader
+        updated.group=next
+        precondition(updated.query != reader.query && !next.matches(rings[1]))
+        let solo=DeskModel()
+        _=try await solo.updateFeed(feed,samples:n,estimate:false,after:nil)
+        precondition(solo.page.sharedPeers==nil && solo.frame.values[solo.frame.channels[0]]?.first==15)
+        let heldPage=desk.page.id
+        let hold=DeskFeedReader(source:feed,samples:n,estimate:false,held:true,group:group)
+        try write(1,15)
+        await hold.follow(desk,wiring:nil) {_ in preconditionFailure("Held reader advanced")}
+        precondition(desk.page.id==heldPage)
+        let follow=Task {await reader.follow(desk,wiring:nil) {if let issue=$0 {fatalError(issue)}}}
+        defer {follow.cancel()}
+        try await FleetDesktopTests.awaitState {desk.page.id != heldPage}
+        follow.cancel()
+        await follow.value
+        precondition(desk.analysisSamples==n && desk.page.sharedPeers?.common?.endSample==UInt64(n*15))
+        precondition(desk.page.sharedPeers?.stats[ScopeInput(card:ids[1],channel:1)]?.mean == -115)
+        print("Shared Live: 14 coherent P2/P3 pages at 20 MS/s, writer contention, wrap, stale jobs, focus reversal, ring replacement and hold/resume")
+    }
+
+    private static func sharedLiveGates()async throws {
+        // The viewport and cursor gate have different half-open bounds.
+        // Neither starts on a tile. D36 has a fractional sample period.
+        let rate=RollingRate.mb278,ids=rows([3,7,2]).map(\.id)
+        let members=ids.map {FleetPlan.Member(id:$0,rate:rate,windowMiB:16)}
+        let rings=try members.map {try RollingMemory(rate:$0.rate,capacityMiB:$0.windowMiB)}
+        let n=65536
+        var words=[Int16](repeating:0,count:2*n)
+        for i in 0..<n {words[i*2]=Int16(i%251)<<6;words[i*2+1] = -words[i*2]}
+        let bytes=words.withUnsafeBytes {Data($0)}
+        for ring in rings {try ring.append(bytes,tail:Data(),at:0,frames:1,highWater:1,us:1) {true}}
+        let group=DeskFeed.Group(memories:rings,members:members,focus:ids[1])
+        let feed=DeskFeed.rolling(rings[1],"A")
+        let step=try feed.snapshot(samples:n,estimate:false,after:nil,shared:rings)!
+        let page=try DeskPage(step.frame)
+        let gate=17..<301,view=91..<501
+        guard let peers=await group.preview(page,common:step.common!,range:view,gate:gate) else {
+            fatalError("Shared D36 preview was lost")
+        }
+        precondition(peers.lines.count==4 && peers.stats.count==4)
+        for (key,line) in peers.lines {
+            precondition(key.card != ids[1] && line.bands.count==view.count)
+            precondition(line.bands.first?.first==view.lowerBound && line.bands.last?.last==view.upperBound-1)
+            let samples=gate.map {Double(words[$0*2+key.channel]>>6)}
+            let stats=peers.stats[key]!
+            precondition(stats.count==samples.count && abs(stats.mean-samples.reduce(0,+)/Double(samples.count))<1e-8)
+        }
+        print("Shared Live: three modules, D36, interior zoom, cursor gate and exact native extrema passed")
     }
 
     private static func rollingBands(_ id:FleetBinding)async throws {

@@ -27,10 +27,16 @@ extension ScopeInput {
     var input:ScopeInput? {scope.analysisInput(plan,rolling:rolling)}
     var inputs:[ScopeInput] {scope.activeInputs(plan,rolling:rolling)}
     var focus:FleetBinding? {input?.card}
-    var rollingGroup:[RollingMemory] {
-        guard rolling,plan.timing == .sharedStart,let run=console.running[plan.id] else {return []}
-        return plan.ordered.compactMap {run.memories[$0.id]}
+    var sharedReader:DeskFeed.Group? {
+        guard rolling,plan.timing == .sharedStart,let focus,let run=console.running[plan.id] else {return nil}
+        // One lock acquisition for the whole dictionary. A live rate
+        // change must not join one old ring to one new ring.
+        let rings=run.memories,members=plan.ordered
+        let memories=members.compactMap {rings[$0.id]}
+        guard members.count>1,memories.count==members.count else {return nil}
+        return .init(memories:memories,members:members,focus:focus)
     }
+    var rollingGroup:[RollingMemory] {sharedReader?.memories ?? []}
     var layout:ScopeLayout {scope.layout}
     var shown:[ScopeInput] {layout.shown(inputs)}
 
@@ -124,7 +130,7 @@ extension ScopeInput {
 
 /// The domain for both the original TimePlot and every extra trace.
 /// Display decimation changes the spacing of the primary page, never the
-/// sampling interval of any other input. Peer data stays out of DeskPage.
+/// sampling interval of any other input. Peer lanes retain their own clocks.
 struct ScopeGrid:Equatable,Sendable {
     var firstNS:Double
     var stepNS:Double
@@ -132,33 +138,40 @@ struct ScopeGrid:Equatable,Sendable {
     func time(_ i:Int)->Double {firstNS+Double(i)*stepNS}
 
     @MainActor init?(_ desk:DeskModel,trace:ScopeTrace,shared:Bool) {
-        guard desk.serial>1,let dt=desk.frame.intervalS,dt>0,dt.isFinite else {return nil}
+        guard desk.serial>1 else {return nil}
+        self.init(frame:desk.frame,trace:trace,shared:shared,range:desk.viewport.range,
+                  offset:desk.displayOffset,scale:desk.pendingTimeScale,
+                  history:desk.historyTrace,edge:desk.liveReferenceGuide?.edge)
+    }
+    init?(frame:ScopeFrame,trace:ScopeTrace,shared:Bool,range:Range<Int>,offset:Double=0,
+          scale:Double=1,history:DeskFeed.Window?=nil,edge:Double?=nil) {
+        guard let dt=frame.intervalS,dt>0,dt.isFinite else {return nil}
         let step=dt*1e9
-        var first=desk.frame.startS.map {$0*1e9} ?? 0
+        var first=frame.startS.map {$0*1e9} ?? 0
         if trace.frozen != nil {
-            first = -Double(desk.frame.count-1)*step
+            first = -Double(frame.count-1)*step
         } else if let (_,progress)=trace.streaming {
             // Shared pulses have a common group index. In independent
             // mode the only comparable origin is each card's own tail.
-            if shared || desk.frame.metadata.details["retainedGroups"] != nil {
-                let width=desk.frame.metadata.details["liveStride"].flatMap(Int.init) ?? 1
-                let start=desk.frame.metadata.details["firstGroupSinceArm"].flatMap(UInt64.init)
-                let base=Double(start.map {$0*UInt64(progress.samplesPerGroup)} ?? UInt64(desk.frame.first)*UInt64(width))
-                let sampled=(desk.frame.startS ?? 0)*1e9/trace.clock.stepNS
+            if shared || frame.metadata.details["retainedGroups"] != nil {
+                let width=frame.metadata.details["liveStride"].flatMap(Int.init) ?? 1
+                let start=frame.metadata.details["firstGroupSinceArm"].flatMap(UInt64.init)
+                let base=Double(start.map {$0*UInt64(progress.samplesPerGroup)} ?? UInt64(frame.first)*UInt64(width))
+                let sampled=(frame.startS ?? 0)*1e9/trace.clock.stepNS
                 let exact=abs(sampled-base)<Double(progress.samplesPerGroup) ? sampled.rounded():base
                 first=(exact-Double(progress.endSample-1))*trace.clock.stepNS
-            } else if let window=desk.historyTrace {
+            } else if let window=history {
                 first = -Double(window.behind+window.span-1)*trace.clock.stepNS
             } else {
-                first = -Double(desk.frame.count-1)*step
+                first = -Double(frame.count-1)*step
             }
         } else {
-            if let guide=desk.liveReferenceGuide {first = -guide.edge*step}
+            if let edge {first = -edge*step}
             first+=trace.clock.shiftPS/1000
         }
-        let n=Double(max(1,desk.viewport.range.count-1))
-        let leading=Double(desk.viewport.range.lowerBound)-n*desk.displayOffset/desk.pendingTimeScale
-        let lo=first+leading*step,hi=lo+n*step/desk.pendingTimeScale
+        let n=Double(max(1,range.count-1))
+        let leading=Double(range.lowerBound)-n*offset/scale
+        let lo=first+leading*step,hi=lo+n*step/scale
         guard lo.isFinite,hi.isFinite,hi>lo else {return nil}
         firstNS=first;stepNS=step;display = .init(lower:lo,upper:hi)
     }
@@ -207,7 +220,7 @@ struct ScopeTransfer {
     }
 }
 
-struct ScopePeers {
+struct ScopePeers:Sendable {
     var grid:ScopeGrid?
     var lines=[ScopeInput:ScopeLine]()
     var timing=""
@@ -216,6 +229,79 @@ struct ScopePeers {
     var frame:UUID?
     var stamps=[ScopeTrace.Stamp]()
     var window:ScopeSpan?
+    var common:RollingMemory.Progress?
+    var search:ScopeSpan?
+}
+
+extension DeskPage {
+    /// A later zoom can refine this page. A late result for an older
+    /// UUID may never overwrite the batch or clear its listening lanes.
+    func displayPeers(_ latest:ScopePeers,shared:Bool)->ScopePeers {
+        guard shared,latest.frame != id else {return latest}
+        return sharedPeers ?? ScopePeers()
+    }
+}
+
+extension DeskFeed.Group {
+    func matches(_ memory:RollingMemory)->Bool {
+        guard members.count==memories.count,let i=members.firstIndex(where:{$0.id==focus}) else {return false}
+        return memories[i]===memory
+    }
+
+    func scene(at common:RollingMemory.Progress)->ScopeScene {
+        let traces=zip(members,memories).map {ScopeTrace.stream($0,$1,common)}
+        return ScopeScene(traces:traces,timing:L("Shared start · common retained interval"))
+    }
+
+    /// Prepare the side traces before publishing the focused page. Bound
+    /// the work to one viewport and one measurement gate. If a writer wins
+    /// the race, skip the entire redraw, never just the listening module.
+    func preview(_ page:DeskPage,common:RollingMemory.Progress,range:Range<Int>,offset:Double=0,
+                 gate:Range<Int>?) async ->ScopePeers? {
+        let scene=scene(at:common)
+        guard let source=scene.traces.first(where:{$0.card==focus}),
+              let grid=ScopeGrid(frame:page.frame,trace:source,shared:true,range:range,offset:offset) else {return nil}
+        let search=gate.map {ScopeSpan(lower:grid.time($0.lowerBound),upper:grid.time($0.upperBound))}
+        return try? await sampler.shared(scene,focus:focus,grid:grid,search:search,frame:page.id,common:common)
+    }
+}
+
+extension ScopeSampler {
+    /// All members use the counter that bounded the primary read. Sampling
+    /// the producer again here would shift the origin while analysis runs.
+    func shared(_ scene:ScopeScene,focus:FleetBinding,grid:ScopeGrid,search:ScopeSpan?,
+                frame:UUID,common:RollingMemory.Progress) async throws ->ScopePeers? {
+        var others=scene
+        others.traces.removeAll {$0.card==focus}
+        guard let clock=others.traces.first?.clock,scene.traces.allSatisfy({$0.clock==clock}) else {return nil}
+        // Shared clocks have the same sample indices. Snap back to them
+        // before applying half-open boundaries, even at fractional rates.
+        // A generic plot requests a neighbour for interpolation; including
+        // it in the first envelope bin would leak the previous frame.
+        func snapped(_ span:ScopeSpan)->ScopeSpan {
+            let lo=clock.index(span.lower).rounded(),hi=clock.index(span.upper).rounded()
+            return ScopeSpan(lower:clock.time(Int(max(0,min(Double(clock.samples),lo)))),
+                             upper:clock.time(Int(max(0,min(Double(clock.samples),hi)))))
+        }
+        let view=snapped(ScopeSpan(lower:grid.display.lower,upper:grid.display.upper+grid.stepNS))
+        let lines=try await read(others,window:view,exact:true)
+        let gate=search.map(snapped)
+        let stats=try gate.map {try metrics(others,gate:$0)} ?? [:]
+        let count=gate.flatMap {clock.samples(in:$0)}?.count ?? 0
+        for trace in others.traces {
+            for channel in trace.inputs {
+                let key=ScopeInput(card:trace.card,channel:channel)
+                guard let line=lines[key],!line.bands.isEmpty else {return nil}
+                // The exact native measurement path is bounded to 256 Ki
+                // samples. A busy writer can make a shorter read transiently
+                // unavailable; do not flash dashes on that frame.
+                if (2...Self.metricLimit).contains(count),stats[key]==nil {return nil}
+            }
+        }
+        try Task.checkCancellation()
+        return ScopePeers(grid:grid,lines:lines,timing:scene.timing,warning:scene.warning,stats:stats,
+                          frame:frame,stamps:scene.traces.map(\.stamp),window:grid.display,common:common,search:search)
+    }
 }
 
 /// Composition for the standard toolbar, TimePlot and measurements table.

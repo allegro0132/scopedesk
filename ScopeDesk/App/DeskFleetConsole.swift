@@ -272,9 +272,11 @@ final class DeskFleetConsole: ObservableObject {
     // reservation still counts against the RAM budget until the run ends.
     func usage(measure:Bool=false,replacing:UUID?=nil) -> Usage {
         var load=Usage()
+        #if PXIE_NATIVE_DESK
         for (id,page) in stoppedPages where id != replacing && running[id]==nil {
             load.ramBytes+=page.live.tracks.reduce(0) {$0+$1.recording.memory.capacity}
         }
+        #endif
         var observed=0.0,complete=true
         for plan in plans {
             let run=running[plan.id]

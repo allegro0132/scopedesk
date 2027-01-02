@@ -782,7 +782,7 @@ final class DeskModel: ObservableObject {
         return DispatchTime.now().uptimeNanoseconds<fastPanUntil ? 8_000_000:80_000_000
     }
 
-    func refreshHistory(_ memory:RollingMemory,shared:[RollingMemory]=[]) async {
+    func refreshHistory(_ memory:RollingMemory,group:DeskFeed.Group?=nil) async {
         guard !locked,triggerPreview==nil else {return}
         guard inputs.isEmpty,frame.metadata.format=="live" else {
             if retainedSamples>0 {resetHistory()}
@@ -806,9 +806,9 @@ final class DeskModel: ObservableObject {
         let previousOverview=historyTrace?.overviewFrame ?? template
         let priorEvent=changed || seekTriggerRequested || historyTrace?.lookback != 0 ? nil:historyTrace?.selectedEvent
         do {
-            typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
+            typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?,RollingMemory.Progress)
             let result=try await Task.detached(priority:.userInitiated) { () throws -> HistoryUpdate? in
-                guard var p=memory.retained(with:shared) else {return nil}
+                guard var p=memory.retained(with:group?.memories ?? []) else {return nil}
                 let retained=p
                 if let analysisLimit {p=p.latest(samples:analysisLimit)}
                 let available=p.samples,end=p.endSample
@@ -824,7 +824,7 @@ final class DeskModel: ObservableObject {
                 var selection=navigation
                 guard full || request != nil else {
                     guard let overview=DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
-                    return (end,overview,nil,nil,nil)
+                    return (end,overview,nil,nil,nil,retained)
                 }
                 // A zoomed plot still shows the entire analysis window in
                 // the overview. Align that window before selecting the plot.
@@ -915,7 +915,7 @@ final class DeskModel: ObservableObject {
                 let next=try DeskPage(window.frame,math:math,bins:window.bins,scales:scales)
                 // A sub-tile start cannot use the hardware tile summary.
                 let overview=summary ?? DeskFeed.History(span:available,traces:next.input.indices)
-                return (end,overview,navigation,window,next)
+                return (end,overview,navigation,window,next,retained)
             }.value
             func valid() -> Bool {
                 let compatible=request==historyView || (plot == .time && request?.bounds==historyView?.bounds &&
@@ -923,7 +923,8 @@ final class DeskModel: ObservableObject {
                 return !Task.isCancelled && !locked && prior==page.id && compatible && revision==historyRevision &&
                     settings==(armed ? trigger:nil) && channel==triggerChannel && full==fullHistoryAnalysis && displayed==key
             }
-            guard valid(),let (end,overview,selection,window,next)=result else {return}
+            guard valid(),let (end,overview,selection,window,decoded,common)=result else {return}
+            var next=decoded
             var pending=displayed
             var prepared:Result<DeskPage.Analysis,Error>?
             let oldA=a,oldB=b
@@ -939,6 +940,19 @@ final class DeskModel: ObservableObject {
                 prepared=await computeAnalysis(next,pending)
                 guard valid(),oldA==a,oldB==b else {return}
             }
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if let group,let page=next {
+                var offset=0.0
+                if let window,window.aligned,let hit=window.selectedEvent,page.frame.count>1 {
+                    let local=hit.index-(overview.span-window.behind-window.span)
+                    offset=window.plotPosition-Double(local)/(Double(window.span/page.frame.count)*Double(page.frame.count-1))
+                }
+                guard group.matches(memory),let peers=await group.preview(page,common:common,
+                      range:0..<page.frame.count,offset:offset,gate:plot == .time ? pending.range:nil),
+                      valid(),oldA==a,oldB==b else {return}
+                next?.sharedPeers=peers
+            }
+            #endif
             historyEnd=end
             retainedSamples=overview.span
             if !full,selection?.travel==0 {triggerPanned=false}
@@ -1654,6 +1668,9 @@ final class DeskModel: ObservableObject {
         }
         inputs = []
         feedScales = scales
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let grid=next.sharedPeers?.grid {liveGrid=(next.id,grid)}
+        #endif
         page = next
         if signalPage != nil { signalPage = nil }
         if signalReturn != nil { signalReturn = nil }
@@ -3083,7 +3100,7 @@ final class DeskModel: ObservableObject {
     func openLive(_ url:URL) {
         guard !locked,!readingTables else {return}
         if liveUnsaved {
-            error=L("Save or release the current Live window before opening another.")
+            reportLiveOpenError(L("Save or release the current Live window before opening another."))
             return
         }
         busy=true
@@ -3105,10 +3122,15 @@ final class DeskModel: ObservableObject {
                 status=L("Live history · saved recording")
             } catch {
                 let message=L("Unable to open this Live folder. Check the index, the array and available memory.")
-                self.error=message
+                reportLiveOpenError(message)
                 status=message
             }
         }
+    }
+
+    private func reportLiveOpenError(_ message:String) {
+        if showingLive && !hardwareCanvas && playback==nil {liveError=message}
+        else {error=message}
     }
     var liveSetup:DeskSetupPlan? {
         guard liveTarget==nil,let hardware, let target=try? SD200Target(hardware),
@@ -3480,7 +3502,7 @@ final class DeskModel: ObservableObject {
     }
     // Only called on the analysis workspace's model. The owning model keeps
     // the hardware lock and never gets an unverified preview in its history.
-    func updateFeed(_ source:DeskFeed,samples:Int,estimate:Bool,after position:UInt64?,shared:[RollingMemory]=[]) async throws -> DeskFeed.Snapshot? {
+    func updateFeed(_ source:DeskFeed,samples:Int,estimate:Bool,after position:UInt64?,group:DeskFeed.Group?=nil) async throws -> DeskFeed.Snapshot? {
         guard !locked,pcmBus==nil,triggerPreview==nil else {return nil}
         let revision=historyRevision
         let prior=page.id,port=livePort
@@ -3512,7 +3534,7 @@ final class DeskModel: ObservableObject {
         } : nil
         let result=try await Task.detached(priority:.userInitiated) { () throws ->
             (DeskFeed.Snapshot,DeskPage,[DeskCapture.Parent],TriggerSearch?,TriggerSearch.Result?)? in
-            guard let snapshot=try source.snapshot(samples:samples,estimate:estimate,after:position,trigger:liveTrigger,port:port,shared:shared) else {return nil}
+            guard let snapshot=try source.snapshot(samples:samples,estimate:estimate,after:position,trigger:liveTrigger,port:port,shared:group?.memories ?? []) else {return nil}
             var frame=snapshot.frame,parents=[DeskCapture.Parent]()
             for converter in chain {
                 let (next,parent)=try converter.convert(frame)
@@ -3536,7 +3558,8 @@ final class DeskModel: ObservableObject {
             let hits=try snapshot.alignedHits ?? search?.find(frame.samples(channel,0..<frame.count),limit:4096)
             return (snapshot,page,parents,search,hits)
         }.value
-        guard !Task.isCancelled,!locked,!draggingHardwareAxis,page.id==prior,let (snapshot,next,updates,search,hits)=result else {return nil}
+        guard !Task.isCancelled,!locked,!draggingHardwareAxis,page.id==prior,let (snapshot,decoded,updates,search,hits)=result else {return nil}
+        var next=decoded
         let initial=serial==1
         // Keep the displayed page and its analysis together until the next
         // result is ready. Never expose a new page with the previous FFT.
@@ -3560,6 +3583,16 @@ final class DeskModel: ObservableObject {
             prepared=await computeAnalysis(next,pending)
             guard !Task.isCancelled,!locked,key==displayed else {return nil}
         }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let group {
+            let view=sameGrid ? viewport.range:0..<next.frame.count
+            let gate=sameGrid ? pending.range:0..<next.frame.count
+            guard case .rolling(let memory,_)=source,group.matches(memory),let common=snapshot.common,
+                  let peers=await group.preview(next,common:common,range:view,gate:plot == .time ? gate:nil),
+                  !Task.isCancelled,!locked,key==displayed else {return nil}
+            next.sharedPeers=peers
+        }
+        #endif
         guard !draggingHardwareAxis,originalChannel==triggerChannel, requested == (armed ? trigger:nil),historyView==nil,
               revision==historyRevision,triggerPreview==nil else {return nil}
         let previousStyle = vertical[originalChannel]

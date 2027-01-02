@@ -148,6 +148,17 @@ enum DeskFeed: Sendable {
         return Clip(snapshot.frame)
     }
 
+    /// A shared-start reader binds the entire set of rings for one run.
+    /// A rate switch replaces the set, even if the focus did not change.
+    struct Group:Sendable {
+        let memories:[RollingMemory]
+        #if PXIE_NATIVE_DESK && os(macOS)
+        let members:[FleetPlan.Member]
+        let focus:FleetBinding
+        let sampler=ScopeSampler()
+        #endif
+    }
+
     struct Snapshot:Sendable {
         let frame:ScopeFrame
         let canEstimate:Bool
@@ -155,6 +166,7 @@ enum DeskFeed: Sendable {
         var scales:[CenteredLevels.Scale]?
         var alignedTrigger: TriggerSearch?
         var alignedHits: TriggerSearch.Result?
+        var common:RollingMemory.Progress?
     }
 
     struct LiveTrigger {
@@ -659,6 +671,7 @@ enum DeskFeed: Sendable {
                                    estimate:estimate,position:end,live:true,
                                    physicalPorts:blocks.count==1 ? port.map {[$0]}:nil,
                                    sampledInput:memory.sampledInput,trimStart:skip,requested:samples)
+            snapshot.common = shared.isEmpty ? nil:progress
             snapshot.alignedTrigger = aligned
             snapshot.alignedHits = alignedHits
             return snapshot
