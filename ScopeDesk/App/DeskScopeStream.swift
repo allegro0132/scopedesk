@@ -51,6 +51,11 @@ enum LiveWindowBudget {
 
 struct DeskStreamRate:View {
     let state:DeskScopeCapture
+    // Report the common baseline of the live inputs, independent of focus
+    // and of Auto Setup suggestions for a later acquisition.
+    static func displayedRate(_ members:[FleetPlan.Member])->RollingRate? {
+        members.map(\.rate).min {$0.samplesPerSecond<$1.samplesPerSecond}
+    }
     private func retainedTime(_ seconds:Double)->some View {
         Label(compact(seconds,"s"),systemImage:"clock.arrow.circlepath")
             .font(mono(11)).foregroundStyle(DeskColor.muted).help(L("Retained time"))
@@ -61,10 +66,9 @@ struct DeskStreamRate:View {
         if let id=plan.source ?? state.current,let member=plan.members.first(where:{$0.id==id}) {
             let finished=state.console.running[plan.id]?.finished ?? []
             let members=plan.members.filter {!finished.contains($0.id)}
-            let selected=members.map {state.scope.suggestedRate(plan,member:$0.id) ?? $0.rate}
-            let mixed=Set(selected).count>1
-            let rate=selected.first ?? member.rate
-            let proposed=zip(members,selected).contains {$0.rate != $1}
+            let rate=Self.displayedRate(members) ?? member.rate
+            let mixed=members.contains {$0.rate != rate}
+            let details=mixed ? members.map {$0.id.label+" · "+compact($0.rate.samplesPerSecond,"S/s",digits:5)}.joined(separator:"\n")+"\n":""
             let switching=state.console.changingRate[plan.id] != nil
             let rates=state.console.streamRates(plan)
             HStack(spacing:8) {
@@ -80,11 +84,6 @@ struct DeskStreamRate:View {
                     }
                 }
                 Menu {
-                    Text(L("Sample rate"))
-                    if members.count>1 {
-                        let total=members.reduce(0.0) {$0+$1.bytesPerSecond}
-                        Text(L("Shared link · {0} MB/s requested",String(format:"%.1f",total/1e6)))
-                    }
                     ForEach(rates,id:\.self) {choice in
                         Button {
                             state.scope.setStreamRate(choice,plan:plan,console:state.console,desk:state.desk)
@@ -95,13 +94,12 @@ struct DeskStreamRate:View {
                         }
                     }
                 } label:{
-                    let prefix=switching ? L("Changing rate…")+" ":proposed ? L("Next record")+" · ":""
-                    Text(verbatim:prefix+(mixed ? L("Per-card rates"):compact(rate.samplesPerSecond,"S/s",digits:5))).font(mono())
+                    Text(verbatim:compact(rate.samplesPerSecond,"S/s",digits:5)).font(mono())
                 }.menuStyle(.borderlessButton).fixedSize()
-                    .disabled(switching || (state.running && (!(state.console.running[plan.id] is DeskRateRun) ||
+                    .disabled(rates.isEmpty || switching || (state.running && (!(state.console.running[plan.id] is DeskRateRun) ||
                         state.console.keeping.contains(plan.id) || state.desk.continuous != nil ||
                         state.desk.liveSaving || members.isEmpty)))
-                    .help(L("Changing rate starts a new RAM history for affected modules."))
+                    .help(details+L("Changing rate starts a new RAM history for affected modules."))
                     .accessibilityIdentifier("scope.stream.rate")
             }
         }

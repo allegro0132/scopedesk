@@ -17,7 +17,7 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
 FLEET = os.getenv('TOPAZ_FLEET') == '1'
 # Both halves must advertise the single-input converter protocol.
-FLEET_BUILDS = {'APPL': '462', 'DEXT': '458'}
+FLEET_BUILDS = {'APPL': '463', 'DEXT': '458'}
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')

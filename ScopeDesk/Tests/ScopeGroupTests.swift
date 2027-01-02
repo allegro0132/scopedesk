@@ -804,8 +804,15 @@ import SwiftUI
         precondition(group.cards(panel.selected).allSatisfy {$0.io.divider==50})
         group.setStreamRate(.mb20,on:b,plan:panel.selected,console:panel,desk:owner)
         precondition(panel.selected.members.map(\.rate)==[.mb80,.mb20] && group.focus(panel.selected)==focus)
+        let mixed=panel.selected.members
+        precondition(DeskStreamRate.displayedRate(mixed) == .mb20)
+        precondition(DeskStreamRate.displayedRate(Array(mixed.reversed())) == .mb20)
+        group.suggest(.mb4,for:a,in:panel.selected)
+        precondition(DeskStreamRate.displayedRate(panel.selected.members) == .mb20)
+        precondition(DeskStreamRate.displayedRate(mixed.filter {$0.id==a}) == .mb80)
         group.setStreamRate(.mb80,plan:panel.selected,console:panel,desk:owner)
         precondition(panel.selected.members.allSatisfy {$0.rate == .mb80})
+        precondition(group.suggestedRate(panel.selected,member:a)==nil)
         panel.start()
         try await FleetDesktopTests.awaitState {
             (panel.running[gid]?.memories[b]?.progress.retained ?? 0)>0 &&
