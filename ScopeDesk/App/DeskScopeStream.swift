@@ -152,7 +152,7 @@ extension DeskScopeGroup {
         let shared=plan.timing == .sharedStart
         let group=shared ? DeskFeed.Group(memories:ordered.compactMap {rings[$0.id]},members:ordered,focus:input.card):nil
         guard group?.matches(memory) != false else {return}
-        let requested=run.requestedSamples
+        let requested=console.liveWindows[plan.id]
         run.focusTask=Task { [weak self,weak run,weak console] in
             guard let self,let run,let console else {return}
             let model=DeskModel(liveSamples:requested ?? 65536)
@@ -195,7 +195,7 @@ extension DeskScopeGroup {
                 try? await Task.sleep(nanoseconds:16_000_000)
             }
             guard !Task.isCancelled,console.selected==plan,console.running[plan.id]===run,
-                  console.changingRate[plan.id]==nil,run.requestedSamples==requested,
+                  console.changingRate[plan.id]==nil,console.liveWindows[plan.id]==requested,
                   analysisInput(plan,rolling:true)==prior else {return}
             let current=run.memories
             guard rings.allSatisfy({current[$0.key]===$0.value}) else {return}
@@ -242,6 +242,14 @@ extension DeskScopeGroup {
         if let capture,case .live(let live)=capture.capture {return LiveHistoryRange(live,card:current)}
         return frozen.flatMap {LiveHistoryRange($0.live,card:current)}
     }
+    // A zoomed or strided preview can be much shorter than the analysis
+    // window. Reuse the sealed ring in that case, without decoding it all.
+    var frozenWindow:RollingMemory? {
+        guard frozen != nil,reviewed==nil,let history=stoppedHistory,
+              let requested=console.liveWindows[plan.id],
+              frozenClip?.frame.count != min(requested,history.count) else {return nil}
+        return history.recording.memory
+    }
     var reviewed:Range<Int>? {
         guard let saved=scope.reviewedWindow,saved.id==(capture?.id ?? frozen?.id),let history=stoppedHistory else {return nil}
         return history.window(samples:saved.samples,secondsBehind:saved.secondsBehind)
@@ -256,12 +264,12 @@ extension DeskScopeGroup {
             run.opening=nil
             return opening.model
         }
-        return DeskModel(liveSamples:rollingRun?.requestedSamples ?? 65536)
+        return DeskModel(liveSamples:console.liveWindows[plan.id] ?? 65536)
     }
     func selectWindow(_ n:Int,memory:RollingMemory,analysis:DeskModel) {
         guard active===memory else {return}
         analysis.setAnalysisWindow(n,memory:memory)
-        if analysis.analysisSamples==n {rollingRun?.requestedSamples=n}
+        if analysis.analysisSamples==n {console.rememberLiveWindow(n,group:plan.id)}
     }
     var active:RollingMemory? {current.flatMap {console.running[plan.id]?.memories[$0]}}
     var recording:SD200LiveRecording? {
@@ -396,7 +404,7 @@ extension DeskScopeGroup {
             let traces=data.tracks.compactMap {ScopeTrace.segment($0,segment,key:item.id)}
             return ScopeScene(traces:traces,timing:L("Shared event · sample phase unverified"))
         }
-        if let frozen,reviewed==nil {
+        if let frozen,reviewed==nil,frozenWindow==nil {
             let traces=plan.members.compactMap {member -> ScopeTrace? in
                 guard let frame=frozen.clips[member.id]?.frame else {return nil}
                 return ScopeTrace(card:member.id,clock:.init(samples:frame.count,stepNS:1e9/member.rate.samplesPerSecond,

@@ -643,6 +643,10 @@ struct DeskLivePanel:View {
 
     private var selectedSamples:Int? {
         #if PXIE_NATIVE_DESK && os(macOS)
+        // A short stopped run cannot grow to satisfy the usual startup read.
+        if capture?.frozenWindow != nil,let history=capture?.stoppedHistory {
+            return min(262144,history.count,analysis.liveWindowSamples(capacityBytes:history.recording.memory.capacity,bytesPerSample:history.recording.memory.bytesPerSample))
+        }
         return capture?.reviewed?.count
         #else
         return nil
@@ -658,6 +662,7 @@ struct DeskLivePanel:View {
         if finite {return segmentClip.map { .clip($0) }}
         #if PXIE_NATIVE_DESK && os(macOS)
         if let range=capture?.reviewed,let history=capture?.stoppedHistory {return history.feed(range)}
+        if let memory=capture?.frozenWindow {return .rolling(memory,board)}
         if let clip=capture?.frozenClip {return .clip(clip)}
         #endif
         if let recording {
@@ -723,7 +728,7 @@ struct DeskLivePanel:View {
             } else {
                 #if PXIE_NATIVE_DESK && os(macOS)
                 if let capture,let history=capture.stoppedHistory {
-                    DeskStoppedHistory(history:history,initial:capture.reviewed ?? history.initial(capture.frozenClip?.frame),
+                    DeskStoppedHistory(history:history,initial:capture.reviewed ?? history.initial(capture.frozenClip?.frame,samples:capture.console.liveWindows[capture.plan.id]),
                         navigation:AnyView(navigation),analyze:{range in
                             capture.review(range)
                             overview=false

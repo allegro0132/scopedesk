@@ -27,9 +27,6 @@ extension FleetPreview {
 // Never reinterpret a running ring: clock, sample order, calibration and
 // timestamps are immutable for the lifetime of a recording.
 final class DeskRateRun:FleetPreview,@unchecked Sendable {
-    // Focus changes rebuild the analysis model. Keep the requested point
-    // count with this run, independent of any member's current capacity.
-    @MainActor var requestedSamples:Int?
     @MainActor var focusTask:Task<Void,Never>?
     @MainActor var opening:(memory:RollingMemory,model:DeskModel)?
 
@@ -498,6 +495,7 @@ final class DeskFleetConsole: ObservableObject {
         let id=selected.id
         #if PXIE_NATIVE_DESK
         stoppedPages[id]=nil
+        liveWindows[id]=nil
         #endif
         detachedStreams[id]=nil
         groups.removeAll {$0.id==id}
@@ -855,6 +853,9 @@ final class DeskFleetConsole: ObservableObject {
         }
     }
     private var lastPages=[UUID:(FleetBinding,ScopeFrame)]()
+    // The user's analysis width belongs to the group, not a DMA page or a run.
+    private(set) var liveWindows=[UUID:Int]()
+    func rememberLiveWindow(_ samples:Int,group:UUID) {liveWindows[group]=samples}
     private var stoppedPages=[UUID:Freeze]()
     @Published private(set) var keeping=Set<UUID>()
     func keepOnStop(_ enabled:Bool,group:UUID) {

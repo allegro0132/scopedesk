@@ -40,6 +40,9 @@ struct DeskFeedWorkspace:View {
     }
     private var fixed:Bool {reader?.fixed ?? true}
     private var receiving:Bool {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if link?.running==false {return false}
+        #endif
         if fixed {return false}
         return !held && analysis.pcmBus==nil
     }

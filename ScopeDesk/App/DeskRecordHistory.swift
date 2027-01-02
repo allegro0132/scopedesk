@@ -427,7 +427,8 @@ struct LiveHistoryRange:Sendable {
     func secondsBehind(_ range:Range<Int>)->Double {
         Double(count-range.lowerBound-range.count/2)/rate
     }
-    func initial(_ frame:ScopeFrame?)->Range<Int> {
+    func initial(_ frame:ScopeFrame?,samples:Int?=nil)->Range<Int> {
+        if let samples,samples != frame?.count {return window(samples:samples,secondsBehind:0)}
         let first=frame?.startS.map {Int(($0*rate).rounded())-Int(progress.firstSample)} ?? count
         let n=frame?.count ?? 65536
         let behind=first<0 || first+n>count ? 0:Double(count-first-n/2)/rate

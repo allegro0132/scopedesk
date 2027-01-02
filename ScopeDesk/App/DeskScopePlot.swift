@@ -28,10 +28,15 @@ extension ScopeInput {
     var inputs:[ScopeInput] {scope.activeInputs(plan,rolling:rolling)}
     var focus:FleetBinding? {input?.card}
     var sharedReader:DeskFeed.Group? {
-        guard rolling,plan.timing == .sharedStart,let focus,let run=console.running[plan.id] else {return nil}
+        guard rolling,plan.timing == .sharedStart,let focus else {return nil}
         // One lock acquisition for the whole dictionary. A live rate
         // change must not join one old ring to one new ring.
-        let rings=run.memories,members=plan.ordered
+        let members=plan.ordered
+        let rings:[FleetBinding:RollingMemory]
+        if let run=console.running[plan.id] {rings=run.memories}
+        else if let stopped=console.frozen {
+            rings=Dictionary(uniqueKeysWithValues:stopped.live.tracks.map {($0.id,$0.recording.memory)})
+        } else {return nil}
         let memories=members.compactMap {rings[$0.id]}
         guard members.count>1,memories.count==members.count else {return nil}
         return .init(memories:memories,members:members,focus:focus)

@@ -612,7 +612,9 @@ import SwiftUI
         let fractions=[FleetBinding:Double]()
         let finished=Set<FleetBinding>()
         let backlogged:FleetBinding?
-        init(_ plan:FleetPlan,memories:[FleetBinding:RollingMemory]=[:],backlogged:FleetBinding?=nil) {
+        let minimumSamples:Int
+        init(_ plan:FleetPlan,memories:[FleetBinding:RollingMemory]=[:],backlogged:FleetBinding?=nil,minimumSamples:Int=0) {
+            self.minimumSamples=minimumSamples
             self.plan=plan;self.memories=memories;self.backlogged=backlogged
         }
         private func lag(_ member:FleetPlan.Member)->RollingBacklog {
@@ -637,7 +639,7 @@ import SwiftUI
                 }
                 // Feed at least one complete display span before parking the
                 // synthetic producer. Large RAM windows need several blocks.
-                let span=DeskFeed.initialSpan(capacityBytes:memory.capacity)*memory.bytesPerSample
+                let span=max(minimumSamples,DeskFeed.initialSpan(capacityBytes:memory.capacity))*memory.bytesPerSample
                 let frames=memories.isEmpty ? 1:(span+n-1)/n
                 for i in 0..<frames {
                     try memory.append(data,tail:Data(),at:UInt64(i*n),frames:i+1,highWater:1,
@@ -1214,10 +1216,44 @@ import SwiftUI
         print("Fleet RAM resize: three rings, independent, stop, reservation, attribution and shared/single .scope read-back")
     }
 
+    private static func sealedWindow(_ device:FleetDevice)async throws {
+        let id=device.id,n=1<<22
+        let panel=DeskFleetConsole(inventory:{_ in [device]},prepare:{plan in
+            let m=plan.members[0]
+            let memory=try RollingMemory(rate:m.rate,capacityMiB:m.windowMiB,sampledInput:m.liveInput)
+            return Burst(plan,memories:[id:memory],minimumSamples:n)
+        })
+        await panel.refresh()
+        let scope=DeskScopeGroup()
+        scope.reconcile(panel)
+        precondition(scope.setStreamInput(0,on:id,console:panel))
+        scope.changeStream(id,console:panel,rate:.mb80,window:16)
+        let live=DeskScopeCapture(desk:DeskModel(discovery:.live,fleet:panel),console:panel,scope:scope,hardware:false,switchTrigger:{})
+        panel.start()
+        try await FleetDesktopTests.awaitState {(live.active?.progress.samples ?? 0)>=n}
+        let memory=live.active!,screen=live.makeAnalysis(),source=DeskFeed.rolling(memory,"A")
+        screen.prepareHistory(source)
+        screen.livePort=id.port
+        _=try await screen.updateFeed(source,samples:8192,estimate:false,after:nil)
+        live.selectWindow(n,memory:memory,analysis:screen)
+        panel.displayed(screen.frame,card:id,memory:memory)
+        live.stop()
+        try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+        precondition(live.frozenWindow===memory && live.frozenClip?.frame.count==8192)
+        let frozen=live.makeAnalysis()
+        frozen.livePort=id.port
+        let reader=DeskFeedReader(source:source,samples:8192,estimate:false,held:false)
+        let task=Task {await reader.follow(frozen,wiring:nil) {if let error=$0 {fatalError(error)}}}
+        defer {task.cancel()}
+        try await FleetDesktopTests.awaitState {frozen.historyTrace?.span==n}
+        precondition(frozen.analysisSamples==n && frozen.horizontalView.bounds.count==n)
+        print("Sealed CH0: 4194304 analysis points preserved across STOP with an 8192-point preview")
+    }
     private static func singleStreams(_ id:FleetBinding)async throws {
         var row=device(id)
         row.supportsSingleLive=true
         row.supportsOneRecord=true
+        try await sealedWindow(row)
         let panel=await console([row]),scope=DeskScopeGroup()
         scope.reconcile(panel)
         precondition(!scope.setStreamInput(2,on:id,console:panel))
@@ -2352,6 +2388,12 @@ import SwiftUI
         try await Task.sleep(nanoseconds:250_000_000)
         try FleetDesktopTests.save(host,prefix+"-running",folder)
         let capture=DeskScopeCapture(desk:model,console:panel,scope:model.scopeGroup,hardware:false,switchTrigger:{})
+        // STOP can win the race with the first preview at the new width.
+        // The previous decoded page must not replace the selected width.
+        let requested=pair ? 32768:8192
+        let beforeStop=modelAtPlot(host)!
+        capture.selectWindow(requested,memory:capture.active!,analysis:beforeStop)
+        precondition(beforeStop.analysisSamples==requested)
         if pair {
             // Switch while both rings are running. The handler must wait
             // for STOP and freeze the last frame before changing tabs.
@@ -2362,6 +2404,10 @@ import SwiftUI
             await model.refreshDevices(force:true)
             try await FleetDesktopTests.awaitState {modelAtPlot(host)?.frame.metadata.details["physicalPort"]==String(ports[0]) && modelAtPlot(host)?.serial != 1}
             checkPort()
+            try await FleetDesktopTests.awaitState {
+                let stopped=modelAtPlot(host)
+                return (stopped?.historyTrace?.span ?? stopped?.frame.count)==requested
+            }
             precondition(counter.value==1 && !capture.running)
             model.openBuffer()
         }
@@ -2375,6 +2421,7 @@ import SwiftUI
         try await FleetDesktopTests.awaitState {modelAtPlot(host)?.livePort==ports[0] && (modelAtPlot(host)?.serial ?? 0)>1}
         try await Task.sleep(nanoseconds:180_000_000)
         let runningPlot=modelAtPlot(host)!
+        precondition(runningPlot.analysisSamples==requested)
         runningPlot.trigger.holdoff=15000
         runningPlot.armed=true
         let focus=model.scopeGroup.analysisInput(panel.selected)!
@@ -2390,6 +2437,8 @@ import SwiftUI
         try await Task.sleep(nanoseconds:240_000_000)
         guard let stopped=modelAtPlot(host) else {fatalError("Missing frozen plot")}
         precondition(stopped.armed && stopped.trigger.holdoff==15000 && stopped.frame.values==last.values)
+        precondition((stopped.historyTrace?.span ?? stopped.frame.count)==requested)
+        print("Live STOP and restart preserved",requested,"samples on",ports)
         try FleetDesktopTests.save(host,prefix+"-frozen",folder)
         print("Root startup:",ports,"auto-run, hardware idle, software resumes once, frozen frame with transient RAM history")
     }
