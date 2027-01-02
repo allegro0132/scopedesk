@@ -71,6 +71,8 @@ The plot uses one horizontal axis. Toggle the eye icon to show or hide a trace. 
 
 Automatic measurements use consecutive samples. If the gate spans more than 262,144 points on another module, select a channel on that module to measure it. Missing readings show dashes. Resizing the rolling RAM window affects the selected module in independent mode and all members in shared start. To save the entire group, enable retention during the run, stop it and choose **Import → View recordings**. Live recording to a single-clock `.scope` file covers both modules when P2 and P3 share a start. Other combinations record the selected module’s two inputs.
 
+**Software Live recording** works while Live is stopped or running. In Acquisition, choose timed, continuous or sample count recording. The initial setting is 5 seconds. Press Record to use the current selection or use its arrow to choose another mode. Confirm the .scope destination to start Live if needed and record new samples. Canceling the save dialog leaves acquisition unchanged. Live continues after recording finishes.
+
 Use **Trigger timing** on a shared recording to check start order or event intervals. **Compare modules and correct delay** estimates delay from a common nonrepeating broadband signal. A common tone in a full-rate capture also permits interleave and phase correction within one cycle. A single tone cannot resolve whole cycles of delay. Results include input paths, probes and cables. Software correction preserves original codes and applies to this selection only. A shared reference and trigger cannot establish ADC sampling phase alignment.
 
 For `.pxmanual`, `.pxinput` and simulated `.pxpassive` files, enable **Estimate mV from this record’s table**. The four-column view and the interleave preview use the same per-input coefficients. The choice follows the page and record. Opening another file restores raw codes. The vertical axis, cursors, software trigger and selection export use `mV-est`. Simulated CSV columns end in `mV-est-sim`. Estimates refer to internal input paths. External voltage and BNC mapping remain unverified. A full-record export always keeps raw codes.
@@ -124,6 +126,10 @@ The main canvas and the overview below it cover the analysis window and work as 
 Choose **Import → Open acquisition recording…** and select the folder with records.json and samples.i16le. Replay checks the saved codes and uses the original trigger coordinates, scales and sample rate. Older capture.json folders from builds through 412 remain readable on their original module port.
 
 ### Live hardware trigger
+
+Select **Timed** (initially 5 seconds) or **Continuous** under **Acquisition → Record**, or choose a preset from the toolbar menu. The main Record button uses the selected mode. Choosing a destination starts circular acquisition when idle or begins saving new records from a running circular acquisition. The timer starts immediately. Expiry and **Stop recording** leave acquisition running. Stopping acquisition also finishes the recording.
+
+Only complete trigger records received during recording are saved. No trigger means no file. Each batch creates a Records folder in the chosen directory. Independent cards save separately and shared triggers save as pairs. Use **Import** to reopen a batch.
 
 **Shared analog trigger**  Driver v416 also supports this mode after automatic preparation at 20 MHz and 1 MΩ. When both modules support grouped records, choose any record length and sample rate. Prepare two 5160 modules for 1 Vpp, DC and 1 MΩ at the same bandwidth. Check that both have locked to PXI_Clk10 and that no other instrument drives PXI_Trig0. Choose **Shared trigger** and the source in the toolbar. Use CH 0, CH 1 or TRIG and turn off the PFI and CLK OUT outputs. Choose **Continuous** or **Fill** to rearm, or **Single** to wait for one complete group. Stopping either participant ends the group. For independent operation choose **Independent**.
 

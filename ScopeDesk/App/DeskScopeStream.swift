@@ -333,7 +333,7 @@ extension DeskScopeGroup {
         !running && blocked==nil && !desk.locked && !desk.readingTables && !desk.devicesSleeping &&
             !desk.replacingDriver && !scope.anyRunning && !desk.squareStopping && desk.continuous==nil
     }
-    func start() {
+    func start(onReady:(()->Void)?=nil) {
         guard canStart else {return}
         if !hardware {
             scope.applyRates(console)
@@ -346,10 +346,11 @@ extension DeskScopeGroup {
         }
         guard canStart else {return}
         switch route {
-        case .group:console.start(outputs:desk)
+        case .group:console.start(outputs:desk,onReady:onReady)
         case .direct:
             guard desk.useDirectPlan(plan) else {return}
             desk.startLive()
+            if desk.liveActive != nil {onReady?()}
         case .unavailable:return
         }
     }

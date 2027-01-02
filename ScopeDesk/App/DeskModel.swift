@@ -3199,6 +3199,10 @@ final class DeskModel: ObservableObject {
         showingLive=true
     }
     @Published private(set) var continuous:DeskContinuous?
+    enum RecordingMode {case timed,continuous,points}
+    @Published var recordingMode=RecordingMode.timed
+    @Published var recordingDuration=5.0
+    @Published var recordingPoints=65536
     @Published var recordSeconds=0.0
     @Published var playback:DeskContinuousFile?
     @Published private(set) var lastContinuous:URL?
@@ -3223,7 +3227,7 @@ final class DeskModel: ObservableObject {
         let plan=fleet.selected
         guard groupStream,!hardwareCanvas,plan.buffer==nil,
               let run=fleet.running[plan.id],run.plan==plan,
-              let current=scopeGroup.analysisInput(plan)?.card else {return nil}
+              let current=scopeGroup.analysisInput(plan,rolling:true)?.card else {return nil}
         let pair=plan.timing == .sharedStart && plan.members.map(\.id.port).sorted()==[2,3]
         let pins=pair ? plan.members.map(\.id).sorted {$0.port<$1.port}:[current]
         guard let primary=pins.first,let memory=run.memories[primary],
@@ -3240,9 +3244,10 @@ final class DeskModel: ObservableObject {
         #endif
     }
 
-    func recordLive(samples:Int?=nil) {
-        guard let input=liveRecordingInput,continuous==nil,!sdStopping else {return}
-        let memory=input.memory
+    func recordLive(samples:Int?=nil,seconds:Double?=nil,start:((@escaping ()->Void)->Void)?=nil) {
+        let prior=liveRecordingInput
+        guard prior != nil || start != nil,continuous==nil,!sdStopping else {return}
+        let duration=samples==nil ? (seconds ?? recordSeconds):0
         #if os(macOS)
         let panel=NSSavePanel()
         panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
@@ -3250,13 +3255,26 @@ final class DeskModel: ObservableObject {
         panel.canCreateDirectories=true
         panel.prompt=L("Start recording")
         guard panel.runModal()==NSApplication.ModalResponse.OK,let url=panel.url,
-              input.isReceiving(),memory===liveRecordingInput?.memory,continuous==nil,!sdStopping else {return}
+              continuous==nil,!sdStopping else {return}
         #else
         let url=Self.recordingURL(liveCard)
         #endif
+        if let prior {
+            guard prior.isReceiving(),prior.memory===liveRecordingInput?.memory else {return}
+            beginRecording(prior,url:url,seconds:duration,samples:samples)
+        } else if liveRecordingInput==nil {
+            start? { [weak self] in
+                guard let self,let input=self.liveRecordingInput else {return}
+                self.beginRecording(input,url:url,seconds:duration,samples:samples)
+            }
+        }
+    }
+
+    func beginRecording(_ input:LiveRecordingInput,url:URL,seconds:Double,samples:Int?) {
+        guard continuous==nil,!sdStopping,input.isReceiving() else {return}
         do {
-            let writer=try DeskContinuous(memory:memory,card:input.card,url:url,
-                                          seconds:samples==nil ? recordSeconds:0,samples:samples,
+            let writer=try DeskContinuous(memory:input.memory,card:input.card,url:url,
+                                          seconds:seconds,samples:samples,
                                           sharedPeer:input.peer,physicalPorts:input.ports)
             continuous=writer
             recordWarning=nil

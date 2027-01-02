@@ -656,6 +656,46 @@ struct DeskLiveReferenceButton:View {
     /// The records come from a file.
     @Published private(set) var replayingRecords=false
     @Published private(set) var openingRecords=false
+    @Published var timedCapture=true
+    @Published var captureSeconds=5.0
+    @Published private(set) var recordingID:UUID?
+    @Published private(set) var finalizing=false
+    private let spool=RecordSpool()
+    private var deadline:Task<Void,Never>?
+    func startWriting(to root:URL,seconds:Double) {
+        guard running,!stopping,recordingID==nil,(0...86400).contains(seconds) else {return}
+        let token=UUID(),stream=spool.begin()
+        recordingID=token
+        savedRecords=nil
+        if message==L("No trigger records yet") {message=nil}
+        if seconds>0 {
+            deadline=Task { [weak self] in
+                do {try await Task.sleep(nanoseconds:UInt64(seconds*1e9))} catch {return}
+                if self?.recordingID==token {self?.stopWriting()}
+            }
+        }
+        Task {
+            do {
+                savedRecords=try await Task.detached(priority:.utility) { () throws -> URL? in
+                    var last:URL?
+                    for try await batch in stream {last=try batch.save(in:root)}
+                    return last
+                }.value
+                if savedRecords==nil && message==nil {message=L("No trigger records yet")}
+            } catch {message=error.scopeDescription}
+            spool.finish()
+            deadline?.cancel()
+            deadline=nil
+            finalizing=false
+            recordingID=nil
+        }
+    }
+    func stopWriting() {
+        guard recordingID != nil,!finalizing else {return}
+        finalizing=true
+        deadline?.cancel()
+        spool.finish()
+    }
     @Published private(set) var savingRecords=false
     @Published private(set) var savedRecords:URL?
     var held:Bool {position != nil}
@@ -1303,7 +1343,7 @@ struct DeskLiveReferenceButton:View {
     // A slow fit or refresh may skip an intermediate view. The actual
     // history and both cards are advanced together on the worker.
     private func receiveGroups(_ plan:RecordGroupPlan,stop:StreamStop,generation:UUID,requiredPhase:UInt64?)async throws {
-        let phase=pilotReport
+        let phase=pilotReport,spool=self.spool
         let (updates,relay)=AsyncStream<GroupDisplay>.makeStream(bufferingPolicy:.bufferingNewest(1))
         let (progress,stages)=AsyncStream<RecordRing.Progress>.makeStream(bufferingPolicy:.bufferingNewest(1))
         let monitor=Task {for await value in progress {groupProgress=value}}
@@ -1324,6 +1364,7 @@ struct DeskLiveReferenceButton:View {
                 if id==plan.source.id,let stage {stages.yield(stage)}
             }) {group in
                 let seconds=ProcessInfo.processInfo.systemUptime-start
+                let before=display.source.hits
                 try display.source.appendGroup(group.source,partial:group.partial,seconds:seconds)
                 if let peer=group.listener {
                     if display.origin==nil,let a=group.source.frames.first,let b=peer.frames.first {
@@ -1331,6 +1372,7 @@ struct DeskLiveReferenceButton:View {
                     }
                     try display.listener?.appendGroup(peer,partial:group.partial,seconds:seconds)
                 }
+                spool.append(display.source,after:before,peer:display.listener)
                 relay.yield(display)
                 return !stop.requested
             }
@@ -1405,7 +1447,7 @@ struct DeskLiveReferenceButton:View {
         replayingRecords=false
         savedRecords=nil
         message=nil
-        let policy=bufferPolicy
+        let policy=bufferPolicy,spool=self.spool
         // One acquisition engine for every policy. CLK IN and panel outputs
         // need a new arm per event.
         let stream=clock==nil && !request.io.drives
@@ -1435,7 +1477,7 @@ struct DeskLiveReferenceButton:View {
                         let calibration=try phase?.calibration(bus,lock)
                         let clock=try phase?.clockReference(bus,lock)
                         if requiredPhase != nil && clock==nil {throw SD200Plan.changed}
-                        let collector=LiveBusCollector(bus,relay:relay,once:once,policy:policy,calibration:calibration,clock:clock)
+                        let collector=LiveBusCollector(bus,relay:relay,once:once,policy:policy,calibration:calibration,clock:clock,spool:spool)
                         try LiveBusRun.run(bus,stop:cancel,generation:generation,reservation:lock) {try collector.receive($0)}
                     }
                     for await update in stream {publish(update)}
@@ -1457,14 +1499,18 @@ struct DeskLiveReferenceButton:View {
                             let began=ProcessInfo.processInfo.systemUptime
                             if stream {
                                 try LiveRefRun.stream(arm,buffer:buffer,stop:cancel,generation:generation) {update in
+                                    let before=fresh.hits
                                     try fresh.append(update,seconds:ProcessInfo.processInfo.systemUptime-began)
+                                    spool.append(fresh,after:before)
                                     relay.yield(fresh)
                                     return !change.requested
                                 }
                                 return
                             }
                             try LiveRefRun.run(arm,stop:cancel,generation:generation) {frame in
+                                let before=fresh.hits
                                 try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
+                                spool.append(fresh,after:before)
                                 relay.yield(fresh)
                                 return !change.requested && clock==nil && !fresh.full
                             }
@@ -1497,6 +1543,7 @@ struct DeskLiveReferenceButton:View {
             }
             editAxes(false)
             rearm=nil
+            stopWriting()
             await console.endReference(id,stop:cancel)
             groupProgress=nil
             runningClock=nil
@@ -1519,7 +1566,7 @@ struct DeskLiveReferenceButton:View {
     }
     /// All records in memory. A run that continues is not interrupted.
     var canSaveRecords:Bool {
-        !savingRecords && !replayingRecords && busHistory==nil && !history.frames.isEmpty &&
+        recordingID==nil && !savingRecords && !replayingRecords && busHistory==nil && !history.frames.isEmpty &&
             history.frames.last?.settings.io.clockInput==nil
     }
     func saveRecords(in folder:URL) {
@@ -1570,13 +1617,17 @@ private final class LiveBusCollector:@unchecked Sendable {
     private let relay:AsyncStream<LiveBusHistory>.Continuation
     private let once:Bool
     private var history:LiveBusHistory
+    private let spool:RecordSpool?
     init(_ plan:LiveBusPlan,relay:AsyncStream<LiveBusHistory>.Continuation,once:Bool,policy:RecordRing.Policy = .circular,
-         calibration:LiveBusTiming.Calibration?=nil,clock:LiveBusTiming.ClockReference?=nil) {
+         calibration:LiveBusTiming.Calibration?=nil,clock:LiveBusTiming.ClockReference?=nil,spool:RecordSpool?=nil) {
+        self.spool=spool
         history=LiveBusHistory(plan,calibration:calibration,clock:clock,policy:policy);self.relay=relay;self.once=once
     }
     func receive(_ frame:LiveBusFrame)throws->Bool {
         try lock.withLock {
+            let before=history.source.hits
             try history.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
+            spool?.append(history.source,after:before,peer:history.listener)
             if case .terminated=relay.yield(history) {return false}
             return !(once && frame.hit) && !history.source.full
         }
@@ -2181,8 +2232,80 @@ struct DeskLiveRefDetails:View {
         guard let scope else {return true}
         return scope.armers(console.selected).count==1 && scope.reason(console)==nil
     }
+    private var writers:[DeskLiveReceiver] {scope?.armers(console.selected) ?? [rx]}
+    private var writing:Bool {writers.contains {$0.recordingID != nil}}
+    private var canWrite:Bool {
+        let cards=writers
+        guard controlsEnabled,!cards.isEmpty,cards.allSatisfy({
+            !$0.openingRecords && !$0.savingRecords && !$0.stopping && $0.recordingID==nil
+        }) else {return false}
+        if cards.contains(where:{$0.running}) {
+            return cards.allSatisfy {$0.running && !$0.single && $0.runningClock==nil && $0.bufferPolicy == .circular}
+        }
+        if let scope {return scope.reason(console)==nil}
+        return recordReady
+    }
+    private var durationOK:Bool {!rx.timedCapture || (0.001...86400).contains(rx.captureSeconds)}
+    private func toggleWriting() {
+        let cards=writers
+        if writing {cards.forEach {$0.stopWriting()};return}
+        let active=cards.first?.running
+        guard canWrite,durationOK,
+              let root=chooseLiveFolder(L("Choose a folder for these records.")),
+              cards.elementsEqual(writers,by:{$0 === $1}),active==cards.first?.running,canWrite,durationOK else {return}
+        if active==false {
+            for card in cards {card.bufferPolicy = .circular}
+            if let scope {
+                guard scope.start(console,once:false) else {return}
+            } else {rx.start(console,once:false)}
+        }
+        for card in cards {card.startWriting(to:root,seconds:rx.timedCapture ? rx.captureSeconds:0)}
+    }
+    private var hardwareRecordingControls:some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(L("Record Live")).font(.headline)
+            Picker(L("Record Live"),selection:$rx.timedCapture) {
+                Text(L("Timed")).tag(true)
+                Text(L("Continuous")).tag(false)
+            }.labelsHidden().pickerStyle(.segmented).disabled(writing)
+            if rx.timedCapture {
+                HStack {
+                    Text(L("Recording length"))
+                    TextField("",value:$rx.captureSeconds,format:.number).multilineTextAlignment(.trailing)
+                    Text("s")
+                }.disabled(writing)
+                if !durationOK {Text("0.001 – 86400 s").foregroundStyle(DeskColor.amber)}
+            } else {Text(L("Until stopped"))}
+            let finishing=writing && !writers.contains {$0.recordingID != nil && !$0.finalizing}
+            Button(finishing ? L("Saving…"):writing ? L("Stop recording"):L("Start recording")) {toggleWriting()}
+                .disabled(finishing || (!writing && (!canWrite || !durationOK)))
+                .accessibilityIdentifier("desk.liveRef.record.start")
+            if !writing,let saved=rx.savedRecords {
+                Button(saved.lastPathComponent) {NSWorkspace.shared.activateFileViewerSelecting([saved])}
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+    }
     private var recordMenu:some View {
         Menu {
+            if writing {
+                Button(L("Stop recording")) {toggleWriting()}
+            } else {
+                Menu(L("Timed recording")) {
+                    ForEach([0.1,0.5,1.0,2.0,5.0,10.0,30.0,60.0,300.0],id:\.self) {seconds in
+                        Button(compact(seconds,"s")) {
+                            rx.timedCapture=true
+                            rx.captureSeconds=seconds
+                            toggleWriting()
+                        }
+                    }
+                }.disabled(!canWrite)
+                Button(L("Continuous recording…")) {
+                    rx.timedCapture=false
+                    toggleWriting()
+                }.disabled(!canWrite)
+            }
+            Divider()
             Menu(L("Record by trigger count")) {
                 Text(L("Keep every record, then stop."))
                 Divider()
@@ -2201,8 +2324,9 @@ struct DeskLiveRefDetails:View {
                 if let folder=chooseLiveFolder(L("Choose a folder for these records.")) {rx.saveRecords(in:folder)}
             }.disabled(!rx.canSaveRecords)
         } label:{
-            Label(L("Record Live"),systemImage:"record.circle").labelStyle(ToolbarLabelStyle())
-        }.help(L("Record Live")).fixedSize().accessibilityIdentifier("desk.liveRef.record")
+            Label(writing ? L("Stop recording"):L("Record Live"),systemImage:writing ? "stop.circle":"record.circle").labelStyle(ToolbarLabelStyle())
+        } primaryAction:{toggleWriting()}
+        .help(writing ? L("Stop recording"):L("Record Live")).fixedSize().accessibilityIdentifier("desk.liveRef.record")
     }
     @ViewBuilder private var navigation:some View {
         if let owner {
@@ -2455,6 +2579,8 @@ struct DeskLiveRefDetails:View {
             triggerStatus
             issue
             triggerPointMenu
+            Divider()
+            hardwareRecordingControls
             Divider()
             recordBuffer.disabled(rx.running || row?.adcCheckNotice != nil)
             Text(rx.settings.splitPair ? L("Two arms per pair. Readout interrupts triggering. The record duration exceeds all holdoff settings.") :

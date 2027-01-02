@@ -548,7 +548,10 @@ enum FleetDesktopTests {
             func controls(_ view:NSView)->[NSSegmentedControl] {
                 (view as? NSSegmentedControl).map {[$0]} ?? view.subviews.flatMap(controls)
             }
-            let bar=controls(host).filter {$0.segmentCount==2 && $0.convert($0.bounds,to:host).maxY<=60}
+            let bar=controls(host).filter { control in
+                // A split Record menu also has two segments, with no persistent selection.
+                control.segmentCount==2 && control.selectedSegment>=0 && control.convert(control.bounds,to:host).maxY<=60
+            }
             guard bar.count==1,let mode=bar.first,mode.selectedSegment==1 else {fatalError("Trigger switch is not in the toolbar")}
             let area=mode.convert(mode.bounds,to:host)
             precondition(area.minX>300 && area.maxX<size.width-100)

@@ -49,10 +49,11 @@ struct DeskDeviceToolbar: View {
             DeskDeviceButton(desk:desk)
             #endif
             WaveformUnitMenu()
-            if !desk.devices.list.isEmpty {
-                ViewThatFits(in:.horizontal) {
-                    shortcuts(showTitles:true)
-                    shortcuts(showTitles:false)
+            if !desk.devices.list.isEmpty && !desk.devices.trigger {
+                if desk.duoMatch != nil {
+                    jump(.recordings,L("Playback"),"play.rectangle")
+                } else if !desk.devices.hardwareOverview && desk.devices.selectedCard != nil && desk.hardware != nil {
+                    jump(.controls,desk.devices.bufferMode ? L("Advanced options"):L("Acquisition options"),"waveform")
                 }
             }
             Spacer(minLength:2)
@@ -87,25 +88,11 @@ struct DeskDeviceToolbar: View {
         .padding(.horizontal, 18).frame(height: 60).background(DeskColor.panel)
     }
 
-    private func shortcuts(showTitles:Bool)->some View {
-        HStack(spacing:5) {
-            jump(.overview,L("Chassis"),"square.split.2x1",showTitles)
-            if desk.devices.selectedCard != nil {
-                jump(.module,L("Card details"),"memorychip",showTitles)
-            }
-            if !desk.devices.trigger && desk.duoMatch != nil {
-                jump(.recordings,L("Playback"),"play.rectangle",showTitles)
-            } else if !desk.devices.hardwareOverview && !desk.devices.trigger && desk.devices.selectedCard != nil && desk.hardware != nil {
-                jump(.controls,desk.devices.bufferMode ? L("Advanced options"):L("Acquisition options"),"waveform",showTitles)
-            }
-        }.fixedSize()
-    }
-
-    private func jump(_ point:DeskDeviceJump.Place,_ label:String,_ icon:String,_ full:Bool)->some View {
+    private func jump(_ point:DeskDeviceJump.Place,_ label:String,_ icon:String)->some View {
         Button {desk.devices.jump=DeskDeviceJump(place:point)} label:{
-            HStack(spacing:5) {
+            ViewThatFits(in:.horizontal) {
+                Label(label,systemImage:icon).fixedSize()
                 Image(systemName:icon)
-                if full {Text(label)}
             }
             .font(.system(size:12,weight:.medium))
             .padding(.horizontal,9).frame(height:28)

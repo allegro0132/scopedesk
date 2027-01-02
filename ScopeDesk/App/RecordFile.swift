@@ -8,9 +8,9 @@ import Foundation
 enum RecordFile {
     static let format="ScopeDesk.Records.1",fullSlots="ScopeDesk.Records.2",manifest="records.json",codes="samples.i16le"
     static let groups="ScopeDesk.Records.3",receiver="receiver"
-    static let single="ScopeDesk.Records.4"
+    static let single="ScopeDesk.Records.4", linked="ScopeDesk.Records.5"
     static func tag(_ s:LiveRefSettings)->String {
-        s.io.oneChannel != nil ? single:s.grouped ? groups:s.paged ? fullSlots:format
+        s.io.oneChannel != nil ? single:s.grouped ? groups:s.io.bus != nil ? linked:s.paged ? fullSlots:format
     }
     private static func layout(_ s:LiveRefSettings)->String {
         if let one=s.io.oneChannel {return "CH\(one.input) int16 LE, signed 10-bit << 6, raw DMA columns 0 1 2 3"}
@@ -38,7 +38,7 @@ enum RecordFile {
         let correction:LiveRefCorrection?
 
         init(_ s:LiveRefSettings)throws {
-            guard s.io.bus==nil || s.grouped,s.io.clockInput==nil,!s.diagnostic,s.hold,s.batch else {throw invalid}
+            guard s.io.clockInput==nil,!s.diagnostic,s.hold,s.batch else {throw invalid}
             id=s.id;input=s.input;rising=s.rising;steps=s.steps;points=s.points;position=s.position
             hysteresis=s.hysteresis.rawValue;dual=s.dual;holdoff=s.holdoff.rawValue
             source=s.io.source.rawValue;reject=s.io.reject.rawValue;bus=s.io.bus?.rawValue
@@ -46,7 +46,7 @@ enum RecordFile {
             sampledInput=s.io.oneChannel?.input
             loadMask=s.loadMask==0 ? nil:s.loadMask
         }
-        func settings(grouped:Bool=false)throws->LiveRefSettings {
+        func settings(grouped:Bool=false,linked:Bool=false)throws->LiveRefSettings {
             guard LiveRefSettings.recordSizes.contains(points),(0...1000).contains(position),
                   (0...1).contains(input),(-100...100).contains(steps),
                   let width=InputHysteresis(rawValue:hysteresis),let wait=InputHoldoff(rawValue:holdoff),
@@ -57,7 +57,7 @@ enum RecordFile {
             s.loadMask=loadMask ?? 0
             s.compactGroup=grouped && !s.paged
             if let bus {
-                guard grouped,let role=LiveRefIO.Bus(rawValue:bus) else {throw invalid}
+                guard grouped || linked,let role=LiveRefIO.Bus(rawValue:bus) else {throw invalid}
                 s.io.bus=role
             }
             s.io.source=source
@@ -214,7 +214,12 @@ enum RecordFile {
         guard plan.source==source.frames.first?.settings,plan.listener==rx else {throw invalid}
         var cursor=RecordGroupCursor()
         for (a,b) in zip(source.frames,listener.frames) {
-            guard let tx=a.recordArm,let rx=b.recordArm,tx.matches(rx),a.id==b.id,a.segment==b.segment else {throw invalid}
+            guard a.segment==b.segment else {throw invalid}
+            if a.settings.grouped {
+                guard let tx=a.recordArm,let rx=b.recordArm,tx.matches(rx),a.id==b.id else {throw invalid}
+            } else {
+                guard a.event==nil,b.event==nil,LiveBusTiming.Origin(a,b) != nil else {throw invalid}
+            }
             try cursor.accept(a.reference,b.reference)
         }
     }
@@ -309,7 +314,7 @@ enum RecordFile {
             return url
         }
         let info=try json.decode(Manifest.self,from:Data(contentsOf:regular(manifest,limit:32<<20)))
-        let settings=try info.setup.settings(grouped:info.format==groups),size=settings.points*4
+        let settings=try info.setup.settings(grouped:info.format==groups,linked:info.format==linked),size=settings.points*4
         guard info.format==tag(settings),info.scales.count==2,!info.records.isEmpty,
               info.quad?.matches(settings,digest:info.tableSHA256,ordinal:info.records[0].ordinal,scales:info.scales) ?? true,
               quadScales(settings,info.scales,info.tableSHA256),info.quad?.qualified ?? true,
@@ -423,6 +428,77 @@ extension QuadReference {
                 try fs.moveItem(at:part,to:output)
                 return output
             } catch {try? fs.removeItem(at:part);throw error}
+        }
+    }
+}
+
+/// Each producer appends newly verified records before coalescing display updates.
+/// The queue never blocks DMA. A slow destination ends the recording explicitly.
+final class RecordSpool:@unchecked Sendable {
+    struct Batch:Sendable {
+        var frames=[LiveRefFrame](),peer=[LiveRefFrame]()
+        var counts,other:RecordRing.Counters?
+        var bytes=0
+        func save(in root:URL)throws->URL {
+            let tx=try LiveRefHistory(saved:frames,counters:counts)
+            let rx=peer.isEmpty ? nil:try LiveRefHistory(saved:peer,counters:other)
+            return try RecordFile.save(tx,listener:rx,in:root)
+        }
+    }
+    private let lock=NSLock()
+    private var output:AsyncThrowingStream<Batch,Error>.Continuation?
+    private var pending=Batch()
+    func begin()->AsyncThrowingStream<Batch,Error> {
+        let (stream,sink)=AsyncThrowingStream<Batch,Error>.makeStream(bufferingPolicy:.bufferingOldest(2))
+        lock.withLock {
+            precondition(output==nil)
+            output=sink
+        }
+        return stream
+    }
+    private func flush() {
+        guard !pending.frames.isEmpty,let output else {return}
+        let batch=pending
+        pending=Batch()
+        if case .dropped=output.yield(batch) {
+            output.finish(throwing:ScopeError(L("Recording interrupted. Only the contiguous prefix was saved.")))
+            self.output=nil
+        }
+    }
+    func finish() {
+        lock.withLock {
+            flush()
+            output?.finish()
+            output=nil
+            pending=Batch()
+        }
+    }
+    func append(_ history:LiveRefHistory,after prior:Int,peer:LiveRefHistory?=nil) {
+        let n=history.hits-prior
+        guard n>0 else {return}
+        lock.withLock {
+            guard let output else {return}
+            guard n<=history.frames.count,peer.map({$0.hits==history.hits && n<=$0.frames.count}) ?? true,
+                  let last=history.frames.last else {
+                flush()
+                output.finish(throwing:RecordRing.invalid)
+                self.output=nil
+                return
+            }
+            let s=last.settings
+            let limit=min(1024,history.capacity,RecordRing.Memory.mib2048.slots(s.points))
+            if let previous=pending.frames.last,
+               previous.settings != s || prior==0 || pending.frames.count+n>limit ||
+               previous.id>=history.frames[history.frames.count-n].id {flush()}
+            guard self.output != nil else {return}
+            pending.frames.append(contentsOf:history.frames.suffix(n))
+            pending.counts=history.stream
+            if let peer {
+                pending.peer.append(contentsOf:peer.frames.suffix(n))
+                pending.other=peer.stream
+            }
+            pending.bytes+=n*s.points*4*(peer==nil ? 1:2)
+            if pending.bytes>=64<<20 || pending.frames.count>=limit {flush()}
         }
     }
 }

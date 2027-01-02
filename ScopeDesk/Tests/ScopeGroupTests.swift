@@ -589,6 +589,8 @@ import SwiftUI
         try await stoppedFrames()
         try await frozenTriggers()
         try await softwareEntries()
+        try await recordFromStopped()
+        try await recordTriggered()
         try await quickSelection()
         try await squareOwnership()
         try await hotRates()
@@ -1117,6 +1119,86 @@ import SwiftUI
             scope.toggle(pin==b ? a:b,console:panel,rolling:true)
         }
         print("Quick selection: P3 output and P2 Live, direct handoff, busy pins, stale service, P3 → empty → P2")
+    }
+
+    private static func recordTriggered()async throws {
+        let fs=FileManager.default,root=fs.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fs.createDirectory(at:root,withIntermediateDirectories:false)
+        defer {try? fs.removeItem(at:root)}
+        let spool=RecordSpool(),s=RecordWindowTests.settings(4096)
+        for start in [0,2] {
+            let stream=spool.begin()
+            for i in (start+1)...8 {
+                let h=try RecordWindowTests.run(s,1...i,capacity:4)
+                spool.append(h,after:i-1)
+            }
+            spool.finish()
+            var ids=[Int]()
+            for try await batch in stream {
+                let copy=try RecordFile.open(batch.save(in:root))
+                ids.append(contentsOf:copy.frames.map {Int($0.id)})
+            }
+            precondition(ids==Array((start+1)...8))
+        }
+        let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
+        let plan=try LiveBusPlan(s,listener:peer)
+        var pair=LiveBusHistory(plan)
+        let stream=spool.begin()
+        let frame=try BusMock.pair(plan,1,after:nil)
+        try pair.append(frame,seconds:1)
+        spool.append(pair.source,after:0,peer:pair.listener)
+        spool.finish()
+        var batches=0
+        for try await batch in stream {
+            let copy=try RecordFile.openGroup(batch.save(in:root))
+            precondition(copy.source.latest?.bytes==frame.source.bytes && copy.listener?.latest?.bytes==frame.listener.bytes)
+            batches+=1
+        }
+        precondition(batches==1)
+        print("Hardware recording: rollovers, mid-run start, final flush and paired file replay passed")
+    }
+    private static func recordFromStopped()async throws {
+        let devices=rows([2,3])
+        let panel=DeskFleetConsole(inventory:{_ in devices},prepare:{plan in
+            let rings=try Dictionary(uniqueKeysWithValues:plan.members.map {
+                ($0.id,try RollingMemory(rate:$0.rate,capacityMiB:$0.windowMiB))
+            })
+            return Burst(plan,memories:rings,minimumSamples:65536)
+        })
+        let reader=DeskDiscovery(inventory:{fatalError()},stamp:{[]},check:{fatalError()},connect:{fatalError()})
+        let desk=DeskModel(discovery:reader,fleet:panel)
+        desk.hardwareCanvas=false
+        desk.groupStream=true
+        desk.showingLive=true
+        await panel.refresh()
+        desk.scopeGroup.reconcile(panel)
+        let live=DeskScopeCapture(desk:desk,console:panel,scope:desk.scopeGroup,hardware:false,switchTrigger:{})
+        precondition(desk.recordingMode == .timed && desk.recordingDuration==5 && desk.liveRecordingInput==nil)
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        defer {try? FileManager.default.removeItem(at:dir)}
+        for mode in [DeskModel.RecordingMode.points,.timed,.continuous] {
+            desk.recordingMode=mode
+            let url=dir.appendingPathComponent(String(describing:mode)+".scope")
+            precondition(live.canStart && desk.continuous==nil)
+            live.start {
+                guard let input=desk.liveRecordingInput else {fatalError("No recording input at start")}
+                precondition(input.memory.progress.groups.upperBound==0)
+                desk.beginRecording(input,url:url,seconds:mode == .timed ? 0.001:0,
+                                    samples:mode == .points ? 8192:nil)
+            }
+            try await FleetDesktopTests.awaitState {live.active?.progress.retained ?? 0 > 0}
+            if mode == .continuous {desk.continuous?.finish()}
+            try await FleetDesktopTests.awaitState {desk.continuous==nil}
+            precondition(desk.lastContinuous==url && desk.recordWarning==nil && live.running)
+            let index=try DeskContinuousFile(url).index
+            precondition(index.firstGroup==0 && index.groups>0 && index.complete)
+            if mode == .points {precondition(index.groups==4096)}
+            live.stop()
+            try await FleetDesktopTests.awaitState {!panel.busy && !panel.scanning}
+            precondition(desk.recordingMode==mode && live.stoppedHistory != nil)
+        }
+        print("Stopped Live: timed, continuous and sample count recordings started at group zero")
     }
 
     private static func softwareEntries()async throws {
@@ -2528,7 +2610,10 @@ import SwiftUI
                 (view as? NSSegmentedControl).map {[$0]} ?? view.subviews.flatMap(controls)
             }
             host.layoutSubtreeIfNeeded()
-            let row=controls(host).filter {$0.segmentCount==2 && $0.convert($0.bounds,to:host).maxY<=60}
+            let row=controls(host).filter { control in
+                // A split Record menu also has two segments, with no persistent selection.
+                control.segmentCount==2 && control.selectedSegment>=0 && control.convert(control.bounds,to:host).maxY<=60
+            }
             guard row.count==1,let mode=row.first,mode.window===window,mode.isEnabled,
                   mode.selectedSegment==1-segment,let target=mode.target,let action=mode.action else {
                 fatalError("Expected one active trigger switch in the toolbar")

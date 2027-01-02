@@ -970,7 +970,7 @@ final class DeskFleetConsole: ObservableObject {
         }
     }
 
-    func start(outputs:DeskModel?=nil) {
+    func start(outputs:DeskModel?=nil,onReady:(()->Void)?=nil) {
         let plan=selected
         let pins=squareModules.intersection(plan.members.map(\.id))
         guard !inUse(plan.id),reason(plan)==nil,
@@ -1009,6 +1009,8 @@ final class DeskFleetConsole: ObservableObject {
                 running[plan.id]=run
                 starting[plan.id]=nil
                 outputs?.finishRollingTransfer(pins,commit:true)
+                // Attach the writer to this run before the first DMA block.
+                onReady?()
                 let result=try await Task.detached(priority:.userInitiated) {try run.acquire()}.value
                 guard result.plan==run.plan else {throw SD200Plan.changed}
                 if run is DeskRateRun {publishRate(run,initial:plan)}

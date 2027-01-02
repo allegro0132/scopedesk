@@ -97,7 +97,7 @@ struct DeskNavigation: View {
             tab(L("Hardware"), "cpu", "hardwareSettings", device && !desk.devices.bufferMode) {
                 if let hardware { hardware() } else { leaveResult(); desk.openHardwareSettings() }
             }.disabled(hardware == nil && desk.locked)
-            tab("Live", "waveform.path", "openLive", inLive) {
+            tab("Oscilloscope", "waveform.path", "openLive", inLive) {
                 if let live { live() } else {
                     leaveResult()
                     if !desk.showingLive { desk.presentLive(automatic:true) }
@@ -166,8 +166,7 @@ struct DeskLivePanel:View {
     @State private var showClip=false
     @State private var resizing=false
     @State private var pendingCapacity:Int?
-    @State private var timedRecording=true
-    @State private var timedSeconds=5.0
+    @State private var replaceForRecording=false
     @State private var clipError:String?
     @State private var selected=1.0
     @State private var display=RollingDisplay()
@@ -312,14 +311,6 @@ struct DeskLivePanel:View {
         #endif
         desk.stop()
     }
-    private var pointReady:Bool {
-        #if PXIE_NATIVE_DESK && os(macOS)
-        if let capture {
-            return !capture.hardware && capture.canStart && desk.readyDirectCommand(capture.plan) != nil
-        }
-        #endif
-        return ready && desk.pointCaptureReady
-    }
     private var density:Int {buffer?.samplesPerGroup ?? 2}
     private var bytesPerSample:Int {8/density}
     private var payloadRate:Double {rate.samplesPerSecond*Double(bytesPerSample)}
@@ -431,96 +422,145 @@ struct DeskLivePanel:View {
         }.font(.caption).fixedSize(horizontal:false,vertical:true)
     }
 
-    private var recordingCount:Int {paired || desk.liveRecordingInput?.peer != nil ? 2:1}
+    private var recordingRate:Double {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let capture,let member=capture.plan.members.first(where:{$0.id==capture.current}) {
+            let pair=capture.shared && capture.plan.members.map(\.id.port).sorted()==[2,3]
+            return member.bytesPerSecond*(pair ? 2:1)
+        }
+        #endif
+        return payloadRate*(paired ? 2:1)
+    }
+    private var canRecord:Bool {
+        guard !finite,!changingRate,!desk.sdStopping,desk.continuous==nil else {return false}
+        if running {return desk.liveRecordingInput != nil}
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let capture {return capture.canStart}
+        #endif
+        return ready
+    }
+    private var durationValid:Bool {
+        desk.recordingMode != .timed || (0.001...86400).contains(desk.recordingDuration)
+    }
+    private func record(replacing:Bool=false) {
+        guard canRecord,durationValid else {return}
+        if capture==nil && !running && desk.liveUnsaved && !replacing {
+            replaceForRecording=true
+            return
+        }
+        let samples=desk.recordingMode == .points ? desk.recordingPoints:nil
+        let seconds=desk.recordingMode == .timed ? desk.recordingDuration:0
+        if running {
+            desk.recordLive(samples:samples,seconds:seconds)
+            return
+        }
+        desk.recordLive(samples:samples,seconds:seconds) { ready in
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if let capture {capture.start(onReady:ready);return}
+            #endif
+            desk.startLive(replacing:replacing)
+            if desk.liveActive != nil {ready()}
+        }
+    }
     private var pointMenu:some View {
         Menu(L("Record by sample count")) {
-            Text(active ? L("Save new samples to a .scope file. Live continues."):
-                 L("Start immediately and open a new clip."))
-            Divider()
             ForEach(DeskBufferRequest.lengths,id:\.self) { n in
-                let clock=rate
-                Button(L("{0} samples per input · {1}",String(n),compact(Double(n)/clock.samplesPerSecond,"s"))) {
-                    if active {desk.recordLive(samples:n);return}
-                    #if PXIE_NATIVE_DESK
-                    #if os(macOS)
-                    if let capture,!desk.useDirectPlan(capture.plan) {return}
-                    #endif
-                    desk.captureLivePoints(n)
-                    #endif
+                Button(L("{0} samples per input · {1}",String(n),compact(Double(n)/rate.samplesPerSecond,"s"))) {
+                    desk.recordingPoints=n
+                    desk.recordingMode = .points
+                    record()
                 }
             }
-        }.disabled(active ? desk.sdStopping || desk.continuous != nil : !pointReady)
+        }.disabled(!canRecord)
     }
 
-    private var recordMenu:some View {
-        Menu {
-            if let ports=desk.liveRecordingInput?.ports {
-                Text(L("Record Live")+" · "+ports.map {"P"+String($0)}.joined(separator:" + "))
-            }
-            if !finite && buffer != nil && desk.continuous==nil {pointMenu}
-            if active && desk.continuous==nil {
-                Menu(L("Timed recording")) {
-                    ForEach([0.1,0.5,1.0,2.0,5.0,10.0,30.0,60.0,300.0],id:\.self) {seconds in
-                        Button(compact(seconds,"s")+" · "+storage(UInt64(payloadRate*seconds*Double(recordingCount)))) {
-                            desk.recordSeconds=seconds
-                            desk.recordLive()
-                        }
-                    }
-                    Button(L("Custom duration…")) {
-                        timedRecording=true
-                        overview=false
-                        analysis.showAcquisition()
+    @ViewBuilder private var recordOptions:some View {
+        if let ports=desk.liveRecordingInput?.ports {
+            Text(L("Record Live")+" · "+ports.map {"P"+String($0)}.joined(separator:" + "))
+        }
+        if !finite && desk.continuous==nil {
+            pointMenu
+            Menu(L("Timed recording")) {
+                ForEach([0.1,0.5,1.0,2.0,5.0,10.0,30.0,60.0,300.0],id:\.self) {seconds in
+                    Button(compact(seconds,"s")+" · "+storage(UInt64(recordingRate*seconds))) {
+                        desk.recordingMode = .timed
+                        desk.recordingDuration=seconds
+                        record()
                     }
                 }
-                Button(L("Continuous recording…")) {desk.recordSeconds=0;desk.recordLive()}
+                Button(L("Custom duration…")) {
+                    desk.recordingMode = .timed
+                    overview=false
+                    analysis.showAcquisition()
+                }
+            }.disabled(!canRecord)
+            Button(L("Continuous recording…")) {
+                desk.recordingMode = .continuous
+                record()
+            }.disabled(!canRecord)
+        }
+        if let writer=desk.continuous {
+            Button(L("Stop recording")) {writer.finish()}.disabled(writer.finishing)
+        }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let capture,active {
+            let group=capture.plan.id
+            Toggle(L("Keep group recording on stop"),isOn:Binding(
+                get:{capture.console.keeping.contains(group)},
+                set:{capture.console.keepOnStop($0,group:group)}))
+        }
+        #endif
+        if desk.lastContinuous != nil || desk.streamClip != nil {Divider()}
+        if let url=desk.lastContinuous {Button(L("Open last recording")) {desk.reviewContinuous(url)}}
+        if desk.streamClip != nil {Button(L("Last sample count recording")) {showClip=true}}
+    }
+    private var recordLabel:some View {
+        Label(L("Record Live"),systemImage:"record.circle").labelStyle(ToolbarLabelStyle())
+    }
+    @ViewBuilder private var recordMenu:some View {
+        Group {
+            if finite {
+                Menu {recordOptions} label:{recordLabel}
+            } else {
+                Menu {recordOptions} label:{recordLabel} primaryAction:{
+                    if let writer=desk.continuous {writer.finish()}
+                    else if durationValid {record()}
+                    else {overview=false;analysis.showAcquisition()}
+                }
             }
-            if let writer=desk.continuous {
-                Button(L("Stop recording")) {writer.finish()}.disabled(writer.finishing)
-            }
-            #if PXIE_NATIVE_DESK && os(macOS)
-            if let capture,active {
-                let group=capture.plan.id
-                Toggle(L("Keep group recording on stop"),isOn:Binding(
-                    get:{capture.console.keeping.contains(group)},
-                    set:{capture.console.keepOnStop($0,group:group)}))
-            }
-            #endif
-            if desk.lastContinuous != nil || desk.streamClip != nil {Divider()}
-            if let url=desk.lastContinuous {Button(L("Open last recording")) {desk.reviewContinuous(url)}}
-            if desk.streamClip != nil {Button(L("Last sample count recording")) {showClip=true}}
-        } label:{
-            Label(L("Record Live"),systemImage:"record.circle").labelStyle(ToolbarLabelStyle())
         }.help(L("Record Live")).fixedSize().disabled(desk.sdStopping).accessibilityIdentifier("desk.recordLive")
     }
 
     private var hasRecordingControls:Bool {
-        (!finite && buffer != nil && desk.continuous==nil) || desk.lastContinuous != nil || desk.streamClip != nil
+        (!finite && desk.continuous==nil) || desk.lastContinuous != nil || desk.streamClip != nil
     }
     private var recordSettings:some View {
         VStack(alignment:.leading,spacing:8) {
             Text(L("Record Live")).font(.headline)
-            if !finite && buffer != nil && desk.continuous==nil {pointMenu}
-            if active && desk.continuous==nil {
-                Picker(L("Record Live"),selection:$timedRecording) {
-                    Text(L("Timed")).tag(true)
-                    Text(L("Continuous")).tag(false)
+            if !finite && desk.continuous==nil {
+                Picker(L("Record Live"),selection:$desk.recordingMode) {
+                    Text(L("Timed")).tag(DeskModel.RecordingMode.timed)
+                    Text(L("Continuous")).tag(DeskModel.RecordingMode.continuous)
+                    Text(L("Record by sample count")).tag(DeskModel.RecordingMode.points)
                 }.pickerStyle(.segmented).labelsHidden()
-                let valid=timedSeconds.isFinite && (0.001...86400).contains(timedSeconds)
-                if timedRecording {
+                switch desk.recordingMode {
+                case .timed:
                     HStack {
                         Text(L("Recording length"))
-                        TextField("",value:$timedSeconds,format:.number).multilineTextAlignment(.trailing)
+                        TextField("",value:$desk.recordingDuration,format:.number).multilineTextAlignment(.trailing)
                         Text("s")
                     }
-                    if valid {Text(storage(UInt64(payloadRate*timedSeconds*Double(recordingCount))))}
+                    if durationValid {Text(storage(UInt64(recordingRate*desk.recordingDuration)))}
                     else {Text("0.001 – 86400 s").foregroundStyle(DeskColor.amber)}
-                } else {
+                case .continuous:
                     Text(L("Until stopped"))
+                case .points:
+                    Picker(L("Samples per input"),selection:$desk.recordingPoints) {
+                        ForEach(DeskBufferRequest.lengths,id:\.self) {n in Text(verbatim:String(n)).tag(n)}
+                    }
                 }
-                Button(L("Start recording")) {
-                    desk.recordSeconds=timedRecording ? timedSeconds:0
-                    desk.recordLive()
-                }.disabled(desk.sdStopping || (timedRecording && !valid))
+                Button(L("Start recording")) {record()}
+                    .disabled(!canRecord || !durationValid).accessibilityIdentifier("desk.record.start")
             }
             if let url=desk.lastContinuous {
                 Button(L("Open last recording")) {desk.reviewContinuous(url)}
@@ -824,6 +864,10 @@ struct DeskLivePanel:View {
         }
         .confirmationDialog(L("Replace the unsaved recording with a new Live capture?"),isPresented:$restart) {
             Button(L("Restart Live"),role:.destructive) {desk.startLive(replacing:true)}
+            Button(L("Cancel"),role:.cancel) {}
+        }
+        .confirmationDialog(L("Replace the unsaved recording with a new Live capture?"),isPresented:$replaceForRecording) {
+            Button(L("Start recording"),role:.destructive) {record(replacing:true)}
             Button(L("Cancel"),role:.cancel) {}
         }
         .confirmationDialog(L("Release the unsaved Live history?"),isPresented:$release) {
