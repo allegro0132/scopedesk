@@ -491,6 +491,14 @@ import SwiftUI
         try await geometry(list)
         await streamSelection(list)
         await streamBudget()
+        for width in [CGFloat(752),840,900,1100,1350] {
+            let columns=TimeReadoutColumns(width:width,count:4)
+            let leading:CGFloat=columns.stacked ? 105:220
+            precondition(32+leading+4*columns.channel+75<=width)
+            precondition(columns.channel>=134 && columns.channel<=202)
+            precondition(columns.stacked == (width<900))
+        }
+        precondition(TimeReadoutColumns(width:752,count:18).channel==134)
         try await recordingSelection()
         try await stoppedFrames()
         try await frozenTriggers()

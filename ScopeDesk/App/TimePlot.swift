@@ -522,6 +522,19 @@ private struct TriggerFeedback:View {
 
 #endif
 
+// Hover changes only the text. The scroll extent and every channel origin
+// are determined by the plot width and the number of displayed inputs.
+struct TimeReadoutColumns {
+    let stacked:Bool
+    let channel:CGFloat
+    init(width:CGFloat,count:Int) {
+        let n=CGFloat(max(1,count))
+        let remaining=width-32-105-15*(n+1)
+        stacked=remaining<100+146*n
+        channel=min(202,max(134,((remaining-(stacked ? 0:115))/n).rounded(.down)))
+    }
+}
+
 struct TimePlot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion:LaneMotion?
@@ -931,8 +944,11 @@ struct TimePlot: View {
                 .frame(height:34).scrollBounceBehavior(.basedOnSize,axes:.horizontal)
             #elseif PXIE_NATIVE_DESK && os(macOS)
             if lanes.contains(where:{$0.physical != nil}) {
-                ScrollView(.horizontal,showsIndicators:false) {readout(selected,lanes).fixedSize()}
-                    .frame(height:34)
+                GeometryReader { proxy in
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        readout(selected,lanes,available:proxy.size.width).fixedSize()
+                    }
+                }.frame(height:34)
             } else {readout(selected,lanes)}
             #else
             readout(selected,lanes)
@@ -1220,17 +1236,41 @@ struct TimePlot: View {
         }
     }
 
-    private func readout(_ i: Int?, _ lanes: [Lane]) -> some View {
-        #if PXIE_NATIVE_DESK && os(macOS)
-        let slots=lanes.contains {$0.physical != nil}
-        #else
-        let slots=false
-        #endif
+    private func readout(_ i: Int?, _ lanes: [Lane], available:CGFloat?=nil) -> some View {
+        let slots=available != nil
         // The grouped strip scrolls as a whole. Keep one slot per physical
         // input, even when its units, precision or missing-value label change.
         let readings = !slots && lanes.count > 4 ? lanes.filter { $0.name == desk.primary || $0.name == desk.secondary } : lanes
+        let steps=Int((Double(desk.viewport.range.count-1)/desk.pendingTimeScale).rounded())
+        let timeScale=steps==0 ? L("Single point") : desk.duration(steps, per: 10) + "/div"
         return HStack(spacing: 15) {
-            if let i {
+            if let available,!desk.cursors,desk.frame.peakWidth==nil,desk.bufferSpan==nil {
+                let primary=lanes.first {$0.name==desk.primary}
+                let time=i.map {desk.xValue($0)} ?? timeScale
+                let division=primary.map {reading($0,nil)} ?? "—"
+                let columns=TimeReadoutColumns(width:available,count:readings.count)
+                if columns.stacked {
+                    VStack(alignment:.leading,spacing:0) {
+                        Text(time)
+                        Text(division).foregroundStyle(primary?.color ?? DeskColor.muted)
+                    }.frame(width:105,alignment:.leading)
+                } else {
+                    Text(division).foregroundStyle(primary?.color ?? DeskColor.muted)
+                        .frame(width:100,alignment:.leading)
+                    Text(time).frame(width:105,alignment:.leading)
+                }
+                ForEach(readings,id:\.name) { lane in
+                    let value=reading(lane,i)
+                    HStack(spacing:6) {
+                        Text(title(lane)).fixedSize()
+                        Text(value).minimumScaleFactor(0.7).help(value)
+                    }.frame(width:columns.channel,alignment:.leading).foregroundStyle(lane.color)
+                }
+                if let ref=desk.activeReference {
+                    let value=i.flatMap {$0<ref.frame.count ? compact(ref.index.samples[$0],ref.frame.unit):nil}
+                    Text("REF "+(value ?? "—")).frame(width:146,alignment:.leading)
+                }
+            } else if let i {
                 if let lane = lanes.first(where: { $0.name == desk.primary }) {
                     Text(desk.divisionLabel(lane)).foregroundStyle(lane.color)
                         .frame(width:slots ? 100:nil,alignment:.leading)
@@ -1267,8 +1307,7 @@ struct TimePlot: View {
                         .foregroundStyle(DeskColor.trace(desk.primary))
                 }
             } else {
-                let steps=Int((Double(desk.viewport.range.count-1)/desk.pendingTimeScale).rounded())
-                Text(steps==0 ? L("Single point") : desk.duration(steps, per: 10) + "/div")
+                Text(timeScale)
                     .frame(width:slots ? 110:nil,alignment:.leading)
                 if desk.bufferSpan != nil {
                     ViewThatFits(in:.horizontal) {
